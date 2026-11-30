@@ -1,3 +1,4 @@
+import assert from "node:assert";
 import type { Dialect } from "../../dialect";
 import type { Conversion } from "../../dialect/external";
 import { type Sql, join, sql } from "../../statement";
@@ -131,7 +132,10 @@ export class ExternalRowSource implements RowSource {
   }
 
   private declared(name: string): Compiled {
-    const spec = this.table.fields[name];
+    const spec = Object.hasOwn(this.table.fields, name)
+      ? this.table.fields[name]
+      : undefined;
+    assert(spec, `No declared field ${name}`);
     if (this.reads === "output" || !spec.native) {
       return { sql: this.column(name), type: spec.type };
     }

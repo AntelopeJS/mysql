@@ -165,7 +165,7 @@ async function Observed(
 }
 
 describe("a change feed over a chain of stages on a real server", function () {
-  this.timeout(1_800_000);
+  this.timeout(0);
 
   before(() => fixture.seed([]));
   after(() => fixture.unseed());

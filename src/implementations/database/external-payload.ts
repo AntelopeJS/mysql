@@ -270,7 +270,10 @@ function ConstantOf(value: Member): Member | undefined {
 }
 
 function TakeField(walk: ExternalWalk, name: string, value: Member): void {
-  const spec = walk.model.fields[name];
+  const spec = Object.hasOwn(walk.model.fields, name)
+    ? walk.model.fields[name]
+    : undefined;
+  assert(spec, `No declared field ${name}`);
   const supplied = value.kind !== "absent" && value.kind !== "null";
   const descriptor = spec.native;
   assert(descriptor, "An external field needs the column it was resolved to");

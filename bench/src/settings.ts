@@ -36,7 +36,9 @@ export const ENV = {
 } as const;
 
 function Required(name: string): string {
-  const value = process.env[name];
+  const value = Object.hasOwn(process.env, name)
+    ? process.env[name]
+    : undefined;
   if (!value) {
     throw new Error(`${name} must be set`);
   }

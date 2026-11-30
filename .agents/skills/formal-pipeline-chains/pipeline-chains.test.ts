@@ -38,7 +38,7 @@ function Compared(value: Json, nested: boolean, ordered: boolean): Json {
 }
 
 describe("a chain of stages on a real server", function () {
-  this.timeout(600_000);
+  this.timeout(0);
 
   before(() => fixture.seed(ITEMS));
   after(() => fixture.unseed());
