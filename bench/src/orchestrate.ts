@@ -39,7 +39,7 @@ const DEFAULTS: BenchSettings = {
 };
 
 function Setting(name: string, fallback: number): number {
-  const raw = process.env[name];
+  const raw = Object.hasOwn(process.env, name) ? process.env[name] : undefined;
   const value = raw === undefined ? fallback : Number(raw);
   if (!Number.isInteger(value) || value <= 0) {
     throw new Error(`${name} must be a positive integer`);

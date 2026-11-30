@@ -3,7 +3,7 @@ import type { Parameters } from "fast-check";
 const DEFAULT_SEED = 20_261_116;
 
 function Positive(name: string, fallback: number): number {
-  const raw = process.env[name];
+  const raw = Object.hasOwn(process.env, name) ? process.env[name] : undefined;
   if (raw === undefined) {
     return fallback;
   }

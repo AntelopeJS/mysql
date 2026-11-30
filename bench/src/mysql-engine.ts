@@ -104,7 +104,7 @@ function IsCell(value: unknown): value is CellValue {
 
 /** One column of a row the driver typed loosely, as text; a cell of another kind is a driver change worth failing on. */
 function CellText(row: RowDataPacket, column: string): string {
-  const value: unknown = row[column];
+  const value: unknown = Object.hasOwn(row, column) ? row[column] : undefined;
   if (!IsCell(value)) {
     throw new Error(`column ${column} holds a cell of no known kind`);
   }
