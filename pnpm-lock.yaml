@@ -12,13 +12,13 @@ importers:
   .:
     dependencies:
       '@antelopejs/interface-core':
-        specifier: '>=0.5.1 <0.6.0'
+        specifier: ~0.5.1
         version: 0.5.4
       '@antelopejs/interface-database':
-        specifier: '>=0.4.4 <0.5.0'
+        specifier: ~0.4.4
         version: 0.4.4(@antelopejs/interface-core@0.5.4)
       '@antelopejs/interface-database-catalog':
-        specifier: '>=0.1.1 <0.2.0'
+        specifier: ~0.1.1
         version: 0.1.1(@antelopejs/interface-core@0.5.4)
       mysql2:
         specifier: ^3.24.6
@@ -31,16 +31,16 @@ importers:
         specifier: ~1.25.0
         version: 1.25.0(mocha@11.8.0)
       '@antelopejs/interface-api':
-        specifier: '>=0.3.3 <0.4.0'
+        specifier: ~0.3.3
         version: 0.3.5(@antelopejs/interface-core@0.5.4)
       '@antelopejs/interface-database-decorators':
-        specifier: '>=0.5.2 <0.6.0'
+        specifier: ~0.5.2
         version: 0.5.2(@antelopejs/interface-api@0.3.5(@antelopejs/interface-core@0.5.4))(@antelopejs/interface-core@0.5.4)(@antelopejs/interface-database@0.4.4(@antelopejs/interface-core@0.5.4))
       '@antelopejs/postgres':
-        specifier: '>=0.4.2 <0.5.0'
+        specifier: ~0.4.2
         version: 0.4.2
       '@antelopejs/tooling-configs':
-        specifier: ^0.10.18
+        specifier: ~0.10.18
         version: 0.10.19(knip@6.48.0)(oxfmt@0.80.0)(oxlint@1.95.0(oxlint-tsgolint@7.0.2008))
       '@testcontainers/mysql':
         specifier: ^12.2.1
