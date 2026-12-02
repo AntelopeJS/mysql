@@ -16,7 +16,7 @@ importers:
         version: 0.5.4
       '@antelopejs/interface-database':
         specifier: ~0.4.4
-        version: 0.4.4(@antelopejs/interface-core@0.5.4)
+        version: 0.4.5(@antelopejs/interface-core@0.5.4)
       '@antelopejs/interface-database-catalog':
         specifier: ~0.1.1
         version: 0.1.1(@antelopejs/interface-core@0.5.4)
@@ -35,10 +35,10 @@ importers:
         version: 0.3.5(@antelopejs/interface-core@0.5.4)
       '@antelopejs/interface-database-decorators':
         specifier: ~0.5.2
-        version: 0.5.2(@antelopejs/interface-api@0.3.5(@antelopejs/interface-core@0.5.4))(@antelopejs/interface-core@0.5.4)(@antelopejs/interface-database@0.4.4(@antelopejs/interface-core@0.5.4))
+        version: 0.5.4(@antelopejs/interface-api@0.3.5(@antelopejs/interface-core@0.5.4))(@antelopejs/interface-core@0.5.4)(@antelopejs/interface-database@0.4.5(@antelopejs/interface-core@0.5.4))
       '@antelopejs/postgres':
         specifier: ~0.4.2
-        version: 0.4.2
+        version: 0.4.7
       '@antelopejs/tooling-configs':
         specifier: ~0.10.18
         version: 0.10.19(knip@6.48.0)(oxfmt@0.80.0)(oxlint@1.95.0(oxlint-tsgolint@7.0.2008))
@@ -130,20 +130,20 @@ packages:
     peerDependencies:
       '@antelopejs/interface-core': '>=0.5.0 <0.6.0'
 
-  '@antelopejs/interface-database-decorators@0.5.2':
-    resolution: {integrity: sha512-o89zRhY8MT6nXNLz+8G/Yj4f/hQsYqrVPZCMyTrttnQuMjGVEqbIANf9t/KmgNSUVagf34LZDpsfQ2LgeeQa9Q==}
+  '@antelopejs/interface-database-decorators@0.5.4':
+    resolution: {integrity: sha512-N+cQB3fDqGQo8zd1OBiqfrUJRIRch2Y2jYadqeqnZnB94uWxb6y816rOBswDuFp+T9ztbFyNxUQTlWttONxLyg==}
     peerDependencies:
-      '@antelopejs/interface-api': '>=0.0.15 <1.0.0'
-      '@antelopejs/interface-core': '>=0.2.4 <1.0.0'
-      '@antelopejs/interface-database': '>=0.3.0 <1.0.0'
+      '@antelopejs/interface-api': '>=0.3.3 <0.4.0'
+      '@antelopejs/interface-core': '>=0.5.1 <0.6.0'
+      '@antelopejs/interface-database': '>=0.4.1 <0.5.0'
 
-  '@antelopejs/interface-database@0.4.4':
-    resolution: {integrity: sha512-Aw0ZI2h2wk3wDMWlYaTLsEpy7lcGWXrg2lcBX84kMMdE6LqNOvAi+scM2nKo4RljIco18NNHy4weJgJq0VBy3A==}
+  '@antelopejs/interface-database@0.4.5':
+    resolution: {integrity: sha512-roZ5DpgtHEHPdA4QV3HkdF/bDz604opl5/e3X++YErqKm5/hxLS6Zu538Eis+6Oc526wYACp+Rx/597PGs5j7g==}
     peerDependencies:
       '@antelopejs/interface-core': '>=0.5.1 <0.6.0'
 
-  '@antelopejs/postgres@0.4.2':
-    resolution: {integrity: sha512-oOdHK6PbEoBr2evXgn4+USg6EvKl1N3ggFhTKHWN8uti6smeYHH41WBEUlM2eMDSFZUh9+zuGafAkrzCs5o6bw==}
+  '@antelopejs/postgres@0.4.7':
+    resolution: {integrity: sha512-YIrJ242+uG0CeO+dI4RhkkQQxo/AKo7KfUJ0ODmUHe5gO6+xD58l7ANHce2V8cxjna1KXrV7qMzusPxXwJDOPQ==}
     engines: {node: '>=22'}
 
   '@antelopejs/tooling-configs@0.10.19':
@@ -2754,22 +2754,22 @@ snapshots:
     dependencies:
       '@antelopejs/interface-core': 0.5.4
 
-  '@antelopejs/interface-database-decorators@0.5.2(@antelopejs/interface-api@0.3.5(@antelopejs/interface-core@0.5.4))(@antelopejs/interface-core@0.5.4)(@antelopejs/interface-database@0.4.4(@antelopejs/interface-core@0.5.4))':
+  '@antelopejs/interface-database-decorators@0.5.4(@antelopejs/interface-api@0.3.5(@antelopejs/interface-core@0.5.4))(@antelopejs/interface-core@0.5.4)(@antelopejs/interface-database@0.4.5(@antelopejs/interface-core@0.5.4))':
     dependencies:
       '@antelopejs/interface-api': 0.3.5(@antelopejs/interface-core@0.5.4)
       '@antelopejs/interface-core': 0.5.4
-      '@antelopejs/interface-database': 0.4.4(@antelopejs/interface-core@0.5.4)
+      '@antelopejs/interface-database': 0.4.5(@antelopejs/interface-core@0.5.4)
       randomstring: 1.3.2
       reflect-metadata: 0.2.2
 
-  '@antelopejs/interface-database@0.4.4(@antelopejs/interface-core@0.5.4)':
+  '@antelopejs/interface-database@0.4.5(@antelopejs/interface-core@0.5.4)':
     dependencies:
       '@antelopejs/interface-core': 0.5.4
 
-  '@antelopejs/postgres@0.4.2':
+  '@antelopejs/postgres@0.4.7':
     dependencies:
       '@antelopejs/interface-core': 0.5.4
-      '@antelopejs/interface-database': 0.4.4(@antelopejs/interface-core@0.5.4)
+      '@antelopejs/interface-database': 0.4.5(@antelopejs/interface-core@0.5.4)
       '@antelopejs/interface-database-catalog': 0.1.1(@antelopejs/interface-core@0.5.4)
       pg: 8.23.1
       pg-connection-string: 2.14.1
