@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.2.11
+
+[compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.10...v0.2.11)
+
+### 🩹 Fixes
+
+- **lint:** Satisfy antelopejs(no-inherited-key-lookup) ([#172](https://github.com/AntelopeJS/mysql/pull/172))
+
+### 📦 Build
+
+- **deps:** Update @antelopejs/tooling-configs to 0.10.15 and sync ([#165](https://github.com/AntelopeJS/mysql/pull/165))
+- **deps:** Update core to 1.25 and tooling-configs to 0.10.18 ([#170](https://github.com/AntelopeJS/mysql/pull/170))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/core to v1.24.12 ([#166](https://github.com/AntelopeJS/mysql/pull/166))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.16 ([#167](https://github.com/AntelopeJS/mysql/pull/167))
+- **deps:** Update dependency @types/node to ^22.20.7 ([#169](https://github.com/AntelopeJS/mysql/pull/169))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.19 ([#168](https://github.com/AntelopeJS/mysql/pull/168))
+- **deps:** Update dependency mocha to v12 ([#148](https://github.com/AntelopeJS/mysql/pull/148))
+- **deps:** Update antelopejs packages ([#171](https://github.com/AntelopeJS/mysql/pull/171))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.2.10
 
 [compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.9...v0.2.10)
