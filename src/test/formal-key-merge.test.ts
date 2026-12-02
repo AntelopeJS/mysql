@@ -256,7 +256,9 @@ function Checks(scenario: Scenario, readsMembers: boolean): Check[] {
             )
             .run(),
         ),
-      wanted: Canonical([merged[scenario.pick]]),
+      wanted: Canonical([
+        Object.hasOwn(merged, scenario.pick) ? merged[scenario.pick] : null,
+      ]),
     },
     ...(readsMembers ? MemberChecks(scenario) : []),
   ];
