@@ -73,18 +73,6 @@ async function Seeded(
 }
 
 /**
- * One schema over a table whose cursor keeps its statement running on the server while it waits.
- *
- * A paused statement still sends until the socket buffers between the server and the client are
- * full, then ends and gives up its metadata lock once the rest of its result fits in them. Over
- * the two loopback hops of a published Docker port, stock Linux buffers take up to about 20 MB;
- * this table holds about 48 MB.
- */
-function SeededPastSocketBuffers(schemaId: string): Promise<Schema<Tables>> {
-  return Seeded(schemaId, 16_000, ROW_PADDING);
-}
-
-/**
  * One schema over a table whose cursor keeps its statement running on the server for as long as
  * it waits, on this host's buffer limits: runners raise them to 64 MB a side, which takes a result
  * of about 256 MB before the server blocks on the socket.
@@ -415,7 +403,9 @@ describe("leaving a for-await early", function () {
       maxOpenCursors: 1,
       pool: { connectionLimit: 2 },
     });
-    items = (await SeededPastSocketBuffers(schemaId)).instance().table("items");
+    items = (await SeededPastHostSocketBuffers(schemaId))
+      .instance()
+      .table("items");
   });
 
   after(async () => {
@@ -424,14 +414,18 @@ describe("leaving a for-await early", function () {
   });
 
   it("releases the connection, so the next cursor opens and the statement is gone from the server", async () => {
+    const physical = PhysicalTable(schemaId, "items");
     for (let round = 0; round < 5; round += 1) {
       for await (const row of items) {
         expect(row.n).to.equal(0);
+        expect(
+          await StreamingStatements(physical),
+          "the statement is still streaming while the loop holds the cursor",
+        ).to.be.at.least(1);
         break;
       }
       expect(CountOpenCursors()).to.equal(0);
     }
-    const physical = PhysicalTable(schemaId, "items");
     await UntilNoneStreaming(physical);
   });
 
