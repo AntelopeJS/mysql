@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.2.12
+
+[compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.11...v0.2.12)
+
+### 🩹 Fixes
+
+- **deps:** Depend on the stable @antelopejs/interface-database
+
+### 📦 Build
+
+- **deps:** Pin interface-database 0.4.6-next.160.ge6d2fb7 ([#178](https://github.com/AntelopeJS/mysql/pull/178))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#173](https://github.com/AntelopeJS/mysql/pull/173))
+- **deps:** Update antelopejs tooling configs ([#175](https://github.com/AntelopeJS/mysql/pull/175))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.22 ([#176](https://github.com/AntelopeJS/mysql/pull/176))
+- **deps:** Update dependency @antelopejs/interface-database-catalog to v0.1.2 ([#174](https://github.com/AntelopeJS/mysql/pull/174))
+
+### ✅ Tests
+
+- **cursors:** Size the for-await seed from the host socket buffers ([#177](https://github.com/AntelopeJS/mysql/pull/177))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.2.11
 
 [compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.10...v0.2.11)

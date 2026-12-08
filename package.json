@@ -1,6 +1,6 @@
 {
   "name": "@antelopejs/mysql",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "description": "MySQL and MariaDB backend for AntelopeJS, implementing the Database interface on relational tables, with an external mode for existing databases.",
   "keywords": [
     "antelopejs",
@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.1",
-    "@antelopejs/interface-database": "0.4.6-next.160.ge6d2fb7",
+    "@antelopejs/interface-database": "~0.4.6",
     "@antelopejs/interface-database-catalog": "~0.1.1",
     "mysql2": "^3.24.6"
   },
