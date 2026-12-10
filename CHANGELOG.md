@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.2.13
+
+[compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.12...v0.2.13)
+
+### 🩹 Fixes
+
+- **probe:** Let a URL opt in to MySQL's RSA public key without TLS ([#181](https://github.com/AntelopeJS/mysql/pull/181))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#179](https://github.com/AntelopeJS/mysql/pull/179))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.10.23 ([#180](https://github.com/AntelopeJS/mysql/pull/180))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.2.12
 
 [compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.11...v0.2.12)
