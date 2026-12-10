@@ -26,6 +26,10 @@ The probe signs in with the user name and password of the URL and nothing else. 
 - `socketPath`, as text.
 - `localAddress`, as an IP address.
 - `ssl`, so a URL that asks for TLS gets it. That is either the name of one of `mysql2`'s TLS profiles, or an object of `ca` (PEM text, which `mysql2` passes to TLS and never opens as a path), `rejectUnauthorized`, `verifyIdentity`, `minVersion`, `maxVersion` and `ciphers` only.
+- `serverPublicKey`, as text: the server's RSA public key in PEM, which encrypts the password without fetching the key.
+- `allowPublicKeyRetrieval`, as `true` or `false`: whether the probe may fetch the server's RSA public key over a connection without TLS.
+
+A MySQL account that signs in with `caching_sha2_password` or `sha256_password` needs one of `ssl`, `serverPublicKey` or `allowPublicKeyRetrieval=true` over TCP, the first time the server checks its password. Without one, the probe answers `refused` with `other` and a message that names the three. See [MySQL without TLS](../README.md#mysql-without-tls).
 
 It refuses an `ssl` of any other kind. That includes one that presents a client certificate (`cert`, `key`, `pfx` or `passphrase`), a credential beside the URL's user and password. It also includes a profile named after a property every object has, such as `__proto__`, on which `mysql2` would write over `Object.prototype`.
 

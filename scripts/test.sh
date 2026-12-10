@@ -118,7 +118,7 @@ start_server() {
     sleep 1
   done
   port=$(docker port "$name" 3306/tcp | head -n 1)
-  echo "mysql://root:$password@127.0.0.1:${port##*:}/mysql"
+  echo "mysql://root:$password@127.0.0.1:${port##*:}/mysql?allowPublicKeyRetrieval=true"
 }
 
 run_server() {

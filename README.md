@@ -85,6 +85,16 @@ export default defineConfig({
 
 [docs/configuration.md](./docs/configuration.md) lists the options for cursors, the statement timeout and change feeds.
 
+### MySQL without TLS
+
+MySQL signs an account in with `caching_sha2_password` by default. The first sign-in after the server starts, or after the account's password changes, needs the server's RSA public key to encrypt the password. `mysql2` 3.26 and later refuse to fetch that key over a connection without TLS, because anyone on the network path could swap it and read the password. Give the module one of these, in the query of `url` or in `pool`:
+
+- `ssl`, to connect over TLS, such as `?ssl={"rejectUnauthorized":true}`.
+- `serverPublicKey`, the server's public key in PEM, which `SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'` prints.
+- `allowPublicKeyRetrieval=true`, to fetch the key anyway, on a network you trust, such as a local container.
+
+Without one of them, the sign-in fails with `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`. The module and [the probe](./docs/probe.md) name the three options in their answer. A connection through `socketPath` needs none of them.
+
 ## Quick start
 
 In the module that stores data, add the database interface:

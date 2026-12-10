@@ -16,7 +16,8 @@ const REFUSED = "refuse";
 
 /**
  * Every option `mysql2` takes, with what the probe does when a URL's query sets it. The probe keeps
- * only what changes how the connection is made: the socket path, the local address and TLS. It
+ * only what changes how the connection is made: the socket path, the local address, TLS, and how
+ * the password reaches a server that encrypts it with its RSA public key. It
  * takes out what only tunes the driver, the transport or a pool, since a check of the connection
  * needs none of it and each kept option is a way into code no check runs. It refuses hooks and
  * credentials beside the URL's user and password. The host, the port, the user, the password and
@@ -27,6 +28,8 @@ export const URL_OPTIONS: ReadonlyMap<string, UrlOptionUse> = new Map([
   ["socketPath", KEPT],
   ["localAddress", KEPT],
   ["ssl", KEPT],
+  ["allowPublicKeyRetrieval", KEPT],
+  ["serverPublicKey", KEPT],
   ["host", KEPT],
   ["port", KEPT],
   ["user", KEPT],
@@ -102,11 +105,11 @@ const SSL_ANCHORS = "ca";
 
 /**
  * Whether the probe passes a kept option on, its value read as `mysql2` reads it: as JSON when it
- * parses as JSON, else as the text it is. A socket path is text, and a local address an IP
- * address. `ssl` is either the name of one of `mysql2`'s TLS profiles, except a name every object
- * inherits, such as `__proto__`, on which `mysql2` would write `rejectUnauthorized` over
- * `Object.prototype`; or an object of {@link SSL_SWITCHES}, {@link SSL_TEXTS} and
- * {@link SSL_ANCHORS} only. Any other TLS option is refused, a client certificate (`cert`, `key`,
+ * parses as JSON, else as the text it is. A socket path is text, a local address an IP address,
+ * `allowPublicKeyRetrieval` a boolean, and `serverPublicKey` text, the key in PEM. `ssl` is either
+ * the name of one of `mysql2`'s TLS profiles, except a name every object inherits, such as
+ * `__proto__`, on which `mysql2` would write `rejectUnauthorized` over `Object.prototype`; or an
+ * object of {@link SSL_SWITCHES}, {@link SSL_TEXTS} and {@link SSL_ANCHORS} only. Any other TLS option is refused, a client certificate (`cert`, `key`,
  * `pfx`, `passphrase`) among them, as a credential beside the URL's user and password.
  */
 function IsKept(option: string, value: string): boolean {
@@ -116,8 +119,11 @@ function IsKept(option: string, value: string): boolean {
   } catch {
     read = value;
   }
-  if (option === "socketPath") {
+  if (option === "socketPath" || option === "serverPublicKey") {
     return IsString(read);
+  }
+  if (option === "allowPublicKeyRetrieval") {
+    return read === true || read === false;
   }
   if (option === "localAddress") {
     return IsString(read) && net.isIP(read) !== 0;

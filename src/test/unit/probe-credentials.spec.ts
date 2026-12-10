@@ -138,7 +138,7 @@ describe("probe, against a server that asks for credentials", function () {
     }
   });
 
-  it("sends caching_sha2_password only the URL's password, encrypted with the key the server sends", async () => {
+  it("sends caching_sha2_password only the URL's password, encrypted with the key the server sends when the URL allows fetching it", async () => {
     const keys = generateKeyPairSync("rsa", {
       modulusLength: 2048,
       publicKeyEncoding: { type: "spki", format: "pem" },
@@ -172,7 +172,9 @@ describe("probe, against a server that asks for credentials", function () {
       },
     );
     try {
-      await Probe(`mysql://probe:${SECRET}@127.0.0.1:${server.port}/shop`);
+      await Probe(
+        `mysql://probe:${SECRET}@127.0.0.1:${server.port}/shop?allowPublicKeyRetrieval=true`,
+      );
       expect(password).to.equal(`${SECRET}\0`);
       expect(client?.received().toString("latin1")).to.not.include(SECRET);
     } finally {

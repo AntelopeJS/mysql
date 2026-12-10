@@ -11,6 +11,10 @@ const SENTENCES = new Map<string, string>([
     "the user may not use the database, or it does not exist",
   ],
   ["ER_SECURE_TRANSPORT_REQUIRED", "the server requires SSL"],
+  [
+    "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED",
+    "the server encrypts the password with its RSA public key, which the driver does not fetch over a connection without TLS; set ssl, serverPublicKey with the server's public key in PEM, or allowPublicKeyRetrieval=true, in the url's query or in pool",
+  ],
 ]);
 
 function Endpoint(url: string): string {

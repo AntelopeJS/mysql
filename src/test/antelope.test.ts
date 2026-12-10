@@ -84,8 +84,15 @@ function moduleConfig(config: ModuleSettings) {
   return { modules: { [target]: { config } } };
 }
 
-/** The admin URL of the server under test: `MYSQL_TEST_URL`, or a container of `MYSQL_TEST_IMAGE`. */
-async function AdminUrl(): Promise<string> {
+/** The URL options that say how a password reaches a MySQL server that encrypts it with its RSA public key. */
+const PUBLIC_KEY_OPTIONS = [
+  "ssl",
+  "serverPublicKey",
+  "allowPublicKeyRetrieval",
+];
+
+/** The root URL of the server under test: `MYSQL_TEST_URL`, or a container of `MYSQL_TEST_IMAGE`. */
+async function ServerUrl(): Promise<string> {
   if (process.env.MYSQL_TEST_URL) {
     return process.env.MYSQL_TEST_URL;
   }
@@ -93,6 +100,18 @@ async function AdminUrl(): Promise<string> {
     process.env.MYSQL_TEST_IMAGE ?? DEFAULT_IMAGE,
   ).start();
   return container.getConnectionUri(true);
+}
+
+/**
+ * The admin URL of the server under test. Unless it names one of {@link PUBLIC_KEY_OPTIONS}, it
+ * fetches the server's public key, which `mysql2` refuses by default over a connection without TLS.
+ */
+async function AdminUrl(): Promise<string> {
+  const url = new URL(await ServerUrl());
+  if (!PUBLIC_KEY_OPTIONS.some((option) => url.searchParams.has(option))) {
+    url.searchParams.set("allowPublicKeyRetrieval", "true");
+  }
+  return url.toString();
 }
 
 /** The engine the server under test runs, as the module's dialect detection names it. */

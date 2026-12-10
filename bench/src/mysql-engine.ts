@@ -194,7 +194,7 @@ export class MySqlEngine implements Engine {
   }
 
   public url(): string {
-    return `mysql://root:${PASSWORD}@127.0.0.1:${this.port}/${DATABASE}`;
+    return `mysql://root:${PASSWORD}@127.0.0.1:${this.port}/${DATABASE}?allowPublicKeyRetrieval=true`;
   }
 
   private async admin<T>(
