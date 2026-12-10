@@ -120,6 +120,20 @@ describe("probe, telling the server's answer from this host's failure", function
     });
   }
 
+  it("answers a sign-in that needs the server's public key without TLS as a refusal naming the URL options that allow it", () => {
+    const answer = Failed(
+      Coded("PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED", "driver message"),
+      true,
+      "greeted",
+    );
+    expect(answer).to.include({ outcome: "refused", refusal: "other" });
+    expect(answer)
+      .to.have.property("message")
+      .that.matches(
+        /\bssl\b.*\bserverPublicKey\b.*\ballowPublicKeyRetrieval=true/,
+      );
+  });
+
   for (const [code, message] of [
     ["EMFILE", "EMFILE: too many open files"],
     [

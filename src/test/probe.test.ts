@@ -68,7 +68,7 @@ describe("probe, against a live server", function () {
   const port = Number(admin.port || 3306);
 
   function Url(user: string, password = SECRET, database = DATABASE): string {
-    return `mysql://${encodeURIComponent(user)}:${password}@${host}:${port}/${database}`;
+    return `mysql://${encodeURIComponent(user)}:${password}@${host}:${port}/${database}?allowPublicKeyRetrieval=true`;
   }
 
   function Probe(url: string) {

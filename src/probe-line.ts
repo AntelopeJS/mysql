@@ -63,6 +63,13 @@ const SERVER_ANSWERED: ReadonlySet<string> = new Set([
 /** The code prefix of an alert or a protocol error the server's side of a TLS handshake raised. */
 const TLS_HANDSHAKE = "ERR_SSL_";
 
+/** The code `mysql2` gives a sign-in that needs the server's RSA public key over a connection without TLS. */
+const PUBLIC_KEY_REFUSED = "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED";
+
+/** What the probe answers in place of {@link PUBLIC_KEY_REFUSED}: the URL options that let the sign-in through. */
+const PUBLIC_KEY_NEEDED =
+  "The server encrypts the password with its RSA public key, and fetching that key over a connection without TLS lets anyone on the network path swap it and read the password. Add one of these to the URL's query: ssl to connect over TLS, serverPublicKey with the server's public key in PEM, or allowPublicKeyRetrieval=true to fetch the key anyway.";
+
 /** What `mysql2` says, with no code, when the server asks for an authentication plugin it lacks. */
 const UNKNOWN_PLUGIN = "Server requests authentication using unknown plugin";
 
@@ -368,6 +375,9 @@ export function Failed(
   throughSocket = false,
 ): ProbeAnswer {
   const code = CodeOf(error);
+  if (code === PUBLIC_KEY_REFUSED) {
+    return { outcome: "refused", refusal: "other", message: PUBLIC_KEY_NEEDED };
+  }
   const message = MessageOf(error);
   if (code?.startsWith(SERVER_ERROR)) {
     return {

@@ -83,7 +83,7 @@ describe("probe, on a relation another session holds a lock on", function () {
       ).to.equal(true);
       const started = performance.now();
       const answer = await probe({
-        url: `mysql://${READER}:${SECRET}@${admin.hostname}:${admin.port || 3306}/${DATABASE}`,
+        url: `mysql://${READER}:${SECRET}@${admin.hostname}:${admin.port || 3306}/${DATABASE}?allowPublicKeyRetrieval=true`,
         timeoutMs: TIMEOUT_MS,
         signal: Unaborted(),
       });

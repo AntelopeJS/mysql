@@ -158,13 +158,14 @@ Wherever the catalog answers, an external instance whose first connection fails 
 
 The module words the common reasons as a sentence and keeps the driver's code:
 
-| Code                                     | Reason                                                  |
-| ---------------------------------------- | ------------------------------------------------------- |
-| `ER_ACCESS_DENIED_ERROR`                 | wrong user or password                                  |
-| `ER_BAD_DB_ERROR`                        | the database does not exist                             |
-| `ER_DBACCESS_DENIED_ERROR`               | the user may not use the database, or it does not exist |
-| `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT` | the server is not answering at `host:port`              |
-| `ER_SECURE_TRANSPORT_REQUIRED`           | the server requires SSL                                 |
+| Code                                     | Reason                                                                                                                                                                                                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ER_ACCESS_DENIED_ERROR`                 | wrong user or password                                                                                                                                                                                                                                |
+| `ER_BAD_DB_ERROR`                        | the database does not exist                                                                                                                                                                                                                           |
+| `ER_DBACCESS_DENIED_ERROR`               | the user may not use the database, or it does not exist                                                                                                                                                                                               |
+| `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT` | the server is not answering at `host:port`                                                                                                                                                                                                            |
+| `ER_SECURE_TRANSPORT_REQUIRED`           | the server requires SSL                                                                                                                                                                                                                               |
+| `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`       | the server encrypts the password with its RSA public key, which the driver does not fetch over a connection without TLS; set ssl, serverPublicKey with the server's public key in PEM, or allowPublicKeyRetrieval=true, in the url's query or in pool |
 
 MySQL answers `ER_DBACCESS_DENIED_ERROR` to an account that asks for a database it may not see, whether or not the database exists. Any other failure keeps the driver's message. Nothing retries in place. The instance connects again when the project reloads and constructs it again, for example after its URL changes in `.env`.
 

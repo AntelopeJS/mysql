@@ -63,7 +63,7 @@ describe("probe, against a database of many relations", function () {
     try {
       const started = performance.now();
       const answer = await probe({
-        url: `mysql://${READER}:${SECRET}@127.0.0.1:${relay.port}/${DATABASE}`,
+        url: `mysql://${READER}:${SECRET}@127.0.0.1:${relay.port}/${DATABASE}?allowPublicKeyRetrieval=true`,
         timeoutMs: TIMEOUT_MS,
         signal: new AbortController().signal,
       });

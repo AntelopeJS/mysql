@@ -22,6 +22,8 @@ type Expected = "same answer" | "not signed in" | "refused before connecting";
 const SAMPLES: ReadonlyMap<string, readonly [string, Expected]> = new Map([
   ["socketPath", ["/nonexistent/mysqld.sock", "not signed in"]],
   ["ssl", ["{}", "not signed in"]],
+  ["allowPublicKeyRetrieval", ["true", "same answer"]],
+  ["serverPublicKey", ["not a key", "same answer"]],
   ["compress", ["true", "same answer"]],
   ["connectAttributes", ['{"x":1}', "same answer"]],
   ["enableKeepAlive", ["true", "same answer"]],
@@ -89,6 +91,10 @@ const MALFORMED: readonly (readonly [string, string])[] = [
   ["ssl", '{"servername":"db"}'],
   ["ssl", '{"cert":"x"}'],
   ["ssl", "__proto__"],
+  ["allowPublicKeyRetrieval", "1"],
+  ["allowPublicKeyRetrieval", '"yes"'],
+  ["serverPublicKey", "1"],
+  ["serverPublicKey", "{}"],
 ];
 
 const EXPECTED_BY_USE = {

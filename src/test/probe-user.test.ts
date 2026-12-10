@@ -52,7 +52,7 @@ describe("probe, naming the account the server signed it in as", function () {
         `GRANT SELECT ON ${DATABASE}.* TO ${anonymous}`,
       ]);
       const answer = await probe({
-        url: `mysql://${NOBODY}:${SECRET}@${admin.hostname}:${admin.port || 3306}/${DATABASE}`,
+        url: `mysql://${NOBODY}:${SECRET}@${admin.hostname}:${admin.port || 3306}/${DATABASE}?allowPublicKeyRetrieval=true`,
         timeoutMs: TIMEOUT_MS,
         signal: Unaborted(),
       });

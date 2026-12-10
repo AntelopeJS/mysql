@@ -29,6 +29,11 @@ describe("DescribeConnectFailure", () => {
       expected: "the server requires SSL (ER_SECURE_TRANSPORT_REQUIRED)",
     },
     {
+      code: "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED",
+      expected:
+        "the server encrypts the password with its RSA public key, which the driver does not fetch over a connection without TLS; set ssl, serverPublicKey with the server's public key in PEM, or allowPublicKeyRetrieval=true, in the url's query or in pool (PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED)",
+    },
+    {
       code: "ECONNREFUSED",
       expected: "the server is not answering at client-db:6543 (ECONNREFUSED)",
     },
