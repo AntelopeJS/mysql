@@ -51,7 +51,8 @@
     "sync:check": "antelopejs-sync --check",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "knip": "knip"
+    "knip": "knip",
+    "ci:gates": "npx -y --loglevel=error github:AntelopeJS/.github#v2 docs skills extra module-locks secrets"
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.1",
@@ -65,7 +66,7 @@
     "@antelopejs/interface-api": "~0.3.3",
     "@antelopejs/interface-database-decorators": "~0.5.2",
     "@antelopejs/postgres": "~0.4.2",
-    "@antelopejs/tooling-configs": "~0.10.18",
+    "@antelopejs/tooling-configs": "~0.11.0",
     "@testcontainers/mysql": "^12.2.1",
     "@types/chai": "^5.0.0",
     "@types/mocha": "^10.0.10",
