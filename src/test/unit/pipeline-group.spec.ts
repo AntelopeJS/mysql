@@ -1,5 +1,6 @@
 import { expect } from "chai";
 
+import { DIALECTS } from "../../dialect";
 import { Compile, CompiledRelation, Root } from "./pipeline-fixture";
 
 const FROM_PEOPLE =
@@ -51,6 +52,46 @@ describe("the group stage", () => {
     ).sql;
     expect(sql).to.include(`${FROM_PEOPLE} GROUP BY \`t0\`.\`name\``);
     expect(sql).to.not.include("ORDER BY");
+  });
+});
+
+describe("the derived table a group reads a mapped record from", () => {
+  const Reduced = () =>
+    Root()
+      .map((row) => ({ name: row.key("name"), next: row.key("age").add(1) }))
+      .group("name", (rows) => [rows.min("next"), rows.max("next")]);
+
+  it("is left to the engine when every member is a column", () => {
+    const query = Root()
+      .map((row) => ({ name: row.key("name"), age: row.key("age") }))
+      .group("name", (rows) => rows.sum("age"));
+    const { sql } = Compile(query, DIALECTS.postgres);
+    expect(sql).to.match(/GROUP BY `t1`\.`c0`$/);
+    expect(sql).to.not.include("OFFSET");
+  });
+
+  it("is fenced on PostgreSQL when a member is computed, so several aggregates compute it once", () => {
+    expect(Compile(Reduced(), DIALECTS.postgres).sql).to.match(
+      /OFFSET 0\) AS `t1` GROUP BY/,
+    );
+  });
+});
+
+describe("a group after a map, whose mapper collects its rows", () => {
+  const Mapped = () => Root().map((row) => ({ age: row.key("age") }));
+  const DOCUMENT_ROWS = "FROM (SELECT JSON_OBJECT('age'";
+
+  it("reads the documents, which keeps the order of the rows it collects", () => {
+    const query = Mapped().group("age", (rows, age) => ({
+      age,
+      nested: [rows.map((row) => row.key("age"))],
+    }));
+    expect(Compile(query).sql).to.include(DOCUMENT_ROWS);
+  });
+
+  it("reads the members when the rows are deduped, since that sorts them", () => {
+    const query = Mapped().group("age", (rows) => rows.distinct("age"));
+    expect(Compile(query).sql).to.not.include(DOCUMENT_ROWS);
   });
 });
 

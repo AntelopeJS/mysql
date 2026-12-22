@@ -1,9 +1,16 @@
 import assert from "node:assert";
 
-import { Bind, type Sql, ident, join, sql } from "../../statement";
+import {
+  Bind,
+  IsQualifiedName,
+  type Sql,
+  ident,
+  join,
+  sql,
+} from "../../statement";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
-import { QualifiedColumn } from "./sql";
+import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
 import { ExternalNames } from "./external-row-source";
 import {
@@ -57,9 +64,13 @@ function SelectList(relation: Relation): Sql {
 
 type ClauseBuilder = (relation: Relation) => Sql | undefined;
 
-function SelectClause(relation: Relation): Sql {
+function Select(relation: Relation, selected: Sql): Sql {
   const modifier = relation.distinct ? sql`DISTINCT ` : sql``;
-  return sql`SELECT ${modifier}${SelectList(relation)}`;
+  return sql`SELECT ${modifier}${selected}`;
+}
+
+function SelectClause(relation: Relation): Sql {
+  return Select(relation, SelectList(relation));
 }
 
 /** A relation's FROM text at its alias, as a FROM or join clause names it. */
@@ -168,7 +179,9 @@ function HavingClause(relation: Relation): Sql | undefined {
 export const SINGLE_ROW = 1;
 
 function LimitClause(relation: Relation): Sql | undefined {
-  return relation.dialect.sql.rows.limit(relation.limit, relation.offset);
+  const { rows } = relation.dialect.sql;
+  const bounds = rows.limit(relation.limit, relation.offset);
+  return bounds ?? (relation.fenced ? rows.fence : undefined);
 }
 
 /** The clauses that choose the rows, between the select list and their order. */
@@ -198,6 +211,33 @@ function RenderClauses(relation: Relation, builders: ClauseBuilder[]): Sql {
 
 export function Render(relation: Relation): Sql {
   return RenderClauses(relation, CLAUSES);
+}
+
+/** The relation's rows, each answered as `columns` rather than as the relation's own output. */
+export function RenderColumns(
+  relation: Relation,
+  columns: readonly Sql[],
+): Sql {
+  return sql`${Select(relation, join(columns, COMMA))} ${RenderClauses(relation, TAIL)}`;
+}
+
+/** Whether something already bounds the rows a relation answers. */
+export function IsBounded({ limit, offset }: Relation): boolean {
+  return limit !== undefined || offset !== undefined;
+}
+
+/**
+ * The relation as a derived table selects it, fenced where one of the values it `selected` is
+ * computed. A row bound fences it already, and a column costs nothing to read again.
+ */
+export function Fenced(
+  relation: Relation,
+  selected: readonly Compiled[],
+): Relation {
+  return IsBounded(relation) ||
+    selected.every((value) => IsQualifiedName(value.sql))
+    ? relation
+    : { ...relation, fenced: true };
 }
 
 /**

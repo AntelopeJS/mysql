@@ -129,6 +129,10 @@ export interface Relation {
   table?: TableOrigin;
   /** The source a plain projection renamed — see {@link SetPlainProjection}. */
   projectedFrom?: RowSource;
+  /** The projection, where a `map` built it as a document whose members are known. */
+  mappedRecord?: Compiled;
+  /** Whether the block is kept apart from the statement that reads it, as {@link Fenced} decides. */
+  fenced?: true;
   /**
    * Whether `from` reads a column of a query outside the statement, as a feed's side holds the
    * image of the logged event its poll selects. Kept by every stage that keeps the relation's rows,
@@ -334,13 +338,24 @@ export function ValueRelation(
     sql: QualifiedColumn(alias, OUTPUT_COLUMN),
     type,
   };
-  return NewRelation({
+  return ProjectedRelation(
     dialect,
     from,
     alias,
-    source: new JsonRowSource(dialect, projection),
     projection,
-  });
+    new JsonRowSource(dialect, projection),
+  );
+}
+
+/** A value-mode relation over already-rendered FROM text, whose rows yield `projection` and are read through `source`. */
+export function ProjectedRelation(
+  dialect: Dialect,
+  from: Sql,
+  alias: string,
+  projection: Compiled,
+  source: RowSource,
+): Relation {
+  return NewRelation({ dialect, from, alias, source, projection });
 }
 
 /**
@@ -352,6 +367,7 @@ export function SetProjection(relation: Relation, value: Compiled): Relation {
   relation.source = new JsonRowSource(relation.dialect, value);
   relation.origin = undefined;
   relation.projectedFrom = undefined;
+  relation.mappedRecord = undefined;
   return relation;
 }
 
@@ -382,7 +398,7 @@ export function RowAnchor(relation: Relation): Sql {
 }
 
 /**
- * `value` read only where `anchor` equals itself, which it always does. An aggregate runs in the
+ * `value` read under a condition over `anchor` that always holds. An aggregate runs in the
  * innermost query whose rows its operand reads, so a value that reads no column of its own rows,
  * only a row of an enclosing query, is aggregated by that query instead unless it is tied to a
  * column of its own rows this way.
@@ -393,7 +409,7 @@ export function Anchored(
   value: Compiled,
 ): Compiled {
   const kept = (operand: Sql) =>
-    sql`(CASE WHEN ${dialect.sql.rows.nullSafeEqual(anchor, anchor)} THEN ${operand} END)`;
+    sql`(CASE WHEN ${dialect.sql.rows.alwaysReading(anchor)} THEN ${operand} END)`;
   const { native } = value;
   return {
     sql: kept(value.sql),

@@ -60,6 +60,7 @@ function Unindexed(column: Sql): Sql {
 export function RowsOf(flavour: Flavour): RowSyntax {
   const rows: RowSyntax = {
     nullSafeEqual: (left, right) => sql`(${left} <=> ${right})`,
+    alwaysReading: (value) => sql`(${value} <=> ${value})`,
     limit: Limit,
     lookup: Lookup(flavour),
     among: {

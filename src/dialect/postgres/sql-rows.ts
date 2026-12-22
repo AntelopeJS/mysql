@@ -23,6 +23,7 @@ function Hold(value: Sql, alias: string) {
 
 export const ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => sql`(${left} IS NOT DISTINCT FROM ${right})`,
+  alwaysReading: (value) => sql`(${value} IS NULL OR true)`,
   limit: Limit,
   lookup: (subselect, alias, column) => ({
     join: sql`LEFT JOIN LATERAL (${subselect}) AS ${ident(alias)} ON true`,
@@ -37,6 +38,7 @@ export const ROWS: RowSyntax = {
   hold: Hold,
   holdBare: Hold,
   nullFields: "null",
+  fence: sql`OFFSET 0`,
   returning: true,
   aggregatesGroupTerms: false,
   termOfGroup: (term) => sql`(array_agg(${term}))[1]`,

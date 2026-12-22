@@ -123,6 +123,8 @@ const MASKED_SCALAR: ScalarSyntax = {
   boolNumber: (value) => Marked(value),
   modulo: (left, right) => Marked(left, right),
   canonicalFloat: (value) => Marked(value),
+  documentFloat: (value) => Marked(value),
+  exactText: (value) => Marked(value),
   truncate: (value) => Marked(value),
   concat: (parts) => Marked(...parts),
   left: (text) => Marked(text),
@@ -140,6 +142,7 @@ const MASKED_TIME: TimeSyntax = {
 
 const MASKED_ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => Marked(left, right),
+  alwaysReading: (value) => Marked(value),
   limit: () => Marked(),
   lookup: (subselect) => ({ join: Marked(subselect), value: Marked() }),
   joinScope: (column, value) => Marked(column, value),

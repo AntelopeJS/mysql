@@ -388,7 +388,7 @@ export class ColumnRowSource implements RowSource {
 /** A row that is one JSON value, as a projection or a nested document yields it. */
 export class JsonRowSource implements RowSource {
   public constructor(
-    private readonly dialect: Dialect,
+    protected readonly dialect: Dialect,
     private readonly value: Compiled,
   ) {}
 

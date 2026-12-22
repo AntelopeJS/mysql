@@ -12,6 +12,7 @@ import {
   ValueRelation,
 } from "./relation";
 import {
+  Fenced,
   HasFlag,
   Nested,
   NestedInOrder,
@@ -155,7 +156,7 @@ export function InPlaceFor(
  *
  * A stage blocked by `ordered`, such as `group` or `distinct`, drops the order ahead of it. Every
  * other stage keeps it across the wrap, since a derived table's own `ORDER BY` orders nothing the
- * statement around it reads.
+ * statement around it reads. A computed projection is {@link Fenced}.
  */
 export function Prepare(
   relation: Relation,
@@ -175,7 +176,9 @@ export function Prepare(
       ? Walked(bounded, inPlace, context).relation
       : bounded;
   }
+  const { projection } = relation;
+  const read = Fenced(relation, projection ? [projection] : []);
   return blockedBy.includes("ordered")
-    ? Nested(relation, context)
-    : NestedInOrder(relation, context);
+    ? Nested(read, context)
+    : NestedInOrder(read, context);
 }

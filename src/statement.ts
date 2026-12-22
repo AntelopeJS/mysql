@@ -151,6 +151,23 @@ export function Bind(statement: Sql, spelling: Spelling): Bound {
   return { sql: text, args };
 }
 
+/** Whether a fragment is one identifier behind another, such as a column behind its table's alias. */
+export function IsQualifiedName(statement: Sql): boolean {
+  const leaves: Leaf[] = [];
+  Sql.Visit(statement, (leaf) => {
+    if (leaf !== "") {
+      leaves.push(leaf);
+    }
+  });
+  const [qualifier, dot, name] = leaves;
+  return (
+    leaves.length === 3 &&
+    qualifier instanceof Identifier &&
+    dot === "." &&
+    name instanceof Identifier
+  );
+}
+
 /** Marks each kind of leaf in {@link Identity} by a character no identifier or literal holds. */
 const MARKED: Spelling = {
   identifier: (name) => `${NUL}i${name}${NUL}`,

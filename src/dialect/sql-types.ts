@@ -292,6 +292,10 @@ export interface ScalarSyntax {
   modulo(left: Sql, right: Sql): Sql;
   /** A number with a negative zero read as 0, where the engine's dedup tells the two apart. */
   canonicalFloat(value: Sql): Sql;
+  /** A number as a JSON document answers it, which holds no NaN and no infinity: SQL NULL for either. */
+  documentFloat(value: Sql): Sql;
+  /** A text that compares by its characters, whatever the type and the collation it was read in. */
+  exactText(value: Sql): Sql;
   /** A number truncated toward zero. */
   truncate(value: Sql): Sql;
   /** Concatenated text; never an operator that reads as a boolean. */
@@ -339,6 +343,8 @@ interface AmongSyntax {
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
   nullSafeEqual(left: Sql, right: Sql): Sql;
+  /** A condition that reads a value and always holds, which costs the engine the least per row. */
+  alwaysReading(value: Sql): Sql;
   /**
    * The clause bounding a result to `count` rows after skipping `offset`, either of them absent;
    * nothing when both are. The counts are bound, so one statement serves every page.
@@ -387,6 +393,11 @@ export interface RowSyntax {
    * or else the value of that name its overflow document still holds, which the column could not.
    */
   readonly nullFields: "null" | "absent";
+  /**
+   * The clause that keeps a derived table from being merged into the statement that reads it, so
+   * each value it computes is computed once per row; absent where the engine is left to choose.
+   */
+  readonly fence?: Sql;
   /** Whether an `INSERT` can answer values of the row it wrote, by a `RETURNING` clause. */
   readonly returning: boolean;
   /**

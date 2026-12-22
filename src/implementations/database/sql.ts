@@ -118,6 +118,33 @@ export interface Compiled {
   stored?: StoredColumn;
   /** The column underneath, in its own type, where `sql` reads it converted (external relations only). */
   native?: NativeOperand;
+  /** What `sql` was assembled from, where it is a document or a list literal with a member. */
+  parts?: CompiledParts;
+}
+
+/** The members of a document or a list literal, each still in its own type. */
+interface CompiledParts {
+  /** The key of each value of a document; absent for a list. */
+  readonly names?: readonly string[];
+  readonly values: readonly Compiled[];
+  /** The same literal assembled from other values, given in the same order. */
+  readonly rebuild: (values: readonly Compiled[]) => Compiled;
+}
+
+/** The values a literal is built of, however deep, or the value itself where it is no literal. */
+export function LeavesOf(value: Compiled): Compiled[] {
+  return value.parts ? value.parts.values.flatMap(LeavesOf) : [value];
+}
+
+/** A literal with each of its {@link LeavesOf} read another way. */
+export function OverMembers(
+  value: Compiled,
+  read: (member: Compiled) => Compiled,
+): Compiled {
+  const { parts } = value;
+  return parts
+    ? parts.rebuild(parts.values.map((member) => OverMembers(member, read)))
+    : read(value);
 }
 
 /**

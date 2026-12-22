@@ -131,6 +131,9 @@ export const SCALAR: ScalarSyntax = {
     sql`mod((${left})::numeric, NULLIF((${right})::numeric, 0))`,
   truncate: (value) => sql`trunc(${value})`,
   canonicalFloat: (value) => value,
+  documentFloat: (value) =>
+    sql`(CASE WHEN abs(${value}) < 'Infinity' THEN ${value} + 0 END)`,
+  exactText: (value) => sql`((${value})::text COLLATE "default")`,
   concat: (parts) => sql`(${join(parts, sql` || `)})`,
   left: (text, width) => sql`left(${text}, ${int(width)})`,
   int32: INT32,

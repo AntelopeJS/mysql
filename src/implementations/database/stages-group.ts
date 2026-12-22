@@ -6,7 +6,8 @@ import { type Sql, join, sql } from "../../statement";
 import { ArrayOf, FLOAT, IsOpaque, OPAQUE, type SqlType } from "./types";
 import { Collected } from "./json";
 import { AsJson, Holds } from "./readings";
-import type { Compiled } from "./sql";
+import { type Compiled, LeavesOf, OverMembers } from "./sql";
+import { RecordRows } from "./mapped-record";
 import { DecodeFunction, RecordedLambda } from "./value";
 import { FIRST_OPERAND, RequireOperand } from "./stage";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
@@ -475,24 +476,25 @@ const SPLITS_ZERO_BESIDE: ReadonlySet<SqlType["kind"]> = new Set([
 function GroupTerms(
   dialect: Dialect,
   members: readonly IndexedMember[],
-): IndexedMember[] {
-  const mixed = members.some((member) =>
-    SPLITS_ZERO_BESIDE.has(member.value.type.kind),
-  );
-  return members.map((member) =>
-    IsOpaque(member.value.type) || (mixed && members.length > 1)
-      ? { ...member, value: Deduplicable(dialect, member.value) }
-      : member,
+): Compiled[] {
+  const values = members.flatMap(({ value }) => LeavesOf(value));
+  const mixed = values.some(({ type }) => SPLITS_ZERO_BESIDE.has(type.kind));
+  return values.map((value) =>
+    IsOpaque(value.type) || (mixed && values.length > 1)
+      ? Deduplicable(dialect, value)
+      : value,
   );
 }
 
-/** A part of the key read through an aggregate of the group, which keeps its type. */
-function AggregatedPart(
-  { sql: { rows } }: Dialect,
-  member: IndexedMember,
-): IndexedMember {
-  const { sql: term, type } = member.value;
-  return { ...member, value: { sql: rows.termOfGroup(term), type } };
+/** Each value the key is built from, read another way. */
+function OverKey(
+  members: readonly IndexedMember[],
+  read: (value: Compiled) => Compiled,
+): IndexedMember[] {
+  return members.map((member) => ({
+    ...member,
+    value: OverMembers(member.value, read),
+  }));
 }
 
 /**
@@ -525,31 +527,31 @@ function GroupValue(
  *
  * The relation is left `aggregated` and not `single`: a later `count()` wraps and counts the groups.
  * A group keeps no order of the rows ahead of it, which a group's rows are collected without and
- * both engines drop from a derived table a `GROUP BY` reads, so the order is dropped in place.
+ * both engines drop from a derived table a `GROUP BY` reads, so the order is dropped in place. A
+ * mapped record is read by its members through {@link RecordRows}.
  */
 const GroupStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, GROUP_BLOCKERS, context);
+  const name = GroupName(stage);
+  const mapper = RecordedLambda(stage, FIRST_OPERAND);
+  const prepared =
+    RecordRows(relation, mapper, context) ??
+    Prepare(relation, GROUP_BLOCKERS, context);
   AbsorbOrder(prepared);
-  const columns = IndexColumns(prepared, GroupName(stage));
-  const parts = columns.map((member) => ({
-    ...member,
-    value: Deduplicable(context.dialect, member.value),
+  const { rows } = context.dialect.sql;
+  const columns = IndexColumns(prepared, name);
+  const parts = OverKey(columns, (part) => Deduplicable(context.dialect, part));
+  const aggregated = OverKey(parts, ({ sql: term, type }) => ({
+    sql: rows.termOfGroup(term),
+    type,
   }));
   const value = context.groupKey(
     GroupValue(parts, context),
-    context.dialect.sql.rows.aggregatesGroupTerms
-      ? GroupValue(
-          parts.map((part) => AggregatedPart(context.dialect, part)),
-          context,
-        )
-      : GroupValue(parts, context),
+    GroupValue(rows.aggregatesGroupTerms ? aggregated : parts, context),
   );
-  prepared.groupBy.push(
-    ...GroupTerms(context.dialect, columns).map((member) => member.value),
-  );
+  prepared.groupBy.push(...GroupTerms(context.dialect, columns));
   const joins: Sql[] = [];
   const mapped = context.mappingGroup(value, () =>
-    DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
+    DecodeFunction(mapper, context, [
       SubStreamProvider(prepared, value, joins, context),
       value,
     ]),

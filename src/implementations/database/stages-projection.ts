@@ -150,12 +150,15 @@ const MapStage: PipelineStage = (relation, stage, context, later) => {
     ),
   );
   const value = RequireOperand(body, stage, FIRST_OPERAND);
-  return SetProjection(
-    prepared,
-    readsOuterRow
-      ? Anchored(context.dialect, RowAnchor(prepared), value)
-      : value,
-  );
+  if (readsOuterRow) {
+    return SetProjection(
+      prepared,
+      Anchored(context.dialect, RowAnchor(prepared), value),
+    );
+  }
+  const mapped = SetProjection(prepared, value);
+  mapped.mappedRecord = value.parts?.names ? value : undefined;
+  return mapped;
 };
 
 /** Builds a document from the named fields alone; `_id` is present only if it was asked for. */
