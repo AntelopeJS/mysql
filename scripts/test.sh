@@ -87,7 +87,7 @@ run_unit() {
 }
 
 run_bin() {
-  local url=$1 label=$2 bin=$3 b unit owned=() suites=() batch passing started
+  local url=$1 label=$2 bin=$3 b unit owned=() suites=() batch started
   while IFS=$'\t' read -r b unit; do
     [[ $b == "$bin" ]] || continue
     case "$unit" in
@@ -109,13 +109,16 @@ run_bin() {
     run_unit "$url" "$unit" >>"$logs/$log.log" 2>&1 || { grep -qx "$log" "$logs/failed" 2>/dev/null || echo "$log" >>"$logs/failed"; }
     [[ -n $record ]] && printf '%s\t%s\n' "$((SECONDS - started))" "$unit" >>"$logs/times"
   done
-  if [[ -n ${GITHUB_ACTIONS:-} ]]; then
-    for name in owned "${suites[@]}"; do
-      [[ -f "$logs/$label.$bin.$name.log" ]] || continue
-      passing=$(grep -aoE '[0-9]+ passing' "$logs/$label.$bin.$name.log" | awk '{ sum += $1 } END { print sum + 0 }')
-      echo "::notice title=Tests of shard $shard::$label server $bin $name: $passing passing"
-    done
-  fi
+}
+
+report() {
+  local label=$1 name passing counts=""
+  [[ -n ${GITHUB_ACTIONS:-} ]] || return 0
+  for name in owned external decorators; do
+    passing=$(cat "$logs/$label".*."$name.log" 2>/dev/null | grep -aoE '[0-9]+ passing' | awk '{ sum += $1 } END { print sum + 0 }')
+    counts+="${counts:+, }$passing $name"
+  done
+  echo "::notice title=Tests of shard $shard::$label passing: $counts"
 }
 
 start_postgres() {
@@ -165,6 +168,7 @@ run_image() {
     run_server "$image" "$label" "$bin" &
   done
   wait
+  report "$label"
 }
 
 finish() {
@@ -203,6 +207,7 @@ if [[ -n "${MYSQL_TEST_URL:-}" ]]; then
     plan="$logs/plan.$(family_of "$MYSQL_TEST_URL")"
     awk -F'\t' '{ print "1\t" $2 }' "$plan" >"$plan.one" && mv "$plan.one" "$plan"
     run_bin "$MYSQL_TEST_URL" url 1
+    report url
   fi
   finish 0
 fi
