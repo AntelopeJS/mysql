@@ -125,7 +125,7 @@ export interface Compiled {
  * `present` and an equality on `column` are false where the value's own equality is SQL NULL, so
  * only a reader of the truth alone takes them.
  */
-export interface StoredColumn {
+interface StoredColumn {
   readonly column: Sql;
   readonly present: Sql;
 }
