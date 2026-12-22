@@ -3,10 +3,10 @@ import type { Stream, ValueProxy } from "@antelopejs/interface-database";
 import { CROSS_INSTANCE, Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect, Read, type Row } from "../connection";
-import { ident, sql } from "../statement";
+import { sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "join_plan";
 const INSTANCE = "one";
@@ -310,7 +310,7 @@ describe("a join against a table read whole", function () {
     await Table("loose").insert(LOOSE_ROWS).run();
     await WaitForIndexes(SCHEMA_ID);
     for (const table of ["indexed", "bare", "reviews", "loose", "notes"]) {
-      await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, table))}`);
+      await Run(sql`ANALYZE TABLE ${StoredTable(SCHEMA_ID, table)}`);
     }
   });
 

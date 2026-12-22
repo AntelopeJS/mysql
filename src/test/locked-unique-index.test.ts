@@ -6,10 +6,10 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { ident, param, sql } from "../statement";
+import { param, sql } from "../statement";
 import { AcquireConnection, Read, type HeldConnection } from "../connection";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
-import { PhysicalTable, Run } from "./tables";
+import { PhysicalTable, Run, StoredTable } from "./tables";
 import { SettlesWithin } from "./watch";
 
 interface Item {
@@ -78,14 +78,12 @@ function Inserting(tableId: TableId, item: Item): Promise<"stored" | Error> {
 /** The schema's tables without indexes, `items` holding one row. */
 async function Fresh(schemaId: string): Promise<void> {
   for (const tableId of ["items", "others"]) {
-    await Run(
-      sql`DROP TABLE IF EXISTS ${ident(PhysicalTable(schemaId, tableId))}`,
-    );
+    await Run(sql`DROP TABLE IF EXISTS ${StoredTable(schemaId, tableId)}`);
   }
   await Schemas.register(schemaId, BARE);
   await WaitForIndexes(schemaId);
   await Run(
-    sql`INSERT INTO ${ident(PhysicalTable(schemaId))} (_id, _instance, price) VALUES ('seed', '', 1)`,
+    sql`INSERT INTO ${StoredTable(schemaId)} (_id, _instance, price) VALUES ('seed', '', 1)`,
   );
 }
 
@@ -93,9 +91,7 @@ async function Fresh(schemaId: string): Promise<void> {
 async function HoldTable(schemaId: string): Promise<HeldConnection> {
   const connection = await AcquireConnection();
   await Run(sql`START TRANSACTION`, connection);
-  await connection.read(
-    sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`,
-  );
+  await connection.read(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`);
   return connection;
 }
 
@@ -135,7 +131,7 @@ async function AlteringPolls(schemaId: string, ms: number): Promise<number> {
 
 async function Stored(price: number, schemaId = SCHEMA_ID): Promise<number> {
   const rows = await Read(
-    sql`SELECT COUNT(*) AS n FROM ${ident(PhysicalTable(schemaId))} WHERE price = ${param(price)}`,
+    sql`SELECT COUNT(*) AS n FROM ${StoredTable(schemaId)} WHERE price = ${param(price)}`,
   );
   return Number(rows[0]?.get("n"));
 }

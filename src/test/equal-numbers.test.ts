@@ -2,9 +2,9 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { AcquireConnection, GetDialect } from "../connection";
-import { type Sql, ident, join, param, sql } from "../statement";
+import { type Sql, join, param, sql } from "../statement";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "equal_numbers";
 
@@ -128,7 +128,7 @@ function Texts(indexes: readonly string[]): string {
 /** Rows of `table` with their `_id` and their undeclared keys, in the default instance. */
 function Insert(table: string, rows: readonly (readonly [string, Sql])[]): Sql {
   const values = rows.map(([id, extra]) => sql`(${param(id)}, '', ${extra})`);
-  return sql`INSERT INTO ${ident(PhysicalTable(SCHEMA_ID, table))} (_id, _instance, _extra) VALUES ${join(values, sql`, `)}`;
+  return sql`INSERT INTO ${StoredTable(SCHEMA_ID, table)} (_id, _instance, _extra) VALUES ${join(values, sql`, `)}`;
 }
 
 /** A number's JSON text as the server parses it. */

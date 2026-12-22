@@ -12,7 +12,7 @@ import {
   WaitForIndexes,
 } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { PhysicalTable, Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "key_upgrade";
 const INSTANCE = "one";
@@ -59,7 +59,7 @@ const ROWS = Object.entries(TITLES).map(([id, title]) => ({
 }));
 
 function Table(): Sql {
-  return ident(PhysicalTable(SCHEMA_ID));
+  return StoredTable(SCHEMA_ID);
 }
 
 function KeyColumns(): readonly KeyColumn[] {

@@ -15,7 +15,7 @@ import {
   type Operand,
 } from "./json-keys";
 import { Random } from "./json-spell";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "formal_key_merge";
 const RUNS = Number(process.env.FORMAL_RUNS ?? 150);
@@ -124,7 +124,7 @@ async function Store(scenario: Scenario, refuses: boolean): Promise<boolean> {
   const text = `{"o":${scenario.o.text},"p":${scenario.p.text},"pick":${JSON.stringify(scenario.pick)}}`;
   try {
     await Run(
-      sql`INSERT INTO ${ident(PhysicalTable(SCHEMA_ID, "docs"))} (_id, _instance, _extra) VALUES (${param(ID)}, '', ${param(text)})`,
+      sql`INSERT INTO ${StoredTable(SCHEMA_ID, "docs")} (_id, _instance, _extra) VALUES (${param(ID)}, '', ${param(text)})`,
     );
     return true;
   } catch (err) {
@@ -141,7 +141,7 @@ async function Store(scenario: Scenario, refuses: boolean): Promise<boolean> {
 
 async function StoredText(): Promise<string> {
   const [row] = await Read(
-    sql`SELECT CAST(${ident("_extra")} AS CHAR) AS text FROM ${ident(PhysicalTable(SCHEMA_ID, "docs"))} WHERE ${ident("_id")} = ${param(ID)}`,
+    sql`SELECT CAST(${ident("_extra")} AS CHAR) AS text FROM ${StoredTable(SCHEMA_ID, "docs")} WHERE ${ident("_id")} = ${param(ID)}`,
   );
   return String(row?.get("text"));
 }

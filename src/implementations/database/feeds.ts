@@ -83,7 +83,8 @@ export interface FeedEnvironment {
   subscribe: (table: string, wake: () => void) => Promise<() => void>;
 }
 
-const LIVE: FeedEnvironment = {
+/** The connected server, which a test wraps to watch what a feed reads. */
+export const LIVE: FeedEnvironment = {
   dialect: GetDialect,
   origin: RegisteredOrigin,
   install: async (plan) => {

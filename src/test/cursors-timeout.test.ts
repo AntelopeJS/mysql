@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { ident, param, sql } from "../statement";
+import { param, sql } from "../statement";
 import {
   AcquireConnection,
   GetDialect,
@@ -12,7 +12,7 @@ import {
 } from "../connection";
 import { GetOptions, type Options } from "../config";
 import { Schemas } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Reconnect, Run, ReadOn } from "./tables";
+import { Numbers, ReadOn, Reconnect, Run, StoredTable } from "./tables";
 
 interface Item {
   _id: string;
@@ -42,7 +42,7 @@ async function Seeded(): Promise<Schema<Tables>> {
   await schema.instance().table("items").get("absent").run();
   const places = String(ROWS).length;
   await Run(
-    sql`INSERT INTO ${ident(PhysicalTable(SCHEMA_ID, "items"))} (_id, _instance, n, pad, _extra) SELECT LPAD(n, ${param(places)}, '0'), '', n, REPEAT('x', ${param(PADDING)}), JSON_OBJECT() FROM ${Numbers(places)} AS numbers WHERE n < ${param(ROWS)}`,
+    sql`INSERT INTO ${StoredTable(SCHEMA_ID, "items")} (_id, _instance, n, pad, _extra) SELECT LPAD(n, ${param(places)}, '0'), '', n, REPEAT('x', ${param(PADDING)}), JSON_OBJECT() FROM ${Numbers(places)} AS numbers WHERE n < ${param(ROWS)}`,
   );
   return schema;
 }
@@ -109,7 +109,7 @@ describe("a cursor under statementTimeoutMs", function () {
   });
 
   it("lets a write run past the cap, which bounds reads alone, through the module and through convergence", async () => {
-    const table = ident(PhysicalTable(SCHEMA_ID, "items"));
+    const table = StoredTable(SCHEMA_ID, "items");
     const slow = sql`SLEEP(${param(SLOW_WRITE_SECONDS)})`;
     const update = sql`UPDATE ${table} SET n = n + ${slow} ORDER BY _id LIMIT 1`;
     expect(await Write(update)).to.equal(1);
@@ -117,7 +117,7 @@ describe("a cursor under statementTimeoutMs", function () {
   });
 
   it("lets a table lock wait past the cap for a lock another session holds", async () => {
-    const table = ident(PhysicalTable(SCHEMA_ID, "items"));
+    const table = StoredTable(SCHEMA_ID, "items");
     const holder = await AcquireConnection();
     const waiter = await AcquireConnection();
     try {

@@ -3,10 +3,10 @@ import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { Read, type Row } from "../connection";
-import { ident, sql } from "../statement";
+import { sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "defaulted_key";
 const INSTANCE = "one";
@@ -102,7 +102,7 @@ describe("an equality on a read that falls back to a default", function () {
     await schema.createInstance(INSTANCE).run();
     await Books().insert(BOOKS).run();
     await WaitForIndexes(SCHEMA_ID);
-    await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, "books"))}`);
+    await Run(sql`ANALYZE TABLE ${StoredTable(SCHEMA_ID, "books")}`);
   });
 
   for (const [index, reading] of Object.entries(READINGS)) {

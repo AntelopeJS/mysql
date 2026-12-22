@@ -2,10 +2,10 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect, Read } from "../connection";
-import { type Sql, ident, sql } from "../statement";
+import { type Sql, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "includes_index";
 const INSTANCE = "one";
@@ -64,7 +64,7 @@ describe("a membership test on a column with a multi-valued index", function () 
       )
       .run();
     await WaitForIndexes(SCHEMA_ID);
-    await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID))}`);
+    await Run(sql`ANALYZE TABLE ${StoredTable(SCHEMA_ID)}`);
   });
 
   it("reads the index's elements for `includes`, and finds the same rows", async () => {

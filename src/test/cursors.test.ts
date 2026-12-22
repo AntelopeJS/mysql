@@ -10,7 +10,7 @@ import { AcquireConnection, Read } from "../connection";
 import { GetOptions, type Options } from "../config";
 import { CountOpenCursors } from "../implementations/database/cursors";
 import { Schemas } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Reconnect, Run } from "./tables";
+import { Numbers, PhysicalTable, Reconnect, Run, StoredTable } from "./tables";
 import { TcpBufferBytes } from "./helpers/tcp-buffers";
 
 interface Item {
@@ -66,7 +66,7 @@ async function Seeded(
   await schema.instance().table("items").get("absent").run();
   const places = String(rows).length;
   await Run(
-    sql`INSERT INTO ${ident(PhysicalTable(schemaId, "items"))} (_id, _instance, n, pad, _extra) SELECT LPAD(n, ${param(places)}, '0'), '', n, REPEAT('x', ${param(padding)}), JSON_OBJECT() FROM ${Numbers(places)} AS numbers WHERE n < ${param(rows)}`,
+    sql`INSERT INTO ${StoredTable(schemaId, "items")} (_id, _instance, n, pad, _extra) SELECT LPAD(n, ${param(places)}, '0'), '', n, REPEAT('x', ${param(padding)}), JSON_OBJECT() FROM ${Numbers(places)} AS numbers WHERE n < ${param(rows)}`,
   );
   return schema;
 }

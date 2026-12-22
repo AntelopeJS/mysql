@@ -2,10 +2,10 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { type Sql, sql } from "../statement";
-import { AcquireConnection, Read } from "../connection";
+import { AcquireConnection, GetDialect, Read } from "../connection";
 import { Native } from "./native";
 import { Schemas } from "../implementations/database/schema";
-import { LogTable, Run } from "./tables";
+import { LogTable, LogsWholeRows, Run } from "./tables";
 import { DeliveredRow, Opened, Pause, QUIET_MS, type Row } from "./watch";
 
 const SCHEMA_ID = "feeds-log";
@@ -34,6 +34,24 @@ async function RunText(statement: string): Promise<void> {
   }
 }
 
+/** Creates the dropped log again, as the next process to connect does where a registration does not. */
+async function CreateLogAgain(): Promise<void> {
+  if (!LogsWholeRows()) {
+    await Schemas.register(SCHEMA_ID, DEFINITION);
+    return;
+  }
+  for (const statement of GetDialect().capture.bootstrap(SCHEMA_ID)) {
+    await Run(statement);
+  }
+}
+
+/** What the loss of a feed whose log is another one says. */
+function LostLog(): string {
+  return LogsWholeRows()
+    ? "the change log was emptied"
+    : "the change log was recreated";
+}
+
 describe("a change log dropped and created again", function () {
   this.timeout(30_000);
 
@@ -44,19 +62,22 @@ describe("a change log dropped and created again", function () {
       await rows.insert({ _id: "unread", label: "lost with the log" }).run();
       await Pause(QUIET_MS);
       await Run(sql`DROP TABLE ${LogTable()}`);
-      await Schemas.register(SCHEMA_ID, DEFINITION);
+      await CreateLogAgain();
       await rows.insert({ _id: "after", label: "logged anew" }).run();
       const failure = await feed.next().then(
         (step) => `delivered ${JSON.stringify(step.value)}`,
         (err: unknown) => String(err),
       );
-      expect(failure).to.contain("the change log was recreated");
+      expect(failure).to.contain(LostLog());
     } finally {
       await feed.return?.();
     }
   });
 
-  it("ends an open feed with the loss when the log is created again from its own definition", async () => {
+  it("ends an open feed with the loss when the log is created again from its own definition", async function () {
+    if (LogsWholeRows()) {
+      this.skip();
+    }
     const rows = logged.instance().table("rows");
     const feed = await Opened(rows, "copied");
     try {
@@ -108,12 +129,13 @@ describe("a change log emptied or altered under an open feed", function () {
       "truncated",
       sql`TRUNCATE TABLE ${LogTable()}`,
     );
-    expect(answer).to.contain(
-      "the change log was recreated, altered or emptied",
-    );
+    expect(answer).to.contain(LostLog());
   });
 
-  it("ends the feed with the loss when the log is altered", async () => {
+  it("ends the feed with the loss when the log is altered", async function () {
+    if (LogsWholeRows()) {
+      this.skip();
+    }
     const answer = await AnsweredAfter(
       "altered",
       sql`ALTER TABLE ${LogTable()} COMMENT = 'altered by hand'`,
@@ -125,7 +147,9 @@ describe("a change log emptied or altered under an open feed", function () {
 
   it("keeps a feed opened after the log was altered and emptied open through a registration", async () => {
     await Pause(NEXT_SECOND_MS);
-    await Run(sql`ALTER TABLE ${LogTable()} COMMENT = 'altered again'`);
+    if (!LogsWholeRows()) {
+      await Run(sql`ALTER TABLE ${LogTable()} COMMENT = 'altered again'`);
+    }
     await Run(sql`TRUNCATE TABLE ${LogTable()}`);
     const rows = logged.instance().table("rows");
     const feed = await Opened(rows, "reopened");

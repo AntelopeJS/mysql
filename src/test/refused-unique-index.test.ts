@@ -6,10 +6,10 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { ident, param, sql } from "../statement";
+import { param, sql } from "../statement";
 import { Read } from "../connection";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
-import { PhysicalTable, Run } from "./tables";
+import { PhysicalTable, Run, StoredTable } from "./tables";
 
 interface Item {
   _id?: string;
@@ -66,11 +66,11 @@ describe("writes to a table whose unique index the server refused", function () 
   this.timeout(60_000);
 
   before(async () => {
-    await Run(sql`DROP TABLE IF EXISTS ${ident(PhysicalTable(SCHEMA_ID))}`);
+    await Run(sql`DROP TABLE IF EXISTS ${StoredTable(SCHEMA_ID)}`);
     await Schemas.register(SCHEMA_ID, BARE);
     await WaitForIndexes(SCHEMA_ID);
     await Run(
-      sql`INSERT INTO ${ident(PhysicalTable(SCHEMA_ID))} (_id, _instance, sku, price) VALUES ('a', '', 'sku-a', 7), ('b', '', 'sku-b', 7), ('c', '', 'sku-c', 8)`,
+      sql`INSERT INTO ${StoredTable(SCHEMA_ID)} (_id, _instance, sku, price) VALUES ('a', '', 'sku-a', 7), ('b', '', 'sku-b', 7), ('c', '', 'sku-c', 8)`,
     );
     await Schemas.register(SCHEMA_ID, UNIQUE_PRICE);
     await WaitForIndexes(SCHEMA_ID);

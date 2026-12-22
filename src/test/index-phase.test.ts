@@ -11,7 +11,7 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, param, sql } from "../statement";
+import { type Sql, param, sql } from "../statement";
 import { Bind } from "./bind";
 import { GetOptions, type ResolvedOptions } from "../config";
 import {
@@ -35,7 +35,7 @@ import {
   WaitForSchemaReady,
   WaitForUniqueIndexes,
 } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Reconnect, Run } from "./tables";
+import { Numbers, PhysicalTable, Reconnect, Run, StoredTable } from "./tables";
 import { SettlesWithin } from "./watch";
 
 interface Settling {
@@ -83,12 +83,12 @@ const PROMPT_MS = 10_000;
 /** `rows` rows in the default instance, each with its own `sku` and `_extra.color`. */
 async function Seed(schemaId: string, rows: number): Promise<void> {
   await Run(
-    sql`INSERT INTO ${ident(PhysicalTable(schemaId))} (_id, _instance, sku, price, _extra) SELECT LPAD(n, 7, '0'), '', CONCAT('sku-', n), n, JSON_OBJECT('color', CONCAT('color-', n % 1000)) FROM ${Numbers(6)} AS numbers WHERE n < ${param(rows)}`,
+    sql`INSERT INTO ${StoredTable(schemaId)} (_id, _instance, sku, price, _extra) SELECT LPAD(n, 7, '0'), '', CONCAT('sku-', n), n, JSON_OBJECT('color', CONCAT('color-', n % 1000)) FROM ${Numbers(6)} AS numbers WHERE n < ${param(rows)}`,
   );
 }
 
 async function Fresh(schemaId: string, rows: number): Promise<void> {
-  await Run(sql`DROP TABLE IF EXISTS ${ident(PhysicalTable(schemaId))}`);
+  await Run(sql`DROP TABLE IF EXISTS ${StoredTable(schemaId)}`);
   await Schemas.register(schemaId, BARE);
   await WaitForIndexes(schemaId);
   await Seed(schemaId, rows);
@@ -134,9 +134,7 @@ function Track(promise: Promise<unknown>): Settling {
 async function HoldTable(schemaId: string): Promise<HeldConnection> {
   const connection = await AcquireConnection();
   await Run(sql`START TRANSACTION`, connection);
-  await connection.read(
-    sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`,
-  );
+  await connection.read(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`);
   return connection;
 }
 
@@ -197,7 +195,7 @@ async function HoldTableElsewhere(
   const elsewhere = await createConnection(url);
   await elsewhere.query("START TRANSACTION");
   await elsewhere.query(
-    Bind(sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`).sql,
+    Bind(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`).sql,
   );
   return elsewhere;
 }
@@ -236,7 +234,7 @@ describe("an index build on a large table", function () {
     await Schemas.register(schemaId, COLORED);
     await UntilBuilding(schemaId);
     await Run(
-      sql`INSERT INTO ${ident(PhysicalTable(schemaId))} (_id, _instance, sku) VALUES ('written-during-build', '', 'late')`,
+      sql`INSERT INTO ${StoredTable(schemaId)} (_id, _instance, sku) VALUES ('written-during-build', '', 'late')`,
     );
     expect(await IsBuilding(schemaId), "the build outlived the write").to.equal(
       true,
@@ -246,9 +244,7 @@ describe("an index build on a large table", function () {
   });
 
   it("stops a running build when it is interrupted, leaving no index behind", async () => {
-    await Run(
-      sql`ALTER TABLE ${ident(PhysicalTable(schemaId))} DROP INDEX color`,
-    );
+    await Run(sql`ALTER TABLE ${StoredTable(schemaId)} DROP INDEX color`);
     const connection = await AcquireConnection();
     const session = connection;
     const stop = new AbortController();

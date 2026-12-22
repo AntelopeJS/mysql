@@ -2,13 +2,13 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { AcquireConnection, Read, type Row } from "../connection";
-import { ident, sql } from "../statement";
+import { sql } from "../statement";
 import {
   GetTablePlan,
   WaitForIndexes,
 } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "relational";
 const INSTANCE = "one";
@@ -86,7 +86,7 @@ async function Seed(): Promise<void> {
     .run();
   await Posts().insert(POSTS).run();
   await WaitForIndexes(SCHEMA_ID);
-  await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, "articles"))}`);
+  await Run(sql`ANALYZE TABLE ${StoredTable(SCHEMA_ID, "articles")}`);
 }
 
 async function LeftJoin(): Promise<void> {

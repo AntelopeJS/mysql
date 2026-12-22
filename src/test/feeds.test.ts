@@ -1,7 +1,8 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, param, sql } from "../statement";
+import { GetOptions, type Options } from "../config";
+import { type Sql, param, sql } from "../statement";
 import {
   AcquireConnection,
   GetDialect,
@@ -9,7 +10,14 @@ import {
   OnDedicatedConnection,
 } from "../connection";
 import { ReapOnce } from "../implementations/database/reaper";
-import { LogTable, PhysicalTable, Run } from "./tables";
+import {
+  LogTable,
+  LoggedBy,
+  LogsWholeRows,
+  Reconnect,
+  Run,
+  StoredTable,
+} from "./tables";
 import {
   Delivered,
   type Feed,
@@ -20,8 +28,15 @@ import {
   SettlesWithin,
 } from "./watch";
 
-/** A retention every row logged before the pause exceeds. */
-const RETENTION_MS = 1;
+const POLL_INTERVAL_MS = 100;
+
+/**
+ * A retention every row logged before the pause exceeds. Where the log keeps one high-water for
+ * every table, a feed follows it at each poll, so the retention spans a few of them.
+ */
+function RetentionMs(): number {
+  return LogsWholeRows() ? 3 * POLL_INTERVAL_MS : 1;
+}
 const PAUSE_MS = 20;
 const REAP_DEADLINE_MS = 10_000;
 
@@ -40,7 +55,7 @@ describe("the order a change feed delivers in", function () {
   before(async () => {
     first = await AcquireConnection();
     second = await AcquireConnection();
-    table = ident(PhysicalTable("feeds-sequencer", "rows"));
+    table = StoredTable("feeds-sequencer", "rows");
     feed = await Opened(sequenced.instance().table("rows"), "probe");
   });
 
@@ -94,7 +109,7 @@ describe("the order a change feed delivers in", function () {
     expect(two).to.have.nested.property("newValue.label", "v2");
   });
 
-  it("delivers a JSON column going from SQL NULL to JSON null as the key appearing with null", async () => {
+  it("delivers a JSON column going from SQL NULL to JSON null as the key appearing with null, or absent where the engine reads the two alike", async () => {
     await Run(
       sql`UPDATE ${table} SET meta = ${GetDialect().sql.json.null} WHERE _instance = '' AND _id = 'later'`,
     );
@@ -103,10 +118,16 @@ describe("the order a change feed delivers in", function () {
     expect(change)
       .to.have.property("oldValue")
       .that.does.not.have.property("meta");
+    if (LogsWholeRows()) {
+      expect(change)
+        .to.have.property("newValue")
+        .that.does.not.have.property("meta");
+      return;
+    }
     expect(change).to.have.nested.property("newValue.meta", null);
   });
 
-  it("delivers nothing for a write that only reorders an object's keys", async () => {
+  it("shows no change for a write that only reorders an object's keys", async () => {
     const json = GetDialect().sql.json;
     const Meta = (text: string) =>
       sql`UPDATE ${table} SET meta = ${json.parse(param(text))} WHERE _instance = '' AND _id = 'later'`;
@@ -116,6 +137,10 @@ describe("the order a change feed delivers in", function () {
       1,
     );
     await Run(Meta('{"b": [2], "a": 1}'));
+    if (LogsWholeRows()) {
+      const reordered = await Delivered(feed.next());
+      expect(reordered.newValue).to.deep.equal(reordered.oldValue);
+    }
     await Run(Relabel("later", "after-reorder"));
     expect(await Delivered(feed.next())).to.have.nested.property(
       "newValue.label",
@@ -172,14 +197,14 @@ async function ChurnPastRetention(count: number): Promise<void> {
   }));
   await Busy().insert(rows).run();
   const dialect = GetDialect();
-  const logged = PhysicalTable("feeds-quiet", "busy");
+  const logged = LoggedBy("feeds-quiet", "busy");
   const deadline = Date.now() + REAP_DEADLINE_MS;
   for (;;) {
     await Pause(PAUSE_MS);
     const left = await OnDedicatedConnection(async (session) => {
-      await ReapOnce(session, dialect, RETENTION_MS);
+      await ReapOnce(session, dialect, RetentionMs());
       const [row] = await session.read(
-        sql`SELECT COUNT(*) AS n FROM ${LogTable()} WHERE tbl = ${param(logged)}`,
+        sql`SELECT COUNT(*) AS n FROM ${LogTable()} WHERE ${logged}`,
       );
       return Number(row?.get("n"));
     });
@@ -199,8 +224,11 @@ describe("a change feed and the reaper", function () {
 
   let quiet: Feed;
   let busy: Feed;
+  let restore: Options;
 
   before(async () => {
+    restore = GetOptions();
+    await Reconnect({ ...restore, changePollIntervalMs: POLL_INTERVAL_MS });
     busy = await Opened(Busy(), "busy-probe");
     quiet = await Opened(Quiet(), "quiet-probe");
   });
@@ -208,6 +236,7 @@ describe("a change feed and the reaper", function () {
   after(async () => {
     await quiet.return?.();
     await busy.return?.();
+    await Reconnect(restore);
   });
 
   it("never ends a feed on a table nobody writes as lapsed while another table churns past retention", async () => {

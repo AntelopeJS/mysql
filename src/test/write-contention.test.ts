@@ -1,10 +1,10 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { ident, int, sql } from "../statement";
+import { int, sql } from "../statement";
 import { AcquireConnection, Read } from "../connection";
 import { WaitForSchemaReady } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Run } from "./tables";
+import { Numbers, Run, StoredTable } from "./tables";
 import { Pause } from "./watch";
 
 interface Item {
@@ -40,7 +40,7 @@ const contended = new Schema<{ items: Item; sorted: Item }>(SCHEMA_ID, {
 });
 const items = () => contended.instance().table("items");
 const sorted = () => contended.instance().table("sorted");
-const table = (name = "items") => ident(PhysicalTable(SCHEMA_ID, name));
+const table = (name = "items") => StoredTable(SCHEMA_ID, name);
 
 function Failures(outcomes: PromiseSettledResult<unknown>[]): string[] {
   return outcomes.flatMap((outcome) =>

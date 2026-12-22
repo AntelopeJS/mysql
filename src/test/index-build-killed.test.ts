@@ -7,12 +7,12 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, int, lit, param, sql } from "../statement";
+import { type Sql, int, lit, param, sql } from "../statement";
 import { AcquireConnection, Read, type HeldConnection } from "../connection";
 import { GetOptions } from "../config";
 import { Logger } from "../logger";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Run } from "./tables";
+import { Numbers, PhysicalTable, Run, StoredTable } from "./tables";
 import { SettlesWithin } from "./watch";
 
 const FIELDS = { sku: "string", price: "number" } as const;
@@ -35,7 +35,7 @@ const PROMPT_MS = 10_000;
 
 /** A table of `ROWS` rows with distinct prices, and no index but its primary key. */
 async function Fresh(schemaId: string): Promise<void> {
-  const table = ident(PhysicalTable(schemaId));
+  const table = StoredTable(schemaId);
   await Run(sql`DROP TABLE IF EXISTS ${table}`);
   await Schemas.register(schemaId, BARE);
   await WaitForIndexes(schemaId);
@@ -95,9 +95,7 @@ async function BuildingConnection(
 async function HoldTable(schemaId: string): Promise<HeldConnection> {
   const connection = await AcquireConnection();
   await Run(sql`START TRANSACTION`, connection);
-  await connection.read(
-    sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`,
-  );
+  await connection.read(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`);
   return connection;
 }
 
@@ -197,7 +195,7 @@ describe("a unique index the server refuses to build", function () {
   it("is not tried again when the rows already hold a duplicate: the phase ends at once, names the index, and refuses the write", async () => {
     await Fresh(schemaId);
     await Run(
-      sql`UPDATE ${ident(PhysicalTable(schemaId))} SET price = 1 WHERE price = 2`,
+      sql`UPDATE ${StoredTable(schemaId)} SET price = 1 WHERE price = 2`,
     );
     let ended = false;
     const warnings = await CaptureWarnings(async () => {

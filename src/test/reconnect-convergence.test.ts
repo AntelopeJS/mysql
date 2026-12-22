@@ -2,13 +2,13 @@ import { expect } from "chai";
 import { type Connection, createConnection } from "mysql2/promise";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { ident, sql } from "../statement";
+import { sql } from "../statement";
 import { Bind } from "./bind";
 import { GetOptions } from "../config";
 import { GetDialect, Read } from "../connection";
 import { Schemas } from "../implementations/database/schema";
 import { SchemaKey } from "../implementations/database/registry";
-import { PhysicalTable, Reconnect } from "./tables";
+import { Reconnect, StoredTable } from "./tables";
 import { Pause } from "./watch";
 
 interface Item {
@@ -61,9 +61,7 @@ async function HoldTablesLock(schemaId: string): Promise<Connection> {
 async function HoldTableLock(schemaId: string): Promise<Connection> {
   const holder = await OtherProcess();
   await holder.query("START TRANSACTION");
-  await holder.query(
-    Bind(sql`SELECT * FROM ${ident(PhysicalTable(schemaId))}`).sql,
-  );
+  await holder.query(Bind(sql`SELECT * FROM ${StoredTable(schemaId)}`).sql);
   return holder;
 }
 

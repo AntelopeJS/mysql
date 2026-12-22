@@ -13,7 +13,7 @@ import {
   GetSchemaPrefix,
   Read,
 } from "../connection";
-import { ident, lit, sql } from "../statement";
+import { lit, sql } from "../statement";
 import { Bind } from "./bind";
 import { GetOptions, type ResolvedOptions } from "../config";
 import { SchemaKey } from "../implementations/database/registry";
@@ -30,7 +30,14 @@ import { Observe } from "../implementations/database/observe";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import { BEFORE, CONTENDED } from "./contention-schema";
 import { type Exit, RegisterElsewhere } from "./elsewhere";
-import { Numbers, PhysicalTable, Reconnect, Run, Snapshot } from "./tables";
+import {
+  Numbers,
+  PhysicalTable,
+  Reconnect,
+  Run,
+  Snapshot,
+  StoredTable,
+} from "./tables";
 import { SettlesWithin } from "./watch";
 
 const OTHER_PROCESSES = 2;
@@ -40,7 +47,7 @@ const IN_THIS_PROCESS = 2;
 
 /** The table as {@link BEFORE} declares it, with 3000 rows over two instances holding `b` in `_extra`. */
 async function Prepare(schemaId: string): Promise<void> {
-  const table = ident(PhysicalTable(schemaId));
+  const table = StoredTable(schemaId);
   await Run(sql`DROP TABLE IF EXISTS ${table}`);
   await Schemas.register(schemaId, BEFORE);
   await WaitForIndexes(schemaId);
@@ -124,9 +131,7 @@ describe("a convergence step that meets another session", function () {
     await Prepare(schemaId);
     const holder = await AcquireConnection();
     await holder.apply(sql`START TRANSACTION`);
-    await holder.read(
-      sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`,
-    );
+    await holder.read(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`);
     const started = Date.now();
     const released = delay(HELD_MS).then(async () => {
       await holder.apply(sql`COMMIT`);
@@ -148,7 +153,7 @@ describe("a convergence step that meets another session", function () {
     const schemaId = "contention_raced";
     await Prepare(schemaId);
     Schemas.unregister(schemaId);
-    const table = ident(PhysicalTable(schemaId));
+    const table = StoredTable(schemaId);
     const plan = BuildTablePlan(
       schemaId,
       "items",
@@ -241,7 +246,7 @@ describe("tables phases waiting for another process's convergence", function () 
     );
     await delay(waited);
     const read = Read(
-      sql`SELECT a FROM ${ident(PhysicalTable(reader))} WHERE _instance = '' AND _id = '0000'`,
+      sql`SELECT a FROM ${StoredTable(reader)} WHERE _instance = '' AND _id = '0000'`,
     );
     const isPrompt = await SettlesWithin(read, waited * 10);
     await elsewhere.end();

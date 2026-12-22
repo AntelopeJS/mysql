@@ -19,6 +19,30 @@ export function PhysicalTable(schemaId: string, tableId = "items"): string {
   return GetDialect().names.table(GetSchemaPrefix(), schemaId, tableId).table;
 }
 
+/** A schema's table under the configured prefix, as a statement names it. */
+export function StoredTable(schemaId: string, tableId = "items"): Sql {
+  return TableReference(
+    GetDialect().names.table(GetSchemaPrefix(), schemaId, tableId),
+  );
+}
+
+/** Which rows of the change log a schema's table logged. */
+export function LoggedBy(schemaId: string, tableId: string): Sql {
+  const { namespace, table } = GetDialect().names.table(
+    GetSchemaPrefix(),
+    schemaId,
+    tableId,
+  );
+  return namespace === undefined
+    ? sql`tbl = ${param(table)}`
+    : sql`schema_id = ${param(namespace)} AND table_id = ${param(table)}`;
+}
+
+/** Whether the engine's triggers log every row an update touches, unchanged ones included. */
+export function LogsWholeRows(): boolean {
+  return GetDialect().capture.triggers.kind === "wholeRow";
+}
+
 /** The change log, as a statement names it. */
 export function LogTable(): Sql {
   return TableReference(GetDialect().capture.log);

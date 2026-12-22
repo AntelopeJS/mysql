@@ -11,7 +11,7 @@ import {
 } from "../connection";
 import type { NumberingSyntax } from "../dialect/capture";
 import { SequenceOnce } from "../implementations/database/sequencer";
-import { LogTable, Numbers, PhysicalTable, Run } from "./tables";
+import { LogTable, Numbers, PhysicalTable, Run, StoredTable } from "./tables";
 import { Delivered, type Feed, Opened, Pause, type Row } from "./watch";
 
 const SCHEMA_ID = "feeds-row-order";
@@ -97,7 +97,7 @@ describe("a sequencer pass reading the log while one document is written twice",
   let numbering: NumberingSyntax | undefined;
 
   function Relabel(label: string) {
-    return sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "rows"))} SET label = ${param(label)} WHERE _instance = '' AND _id = 'twice'`;
+    return sql`UPDATE ${StoredTable(SCHEMA_ID, "rows")} SET label = ${param(label)} WHERE _instance = '' AND _id = 'twice'`;
   }
 
   before(async function () {

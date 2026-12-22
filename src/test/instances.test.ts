@@ -6,7 +6,7 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, sql } from "../statement";
+import { type Sql, sql } from "../statement";
 import { Read } from "../connection";
 import {
   CreateInstance,
@@ -14,7 +14,7 @@ import {
   ListInstances,
 } from "../implementations/database/instances";
 import { Schemas } from "../implementations/database/schema";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 import { Compiled } from "./compiled";
 
 const SCHEMA_ID = "instances_registry";
@@ -42,7 +42,7 @@ function Destroy(id?: string): QueryStage {
 }
 
 function Table(schemaId: string, tableId: string): Sql {
-  return ident(PhysicalTable(schemaId, tableId));
+  return StoredTable(schemaId, tableId);
 }
 
 /** One row per table for each of the default instance, `alpha` and `beta`. */

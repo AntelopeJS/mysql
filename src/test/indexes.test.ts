@@ -15,7 +15,13 @@ import {
   Schemas,
   WaitForIndexes,
 } from "../implementations/database/schema";
-import { IndexExpression, Numbers, PhysicalTable, Run } from "./tables";
+import {
+  IndexExpression,
+  Numbers,
+  PhysicalTable,
+  Run,
+  StoredTable,
+} from "./tables";
 
 interface CatalogIndex {
   readonly name: string;
@@ -58,7 +64,7 @@ function Seed(table: Sql, instance: string): Sql {
 }
 
 async function Reset(schemaId: string): Promise<void> {
-  await Run(sql`DROP TABLE IF EXISTS ${ident(PhysicalTable(schemaId))}`);
+  await Run(sql`DROP TABLE IF EXISTS ${StoredTable(schemaId)}`);
 }
 
 async function Register(
@@ -126,7 +132,7 @@ function ValueKeyEquals(
 /** The index the server would read for a hand-written `SELECT _id ... WHERE condition`. */
 async function IndexUsed(schemaId: string, condition: Sql): Promise<string> {
   const [plan] = await Read(
-    sql`EXPLAIN FORMAT=TRADITIONAL SELECT _id FROM ${ident(PhysicalTable(schemaId))} WHERE ${condition}`,
+    sql`EXPLAIN FORMAT=TRADITIONAL SELECT _id FROM ${StoredTable(schemaId)} WHERE ${condition}`,
   );
   return Text(plan, "key");
 }
@@ -154,11 +160,11 @@ describe("indexes declared on a populated table", function () {
     await Reset(schemaId);
     await Register(schemaId, BARE);
     for (const instance of INSTANCES) {
-      await Run(Seed(ident(PhysicalTable(schemaId)), instance));
+      await Run(Seed(StoredTable(schemaId), instance));
     }
     expect(await Catalog(schemaId)).to.deep.equal([]);
     await Register(schemaId, EVERY_KIND);
-    await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(schemaId))}`);
+    await Run(sql`ANALYZE TABLE ${StoredTable(schemaId)}`);
   });
 
   after(() => {
@@ -245,7 +251,7 @@ describe("indexes declared on a populated table", function () {
 
   it("holds the value its key column reads, so the index finds the row the field names", async () => {
     const rows = await Read(
-      sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} FORCE INDEX (owner) WHERE ${scoped} ${ValueKeyEquals(schemaId, "owner", "string", "owner-7")}`,
+      sql`SELECT _id FROM ${StoredTable(schemaId)} FORCE INDEX (owner) WHERE ${scoped} ${ValueKeyEquals(schemaId, "owner", "string", "owner-7")}`,
     );
     expect(rows.map((row) => Text(row, "_id"))).to.deep.equal(["beta-7"]);
   });
@@ -265,7 +271,7 @@ describe("indexes whose declaration changes", function () {
     await Register(schemaId, {
       items: { fields: FIELDS, indexes: { price: {} } },
     });
-    await Run(Seed(ident(PhysicalTable(schemaId)), "alpha"));
+    await Run(Seed(StoredTable(schemaId), "alpha"));
     await Register(schemaId, {
       items: {
         fields: FIELDS,
@@ -284,9 +290,9 @@ describe("indexes whose declaration changes", function () {
     const schemaId = "indexes_refused";
     await Reset(schemaId);
     await Register(schemaId, BARE);
-    await Run(Seed(ident(PhysicalTable(schemaId)), "alpha"));
+    await Run(Seed(StoredTable(schemaId), "alpha"));
     await Run(
-      sql`UPDATE ${ident(PhysicalTable(schemaId))} SET price = 1 WHERE _id IN ('alpha-1', 'alpha-2')`,
+      sql`UPDATE ${StoredTable(schemaId)} SET price = 1 WHERE _id IN ('alpha-1', 'alpha-2')`,
     );
     const warnings = await CaptureWarnings(() =>
       Register(schemaId, {

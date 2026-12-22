@@ -3,10 +3,10 @@ import { DuplicateKeyError } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { Read } from "../connection";
-import { type Sql, ident, sql } from "../statement";
+import { type Sql, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "untyped_index";
 const INSTANCE = "one";
@@ -119,7 +119,7 @@ describe("an index over a value of no declared type", function () {
     await Table("bare").insert(ROWS).run();
     await Table("keyed").insert(ROWS).run();
     await WaitForIndexes(SCHEMA_ID);
-    await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, "keyed"))}`);
+    await Run(sql`ANALYZE TABLE ${StoredTable(SCHEMA_ID, "keyed")}`);
   });
 
   for (const key of [5, "5", 10, "10", true, false, -1.5, "A"] as const) {

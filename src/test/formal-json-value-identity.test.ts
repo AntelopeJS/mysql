@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect } from "../connection";
-import { type Sql, ident, join, param, sql } from "../statement";
+import { type Sql, join, param, sql } from "../statement";
 import { DrawMaybeTemplate } from "./json-draw";
 import {
   ClassOf,
@@ -15,7 +15,7 @@ import {
   type Written,
 } from "./json-model";
 import { Random, Spell, type Spelling } from "./json-spell";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "formal_json_identity";
 const RUNS = Number(process.env.FORMAL_RUNS ?? 300);
@@ -115,7 +115,7 @@ async function Load(rows: readonly Stored[]): Promise<void> {
   await Items().delete().run();
   const values = rows.map((row) => sql`(${param(row.id)}, '', ${Extra(row)})`);
   await Run(
-    sql`INSERT INTO ${ident(PhysicalTable(SCHEMA_ID, "items"))} (_id, _instance, _extra) VALUES ${join(values, sql`, `)}`,
+    sql`INSERT INTO ${StoredTable(SCHEMA_ID, "items")} (_id, _instance, _extra) VALUES ${join(values, sql`, `)}`,
   );
 }
 
