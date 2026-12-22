@@ -21,7 +21,9 @@
     "url": "git+https://github.com/AntelopeJS/mysql.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/test",
+    "!dist/test-external"
   ],
   "main": "dist/index.js",
   "publishConfig": {
