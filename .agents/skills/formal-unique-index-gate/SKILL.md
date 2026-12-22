@@ -45,7 +45,7 @@ node .agents/skills/formal-unique-index-gate/check.mjs --pinned 3 # one pinned s
 | Rule | Holds when |
 | --- | --- |
 | `NeverOpensWithoutItsIndex` | A write the gate lets through finds, in the catalog, every unique index the schema's latest declaration plans, or finds it named as unbuilt. Judged for the runs in which the schema is registered once |
-| `NeverOpensWithoutItsIndexWhenRegisteredAgain` | The same, for the runs in which the schema is registered again while it converges. This is the recorded finding below |
+| `NeverOpensWithoutItsIndexWhenRegisteredAgain` | The same, for the runs in which the schema is registered again while it converges. |
 | `ConvergesOrRefuses` | A write that arrives once the run is quiet is answered, by letting it through or by refusing it, and does not wait for ever |
 | `BuildsWhatALockHeldOff` | A unique index named as `locked` is built once the lock that held it off is gone |
 | `ConvergesOnTheOpenPool` | A write refused after the pool changed is refused for a statement that failed on the pool now open, never for the failure of a pool that ended |
@@ -53,7 +53,7 @@ node .agents/skills/formal-unique-index-gate/check.mjs --pinned 3 # one pinned s
 
 ## Findings
 
-`NeverOpensWithoutItsIndexWhenRegisteredAgain` breaks on `next`. `WaitForUniqueIndexes` awaits the schema's `ready` promise as it stood when the write arrived, then reads `uniqueGates` for the schema. When the schema is registered again before the first registration's tables phase has ended, `initialize` of the first registration returns without installing a gate (`unconverged` no longer names it), the write's `ready` resolves, and `uniqueGates` holds no gate yet, so `(await gate)?.unbuilt ?? []` answers `[]` at once. The write is let through while the first registration's unique index, and the second's, are unbuilt: in the shortest counterexample, a write that waits at the first statement of a registration of `price` unique, with a second registration of `price` and `sku` unique right behind it, is answered after the first registration's tables phase, 25 statements before the index phase begins. The `gate !== uniqueGates.get(schemaId)` retry in the code covers a rejected gate and never an absent one. The check records it as `finding`; when a change closes it, the check exits 1 with `HOLDS`, and the finding leaves `FINDINGS` in `check.ts` and this section.
+None: every rule holds under both bounds.
 
 ## Read a result
 
@@ -97,7 +97,7 @@ Left out, each covered by its own tests or not at all:
 
 ## Confirm the check can fail
 
-Each row was run under the CI bounds, in a scratch worktree of the commit named, with this folder copied in. A row that names a fix runs the code of that fix's parent; the others are a scratch change to `src/` at the sync commit, and with it dropped the check exits 0 with the finding only.
+Each row was run under the CI bounds, in a scratch worktree of the commit named, with this folder copied in. A row that names a fix runs the code of that fix's parent; the others are a scratch change to `src/` at the sync commit, and with it dropped the check exits 0.
 
 | Code | Result |
 | --- | --- |
@@ -111,6 +111,7 @@ Each row was run under the CI bounds, in a scratch worktree of the commit named,
 | A refused unique index is not named as unbuilt (unbuilt-unique.ts, `CAUSES` without `refused`) | `BROKEN NeverOpensWithoutItsIndex` |
 | A locked index that is still locked drops out of the gate (migrate-indexes.ts, `next` without `converged.unbuilt`) | `BROKEN NeverOpensWithoutItsIndex` |
 | A stopped index phase opens the gate (migrate-indexes.ts, no `refuse(INDEX_BUILD_STOPPED)`) | `BROKEN NeverOpensWithoutItsIndex` |
+| The gate answers for a registration that a later one replaced (schema.ts, `WaitForUniqueIndexes` without its `registration` comparison) | `BROKEN NeverOpensWithoutItsIndexWhenRegisteredAgain` |
 | A registration of an ended pool is not registered again (schema.ts, `WaitForSchemaReady` returns `ready` for a stale one) | `BROKEN ConvergesOnTheOpenPool` |
 
 Each `BROKEN` run exited 1. The rules a run reports depend on the first scenario that breaks one, so a row lists what the check reached. Before #25 the gate answers nothing and before #29 it names a refused index without a cause, so those five rows ran with the one edit of `check.ts` that reads the unbuilt list as empty, or each as `refused`.
@@ -121,7 +122,7 @@ Sync commit: `734eb7b`. At that commit the model and the covered files above des
 
 When a change touches a covered file:
 
-1. Run both bounds. A `BROKEN` rule is a bug in the change until the steps in "Read a result" show it is the model's. A `HOLDS` for the recorded finding means no run breaks it any more: remove it from `FINDINGS` and from Findings.
+1. Run both bounds. A `BROKEN` rule is a bug in the change until the steps in "Read a result" show it is the model's. A `HOLDS` for a recorded finding means no run breaks it any more: remove it from `FINDINGS` and from Findings.
 2. If the change is intended and changes a statement the code issues or what it reads from the catalog, update `server.ts`, and this file's assumptions.
 3. Apply each row of "Confirm the check can fail" again, and update a row whose code moved.
 4. Move the sync commit forward only once you have confirmed that the model describes the code at the new commit.
