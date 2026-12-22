@@ -180,15 +180,10 @@ async function Execute(
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
     case "insert": {
-      const statements = statement.statements;
-      if (statements.length === 1) {
-        await Write(statements[0]);
-      } else if (statements.length > 1) {
-        await InTransaction(async (connection) => {
-          for (const one of statements) {
-            await connection.write(one);
-          }
-        });
+      const insert = statement.statement;
+      if (insert) {
+        const run = () => Write(insert);
+        await (statement.settles ? Rerunning(run) : run());
       }
       return statement.ids;
     }

@@ -255,7 +255,7 @@ export function WrittenStatements(
     case "atomic":
       return [Bind(statement.statement)];
     case "insert":
-      return statement.statements.map((one) => Bind(one));
+      return statement.statement ? [Bind(statement.statement)] : [];
     case "upsert":
       return [statement.lock, ...statement.write(new Set(existing))].map(
         (one) => Bind(one),

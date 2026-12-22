@@ -268,6 +268,11 @@ function UpdateStatement(
   return sql`UPDATE ${WriteTable(plan.origin)} SET ${assignments} WHERE ${instance} = ${plan.instance} AND ${id} = ${row.key.sql}`;
 }
 
+/** The order a batch settles its taken keys in, so that two batches of the same keys queue instead of deadlocking. */
+function ByKey(left: InsertRow, right: InsertRow): number {
+  return left.id < right.id ? -1 : 1;
+}
+
 /**
  * Writes new rows, and answers their keys in input order. Every key is known before a statement
  * runs, supplied or generated, so nothing is read back.
@@ -280,7 +285,7 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
   const instance = RequireInstance(target, stage);
   const documents = InsertedDocuments(stage);
   if (documents.length === 0) {
-    return { kind: "insert", ids: [], statements: [], sets: [] };
+    return { kind: "insert", ids: [], sets: [] };
   }
   const sets = target.origin.plan.columns.map((column) => column.name);
   const plan: InsertPlan = {
@@ -297,20 +302,23 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
     return {
       kind: "insert",
       ids,
-      statements: [InsertStatement(plan, rows)],
+      statement: InsertStatement(plan, rows),
       sets,
     };
   }
   AssertDistinctIds(rows);
   const { conflict } = context.dialect.sql.writes;
   if (conflict) {
-    const statements = ConflictGroups(target.origin.model, rows, mode).map(
-      (group) => ConflictInsert(plan, group, mode, conflict),
-    );
+    const statements = ConflictGroups(
+      target.origin.model,
+      [...rows].sort(ByKey),
+      mode,
+    ).map((group) => ConflictInsert(plan, group, mode, conflict));
     return {
       kind: "insert",
       ids,
-      statements: [conflict.together(statements)],
+      statement: conflict.together(statements),
+      settles: true,
       sets,
     };
   }

@@ -69,6 +69,27 @@ describe("writers that reach the rows of a table in opposite orders", function (
     expect(written).to.equal(ROWS);
   });
 
+  it("all upsert them with no deadlock for the server to end", async () => {
+    const documents = Array.from({ length: ROWS }, (_, n) => ({
+      _id: String(n).padStart(4, "0"),
+      g: 0,
+    }));
+    await Promise.all(
+      Array.from({ length: WRITERS }, (_, i) =>
+        items()
+          .insert(i % 2 === 0 ? documents : [...documents].reverse(), {
+            conflict: "update",
+          })
+          .run(),
+      ),
+    );
+    const written = await items()
+      .filter((row) => row.key("g").eq(0))
+      .count()
+      .run();
+    expect(written).to.equal(ROWS);
+  });
+
   it("give a row back to a transaction they wait for, in a delete", async () => {
     const table = StoredTable(SCHEMA_ID, "items");
     const other = await AcquireConnection();

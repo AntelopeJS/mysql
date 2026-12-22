@@ -50,8 +50,9 @@ export function WriteTargetOf(
  *
  * - `count`: one statement, which a deadlock or a lock wait runs again, as `again` where it is
  *   given, answered by the rows it matched.
- * - `insert`: statements run in one transaction, answered by the keys known before they run, in
- *   input order. None at all is an insert of no documents.
+ * - `insert`: one statement, answered by the keys known before it runs, in input order. None at all
+ *   is an insert of no documents. A deadlock or a lock wait runs it again where it `settles` a taken
+ *   key, and fails it where a taken key would fail it too.
  * - `upsert`: a transaction that reads which of `ids` exist with `lock`, holding them, and then
  *   runs what `write` builds from that answer; answered by `ids`.
  * - `atomic`: one statement whose match count is the mutation's outcome.
@@ -68,7 +69,8 @@ type WriteExecution =
   | {
       readonly kind: "insert";
       readonly ids: string[];
-      readonly statements: readonly Sql[];
+      readonly statement?: Sql;
+      readonly settles?: true;
     }
   | {
       readonly kind: "upsert";
