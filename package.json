@@ -1,7 +1,7 @@
 {
-  "name": "@antelopejs/mysql",
+  "name": "@antelopejs/sql",
   "version": "0.2.13",
-  "description": "MySQL and MariaDB backend for AntelopeJS, implementing the Database interface on relational tables, with an external mode for existing databases.",
+  "description": "SQL backend for AntelopeJS on PostgreSQL, MySQL and MariaDB, implementing the Database interface on relational tables, with an external mode for existing databases.",
   "keywords": [
     "antelopejs",
     "database",
@@ -9,6 +9,9 @@
     "mariadb",
     "mysql",
     "mysql2",
+    "pg",
+    "postgres",
+    "postgresql",
     "sql"
   ],
   "homepage": "https://interfaces.antelopejs.com/docs/database",

@@ -45,7 +45,7 @@ describe("probe, with TLS options that name local files", function () {
   let file: string;
 
   before(async () => {
-    directory = await mkdtemp(path.join(os.tmpdir(), "ajs-mysql-probe-tls-"));
+    directory = await mkdtemp(path.join(os.tmpdir(), "ajs-sql-probe-tls-"));
     file = path.join(directory, "trust.pem");
     await writeFile(file, SECRET);
   });

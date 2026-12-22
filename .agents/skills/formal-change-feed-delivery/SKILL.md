@@ -1,6 +1,6 @@
 ---
 name: formal-change-feed-delivery
-description: Interleaving check, with fast-check and a partial-order-reduced step explorer, that a change feed of @antelopejs/mysql delivers every change committed after it opened, once and in per-row order, or ends with a loss error that names what went (the sequencer in src/implementations/database/sequencer.ts, the reaper in reaper.ts, the change clock in change-loop.ts, the feed open and poll in feeds.ts and feed-poll.ts, and their SQL in src/dialect/mysql/capture.ts). Use when a change touches any of those files or the change log's statements, or needs proof that a feed never skips, repeats or reorders an event.
+description: Interleaving check, with fast-check and a partial-order-reduced step explorer, that a change feed of @antelopejs/sql delivers every change committed after it opened, once and in per-row order, or ends with a loss error that names what went (the sequencer in src/implementations/database/sequencer.ts, the reaper in reaper.ts, the change clock in change-loop.ts, the feed open and poll in feeds.ts and feed-poll.ts, and their SQL in src/dialect/mysql/capture.ts). Use when a change touches any of those files or the change log's statements, or needs proof that a feed never skips, repeats or reorders an event.
 ---
 
 # Formal check: change-feed delivery

@@ -1,6 +1,6 @@
 ---
 name: formal-json-value-identity
-description: Generated-input check that distinct, group, eq, a hashed join and orderBy of @antelopejs/mysql treat JSON values another writer spelled as MySQL's JSON comparison does, on MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3 (number spellings at the int64, uint64 and double edges, -0, exponents, decimals of other scales, absent, null and "null", long strings that share a prefix, containers nested to 24 levels). Use when a change touches how a JSON value is deduplicated, grouped, compared, joined on or sorted, such as the number normalisation in src/dialect/mysql/sql-json.ts, flavour.ts and src/dialect/mariadb/numbers.ts, or needs proof that one JSON value is never read as two or two as one.
+description: Generated-input check that distinct, group, eq, a hashed join and orderBy of @antelopejs/sql treat JSON values another writer spelled as MySQL's JSON comparison does, on MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3 (number spellings at the int64, uint64 and double edges, -0, exponents, decimals of other scales, absent, null and "null", long strings that share a prefix, containers nested to 24 levels). Use when a change touches how a JSON value is deduplicated, grouped, compared, joined on or sorted, such as the number normalisation in src/dialect/mysql/sql-json.ts, flavour.ts and src/dialect/mariadb/numbers.ts, or needs proof that one JSON value is never read as two or two as one.
 ---
 
 # Formal check: the identity of a JSON value

@@ -1,13 +1,13 @@
-# @antelopejs/mysql
+# @antelopejs/sql
 
-The MySQL and MariaDB backend of AntelopeJS. It implements `@antelopejs/interface-database` on tables it owns, and `@antelopejs/interface-database-catalog` on an existing database it was pointed at (external mode). It runs on `mysql2`.
+The SQL backend of AntelopeJS, on PostgreSQL, MySQL and MariaDB. It implements `@antelopejs/interface-database` on tables it owns, and `@antelopejs/interface-database-catalog` on an existing database it was pointed at (external mode). It runs on `pg` for PostgreSQL and on `mysql2` for the other two, and loads only the one its URL names.
 
 ## Layout
 
 - `src/index.ts` and `src/config.ts`: the module's entry and its configuration.
 - `src/implementations/database/`: the Database interface, owned and external mode, change feeds included.
 - `src/implementations/catalog/`: the catalog interface.
-- `src/dialect/`: what each engine does its own way, in `mysql/` and `mariadb/`: its SQL, and the driver over its client library.
+- `src/dialect/`: what each engine does its own way, in `postgres/`, `mysql/` and `mariadb/`: its SQL, and the driver over its client library. An algorithm that engines share lives outside it, once.
 - `src/connection.ts` and `src/driver.ts`: the pool, over the driver of the configured engine.
 - `src/probe.ts`: the connection probe, exported as `dist/probe`; each engine's own sits in its directory.
 - `src/test/`: tests against a live server, `*.test.ts`, with unit specs in `src/test/unit/`. `src/test-external/` holds the external-mode tests. A directory `mysql/` or `postgres/` of either holds the tests only that family of engines runs.
@@ -22,7 +22,7 @@ pnpm run build
 MYSQL_TEST_URL=mysql://root:<password>@127.0.0.1:<port>/mysql pnpm exec ajs module test . -f dist/test/<file>.test.js
 ```
 
-Without `MYSQL_TEST_URL`, the run starts a `MYSQL_TEST_IMAGE` container, `mysql:8.4` by default. Prefix the command with `MYSQL_TEST_MODE=external` for a file of `dist/test-external/`. A change to SQL is proven on MySQL and on MariaDB. `pnpm test` runs every suite on four images in Docker, which is CI's job, one image per `Test` leg. `pnpm run test:unit` runs the unit specs with no server.
+Without `MYSQL_TEST_URL`, the run starts a `MYSQL_TEST_IMAGE` container, `mysql:8.4` by default. Both take a PostgreSQL server too: `postgres://…` or `postgres:18-alpine`. Prefix the command with `MYSQL_TEST_MODE=external` for a file of `dist/test-external/`. A change to SQL is proven on PostgreSQL, on MySQL and on MariaDB. `pnpm test` runs every suite on five images in Docker, which is CI's job, one image per `Test` leg. `pnpm run test:unit` runs the unit specs with no server.
 
 <!-- antelopejs-guardrails:start -->
 <!-- Managed by @antelopejs/tooling-configs. `antelopejs-sync` rewrites everything between these markers; write repository-specific guidance outside them. -->

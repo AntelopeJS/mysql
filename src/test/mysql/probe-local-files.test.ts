@@ -52,9 +52,7 @@ describe("probe, against a server that asks for a local file", function () {
   let file: string;
 
   before(async () => {
-    directory = await mkdtemp(
-      path.join(os.tmpdir(), "ajs-mysql-probe-infile-"),
-    );
+    directory = await mkdtemp(path.join(os.tmpdir(), "ajs-sql-probe-infile-"));
     file = path.join(directory, "secret.txt");
     await writeFile(file, SECRET);
   });

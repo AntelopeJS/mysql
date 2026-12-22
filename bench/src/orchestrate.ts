@@ -64,7 +64,7 @@ function Progress(message: string): void {
 }
 
 function Engines(): Engine[] {
-  const prefix = process.env.BENCH_CONTAINER_PREFIX ?? "ajs-mysql-bench";
+  const prefix = process.env.BENCH_CONTAINER_PREFIX ?? "ajs-sql-bench";
   return [
     new PostgresEngine(
       "postgres-18",

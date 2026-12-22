@@ -4,10 +4,10 @@ description: Reference for the probe that signs in to a MySQL or MariaDB URL and
 mode: reference
 ---
 
-`@antelopejs/mysql/dist/probe` exports `probe`, typed `Probe` by `@antelopejs/interface-database-catalog`. It loads outside the AntelopeJS runtime, so a tool can check a URL before any instance is configured with it:
+`@antelopejs/sql/dist/probe` exports `probe`, typed `Probe` by `@antelopejs/interface-database-catalog`. It loads outside the AntelopeJS runtime, so a tool can check a URL before any instance is configured with it:
 
 ```typescript fragment
-const { probe } = require("@antelopejs/mysql/dist/probe");
+const { probe } = require("@antelopejs/sql/dist/probe");
 const answer = await probe({
   url: "mysql://dms_client:…@db:3306/sales",
   timeoutMs: 5000,
