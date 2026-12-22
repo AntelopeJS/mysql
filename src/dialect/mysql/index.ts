@@ -3,7 +3,7 @@ import { type Flavour, MYSQL } from "./flavour";
 import { SPELLING } from "./spelling";
 import { NAMES } from "./names";
 import { IndexesOf } from "./indexes";
-import { SessionOf } from "./session";
+import { type FamilySession, SessionOf } from "./session";
 import { SqlCoreOf } from "./sql-core";
 import { JsonOf } from "./sql-json";
 import { ScalarOf } from "./sql-scalar";
@@ -19,8 +19,13 @@ import { CaptureOf } from "./capture";
 export type { EscapedKeys, Flavour, Held, MemberPath } from "./flavour";
 export { SPELLING } from "./spelling";
 
+/** A dialect of the MySQL family, with the session its own driver and probe pin. */
+export interface MysqlDialect extends Dialect {
+  readonly session: FamilySession;
+}
+
 /** The dialect of an engine of the MySQL family, from what it spells its own way. */
-export function FamilyDialect(flavour: Flavour): Dialect {
+export function FamilyDialect(flavour: Flavour): MysqlDialect {
   const sql: FamilySql = {
     ...SqlCoreOf(flavour),
     json: JsonOf(flavour),

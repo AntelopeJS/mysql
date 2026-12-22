@@ -1,4 +1,4 @@
-import type { ErrorSyntax, Failure } from "../error-types";
+import type { DuplicatedKey, ErrorSyntax, Failure } from "../error-types";
 import { IsNumber, IsString } from "../../implementations/database/guards";
 
 const DUPLICATE_ENTRY = 1062;
@@ -34,6 +34,8 @@ const BARE: ReadonlyMap<number, Failure> = new Map([
 
 /** `Duplicate entry '<value>' for key '<table>.<index>'`; the value may itself hold quotes. */
 const DUPLICATE_KEY = /for key '(.*)'$/s;
+const PRIMARY_KEY = "primary";
+const TABLE_SEPARATOR = ".";
 
 /** `Data too long for column '<column>' at row <n>`. */
 const TOO_LONG_COLUMN = /for column '(.*)' at row \d+$/s;
@@ -68,8 +70,9 @@ function Classify(error: Error): Failure {
     return { kind: "connection" };
   }
   if (server.errno === DUPLICATE_ENTRY) {
-    const key = DUPLICATE_KEY.exec(server.message)?.[1];
-    return key === undefined ? { kind: "server" } : { kind: "duplicate", key };
+    return {
+      kind: DUPLICATE_KEY.test(server.message) ? "duplicate" : "server",
+    };
   }
   if (server.errno === DATA_TOO_LONG) {
     const column = TOO_LONG_COLUMN.exec(server.message)?.[1];
@@ -80,6 +83,17 @@ function Classify(error: Error): Failure {
   return BARE.get(server.errno) ?? { kind: "server" };
 }
 
+/**
+ * The server reports a key as `<table>.<index>`, and both names may hold the separator, so the
+ * table's own name is what is taken off the front.
+ */
+function Duplicated(error: Error, table: string): DuplicatedKey {
+  const key = DUPLICATE_KEY.exec(error.message)?.[1] ?? "";
+  const prefix = `${table}${TABLE_SEPARATOR}`;
+  const index = key.startsWith(prefix) ? key.slice(prefix.length) : key;
+  return { index, isPrimary: index.toLowerCase() === PRIMARY_KEY };
+}
+
 function Unanswered(error: Error): boolean {
   const server = ServerErrorOf(error);
   return server !== undefined && UNANSWERED.has(server.errno);
@@ -87,5 +101,6 @@ function Unanswered(error: Error): boolean {
 
 export const errors: ErrorSyntax = {
   classify: Classify,
+  duplicated: Duplicated,
   unanswered: Unanswered,
 };

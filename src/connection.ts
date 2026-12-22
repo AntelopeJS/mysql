@@ -66,10 +66,8 @@ async function ToleratesConnectFailure(): Promise<boolean> {
 
 /** Loads the client library of the configured engine, and only that one, and opens its pool. */
 async function Open(options: ResolvedOptions): Promise<Driver> {
-  const configured =
-    options.dialect === "auto" ? undefined : DIALECTS[options.dialect];
   const client = await options.family.load();
-  return client.Open(options, configured, options.family.name);
+  return client.Open(options, options.family.name);
 }
 
 /**

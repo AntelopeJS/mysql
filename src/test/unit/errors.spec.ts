@@ -27,14 +27,30 @@ const PEOPLE: TableOrigin = {
 
 describe("A driver error", () => {
   it("names the key a duplicate entry was refused by, quotes in the value and all", () => {
+    const refused = ServerError(
+      1062,
+      "Duplicate entry 'it's' for key 'directory__people.title'",
+    );
+    expect(classify(refused)).to.deep.equal({ kind: "duplicate" });
     expect(
-      classify(
-        ServerError(
-          1062,
-          "Duplicate entry 'it's' for key 'directory__people.title'",
-        ),
-      ),
-    ).to.deep.equal({ kind: "duplicate", key: "directory__people.title" });
+      DIALECTS.mysql.errors.duplicated(refused, "directory__people"),
+    ).to.deep.equal({ index: "title", isPrimary: false });
+  });
+
+  it("takes only the table's own name off a key, where both hold the separator", () => {
+    const { errors } = DIALECTS.mysql;
+    const refused = ServerError(
+      1062,
+      "Duplicate entry 'x' for key 'shop__a.b.c.PRIMARY'",
+    );
+    expect(errors.duplicated(refused, "shop__a.b")).to.deep.equal({
+      index: "c.PRIMARY",
+      isPrimary: false,
+    });
+    expect(errors.duplicated(refused, "shop__a.b.c")).to.deep.equal({
+      index: "PRIMARY",
+      isPrimary: true,
+    });
   });
 
   it("reads a deadlock and a lock wait apart", () => {

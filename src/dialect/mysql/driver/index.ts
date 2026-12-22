@@ -4,7 +4,7 @@ import type { ResolvedOptions } from "../../../config";
 import type { Driver } from "../../../driver";
 import { Bind, sql } from "../../../statement";
 import { DIALECTS, DetectDialect } from "../..";
-import type { Dialect } from "../../types";
+import type { MysqlDialect } from "..";
 import { MODULE_POOL_OPTIONS } from "../options";
 import { SPELLING } from "../spelling";
 import { GuardConnection, MysqlConnection, ReadRows } from "./connection";
@@ -14,7 +14,16 @@ const VERSION_QUERY = sql`SELECT VERSION() AS version`;
 /** Connections, by their driver object, that have run the session pin. */
 const pinned = new WeakSet<object>();
 
-async function DetectedDialect(connection: PoolConnection): Promise<Dialect> {
+/** The dialect the project names, where it names one of the family. */
+function Configured({ dialect }: ResolvedOptions): MysqlDialect | undefined {
+  return dialect === "mysql" || dialect === "mariadb"
+    ? DIALECTS[dialect]
+    : undefined;
+}
+
+async function DetectedDialect(
+  connection: PoolConnection,
+): Promise<MysqlDialect> {
   const [row] = await ReadRows(connection, VERSION_QUERY);
   return DIALECTS[DetectDialect(String(row.get("version")))];
 }
@@ -22,7 +31,7 @@ async function DetectedDialect(connection: PoolConnection): Promise<Dialect> {
 /** Runs the dialect's session pin on a connection that has not run it yet. */
 async function Pin(
   connection: PoolConnection,
-  { session }: Dialect,
+  { session }: MysqlDialect,
   statementTimeoutMs: number | undefined,
 ): Promise<void> {
   if (pinned.has(connection.connection)) {
@@ -58,13 +67,14 @@ async function Prepared<T>(
  * NO PAD collation for literals and bound parameters, strict mode and English messages. The pin
  * runs when a connection is first checked out, and a connection whose pin fails is destroyed, so
  * a failure fails the acquisition rather than leaving an unpinned session in the pool. The dialect
- * comes from `SELECT VERSION()` on the first connection unless `configured` names one.
+ * comes from `SELECT VERSION()` on the first connection unless the options name one.
  */
 export async function Open(
-  { url, pool: settings, statementTimeoutMs }: ResolvedOptions,
-  configured: Dialect | undefined,
+  options: ResolvedOptions,
   engineName: string,
 ): Promise<Driver> {
+  const { url, pool: settings, statementTimeoutMs } = options;
+  const configured = Configured(options);
   const pool = createPool({
     ...settings,
     uri: url,
@@ -75,7 +85,7 @@ export async function Open(
   pool.on("connection", (connection) =>
     GuardConnection(connection, () => named),
   );
-  let dialect: Dialect;
+  let dialect: MysqlDialect;
   try {
     const first = await Prepared(pool, async (connection) => {
       const detected = configured ?? (await DetectedDialect(connection));

@@ -1,10 +1,17 @@
 import { expect } from "chai";
 
 import { type Sql, ident, int, join, lit, param, sql } from "../statement";
+import { DIALECTS } from "../dialect";
 import { AcquireConnection, GetDialect, Read, type Row } from "../connection";
 import { ReadOn } from "./tables";
 
 const SESSION = sql`SELECT @@collation_connection AS collation, @@character_set_connection AS charset, @@time_zone AS zone, @@sql_mode AS mode, @@lc_messages AS messages`;
+
+/** The session syntax of the family's engine under test. */
+function FamilySession() {
+  const { mariadb, mysql } = DIALECTS;
+  return (GetDialect().id === mariadb.id ? mariadb : mysql).session;
+}
 
 function Only(rows: readonly Row[]): Row {
   expect(rows).to.have.length(1);
@@ -12,7 +19,7 @@ function Only(rows: readonly Row[]): Row {
 }
 
 function expectPinned(row: Row) {
-  expect(row.get("collation")).to.equal(GetDialect().session.binaryCollation);
+  expect(row.get("collation")).to.equal(FamilySession().binaryCollation);
   expect(row.get("charset")).to.equal("utf8mb4");
   expect(row.get("zone")).to.equal("+00:00");
   expect(row.get("messages")).to.equal("en_US");
@@ -59,7 +66,7 @@ async function Repin(
   await held.write(
     sql`SET SESSION sort_buffer_size = ${int(buffer)}, sql_mode = @@global.sql_mode`,
   );
-  await held.apply(GetDialect().session.pin({}));
+  await held.apply(FamilySession().pin({}));
 }
 
 /** The numbers in each of the two arrays {@link LargeSort} collects, 400 KB of JSON text each. */
@@ -86,7 +93,7 @@ describe("a pooled connection", () => {
 
   it("compares bound text in the binary NO PAD collation", async () => {
     expect(await Value(sql`SELECT COLLATION(${param("a")}) AS value`)).to.equal(
-      GetDialect().session.binaryCollation,
+      FamilySession().binaryCollation,
     );
     const equal = async (left: string, right: string) =>
       Number(
@@ -131,7 +138,7 @@ describe("a held connection", () => {
     const held = await AcquireConnection();
     try {
       await held.write(sql`SET SESSION sql_mode = 'STRICT_ALL_TABLES'`);
-      await held.apply(GetDialect().session.pin({}));
+      await held.apply(FamilySession().pin({}));
       expectPinned(Only(await held.read(SESSION)));
     } finally {
       held.release();

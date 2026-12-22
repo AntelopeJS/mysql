@@ -2,7 +2,7 @@ import type { Probe } from "@antelopejs/interface-database-catalog";
 
 import type { ResolvedOptions } from "../config";
 import type { Driver } from "../driver";
-import type { Dialect, DialectId } from "./index";
+import type { DialectId } from "./index";
 import { FAMILY as MYSQL } from "./mysql/family";
 import type { MysqlPoolSettings } from "./mysql/options";
 
@@ -21,14 +21,10 @@ interface EngineDefaults {
 /** The module of a family that imports its client library, loaded only once the family is used. */
 interface DriverModule {
   /**
-   * Opens a pool and verifies the server is reachable; ends the pool where it is not. `configured`
-   * is the dialect the project named, and `engineName` what a message calls an engine it did not.
+   * Opens a pool, settles the dialect and verifies the server is reachable; ends the pool where it
+   * is not. `engineName` is what a message calls an engine the project did not name.
    */
-  Open(
-    options: ResolvedOptions,
-    configured: Dialect | undefined,
-    engineName: string,
-  ): Promise<Driver>;
+  Open(options: ResolvedOptions, engineName: string): Promise<Driver>;
 }
 
 /** The engines one client library speaks to, and what the module knows of them before it loads that library. */

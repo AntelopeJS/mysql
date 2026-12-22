@@ -34,29 +34,8 @@ export interface Dialect {
   readonly capture: CaptureSyntax;
 }
 
-/** The module options a session pin depends on. */
-export interface SessionSettings {
-  /** Becomes the session's read timeout; unset leaves the server's. */
-  readonly statementTimeoutMs?: number;
-}
-
-/** What every connection runs before its first use, the limits that shape plans, and the engine's named locks. */
+/** The engine's named locks, which convergence takes turns by. */
 export interface SessionSyntax {
-  /**
-   * The one statement that pins a new connection: UTC, utf8mb4 with the binary NO PAD collation,
-   * strict mode without `NO_BACKSLASH_ESCAPES`, `PIPES_AS_CONCAT` or `ANSI_QUOTES`, English server
-   * messages, and a group concatenation limit no aggregate reaches.
-   */
-  pin(settings: SessionSettings): Sql;
-  /** Sets the session's read timeout to `ms`, where 0 leaves reads unbounded. */
-  statementTimeout(ms: number): Sql;
-  /**
-   * The statement, free of the read timeout where it writes or changes a table: MySQL's timeout
-   * bounds `SELECT` alone, and MariaDB's bounds every statement unless one lifts it for itself.
-   */
-  uncapped(statement: Sql): Sql;
-  /** The binary, NO PAD collation of every text column, literal and bound parameter. */
-  readonly binaryCollation: string;
   /** A lock name for a purpose and a scope, within the engine's name limit whatever the scope. */
   lockName(purpose: string, scope: string): string;
   /** Takes a named session lock without waiting; answers one row with `acquired` 1 or 0. */

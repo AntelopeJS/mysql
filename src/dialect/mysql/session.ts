@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import type { SessionSettings, SessionSyntax } from "../types";
+import type { SessionSyntax } from "../types";
 import type { Flavour } from "./flavour";
 import { type Sql, join, lit, sql } from "../../statement";
 import { MAX_IDENTIFIER_CHARS } from "./spelling";
@@ -29,6 +29,31 @@ const LOCK_PURPOSE_MAX_CHARS =
   2 * LOCK_SEPARATOR.length -
   LOCK_DIGEST_CHARS;
 
+/** The module options a session pin depends on. */
+interface SessionSettings {
+  /** Becomes the session's read timeout; unset leaves the server's. */
+  readonly statementTimeoutMs?: number;
+}
+
+/** What every connection of the family runs before its first use, and the limits that shape plans. */
+export interface FamilySession extends SessionSyntax {
+  /**
+   * The one statement that pins a new connection: UTC, utf8mb4 with the binary NO PAD collation,
+   * strict mode without `NO_BACKSLASH_ESCAPES`, `PIPES_AS_CONCAT` or `ANSI_QUOTES`, English server
+   * messages, and a group concatenation limit no aggregate reaches.
+   */
+  pin(settings: SessionSettings): Sql;
+  /** Sets the session's read timeout to `ms`, where 0 leaves reads unbounded. */
+  statementTimeout(ms: number): Sql;
+  /**
+   * The statement, free of the read timeout where it writes or changes a table: MySQL's timeout
+   * bounds `SELECT` alone, and MariaDB's bounds every statement unless one lifts it for itself.
+   */
+  uncapped(statement: Sql): Sql;
+  /** The binary, NO PAD collation of every text column, literal and bound parameter. */
+  readonly binaryCollation: string;
+}
+
 function Pin(flavour: Flavour, settings: SessionSettings): Sql {
   const assignments = [
     sql`NAMES utf8mb4 COLLATE ${lit(flavour.binaryCollation)}`,
@@ -56,7 +81,7 @@ function LockName(purpose: string, scope: string): string {
   return [LOCK_VENDOR, purpose, digest].join(LOCK_SEPARATOR);
 }
 
-export function SessionOf(flavour: Flavour): SessionSyntax {
+export function SessionOf(flavour: Flavour): FamilySession {
   return {
     pin: (settings) => Pin(flavour, settings),
     statementTimeout: (ms) => sql`SET SESSION ${flavour.readTimeout(ms)}`,

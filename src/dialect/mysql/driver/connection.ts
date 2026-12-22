@@ -16,6 +16,7 @@ import {
 } from "../../../driver";
 import { Bind, type Sql, sql } from "../../../statement";
 import type { Dialect } from "../../types";
+import type { MysqlDialect } from "..";
 import { SPELLING } from "../spelling";
 import { OpenRowStream } from "./row-stream";
 import { ReadGrowingSortBuffer } from "./sort-buffer";
@@ -102,7 +103,7 @@ export async function PreparesOn(
 export class MysqlConnection implements HeldConnection {
   public constructor(
     public readonly native: PoolConnection,
-    private readonly dialect: Dialect,
+    private readonly dialect: MysqlDialect,
     private readonly statementTimeoutMs: number | undefined,
   ) {}
 
