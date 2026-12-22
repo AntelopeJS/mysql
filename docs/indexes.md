@@ -90,4 +90,6 @@ To build the index:
 
 A comparison (`eq`, `lt`, `le`, `gt`, `ge`) whose operand reads an indexed field or path names the key column that holds it, so its index narrows the rows, and a test of the value itself decides them. Over a value key, a comparison as a string names the text column, and one as a number or a boolean names the number column. An index never changes which rows match, only how fast they are found. `get`, `getAll` and `between` on an index use its key parts. `orderBy` on an index sorts by its key parts, so the index serves the order. `orderBy` on a prefix key column sorts rows that share their first `w` characters in no defined order.
 
+A `lookup` whose local key is a list looks each element up in the other table's primary key when the other key is `_id`, or in an index that starts with the other key. The other key must be a declared string, number, boolean or date. On any other key, and on a query of the other table under `CROSS_INSTANCE`, the lookup tests every row it reads against each list.
+
 Declaring a field and an index on it is the most useful thing you can do for query performance. A path that no index names is read with `JSON_EXTRACT` on every row.
