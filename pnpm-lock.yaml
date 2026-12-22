@@ -43,11 +43,11 @@ importers:
         specifier: ~0.6.0
         version: 0.6.0(@antelopejs/interface-api@0.4.0(@antelopejs/interface-core@0.5.5))(@antelopejs/interface-core@0.5.5)(@antelopejs/interface-database@0.4.6(@antelopejs/interface-core@0.5.5))
       '@antelopejs/mysql':
-        specifier: ~0.2.13
-        version: 0.2.13(@types/node@22.20.8)
+        specifier: ~0.2.14
+        version: 0.2.14(@types/node@22.20.8)
       '@antelopejs/postgres':
-        specifier: ~0.4.2
-        version: 0.4.11
+        specifier: ~0.4.12
+        version: 0.4.12
       '@antelopejs/tooling-configs':
         specifier: ~0.11.0
         version: 0.11.13(knip@6.56.2(@clack/prompts@1.9.0))(oxfmt@0.81.0)(oxlint@1.96.0(oxlint-tsgolint@7.1.2000))
@@ -157,12 +157,12 @@ packages:
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
 
-  '@antelopejs/mysql@0.2.13':
-    resolution: {integrity: sha512-KURTiRUd54CdTeuAVw6rRpzFCYHqgCTuazUnp6c7D4Zqrpf4njvjNJzGHI5kZIbhAUgu0+ymGmgKcmfHjHEyAA==}
+  '@antelopejs/mysql@0.2.14':
+    resolution: {integrity: sha512-DY8TwBt6H0+co+ARPb2KtlCmlyqWX85Zw7xWRMPBtg6CuK0OVNwaxiFd96/LXiDN/YH1vQ6HaVfxCFIMqL4GCQ==}
     engines: {node: '>=22'}
 
-  '@antelopejs/postgres@0.4.11':
-    resolution: {integrity: sha512-t9dbnBwt2YphqRDxnA03CJguKoBfGeOREtUMuZOYQS7AJt2BTwPjn72AO4qVNANOVsg1cRsNB2GaqSLcjH2dFQ==}
+  '@antelopejs/postgres@0.4.12':
+    resolution: {integrity: sha512-mMgbWua0CuOdtxNx98lNk538wlAG5q7oEyS9ho6WfuR2mNW4q/GmHcqTdU5Cqzij0taKaVdZZmXi1JPL4VU56g==}
     engines: {node: '>=22'}
 
   '@antelopejs/tooling-configs@0.11.13':
@@ -2769,7 +2769,7 @@ snapshots:
     dependencies:
       '@antelopejs/interface-core': 0.5.5
 
-  '@antelopejs/mysql@0.2.13(@types/node@22.20.8)':
+  '@antelopejs/mysql@0.2.14(@types/node@22.20.8)':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
       '@antelopejs/interface-database': 0.4.6(@antelopejs/interface-core@0.5.5)
@@ -2778,7 +2778,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/node'
 
-  '@antelopejs/postgres@0.4.11':
+  '@antelopejs/postgres@0.4.12':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
       '@antelopejs/interface-database': 0.4.6(@antelopejs/interface-core@0.5.5)
