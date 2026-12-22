@@ -244,7 +244,7 @@ function RefuseOverCap(options: ResolvedOptions) {
   const open = CountOpenCursors();
   if (open >= options.maxOpenCursors) {
     throw new Error(
-      `cannot open another cursor: ${open} are open, which is the maxOpenCursors limit of ${options.maxOpenCursors}; read one to its end or close it, or raise maxOpenCursors (it defaults to half of pool.connectionLimit)`,
+      `cannot open another cursor: ${open} are open, which is the maxOpenCursors limit of ${options.maxOpenCursors}; read one to its end or close it, or raise maxOpenCursors (it defaults to half of the pool's connections)`,
     );
   }
 }

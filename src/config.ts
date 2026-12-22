@@ -50,17 +50,23 @@ export type { PoolSettings } from "./dialect/families";
 export interface Options {
   /** Whose tables this instance serves. Defaults to `owned`. */
   mode?: Mode;
-  /** MySQL connection string, `mysql://user:password@host:port/database`. */
+  /**
+   * Connection string, such as `postgres://user:password@host:port/database`. Its scheme names the
+   * engine unless `dialect` does.
+   */
   url?: string;
-  /** Additional `mysql2` pool options. The URL wins over a connection setting given in both. */
+  /**
+   * Additional pool options of the engine's client library, `pg` or `mysql2`. The URL wins over a
+   * connection setting given in both.
+   */
   pool?: PoolSettings;
-  /** Which engine's SQL to speak. Defaults to `auto`, detected from `SELECT VERSION()`. */
+  /** Which engine's SQL to speak. Defaults to `auto`: the URL's scheme, and the version the server reports. */
   dialect?: DialectSetting;
   /** Prefix applied to every generated table name. */
   schemaPrefix?: string;
   /** Schema convergence policy. Defaults to `safe`. */
   migrations?: MigrationMode;
-  /** The most rows one read of a cursor hands over. Defaults to 100. */
+  /** The most rows one read of a cursor hands over. Defaults to 1000 on PostgreSQL, and to 100 on MySQL and MariaDB. */
   cursorBatchSize?: number;
   /**
    * How long a cursor is kept open without a read before being reclaimed. Defaults to 60000. A read
@@ -71,13 +77,14 @@ export interface Options {
   /**
    * How many cursors may be open at once. An open cursor keeps one pooled connection for as long as
    * it is iterated, so a cursor past this number is refused instead of starving every other
-   * statement. Defaults to half of `pool.connectionLimit`, and to at least 1.
+   * statement. Defaults to half of the pool's connections, and to at least 1.
    */
   maxOpenCursors?: number;
   /**
-   * Read timeout applied to every pooled connection, as `max_execution_time`, which MySQL applies to
-   * `SELECT` statements only. Unset or 0 leaves reads unbounded. At most 31536000000, one year,
-   * since MariaDB refuses a longer `max_statement_time`.
+   * How long a statement may run on a pooled connection: `statement_timeout` on PostgreSQL, which
+   * bounds a write too, `max_execution_time` on MySQL and `max_statement_time` on MariaDB, which
+   * bound reads only. Unset or 0 leaves statements unbounded. At most 31536000000, one year, the
+   * longest MariaDB takes.
    */
   statementTimeoutMs?: number;
   /**
@@ -91,8 +98,9 @@ export interface Options {
   /** Change events read from the log per round trip. Defaults to 256. */
   changeBatchSize?: number;
   /**
-   * How often a write from another process is looked for while a feed is open. Defaults to 100.
-   * A write from this process wakes its feeds directly.
+   * How often a write from another process is looked for while a feed is open. Defaults to 5000 on
+   * PostgreSQL, where the server announces each write, and to 100 on MySQL and MariaDB. A write from
+   * this process wakes its feeds directly.
    */
   changePollIntervalMs?: number;
   /** The catalog an external instance answers. See {@link CatalogOptions}. */

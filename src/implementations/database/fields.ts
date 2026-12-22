@@ -192,9 +192,11 @@ function AssertDeclarable(
   path: string,
   names: NamingSyntax,
 ): void {
-  if (RESERVED_COLUMNS.includes(names.fold(name))) {
+  const folded = names.fold(name);
+  if (RESERVED_COLUMNS.includes(folded)) {
+    const reason = folded === name ? "" : "; column names compare without case";
     throw new Error(
-      `Field '${name}' on '${path}' uses a reserved column name (${RESERVED_COLUMNS.join(", ")}); column names compare without case`,
+      `Field '${name}' on '${path}' uses a reserved column name (${RESERVED_COLUMNS.join(", ")})${reason}`,
     );
   }
 }
