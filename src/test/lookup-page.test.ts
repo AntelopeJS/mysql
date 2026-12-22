@@ -102,16 +102,18 @@ describe("a page of rows with two lookups", function () {
     expect(await Named(page).run()).to.deep.equal(READ_ALL.slice(4, 7));
   });
 
-  it("answers the looked-up rows whole, where a map moves them", async () => {
-    const page = Projects().orderBy("rank").slice(4, 2);
-    const moved = LookedUp(page).map((row) => ({
-      lead: row.key("lead"),
-      backup: row.key("backup"),
-    }));
-    expect(await moved.run()).to.deep.equal([
-      { lead: Whole(4), backup: Whole(5) },
-      { lead: Whole(5), backup: Whole(6) },
-    ]);
+  it("answers page after page, each run of the one statement a connection prepared for them", async () => {
+    for (let from = 0; from < PROJECT_COUNT; from += 10) {
+      const page = Projects().orderBy("rank").slice(from, 2);
+      const moved = LookedUp(page).map((row) => ({
+        lead: row.key("lead"),
+        backup: row.key("backup"),
+      }));
+      expect(await moved.run(), `from ${from}`).to.deep.equal([
+        { lead: Whole(from), backup: Whole(from + 1) },
+        { lead: Whole(from + 1), backup: Whole(from + 2) },
+      ]);
+    }
   });
 
   it("answers the page a slice past the lookups takes, whatever comes before it", async () => {
