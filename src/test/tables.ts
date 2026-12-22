@@ -15,7 +15,7 @@ const DIGITS = sql`(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION AL
 
 /** The physical name of a schema's table under the configured prefix. */
 export function PhysicalTable(schemaId: string, tableId = "items"): string {
-  return GetDialect().names.table(GetSchemaPrefix(), schemaId, tableId);
+  return GetDialect().names.table(GetSchemaPrefix(), schemaId, tableId).table;
 }
 
 /** Answers a statement's rows, read on `held` or else on a pooled connection of its own. */

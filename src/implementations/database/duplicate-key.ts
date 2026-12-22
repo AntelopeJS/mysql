@@ -89,6 +89,8 @@ function PartSources(part: KeyPart): string[] {
       return [part.key.source];
     case "value":
       return [part.key.text.source, part.key.number.source];
+    case "expression":
+      return [part.source];
     default:
       return [part.column];
   }

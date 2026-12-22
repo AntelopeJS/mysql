@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import type {
+  IndexDefinition,
   SchemaDefinition,
   TableDefinition,
 } from "@antelopejs/interface-database/schema";
@@ -16,12 +17,19 @@ import {
   ServesCrossInstance,
 } from "../../implementations/database/plan";
 import type { KeyPart } from "../../implementations/database/paths";
+import { IsArray } from "../../implementations/database/types";
 
 const MYSQL = DIALECTS.mysql;
 const CONTEXT: PlanContext = { prefix: "", dialect: MYSQL };
 const NO_ELEMENT_INDEX: PlanContext = {
   prefix: "",
-  dialect: { ...MYSQL, session: { ...MYSQL.session, multiValuedIndex: false } },
+  dialect: {
+    ...MYSQL,
+    indexes: {
+      ...MYSQL.indexes,
+      elements: { ...MYSQL.indexes.elements, supported: false },
+    },
+  },
 };
 
 function Plan(
@@ -53,7 +61,9 @@ function Parts(index: IndexPlan): string[] {
       case "stored":
         return `${part.kind}:${part.column}`;
       case "elements":
-        return `elements:${part.column}:${part.elem.kind}`;
+        return `elements:${part.column}:${IsArray(part.type) ? part.type.elem.kind : part.type.kind}`;
+      case "expression":
+        return `expression:${part.field}`;
       case "key": {
         const { key } = part;
         const fit = "fit" in key ? `:${key.fit.kind}${key.fit.width}` : "";
@@ -479,8 +489,15 @@ describe("IndexFields and ServesCrossInstance", () => {
   });
 
   it("serves a cross-instance read only from a crossInstance declaration", () => {
-    expect(ServesCrossInstance({ crossInstance: true })).to.equal(true);
-    expect(ServesCrossInstance({ multi: true })).to.equal(false);
-    expect(ServesCrossInstance({})).to.equal(false);
+    const definition: TableDefinition = {
+      fields: { tags: "string[]" },
+      indexes: {},
+    };
+    const model = ParseTable(definition, "shop.items", MYSQL.names);
+    const serves = (index: IndexDefinition) =>
+      ServesCrossInstance("tags", index, model, MYSQL);
+    expect(serves({ crossInstance: true })).to.equal(true);
+    expect(serves({ multi: true })).to.equal(false);
+    expect(serves({})).to.equal(false);
   });
 });

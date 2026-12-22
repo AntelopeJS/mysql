@@ -2,6 +2,7 @@ import type { Dialect } from "../types";
 import { type Flavour, MYSQL } from "./flavour";
 import { SPELLING } from "./spelling";
 import { NAMES } from "./names";
+import { IndexesOf } from "./indexes";
 import { SessionOf } from "./session";
 import { SqlCoreOf } from "./sql-core";
 import { JsonOf } from "./sql-json";
@@ -31,6 +32,7 @@ export function FamilyDialect(flavour: Flavour): Dialect {
     name: flavour.name,
     spelling: SPELLING,
     names: NAMES,
+    indexes: IndexesOf(flavour),
     session: SessionOf(flavour),
     sql,
     errors,

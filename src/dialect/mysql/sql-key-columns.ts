@@ -2,7 +2,11 @@ import type { JsonKind, KeyColumnSyntax, ScalarKind } from "../sql-types";
 import type { KeyColumn } from "../../implementations/database/paths";
 import { type Sql, lit, sql } from "../../statement";
 import type { Flavour } from "./flavour";
+import { KeyColumnName } from "./names";
 import { Is, Unquoted } from "./sql-json-kinds";
+
+/** InnoDB's key length limit with the DYNAMIC row format, in bytes. */
+const KEY_BUDGET_BYTES = 3072;
 
 /** MySQL's own order of JSON kinds, lowest first, as `ORDER BY` sorts a JSON column. */
 const RANKS: Readonly<Record<JsonKind, number>> = {
@@ -59,6 +63,8 @@ export function KeyColumnsOf(
     "ranked-number": (value) => RankedNumber(value, jsonTrue),
   };
   return {
+    name: KeyColumnName,
+    budgetBytes: KEY_BUDGET_BYTES,
     held: (read, value) => held[read](value),
     ranks: RANKS,
     tagged: Tagged,

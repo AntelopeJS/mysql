@@ -178,7 +178,7 @@ describe("indexes declared on a populated table", function () {
     expect(
       built.map(({ name, unique, comment }) => ({ name, unique, comment })),
     ).to.deep.equal(expected);
-    const multi = GetDialect().session.multiValuedIndex ? ["tags"] : [];
+    const multi = GetDialect().indexes.elements.supported ? ["tags"] : [];
     expect(built.map((index) => index.name)).to.deep.equal([
       "color",
       "owner",
@@ -205,7 +205,7 @@ describe("indexes declared on a populated table", function () {
       }
     }
     expect(built.get("sku__g")).to.not.contain("_instance");
-    if (GetDialect().session.multiValuedIndex) {
+    if (GetDialect().indexes.elements.supported) {
       expect(built.get("tags")).to.match(/as char\(512\) array/);
     }
   });
@@ -232,7 +232,7 @@ describe("indexes declared on a populated table", function () {
         sql`${scoped} ${ValueKeyEquals(schemaId, "wholeTitle", "object", '{"en": "title 7", "fr": "titre 7"}')}`,
       ],
     ];
-    if (GetDialect().session.multiValuedIndex) {
+    if (GetDialect().indexes.elements.supported) {
       lookups.push([
         "tags",
         sql`${scoped} 'tag-7' MEMBER OF (JSON_EXTRACT(tags, '$'))`,

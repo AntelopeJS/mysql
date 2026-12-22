@@ -70,7 +70,7 @@ describe("a membership test on a column with a multi-valued index", function () 
   it("reads the index's elements for `includes`, and finds the same rows", async () => {
     const query = Items().filter((row) => row.key("tags").includes("tag-7"));
     expect(await ElementsRead(query)).to.equal(
-      GetDialect().session.multiValuedIndex ? 1 : 0,
+      GetDialect().indexes.elements.supported ? 1 : 0,
     );
     const found = await query.run();
     expect(found.map((item) => item._id).sort()).to.deep.equal(["i6", "i7"]);
@@ -79,7 +79,7 @@ describe("a membership test on a column with a multi-valued index", function () 
   it("reads the index's elements for a key looked up in a `multi` index", async () => {
     const query = Items().getAll("tag-7", "tags");
     expect(await ElementsRead(query)).to.equal(
-      GetDialect().session.multiValuedIndex ? 1 : 0,
+      GetDialect().indexes.elements.supported ? 1 : 0,
     );
     const found = await query.run();
     expect(found.map((item) => item._id).sort()).to.deep.equal(["i6", "i7"]);

@@ -24,7 +24,7 @@ const DECLARED: SchemaDefinition = {
   },
 };
 
-const TABLE = ident(DIALECTS.mysql.names.table("", SCHEMA_ID, "items"));
+const TABLE = ident(DIALECTS.mysql.names.table("", SCHEMA_ID, "items").table);
 
 /**
  * `typed` holds a value of each declared type; `mistyped` holds values none of the columns can take;

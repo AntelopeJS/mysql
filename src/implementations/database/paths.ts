@@ -1,4 +1,5 @@
-import type { Dialect, NamingSyntax } from "../../dialect";
+import type { KeyColumnSyntax } from "../../dialect/sql-types";
+import type { Sql } from "../../statement";
 import type { TableModel } from "./fields";
 import { IsJsonBacked, KeyTypesOf, type SqlType } from "./types";
 import {
@@ -115,10 +116,19 @@ export type KeyPart =
   | { readonly kind: "key"; readonly field: string; readonly key: KeyColumn }
   | { readonly kind: "value"; readonly field: string; readonly key: ValueKey }
   | {
+      /** The expression a read of the field compiles to, on an engine whose index is built over it. */
+      readonly kind: "expression";
+      readonly field: string;
+      /** The stored column the expression reads. */
+      readonly source: string;
+      readonly sql: Sql;
+    }
+  | {
       readonly kind: "elements";
       readonly field: string;
       readonly column: string;
-      readonly elem: SqlType;
+      /** The field's declared type, whose elements are keyed. */
+      readonly type: SqlType;
     };
 
 const PATH_SEPARATOR = ".";
@@ -297,56 +307,56 @@ function HasText(draft: Draft): boolean {
 
 /** The name and the signature of a key column, from everything its definition depends on. */
 function Named(
-  names: NamingSyntax,
+  syntax: KeyColumnSyntax,
   source: string,
   path: JsonPath,
   signature: string,
 ) {
   const words = source === EXTRA_COLUMN ? path : [source, ...path];
   const definition = `${SIGNATURE_PREFIX}:${signature}:${source}:${JSON.stringify(path)}`;
-  return { name: names.keyColumn(words, definition), definition };
+  return { name: syntax.name(words, definition), definition };
 }
 
 function ScalarColumnOf(
-  names: NamingSyntax,
+  syntax: KeyColumnSyntax,
   source: string,
   path: JsonPath,
   read: ScalarRead,
 ): ScalarKeyColumn {
-  return { ...Named(names, source, path, read), source, path, read };
+  return { ...Named(syntax, source, path, read), source, path, read };
 }
 
 function TextColumnOf(
-  names: NamingSyntax,
+  syntax: KeyColumnSyntax,
   source: string,
   path: JsonPath,
   read: TextRead,
   fit: KeyFit,
 ): TextKeyColumn {
   const signature = `${read}:${fit.kind}:${fit.width}`;
-  return { ...Named(names, source, path, signature), source, path, read, fit };
+  return { ...Named(syntax, source, path, signature), source, path, read, fit };
 }
 
 function KeyColumnOf(
-  names: NamingSyntax,
+  syntax: KeyColumnSyntax,
   draft: Extract<Draft, { kind: "key" }>,
   fit: KeyFit,
 ): KeyColumn {
   const { source, path, read } = draft;
   return IsTextRead(read)
-    ? TextColumnOf(names, source, path, read, fit)
-    : ScalarColumnOf(names, source, path, read);
+    ? TextColumnOf(syntax, source, path, read, fit)
+    : ScalarColumnOf(syntax, source, path, read);
 }
 
 function ValueKeyOf(
-  names: NamingSyntax,
+  syntax: KeyColumnSyntax,
   draft: Extract<Draft, { kind: "value" }>,
   fit: KeyFit,
 ): ValueKey {
   const { source, path } = draft;
   return {
-    text: TextColumnOf(names, source, path, "ranked-text", fit),
-    number: ScalarColumnOf(names, source, path, "ranked-number"),
+    text: TextColumnOf(syntax, source, path, "ranked-text", fit),
+    number: ScalarColumnOf(syntax, source, path, "ranked-number"),
   };
 }
 
@@ -383,38 +393,39 @@ export function KeyColumnsOf(part: KeyPart): KeyColumn[] {
 function TextWidth(
   indexId: string,
   drafts: readonly Draft[],
-  { keyBudgetBytes }: Dialect["session"],
+  { budgetBytes }: KeyColumnSyntax,
 ): number {
   const fixed = drafts.reduce((sum, draft) => sum + DraftBytes(draft), 0);
   const textParts = drafts.filter(HasText).length;
-  const remaining = keyBudgetBytes - INSTANCE_BYTES - fixed;
+  const remaining = budgetBytes - INSTANCE_BYTES - fixed;
   const width =
     textParts === 0 ? 0 : Math.floor(remaining / BYTES_PER_CHAR / textParts);
   if (remaining < 0 || (textParts > 0 && width < 1)) {
     throw new Error(
-      `Index '${indexId}' needs ${INSTANCE_BYTES} bytes for the instance and ${fixed} for its fixed-width fields, which leaves ${remaining} of the ${keyBudgetBytes}-byte key for ${textParts} text field(s); drop a field from the index`,
+      `Index '${indexId}' needs ${INSTANCE_BYTES} bytes for the instance and ${fixed} for its fixed-width fields, which leaves ${remaining} of the ${budgetBytes}-byte key for ${textParts} text field(s); drop a field from the index`,
     );
   }
   return width;
 }
 
 /**
- * The key parts of a btree index over `fields`, `_instance` excluded: stored columns where a field
- * is one, key columns everywhere else, text key columns sized from the key budget.
+ * The key parts of a btree index over `fields`, `_instance` excluded, on an engine that keys an
+ * index on columns: stored columns where a field is one, key columns everywhere else, text key
+ * columns sized from the key budget.
  */
-export function KeyParts(
+export function ColumnKeyParts(
   indexId: string,
   fields: readonly string[],
   unique: boolean,
   model: TableModel,
-  { names, session }: Dialect,
+  syntax: KeyColumnSyntax,
 ): KeyPart[] {
   const drafts = fields.map((field) =>
     DraftOf(ResolveIndexField(indexId, field, model)),
   );
   const fit: KeyFit = {
     kind: unique ? "exact" : "prefix",
-    width: TextWidth(indexId, drafts, session),
+    width: TextWidth(indexId, drafts, syntax),
   };
   return drafts.map((draft, position): KeyPart => {
     const field = fields[position];
@@ -422,9 +433,9 @@ export function KeyParts(
       case "stored":
         return { kind: "stored", field, column: draft.column };
       case "value":
-        return { kind: "value", field, key: ValueKeyOf(names, draft, fit) };
+        return { kind: "value", field, key: ValueKeyOf(syntax, draft, fit) };
       case "key":
-        return { kind: "key", field, key: KeyColumnOf(names, draft, fit) };
+        return { kind: "key", field, key: KeyColumnOf(syntax, draft, fit) };
     }
   });
 }

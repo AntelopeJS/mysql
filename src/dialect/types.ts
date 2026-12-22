@@ -6,6 +6,7 @@ import type { CatalogSyntax, DdlSyntax } from "./ddl";
 import type { ExternalSyntax } from "./external";
 import type { CaptureSyntax } from "./capture";
 import type { NamingSyntax } from "./names";
+import type { IndexSyntax } from "./index-types";
 
 /**
  * The only thing the compiler, the planners and the runtimes know about an engine.
@@ -23,6 +24,7 @@ export interface Dialect {
   /** How the engine writes an identifier, a literal and a placeholder. */
   readonly spelling: Spelling;
   readonly names: NamingSyntax;
+  readonly indexes: IndexSyntax;
   readonly session: SessionSyntax;
   readonly sql: SqlSyntax;
   readonly errors: ErrorSyntax;
@@ -55,12 +57,6 @@ export interface SessionSyntax {
   uncapped(statement: Sql): Sql;
   /** The binary, NO PAD collation of every text column, literal and bound parameter. */
   readonly binaryCollation: string;
-  /** The most bytes an index key may span, `_instance` included. */
-  readonly keyBudgetBytes: number;
-  /** The most columns one index may key on, `_instance` included. */
-  readonly maxKeyColumns: number;
-  /** Whether a `multi` index over a JSON array can be built as a multi-valued index. */
-  readonly multiValuedIndex: boolean;
   /** A lock name for a purpose and a scope, within the engine's name limit whatever the scope. */
   lockName(purpose: string, scope: string): string;
   /** Takes a named session lock, waiting at most `waitSeconds`; answers one row with `acquired` 1 or 0. */

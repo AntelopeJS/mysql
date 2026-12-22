@@ -65,8 +65,16 @@ export interface Walk {
   aggregate(select: Sql, where?: Sql): Sql;
 }
 
-/** What the generated columns an index keys on hold for the JSON value each reads. */
+/**
+ * The generated columns an index keys on, on an engine that serves a read from an index only where
+ * the read names an indexed column: how they are named and sized, and what each holds for the JSON
+ * value it reads.
+ */
 export interface KeyColumnSyntax {
+  /** The name of a key column over the readable `words` it reads, one per definition. */
+  readonly name: (words: readonly string[], definition: string) => string;
+  /** The most bytes an index key may span, `_instance` included, which bounds its text columns. */
+  readonly budgetBytes: number;
   /**
    * What a key column of `read` holds for the value read out of its source, before it is cut to its
    * width. The column's generation expression and the compiler's read of the same value are this

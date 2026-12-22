@@ -20,6 +20,7 @@ import {
 } from "../../implementations/database/utils";
 import type { SqlSyntax } from "../types";
 import type { Flavour } from "./flavour";
+import { UnplannedExpression } from "./indexes";
 import { type FamilyJson, KeyPath } from "./sql-json";
 
 /** The family's expressions, its key columns' included. */
@@ -183,6 +184,8 @@ function IndexPart(engine: Engine, part: KeyPart): Sql {
       );
     case "elements":
       return sql`(CAST(${engine.sql.json.indexedElements(ident(part.column))} AS CHAR(${int(ELEMENT_CHARS)}) ARRAY))`;
+    case "expression":
+      throw UnplannedExpression(part.field);
   }
 }
 

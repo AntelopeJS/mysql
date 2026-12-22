@@ -1,8 +1,10 @@
 import { expect } from "chai";
 
 import { DIALECTS } from "../../dialect";
+import { KeyColumnsIn } from "../../implementations/database/value-key";
 
 const NAMES = DIALECTS.mysql.names;
+const KeyColumnName = KeyColumnsIn(DIALECTS.mysql).name;
 
 const LONG = "a".repeat(100);
 
@@ -32,27 +34,31 @@ describe("MySQL's fit", () => {
 
 describe("generated names", () => {
   it("joins the prefix, the schema id and the table id into the table name", () => {
-    expect(NAMES.table("app_", "shop", "orders")).to.equal("app_shop__orders");
-    expect(NAMES.table("", "shop", "orders")).to.equal("shop__orders");
-    expect(NAMES.table("", LONG, "orders")).to.have.length(64);
+    expect(NAMES.table("app_", "shop", "orders")).to.deep.equal({
+      table: "app_shop__orders",
+    });
+    expect(NAMES.table("", "shop", "orders").table).to.equal("shop__orders");
+    expect(NAMES.table("", LONG, "orders").table).to.have.length(64);
   });
 
   it("names an index after its id, since index names are per table", () => {
-    expect(NAMES.index("customerId")).to.equal("customerId");
-    expect(NAMES.twin("customerId")).to.equal("customerId__g");
+    expect(NAMES.index("orders", "customerId")).to.equal("customerId");
+    expect(NAMES.twin("orders", "customerId")).to.equal("customerId__g");
   });
 
   it("moves an index id off the name only the primary key may use", () => {
-    expect(NAMES.index("primary")).to.match(/^primary_[0-9a-f]{8}$/);
-    expect(NAMES.index("PRIMARY")).to.match(/^PRIMARY_[0-9a-f]{8}$/);
-    expect(NAMES.index("primary")).to.not.equal(NAMES.index("PRIMARY"));
+    expect(NAMES.index("orders", "primary")).to.match(/^primary_[0-9a-f]{8}$/);
+    expect(NAMES.index("orders", "PRIMARY")).to.match(/^PRIMARY_[0-9a-f]{8}$/);
+    expect(NAMES.index("orders", "primary")).to.not.equal(
+      NAMES.index("orders", "PRIMARY"),
+    );
   });
 
   it("names a key column readably, within the limit, and apart for each definition", () => {
-    const name = NAMES.keyColumn(["title", "fr"], "definition-1");
+    const name = KeyColumnName(["title", "fr"], "definition-1");
     expect(name).to.match(/^__k_title_fr_[0-9a-f]{8}$/);
-    expect(NAMES.keyColumn(["title", "fr"], "definition-2")).to.not.equal(name);
-    expect(NAMES.keyColumn([LONG, "x.y"], "d")).to.have.length(64);
-    expect(NAMES.keyColumn(["a b", "c`d"], "d")).to.match(/^__k_a_b_c_d_/);
+    expect(KeyColumnName(["title", "fr"], "definition-2")).to.not.equal(name);
+    expect(KeyColumnName([LONG, "x.y"], "d")).to.have.length(64);
+    expect(KeyColumnName(["a b", "c`d"], "d")).to.match(/^__k_a_b_c_d_/);
   });
 });

@@ -49,6 +49,8 @@ const MASKED_JSON: JsonSyntax = {
   canonicalNumber: (value) => Marked(value),
   order: (value) => [Marked(value)],
   keyColumns: {
+    name: (words) => words.join("_"),
+    budgetBytes: 3072,
     held: (_read, value) => Marked(value),
     ranks: { null: 0, number: 1, string: 2, object: 3, array: 4, boolean: 5 },
     tagged: (_rank, text) => Marked(...Present(text)),

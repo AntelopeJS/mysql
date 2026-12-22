@@ -1,3 +1,9 @@
+/** Where a table lives: its name, and the namespace that holds it where the engine gives each schema id one. */
+export interface TableName {
+  readonly namespace?: string;
+  readonly table: string;
+}
+
 /** How an engine names what the module creates, within its own limit on a name's length. */
 export interface NamingSyntax {
   /**
@@ -9,14 +15,15 @@ export interface NamingSyntax {
   /** A name as the engine compares it: two names that fold alike are one name. */
   fold(name: string): string;
   /** The physical table of a schema's table. */
-  table(prefix: string, schemaId: string, tableId: string): string;
+  table(prefix: string, schemaId: string, tableId: string): TableName;
   /** The physical name of a declared index. */
-  index(indexId: string): string;
+  index(tableId: string, indexId: string): string;
   /** The physical name of the unprefixed twin a `crossInstance` index also gets. */
-  twin(indexId: string): string;
+  twin(tableId: string, indexId: string): string;
   /**
-   * The name of a generated key column: the readable words of what it reads and a digest of its
-   * whole definition, so two definitions never share a name and one always gets the same one.
+   * Where an index's replacement is built before it takes the index's name, on an engine that keeps
+   * the index of a drifted definition serving meanwhile. Such an engine names its indexes among its
+   * tables, so every one of these names is distinct within a schema.
    */
-  keyColumn(words: readonly string[], definition: string): string;
+  readonly replacement?: (index: string) => string;
 }

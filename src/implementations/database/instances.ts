@@ -7,6 +7,7 @@ import {
   OnDedicatedConnection,
   Read,
 } from "../../connection";
+import { TableReference } from "./plan";
 import { INSTANCES, SchemaKey } from "./registry";
 import {
   DEFAULT_INSTANCE_ID,
@@ -59,7 +60,7 @@ export async function DestroyInstance(
   await OnDedicatedConnection(async (session) => {
     await session.apply(sql`START TRANSACTION`);
     for (const tableId of tableIds) {
-      const table = ident(names.table(prefix, schemaId, tableId));
+      const table = TableReference(names.table(prefix, schemaId, tableId));
       await session.write(
         sql`DELETE FROM ${table} WHERE ${ident(INSTANCE_COLUMN)} = ${instanceId}`,
       );

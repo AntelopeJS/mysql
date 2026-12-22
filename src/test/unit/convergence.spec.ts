@@ -48,6 +48,7 @@ function PartColumns(part: KeyPart): (string | undefined)[] {
     case "value":
       return KeyColumnsOf(part).map((key) => key.name);
     case "elements":
+    case "expression":
       return [undefined];
     default:
       return [part.column];

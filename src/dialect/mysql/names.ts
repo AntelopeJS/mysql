@@ -40,14 +40,21 @@ function Fold(name: string): string {
  * Index names are per table in MySQL, so the index id is the name; an id that reads as `PRIMARY`,
  * which only the primary key may use, is suffixed.
  */
-function IndexName(indexId: string): string {
+function IndexName(_tableId: string, indexId: string): string {
   const name = Fit(indexId);
   return Fold(name) === PRIMARY_KEY_NAME
     ? `${name}${DIGEST_SEPARATOR}${Digest(indexId)}`
     : name;
 }
 
-function KeyColumnName(words: readonly string[], definition: string): string {
+/**
+ * The readable words of what a key column reads and a digest of its whole definition, so two
+ * definitions never share a name and one always gets the same one.
+ */
+export function KeyColumnName(
+  words: readonly string[],
+  definition: string,
+): string {
   const readable = Array.from(words.join("_").replace(UNREADABLE, "_"))
     .slice(0, KEY_COLUMN_READABLE_CHARS)
     .join("");
@@ -61,9 +68,9 @@ function KeyColumnName(words: readonly string[], definition: string): string {
 export const NAMES: NamingSyntax = {
   fit: Fit,
   fold: Fold,
-  table: (prefix, schemaId, tableId) =>
-    Fit(`${prefix}${schemaId}${TABLE_SEPARATOR}${tableId}`),
+  table: (prefix, schemaId, tableId) => ({
+    table: Fit(`${prefix}${schemaId}${TABLE_SEPARATOR}${tableId}`),
+  }),
   index: IndexName,
-  twin: (indexId) => Fit(`${indexId}${CROSS_INSTANCE_INDEX_SUFFIX}`),
-  keyColumn: KeyColumnName,
+  twin: (_tableId, indexId) => Fit(`${indexId}${CROSS_INSTANCE_INDEX_SUFFIX}`),
 };

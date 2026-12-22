@@ -63,9 +63,15 @@ function RefusedIndexWarning(schemaId: string, refusal: IndexRefusal): string {
 }
 
 /** The declared indexes of a table no unprefixed physical index backs. */
-function UnservedIndexes(table: TableDefinition): Set<string> {
+function UnservedIndexes(
+  table: TableDefinition,
+  model: TableModel,
+): Set<string> {
+  const dialect = GetDialect();
   const indexes = Object.entries(table.indexes ?? {});
-  const unserved = indexes.filter(([, index]) => !ServesCrossInstance(index));
+  const unserved = indexes.filter(
+    ([indexId, index]) => !ServesCrossInstance(indexId, index, model, dialect),
+  );
   return new Set(unserved.map(([indexId]) => indexId));
 }
 
@@ -86,10 +92,18 @@ function ScanNotice(
   };
 }
 
-function SchemaScanNotices(schemaId: string, schema: SchemaDefinition) {
+function SchemaScanNotices(
+  schemaId: string,
+  schema: SchemaDefinition,
+  model: SchemaModel,
+) {
   const notices: TableScanNotices = {};
   for (const [tableId, table] of Object.entries(schema)) {
-    notices[tableId] = ScanNotice(schemaId, tableId, UnservedIndexes(table));
+    notices[tableId] = ScanNotice(
+      schemaId,
+      tableId,
+      UnservedIndexes(table, model[tableId]),
+    );
   }
   return notices;
 }
@@ -175,7 +189,7 @@ async function initialize(
     schemaId,
     new Map(planned.tables.map((plan) => [plan.tableId, plan])),
   );
-  scanNotices.set(schemaId, SchemaScanNotices(schemaId, schema));
+  scanNotices.set(schemaId, SchemaScanNotices(schemaId, schema, model));
   await ConvergeTables(schemaId, planned.tables, GetOptions().migrations);
   if (unconverged.get(schemaId) !== registration) {
     return;

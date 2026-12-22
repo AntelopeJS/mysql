@@ -345,6 +345,10 @@ export class ColumnRowSource implements RowSource {
         const value = this.field(part.field);
         return { value, order: SortTerms(this.dialect, value) };
       }
+      case "expression": {
+        const value = NamedField(this.dialect, this, part.field);
+        return { value, order: SortTerms(this.dialect, value) };
+      }
       case "value":
         return this.valued(part.field, part.key);
       case "key":
