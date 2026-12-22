@@ -1,6 +1,6 @@
 ---
 name: formal-mariadb-read-warnings
-description: Interleaving check, with fast-check over a fake MariaDB 11.8, that a read of @antelopejs/mysql (a plain read, a write, a cursor of one or more batches, a feed poll) never hands its caller a row MariaDB nulled for a document nested past its limit or cut at max_allowed_packet, and leaves no warning on the connection for its next statement (connection.ts, row-stream.ts and warnings.ts of src/dialect/mysql/driver/, src/dialect/mysql/checked-rows.ts, the warnings syntax of src/dialect/mysql/capture.ts and the session pin of src/dialect/mariadb/index.ts). Use when a change touches any of those files or the way a read learns its statement's warnings, or needs proof that a MariaDB read never answers a wrong row.
+description: Interleaving check, with fast-check over a fake MariaDB 11.8, that a read of @antelopejs/mysql (a plain read, a write, a cursor of one or more batches, a feed poll) never hands its caller a row MariaDB nulled for a document nested past its limit or cut at max_allowed_packet, and leaves no warning on the connection for its next statement (src/dialect/mysql/driver/connection.ts, src/dialect/mysql/driver/row-stream.ts, src/dialect/mysql/driver/warnings.ts, src/dialect/mysql/checked-rows.ts, the warnings syntax of src/dialect/mysql/capture.ts and the session pin of src/dialect/mariadb/index.ts). Use when a change touches any of those files or the way a read learns its statement's warnings, or needs proof that a MariaDB read never answers a wrong row.
 ---
 
 # Formal check: MariaDB reads never hand over a cut value
@@ -70,7 +70,7 @@ What the check covers, at the sync commit:
 | File | What runs | Functions |
 | --- | --- | --- |
 | `src/connection.ts` | the real code | `Read`, `Write`, `AcquireConnection`, `Connect` |
-| `src/dialect/mysql/driver/index.ts`, `connection.ts` | the real code | `Open`, `Pin`, `ReadRows`, and the `read`, `write` and `stream` of `MysqlConnection` |
+| `src/dialect/mysql/driver/index.ts`, `src/dialect/mysql/driver/connection.ts` | the real code | `Open`, `Pin`, `ReadRows`, and the `read`, `write` and `stream` of `MysqlConnection` |
 | `src/dialect/mysql/driver/warnings.ts` | the real code | `WarnedFailure`, `CutBehind`, `CheckedBehind`, `Listed` |
 | `src/dialect/mysql/driver/row-stream.ts` | the real code | `OpenRowStream` and its `Settle`, `Take`, `Snapshotted`, `Ended`, `close` |
 | `src/dialect/mysql/checked-rows.ts` | the real code | `CheckedRows`, `CheckFailed` |

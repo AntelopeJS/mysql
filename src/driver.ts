@@ -2,7 +2,7 @@ import type { Dialect } from "./dialect";
 import type { Sql } from "./statement";
 
 /** A value a result column arrives as: JSON, dates and big numbers as text. */
-export type Cell = string | number | null | Buffer;
+type Cell = string | number | null | Buffer;
 
 /** One result row, keyed by column alias. */
 export type Row = ReadonlyMap<string, Cell>;
