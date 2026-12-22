@@ -87,6 +87,11 @@ function TextArray(texts: readonly string[]): Sql {
   return sql`array[${join(texts.map(lit), COMMA)}]::text[]`;
 }
 
+/** `?&` finds a list's elements too, so the document is tested for an object first; a GIN index serves both. */
+function HasKey(document: Sql, key: string): Sql {
+  return sql`(${document} @> ${EMPTY_OBJECT} AND ${document} ?& ${TextArray([key])})`;
+}
+
 /**
  * `jsonb_agg` keeps the order of its input without promising it, so the order is named, and it
  * answers SQL NULL over no row.
@@ -187,7 +192,7 @@ export const JSON_SYNTAX: JsonSyntax = {
     entries.length === 0
       ? document
       : sql`(${document} || ${BuiltObject(entries)})`,
-  hasKey: (document, key) => sql`(${document} ? ${lit(key)})`,
+  hasKey: HasKey,
   includes: (array, element) =>
     sql`(${array} @> jsonb_build_array(${element}))`,
   indexedElements: (column) => column,

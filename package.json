@@ -60,7 +60,9 @@
     "@antelopejs/interface-core": "~0.5.1",
     "@antelopejs/interface-database": "~0.4.6",
     "@antelopejs/interface-database-catalog": "~0.1.1",
-    "mysql2": "^3.24.6"
+    "mysql2": "^3.24.6",
+    "pg": "^8.23.1",
+    "pg-connection-string": "^2.14.1"
   },
   "devDependencies": {
     "@antelopejs/api": "~1.8.0",
@@ -70,9 +72,11 @@
     "@antelopejs/postgres": "~0.4.2",
     "@antelopejs/tooling-configs": "~0.11.0",
     "@testcontainers/mysql": "^12.2.1",
+    "@testcontainers/postgresql": "^12.2.3",
     "@types/chai": "^5.0.0",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
     "chai": "^6.0.0",
     "fast-check": "^4.10.2",
     "knip": "^6.34.0",
