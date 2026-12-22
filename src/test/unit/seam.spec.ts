@@ -11,6 +11,7 @@ import type {
   ScalarSyntax,
 } from "../../dialect/sql-types";
 import type { TimeSyntax } from "../../dialect/sql-time-types";
+import type { RowMatch, WriteSyntax } from "../../dialect/write-types";
 import { type Bound, type Sql, join, sql } from "../../statement";
 import {
   Compile,
@@ -137,7 +138,6 @@ const MASKED_TIME: TimeSyntax = {
 const MASKED_ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => Marked(left, right),
   limit: () => Marked(),
-  materialize: () => Marked(),
   lookup: (subselect) => ({ join: Marked(subselect), value: Marked() }),
   joinScope: (column, value) => Marked(column, value),
   nestedLoopJoin: false,
@@ -147,11 +147,33 @@ const MASKED_ROWS: RowSyntax = {
   aggregatesGroupTerms: false,
 };
 
+function Matches(on: readonly RowMatch[]): Sql[] {
+  return on.flatMap(({ written, selected }) => [written, selected]);
+}
+
+const MASKED_WRITES: WriteSyntax = {
+  locksRead: false,
+  before: "written",
+  assignment: (_alias, _column, value) => Marked(value),
+  assignments: (_alias, _columns, document, values) =>
+    Marked(...values(document.value)),
+  update: ({ table, read, on }, { set, where }) =>
+    Marked(table, read, ...Matches(on), set, ...where),
+  remove: ({ table, read, on }) => Marked(table, read, ...Matches(on)),
+  conflict: {
+    clause: (_key, set) => Marked(set),
+    incoming: () => Marked(),
+    merged: (stored, incoming) => Marked(stored, incoming),
+    together: (statements) => Marked(...statements),
+  },
+};
+
 const MASKED_SYNTAX: CompilerSyntax = {
   json: MASKED_JSON,
   scalar: MASKED_SCALAR,
   time: MASKED_TIME,
   rows: MASKED_ROWS,
+  writes: MASKED_WRITES,
 };
 
 /**

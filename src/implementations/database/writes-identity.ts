@@ -6,14 +6,15 @@ import {
 } from "@antelopejs/interface-database/common";
 
 import type { Dialect } from "../../dialect";
-import { type Sql, ident, join, sql } from "../../statement";
+import type { TargetedRows } from "../../dialect/write-types";
+import { type Sql, join, sql } from "../../statement";
 import { AsJson } from "./readings";
 import { FIRST_OPERAND } from "./stage";
 import { JsonRowSource } from "./row-source";
 import { JsonOf, type KeyTypes } from "./types";
 import type { DecodingContext } from "./context";
 import { Render } from "./render";
-import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
+import { EXTRA_COLUMN, ID_COLUMN } from "./utils";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, DocumentKeys, type TableModel } from "./fields";
 import {
@@ -33,6 +34,7 @@ import {
 import {
   Assignment,
   ExistingExtra,
+  IDENTITY,
   MergeExtra,
   RequireInstance,
   WRITE_ALIAS,
@@ -51,49 +53,28 @@ const CHANGED: PayloadOptions = { id: ID_AS_ASSERTION };
 const COMMA = sql`, `;
 const OR = sql` OR `;
 
-/** The identity columns a row is joined to the read by, in the order the primary key declares them. */
-const IDENTITY = [INSTANCE_COLUMN, ID_COLUMN];
-
-/** The read a write targets, joined by identity as a derived table the server materializes first. */
-interface Targeted {
-  readonly alias: string;
-  readonly hint: Sql;
-  readonly from: Sql;
-}
-
-/**
- * Joins the targeted table to the rows the read pipeline found, by identity.
- *
- * A subquery over the table being written is refused by the server unless the read is
- * materialized first, so the derived table carries the dialect's hint to keep it from being
- * merged. Being materialized also means it holds every row as it was before the statement, which
- * is what the values a write computes read.
- *
- * The read locks the rows it selects exclusively as it reads them, in the block that reads the
- * table (see `locked` on the relation). Without the lock, the server reads them shared, or from a
- * snapshot: two writes of one row then each wait to upgrade the other's shared lock, which
- * deadlocks however often it is run again, or each compute from the same old value and lose all but
- * one change, answering 0 for the rest.
- */
-function TargetedRows(target: WriteTarget, alias: string): Targeted {
-  const on = IDENTITY.map(
-    (column) =>
-      sql`${QualifiedColumn(WRITE_ALIAS, column)} = ${QualifiedColumn(alias, column)}`,
-  );
+/** The rows the read pipeline found, matched by identity to those of the table it read. */
+function RowsOf(target: WriteTarget, readAlias: string): TargetedRows {
   return {
-    alias,
-    hint: target.relation.dialect.sql.rows.materialize(alias),
-    from: sql`${WriteTable(target.origin)} JOIN (${Render(target.relation)}) AS ${ident(alias)} ON ${join(on, sql` AND `)}`,
+    table: WriteTable(target.origin),
+    alias: WRITE_ALIAS,
+    read: Render(target.relation),
+    readAlias,
+    on: IDENTITY.map((column) => ({
+      written: QualifiedColumn(WRITE_ALIAS, column),
+      selected: QualifiedColumn(readAlias, column),
+    })),
   };
 }
 
 /**
- * One payload's assignments, and the predicates they imply: the row identity the payload asserted
- * if it named one, and `modified` — absent for the one assignment stating no column-by-column
- * values.
+ * What one payload sets, in the columns `sets` names, and the predicates it implies: the row
+ * identity the payload asserted if it named one, and `modified` — absent for the one payload
+ * stating no column-by-column values.
  */
 interface ChangedColumns {
-  assignments: WrittenColumn[];
+  set: Sql;
+  sets: string[];
   modified?: Sql;
   identity?: Compiled;
 }
@@ -116,7 +97,11 @@ function ChangedFrom(
   identity: Compiled | undefined,
 ): ChangedColumns {
   return {
-    assignments: written,
+    set: join(
+      written.map((one) => Assignment(dialect, one.column, one.value)),
+      COMMA,
+    ),
+    sets: written.map((one) => one.column),
     modified: ModifiedRows(dialect, written),
     identity,
   };
@@ -142,29 +127,22 @@ function UpdateStatement(
   target: WriteTarget,
   stage: QueryStage,
   changed: ChangedColumns,
-  rows: Targeted,
+  rows: TargetedRows,
 ): WriteStatement {
   RequireAddressedRow(target, stage, changed.identity);
-  const predicates: Sql[] = [];
+  const where: Sql[] = [];
   if (changed.identity) {
     const key = QualifiedColumn(WRITE_ALIAS, ID_COLUMN);
-    predicates.push(sql`(${key} = ${changed.identity.sql})`);
+    where.push(sql`(${key} = ${changed.identity.sql})`);
   }
   if (changed.modified) {
-    predicates.push(changed.modified);
+    where.push(changed.modified);
   }
-  const set = join(
-    changed.assignments.map((one) => Assignment(one.column, one.value)),
-    COMMA,
-  );
-  const where =
-    predicates.length === 0
-      ? sql``
-      : sql` WHERE ${join(predicates, sql` AND `)}`;
+  const { writes } = target.relation.dialect.sql;
   return {
     kind: "count",
-    statement: sql`UPDATE ${rows.hint} ${rows.from} SET ${set}${where}`,
-    sets: changed.assignments.map((one) => one.column),
+    statement: writes.update(rows, { set: changed.set, where }),
+    sets: changed.sets,
   };
 }
 
@@ -264,28 +242,27 @@ function MappedKeyTypes(model: TableModel): KeyTypes {
 }
 
 /**
- * Assigns every column from a mapper's document whose keys are not statically known: each declared
- * column reads its own member, and the overflow column is the document without them, guarded on
- * the document being an object and defaulted to an empty one, since the column is `NOT NULL`.
+ * The value each column takes from a mapper's document whose keys are not statically known: each
+ * declared column reads its own member, and the overflow column is the document without them,
+ * guarded on the document being an object and defaulted to an empty one, since the column is
+ * `NOT NULL`.
  */
-function MultiAssignment(
+function MappedValues(
   dialect: Dialect,
   model: TableModel,
-  document: Compiled,
-): WrittenColumn[] {
+  document: Sql,
+): Sql[] {
   const json = dialect.sql.json;
   const mapped: Compiled = {
-    sql: document.sql,
+    sql: document,
     type: JsonOf(MappedKeyTypes(model)),
   };
   const source = new JsonRowSource(dialect, mapped);
-  const declared = Object.entries(model.fields).map(([name, spec]) => ({
-    column: spec.column,
-    value: source.field(name).sql,
-  }));
-  const kept = json.removeKeys(document.sql, DocumentKeys(model));
-  const extra = sql`COALESCE(CASE WHEN ${json.is(document.sql, ["object"])} THEN ${kept} END, ${json.emptyObject})`;
-  return [...declared, { column: EXTRA_COLUMN, value: extra }];
+  const kept = json.removeKeys(document, DocumentKeys(model));
+  return [
+    ...Object.keys(model.fields).map((name) => source.field(name).sql),
+    sql`COALESCE(CASE WHEN ${json.is(document, ["object"])} THEN ${kept} END, ${json.emptyObject})`,
+  ];
 }
 
 /**
@@ -298,11 +275,14 @@ function MappedColumns(
   stage: QueryStage,
   mapper: RecordedFunction,
   context: DecodingContext,
-  rows: Targeted,
+  rows: TargetedRows,
 ): ChangedColumns {
   const dialect = context.dialect;
+  const { model } = target.origin;
+  const { writes } = dialect.sql;
   const body = ClassifyMember(mapper.args[FUNCTION_BODY]);
-  const bindings = [WriteRowSource(dialect, target.origin, rows.alias)];
+  const before = writes.before === "read" ? rows.readAlias : rows.alias;
+  const bindings = [WriteRowSource(dialect, target.origin, before)];
   if (body.kind === "record") {
     const split = WithBoundArguments(mapper, context, bindings, () =>
       ChangedPayload(body.document, target, context),
@@ -316,12 +296,15 @@ function MappedColumns(
     document,
     `The '${stage.stage}' stage was given a mapper that returned nothing: return the document the rows become`,
   );
+  const sets = [...DeclaredColumns(model), EXTRA_COLUMN];
   return {
-    assignments: MultiAssignment(
-      dialect,
-      target.origin.model,
-      AsJson(dialect, document),
+    set: writes.assignments(
+      rows.alias,
+      sets,
+      { value: AsJson(dialect, document).sql, alias: context.nextAlias() },
+      (held) => MappedValues(dialect, model, held),
     ),
+    sets,
   };
 }
 
@@ -334,7 +317,7 @@ export const UpdateWrite: WriteCompiler = (target, stage, context) => {
     IsQueryStage(stage, "update"),
     `The '${stage.stage}' stage is not an update`,
   );
-  const rows = TargetedRows(target, context.nextAlias());
+  const rows = RowsOf(target, context.nextAlias());
   const changed = UpdatesByFunction(stage)
     ? MappedColumns(target, stage, stage.args[FIRST_OPERAND], context, rows)
     : ChangedColumnsOf(
@@ -351,7 +334,7 @@ export const UpdateWrite: WriteCompiler = (target, stage, context) => {
  */
 export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
   RequireInstance(target, stage);
-  const rows = TargetedRows(target, context.nextAlias());
+  const rows = RowsOf(target, context.nextAlias());
   const split = ChangedPayload(ChangedDocument(stage), target, context);
   const changed = ChangedFrom(
     context.dialect,
@@ -366,10 +349,10 @@ export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
  * `CROSS_INSTANCE`: a delete writes no column, so the rows it found are the rows it removes.
  */
 export const DeleteWrite: WriteCompiler = (target, _stage, context) => {
-  const rows = TargetedRows(target, context.nextAlias());
+  const rows = RowsOf(target, context.nextAlias());
   return {
     kind: "count",
-    statement: sql`DELETE ${rows.hint} ${ident(WRITE_ALIAS)} FROM ${rows.from}`,
+    statement: context.dialect.sql.writes.remove(rows),
     sets: [],
   };
 };

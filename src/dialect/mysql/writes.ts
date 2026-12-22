@@ -1,0 +1,70 @@
+import type { RowChange, TargetedRows, WriteSyntax } from "../write-types";
+import { type Sql, ident, join, sql } from "../../statement";
+
+const AND = sql` AND `;
+
+function Assignment(alias: string, column: string, value: Sql): Sql {
+  return sql`${ident(alias)}.${ident(column)} = ${value}`;
+}
+
+/**
+ * The server refuses a subquery over the table being written unless the read is materialized
+ * first, so the hint keeps the derived table from being merged. Materialized, it holds every row as
+ * it was before the statement, whatever order the assignments run in.
+ */
+function Hint({ readAlias }: TargetedRows): Sql {
+  return sql`/*+ NO_MERGE(${ident(readAlias)}) */`;
+}
+
+function Derived({ read, readAlias }: TargetedRows): Sql {
+  return sql`(${read}) AS ${ident(readAlias)}`;
+}
+
+function Matched({ on }: TargetedRows): Sql {
+  return join(
+    on.map(({ written, selected }) => sql`${written} = ${selected}`),
+    AND,
+  );
+}
+
+function Joined(rows: TargetedRows): Sql {
+  return sql`${rows.table} JOIN ${Derived(rows)} ON ${Matched(rows)}`;
+}
+
+/**
+ * A multiple-table `UPDATE` sets a column reset to a computed `DEFAULT` to its type's zero instead,
+ * so that update names its rows with a subquery rather than a join.
+ */
+function Update(rows: TargetedRows, change: RowChange): Sql {
+  const { set, where } = change;
+  if (change.computedDefault === true) {
+    const targeted = sql`EXISTS (SELECT 1 FROM ${Derived(rows)} WHERE ${Matched(rows)})`;
+    return sql`UPDATE ${Hint(rows)} ${rows.table} SET ${set} WHERE ${join([targeted, ...where], AND)}`;
+  }
+  const narrowed = where.length === 0 ? sql`` : sql` WHERE ${join(where, AND)}`;
+  return sql`UPDATE ${Hint(rows)} ${Joined(rows)} SET ${set}${narrowed}`;
+}
+
+/**
+ * The family's writes. No insert settles a taken key by itself: `ON DUPLICATE KEY UPDATE` fires on
+ * any unique key and would rewrite the other row a secondary index collided with.
+ *
+ * A read inside a write statement takes shared locks, or reads a snapshot: two writes of one row
+ * then each wait to upgrade the other's lock, which deadlocks however often it is run again, or
+ * each compute from the same old value and lose all but one change. So the read locks.
+ */
+export const WRITES: WriteSyntax = {
+  locksRead: true,
+  before: "read",
+  assignment: Assignment,
+  assignments: (alias, columns, document, values) =>
+    join(
+      values(document.value).map((value, position) =>
+        Assignment(alias, columns[position], value),
+      ),
+      sql`, `,
+    ),
+  update: Update,
+  remove: (rows) =>
+    sql`DELETE ${Hint(rows)} ${ident(rows.alias)} FROM ${Joined(rows)}`,
+};

@@ -167,9 +167,9 @@ async function Execute(
   const dialect = target.relation.dialect;
   switch (statement.kind) {
     case "count":
-      return InTransaction((connection) =>
-        connection.write(statement.statement),
-      );
+      return dialect.sql.writes.locksRead
+        ? InTransaction((connection) => connection.write(statement.statement))
+        : Write(statement.statement);
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
     case "insert": {

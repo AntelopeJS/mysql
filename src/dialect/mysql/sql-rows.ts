@@ -61,7 +61,6 @@ export function RowsOf(flavour: Flavour): RowSyntax {
   const rows: RowSyntax = {
     nullSafeEqual: (left, right) => sql`(${left} <=> ${right})`,
     limit: Limit,
-    materialize: (alias) => sql`/*+ NO_MERGE(${ident(alias)}) */`,
     lookup: Lookup(flavour),
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,

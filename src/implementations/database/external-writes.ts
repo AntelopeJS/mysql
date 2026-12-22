@@ -7,7 +7,8 @@ import {
 
 import type { Dialect } from "../../dialect";
 import type { HeldConnection } from "../../connection";
-import { type Sql, ident, join, sql } from "../../statement";
+import type { RowMatch, TargetedRows } from "../../dialect/write-types";
+import { type Sql, join, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import { FIRST_OPERAND } from "./stage";
 import { OUTPUT_COLUMN, SetProjection } from "./relation";
@@ -38,7 +39,7 @@ import {
 import { ExternalInsert } from "./external-insert";
 import { ExternalWriteFailure } from "./external-errors";
 import { Atomically, InTransaction } from "./transaction";
-import { WRITE_ALIAS, type WriteTarget } from "./writes-shared";
+import { Assignment, WRITE_ALIAS, type WriteTarget } from "./writes-shared";
 import { ClassifyMember, type DocumentView, StageOperand } from "./member";
 
 const SOURCE_ALIAS = "src";
@@ -60,14 +61,20 @@ function AsRead(dialect: Dialect, value: Sql, descriptor: ColumnDescriptor) {
  * One guarded assignment: the column keeps its stored value when the incoming value equals what a
  * read of it answers, so a whole row written back damages nothing a lossy reading could not spell.
  */
-function GuardedAssignment(assignment: ExternalAssignment): Sql {
+function GuardedAssignment(
+  dialect: Dialect,
+  assignment: ExternalAssignment,
+): Sql {
   const descriptor = assignment.descriptor;
-  const column = WriteColumn(descriptor.column);
   if (assignment.toDefault) {
-    return sql`${column} = DEFAULT`;
+    return Assignment(dialect, descriptor.column, sql`DEFAULT`);
   }
   const same = SameRead(assignment);
-  return sql`${column} = (CASE WHEN ${same} THEN ${column} ELSE ${Written(descriptor, assignment.value)} END)`;
+  return Assignment(
+    dialect,
+    descriptor.column,
+    sql`(CASE WHEN ${same} THEN ${WriteColumn(descriptor.column)} ELSE ${Written(descriptor, assignment.value)} END)`,
+  );
 }
 
 /** Whether the incoming value reads as the column's stored one does, which leaves the column as it is. */
@@ -108,35 +115,23 @@ function Assertion(asserted: AssertedKey, context: DecodingContext): Sql {
   return sql`(${WriteColumn(asserted.descriptor.column)} = ${convert ? convert(value, "=") : value})`;
 }
 
-/** A wide key joined part by part off the `_id` the read projected, or by `_id` itself. */
-function JoinedKey(
+/** A wide key matched part by part off the `_id` the read projected, or by `_id` itself. */
+function MatchedKey(
   dialect: Dialect,
   key: ColumnDescriptor[],
   id: Sql,
   native: boolean,
-): Sql {
+): RowMatch[] {
   if (!native) {
-    return sql`${IdOfWrittenRow(dialect, key)} = ${id}`;
+    return [{ written: IdOfWrittenRow(dialect, key), selected: id }];
   }
   const parts = dialect.external.types.idParts(id, key.length);
-  const matches = key.map((part, position) => {
-    const value = part.conversion
+  return key.map((part, position) => ({
+    written: WriteColumn(part.column),
+    selected: part.conversion
       ? part.conversion(parts[position], "=")
-      : parts[position];
-    return sql`${WriteColumn(part.column)} = ${value}`;
-  });
-  return join(matches, AND);
-}
-
-/**
- * The rows a write changes: the read as a derived table the server materializes first, and the
- * condition that matches a row of the written table to it.
- */
-interface TargetedRows {
-  readonly hint: Sql;
-  readonly table: Sql;
-  readonly derived: Sql;
-  readonly on: Sql;
+      : parts[position],
+  }));
 }
 
 /**
@@ -144,7 +139,7 @@ interface TargetedRows {
  * column where it can, so the client's key index serves the match; a wide key is matched part by
  * part off its `_id`, and a read past a wrap that hid the columns compares `_id` itself.
  */
-function TargetedRows(
+function RowsOf(
   target: WriteTarget,
   key: ColumnDescriptor[],
   context: DecodingContext,
@@ -159,47 +154,23 @@ function TargetedRows(
   );
   const value = QualifiedColumn(SOURCE_ALIAS, OUTPUT_COLUMN);
   return {
-    hint: dialect.sql.rows.materialize(SOURCE_ALIAS),
     table: AliasedTable(ExternalOf(target)),
-    derived: sql`(${Render(projected)}) AS ${ident(SOURCE_ALIAS)}`,
+    alias: WRITE_ALIAS,
+    read: Render(projected),
+    readAlias: SOURCE_ALIAS,
     on: single
-      ? sql`${WriteColumn(key[0].column)} = ${value}`
-      : JoinedKey(dialect, key, value, native !== undefined),
+      ? [{ written: WriteColumn(key[0].column), selected: value }]
+      : MatchedKey(dialect, key, value, native !== undefined),
   };
 }
 
-/** The written table joined to the rows the read selected, as a multiple-table statement names it. */
-function Joined(rows: TargetedRows): Sql {
-  return sql`${rows.table} JOIN ${rows.derived} ON ${rows.on}`;
-}
-
-/**
- * Whether an update resets a column to a `DEFAULT` the server computes, such as
- * `CURRENT_TIMESTAMP`: a multiple-table `UPDATE` sets such a column to its type's zero instead, so
- * that update names the rows with a subquery rather than a join.
- */
+/** Whether an update resets a column to a `DEFAULT` the server computes, such as `CURRENT_TIMESTAMP`. */
 function ResetsComputedDefault(assignments: ExternalAssignment[]): boolean {
   return assignments.some(
     (assignment) =>
       assignment.toDefault === true &&
       assignment.descriptor.defaultExpression !== null,
   );
-}
-
-/** The `UPDATE` of the targeted rows, by join where it can be and by subquery where it cannot. */
-function UpdateOf(
-  rows: TargetedRows,
-  sets: Sql,
-  conditions: Sql[],
-  computedDefault: boolean,
-): Sql {
-  if (!computedDefault) {
-    const where =
-      conditions.length === 0 ? sql`` : sql` WHERE ${join(conditions, AND)}`;
-    return sql`UPDATE ${rows.hint} ${Joined(rows)} SET ${sets}${where}`;
-  }
-  const targeted = sql`EXISTS (SELECT 1 FROM ${rows.derived} WHERE ${rows.on})`;
-  return sql`UPDATE ${rows.hint} ${rows.table} SET ${sets} WHERE ${join([targeted, ...conditions], AND)}`;
 }
 
 function DocumentOf(stage: QueryStage): DocumentView {
@@ -225,22 +196,25 @@ function ChangeStatement(
   if (assignments.length === 0) {
     return { kind: "count" };
   }
-  const conditions = [
+  const { dialect } = context;
+  const where = [
     ...[...payload.asserted.values()].map((asserted) =>
       Assertion(asserted, context),
     ),
     ...payload.keyFields.map((claim) => KeyFieldAssertion(claim, context)),
     ...Changed(assignments.filter((assignment) => !assignment.toDefault)),
   ];
-  const sets = join(assignments.map(GuardedAssignment), COMMA);
+  const set = join(
+    assignments.map((assignment) => GuardedAssignment(dialect, assignment)),
+    COMMA,
+  );
   return {
     kind: "count",
-    statement: UpdateOf(
-      TargetedRows(target, key, context),
-      sets,
-      conditions,
-      ResetsComputedDefault(assignments),
-    ),
+    statement: dialect.sql.writes.update(RowsOf(target, key, context), {
+      set,
+      where,
+      computedDefault: ResetsComputedDefault(assignments),
+    }),
   };
 }
 
@@ -259,10 +233,10 @@ function ChangeWrite(mode: ExternalWriteMode): ExternalWriteCompiler {
 }
 
 const ExternalDelete: ExternalWriteCompiler = (target, _stage, context) => {
-  const rows = TargetedRows(target, RequireKey(target), context);
+  const rows = RowsOf(target, RequireKey(target), context);
   return {
     kind: "count",
-    statement: sql`DELETE ${rows.hint} ${ident(WRITE_ALIAS)} FROM ${Joined(rows)}`,
+    statement: context.dialect.sql.writes.remove(rows),
   };
 };
 

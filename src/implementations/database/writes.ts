@@ -29,14 +29,15 @@ export interface WriteSplit {
 }
 
 /**
- * The table read a query's stages fold from. An owned table's write locks each row exclusively as
- * its read reaches it, in the block that reads the table however deep a stage nests that block: a
- * read nested in a write statement otherwise takes shared locks, and two writers that each hold one
- * and wait to upgrade it deadlock however often they run again.
+ * The table read a query's stages fold from. Where the engine's writes need it, an owned table's
+ * write locks each row exclusively as its read reaches it, in the block that reads the table
+ * however deep a stage nests that block.
  */
 export function WriteRead(table: Relation, split: WriteSplit): Relation {
   const owned = !RequireOrigin(table).model.external;
-  return split.write !== undefined && owned
+  return split.write !== undefined &&
+    owned &&
+    table.dialect.sql.writes.locksRead
     ? { ...table, locked: true }
     : table;
 }

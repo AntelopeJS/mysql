@@ -4,6 +4,7 @@ import type { Ordering } from "../implementations/database/json";
 import type { SqlType } from "../implementations/database/types";
 import type { InPlaceSyntax } from "./sql-in-place-types";
 import type { TimeSyntax } from "./sql-time-types";
+import type { WriteSyntax } from "./write-types";
 
 /** The kinds of JSON value, in one vocabulary whatever names the engine gives them. */
 export type JsonKind =
@@ -326,11 +327,6 @@ export interface RowSyntax {
    */
   limit(count: number | undefined, offset: number | undefined): Sql | undefined;
   /**
-   * The hint that keeps a derived table from being merged into a statement that writes the table
-   * the derived table reads. It goes right after the statement's verb.
-   */
-  materialize(alias: string): Sql;
-  /**
    * Brings in a subselect that answers at most one row, correlated to the row it is read for, at
    * `alias`; `column` is the one column it selects. A row it answers nothing for reads SQL NULL.
    */
@@ -383,4 +379,5 @@ export interface CompilerSyntax {
   readonly scalar: ScalarSyntax;
   readonly time: TimeSyntax;
   readonly rows: RowSyntax;
+  readonly writes: WriteSyntax;
 }

@@ -1,0 +1,69 @@
+import type { Sql } from "../statement";
+
+/** What matches a row of the written table to a row of the read, each side as the statement names it. */
+export interface RowMatch {
+  readonly written: Sql;
+  readonly selected: Sql;
+}
+
+/** The rows a write changes: those of `table`, at `alias`, that match a row `read` selects, at `readAlias`. */
+export interface TargetedRows {
+  /** The written table, already at `alias`. */
+  readonly table: Sql;
+  readonly alias: string;
+  readonly read: Sql;
+  readonly readAlias: string;
+  readonly on: readonly RowMatch[];
+}
+
+/** What an update does to the rows it targets. */
+export interface RowChange {
+  readonly set: Sql;
+  /** What a targeted row must also satisfy to be changed. */
+  readonly where: readonly Sql[];
+  /** Whether `set` resets a column to a `DEFAULT` the server computes, such as the current time. */
+  readonly computedDefault?: boolean;
+}
+
+/** A document a write computes from each row it changes, and an alias to hold it at. */
+export interface ComputedDocument {
+  readonly value: Sql;
+  readonly alias: string;
+}
+
+/** An insert that settles a taken key by itself, in the one statement. */
+export interface ConflictSyntax {
+  /** The clause that applies `set` to the row already holding `key`, in place of inserting. */
+  readonly clause: (key: readonly string[], set: Sql) => Sql;
+  /** The value the row that was not inserted gives a column. */
+  readonly incoming: (column: string) => Sql;
+  /** A stored document with every member of an incoming one set. */
+  readonly merged: (stored: Sql, incoming: Sql) => Sql;
+  /** Several inserts as one statement. */
+  together(statements: readonly Sql[]): Sql;
+}
+
+/** How an engine changes the rows a read of the same table selects. */
+export interface WriteSyntax {
+  /**
+   * Whether the read must lock each row exclusively as it reaches it, in a transaction that runs
+   * again after a deadlock. An engine where it need not checks a row it waited for once more before
+   * it changes it, so a lone statement loses no concurrent change.
+   */
+  readonly locksRead: boolean;
+  /** Which side holds a row as it was before the statement, for the values a write computes from it. */
+  readonly before: "written" | "read";
+  /** One column of the written table, at `alias`, given a value. */
+  assignment(alias: string, column: string, value: Sql): Sql;
+  /** Columns given the values read out of one document, which is computed once where the engine can. */
+  assignments(
+    alias: string,
+    columns: readonly string[],
+    document: ComputedDocument,
+    values: (document: Sql) => readonly Sql[],
+  ): Sql;
+  update(rows: TargetedRows, change: RowChange): Sql;
+  remove(rows: TargetedRows): Sql;
+  /** Absent where an insert that finds a key taken acts on any unique key, whichever row it collided with. */
+  readonly conflict?: ConflictSyntax;
+}
