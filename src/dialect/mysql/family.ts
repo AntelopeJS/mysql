@@ -5,6 +5,12 @@ import { AssertPoolSettings, type MysqlPoolSettings } from "./options";
 /** The connections `mysql2` opens for a pool that sets no `connectionLimit`. */
 const DRIVER_CONNECTION_LIMIT = 10;
 
+/** Half of the pool, so cursors cannot take every connection, and never less than one. */
+function HalfOfPool(pool: MysqlPoolSettings): number {
+  const connections = pool.connectionLimit ?? DRIVER_CONNECTION_LIMIT;
+  return Math.max(1, Math.floor(connections / 2));
+}
+
 /** MySQL and MariaDB, through `mysql2`. */
 export const FAMILY: EngineFamily = {
   name: "MySQL or MariaDB",
@@ -14,8 +20,7 @@ export const FAMILY: EngineFamily = {
     url: "mysql://root@localhost:3306/antelopejs",
     cursorBatchSize: 100,
     changePollIntervalMs: 100,
-    poolSize: (pool: MysqlPoolSettings) =>
-      pool.connectionLimit ?? DRIVER_CONNECTION_LIMIT,
+    maxOpenCursors: HalfOfPool,
   },
   assertSettings: (_url, pool: MysqlPoolSettings) => AssertPoolSettings(pool),
   describeConnectFailure: DescribeConnectFailure,

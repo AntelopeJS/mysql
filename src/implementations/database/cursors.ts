@@ -241,10 +241,11 @@ export function CountOpenCursors(): number {
  * claiming happen in one synchronous step, so two opens racing for the last place cannot both win.
  */
 function RefuseOverCap(options: ResolvedOptions) {
+  const cap = options.maxOpenCursors;
   const open = CountOpenCursors();
-  if (open >= options.maxOpenCursors) {
+  if (cap !== undefined && open >= cap) {
     throw new Error(
-      `cannot open another cursor: ${open} are open, which is the maxOpenCursors limit of ${options.maxOpenCursors}; read one to its end or close it, or raise maxOpenCursors (it defaults to half of the pool's connections)`,
+      `cannot open another cursor: ${open} are open, which is the maxOpenCursors limit of ${cap}; read one to its end or close it, or raise maxOpenCursors (it defaults to half of the pool's connections on MySQL and MariaDB, and to no limit on PostgreSQL)`,
     );
   }
 }

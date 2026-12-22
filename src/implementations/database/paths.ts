@@ -226,9 +226,8 @@ function MemberType(
  * Resolves an index field: `_id`, a declared field by its exact name, or a path.
  *
  * A dotted name that is not a declared field is a path. Its first segment is either a declared JSON
- * field, and the rest reads below it, or undeclared, and the whole name reads below `_extra`. The
- * PostgreSQL module reads such a name as one undeclared key instead; here `title.fr` and
- * `_internal.data.owner` are nested paths an index can serve.
+ * field, and the rest reads below it, or undeclared, and the whole name reads below `_extra`, so
+ * `title.fr` and `_internal.data.owner` are nested paths an index can serve.
  */
 function ResolveIndexField(
   indexId: string,

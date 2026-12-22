@@ -77,7 +77,8 @@ export interface Options {
   /**
    * How many cursors may be open at once. An open cursor keeps one pooled connection for as long as
    * it is iterated, so a cursor past this number is refused instead of starving every other
-   * statement. Defaults to half of the pool's connections, and to at least 1.
+   * statement. Defaults to half of the pool's connections on MySQL and MariaDB, and to at least 1.
+   * Unset on PostgreSQL, where a cursor past the pool waits for a connection.
    */
   maxOpenCursors?: number;
   /**
@@ -118,7 +119,7 @@ export interface ResolvedOptions<Pool = PoolSettings> {
   migrations: MigrationMode;
   cursorBatchSize: number;
   cursorIdleTimeoutMs: number;
-  maxOpenCursors: number;
+  maxOpenCursors?: number;
   statementTimeoutMs?: number;
   changeRetentionMs: number;
   changeBatchSize: number;
@@ -163,13 +164,13 @@ let resolved: ResolvedOptions | undefined;
  * Several of these reach statement text as literals, and the configuration is untyped where it
  * arrives, so an unvalidated value would be arbitrary SQL coming through the configuration surface.
  */
-function SafeInteger(
+function SafeInteger<Fallback extends number | undefined>(
   option: string,
   supplied: number | undefined,
-  fallback: number,
+  fallback: Fallback,
   minimum = SMALLEST_POSITIVE_INTEGER,
   maximum = Number.MAX_SAFE_INTEGER,
-): number {
+): number | Fallback {
   if (supplied === undefined) {
     return fallback;
   }
@@ -240,11 +241,6 @@ function ResolveFamily(
   return family;
 }
 
-/** Half of the pool, so cursors cannot take every connection, and never less than one. */
-function DefaultMaxOpenCursors(poolSize: number): number {
-  return Math.max(SMALLEST_POSITIVE_INTEGER, Math.floor(poolSize / 2));
-}
-
 function ResolveDialect(supplied?: DialectSetting): DialectSetting {
   if (supplied === undefined || supplied === AUTO_DIALECT) {
     return AUTO_DIALECT;
@@ -287,7 +283,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
     maxOpenCursors: SafeInteger(
       "maxOpenCursors",
       options?.maxOpenCursors,
-      DefaultMaxOpenCursors(defaults.poolSize(pool)),
+      defaults.maxOpenCursors?.(pool),
     ),
     statementTimeoutMs:
       options?.statementTimeoutMs === undefined

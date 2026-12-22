@@ -86,6 +86,32 @@ describe("The array stages", function () {
     );
   });
 
+  it("drop the named keys of an object, and answer NULL for a scalar", async () => {
+    assert.deepEqual(await First(table.rows().key("meta").without("b").run()), {
+      a: 1,
+      empty: null,
+    });
+    assert.equal(
+      await First(
+        table
+          .rows()
+          .key("name")
+          .cast<Record<string, string>>()
+          .without("a")
+          .run(),
+      ),
+      null,
+    );
+  });
+
+  it("drop the elements equal to a name from an array on PostgreSQL, and answer NULL on the other engines", async () => {
+    const tags = table.rows().key("tags").cast<Record<string, string>>();
+    assert.deepEqual(
+      await First(tags.without("a", "z").run()),
+      OnPostgres() ? ["b", "c"] : null,
+    );
+  });
+
   it("reduce an array, with the sum of none 0 and the rest of none NULL", async () => {
     assert.deepEqual(
       await First(

@@ -16,8 +16,8 @@ interface EngineDefaults {
   readonly url: string;
   readonly cursorBatchSize: number;
   readonly changePollIntervalMs: number;
-  /** The connections of a pool whose size the project leaves to the client library. */
-  poolSize(pool: PoolSettings): number;
+  /** How many cursors may be open at once; absent where one past the pool waits for a connection. */
+  maxOpenCursors?(pool: PoolSettings): number;
 }
 
 /** The module of a family that imports its client library, loaded only once the family is used. */

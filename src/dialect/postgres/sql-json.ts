@@ -203,6 +203,7 @@ export const JSON_SYNTAX: JsonSyntax = {
   document: Document,
   removeKeys: (document, keys) =>
     keys.length === 0 ? document : sql`(${document} - ${TextArray(keys)})`,
+  removesFrom: ["object", "array"],
   setKeys: (document, entries) =>
     entries.length === 0
       ? document

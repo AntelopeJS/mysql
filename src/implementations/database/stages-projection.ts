@@ -138,7 +138,7 @@ function RemainingType(type: SqlType, removed: readonly string[]): SqlType {
   return JsonOf(Object.fromEntries(kept));
 }
 
-/** Removes the named keys from a document; anything that is not one reads as NULL. */
+/** Removes the named keys from a value of a kind the engine removes from; any other reads as NULL. */
 function Remaining(
   dialect: Dialect,
   value: Compiled,
@@ -147,7 +147,7 @@ function Remaining(
   const json = dialect.sql.json;
   const document = AsJson(dialect, value).sql;
   return {
-    sql: sql`(CASE WHEN ${json.is(document, ["object"])} THEN ${json.removeKeys(document, removed)} END)`,
+    sql: sql`(CASE WHEN ${json.is(document, json.removesFrom)} THEN ${json.removeKeys(document, removed)} END)`,
     type: RemainingType(value.type, removed),
   };
 }

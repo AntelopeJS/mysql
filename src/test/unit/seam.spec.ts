@@ -70,6 +70,7 @@ const MASKED_JSON: JsonSyntax = {
   document: (members, overflow) =>
     Marked(...members.map((member) => member.value), ...Present(overflow)),
   removeKeys: (document) => Marked(document),
+  removesFrom: ["object"],
   setKeys: (document, entries) =>
     Marked(document, ...entries.map(([, value]) => value)),
   hasKey: (document) => Marked(document),

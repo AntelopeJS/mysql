@@ -104,6 +104,16 @@ describe("SetOptions on integer options", () => {
     }
   });
 
+  it("sets no maxOpenCursors on PostgreSQL, where a cursor past the pool waits, unless one is given", () => {
+    const url = "postgres://app@localhost:5432/project";
+    WithOptions({ url, pool: { max: 4 } }, () => {
+      expect(GetOptions().maxOpenCursors).to.equal(undefined);
+    });
+    WithOptions({ url, pool: { max: 4 }, maxOpenCursors: 1 }, () => {
+      expect(GetOptions().maxOpenCursors).to.equal(1);
+    });
+  });
+
   it("keeps a maxOpenCursors that is given, whatever the pool holds", () => {
     WithOptions({ maxOpenCursors: 9, pool: { connectionLimit: 4 } }, () => {
       expect(GetOptions().maxOpenCursors).to.equal(9);
