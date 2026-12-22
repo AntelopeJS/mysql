@@ -1,0 +1,37 @@
+import type { RowSyntax } from "../sql-types";
+import { type Sql, ident, join, param, sql } from "../../statement";
+
+const HELD = "value";
+
+function Limit(
+  count: number | undefined,
+  offset: number | undefined,
+): Sql | undefined {
+  const bounds = [
+    ...(count === undefined ? [] : [sql`LIMIT ${param(count)}`]),
+    ...(offset === undefined ? [] : [sql`OFFSET ${param(offset)}`]),
+  ];
+  return bounds.length === 0 ? undefined : join(bounds, sql` `);
+}
+
+function Hold(value: Sql, alias: string) {
+  return {
+    from: sql`(SELECT ${value} AS ${ident(HELD)})`,
+    value: sql`${ident(alias)}.${ident(HELD)}`,
+  };
+}
+
+export const ROWS: RowSyntax = {
+  nullSafeEqual: (left, right) => sql`(${left} IS NOT DISTINCT FROM ${right})`,
+  limit: Limit,
+  lookup: (subselect, alias, column) => ({
+    join: sql`LEFT JOIN LATERAL (${subselect}) AS ${ident(alias)} ON true`,
+    value: sql`${ident(alias)}.${ident(column)}`,
+  }),
+  joinScope: (column, value) => sql`(${column} = ${value})`,
+  nestedLoopJoin: false,
+  hold: Hold,
+  holdBare: Hold,
+  returning: true,
+  aggregatesGroupTerms: false,
+};

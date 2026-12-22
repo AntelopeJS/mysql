@@ -1,0 +1,78 @@
+import type {
+  ConflictSyntax,
+  RowChange,
+  TargetedRows,
+  WriteSyntax,
+} from "../write-types";
+import { type Sql, ident, join, sql } from "../../statement";
+
+const AND = sql` AND `;
+const COMMA = sql`, `;
+const COMPUTED = "doc";
+
+/** A `SET` names a column bare: PostgreSQL refuses one behind the table's alias. */
+function Assignment(_alias: string, column: string, value: Sql): Sql {
+  return sql`${ident(column)} = ${value}`;
+}
+
+function Tuple(items: readonly Sql[]): Sql {
+  return sql`(${join(items, COMMA)})`;
+}
+
+function Targeted({ on, read, readAlias }: TargetedRows): Sql {
+  const written = Tuple(on.map((match) => match.written));
+  const selected = join(
+    on.map((match) => match.selected),
+    COMMA,
+  );
+  return sql`${written} IN (SELECT ${selected} FROM (${read}) AS ${ident(readAlias)})`;
+}
+
+function Update(rows: TargetedRows, { set, where }: RowChange): Sql {
+  return sql`UPDATE ${rows.table} SET ${set} WHERE ${join([Targeted(rows), ...where], AND)}`;
+}
+
+/** `OFFSET 0` keeps the planner from copying the document into the read of each column. */
+const Assignments: WriteSyntax["assignments"] = (
+  _alias,
+  columns,
+  document,
+  values,
+) => {
+  const names = columns.map((column) => ident(column));
+  const target = names.length === 1 ? names[0] : Tuple(names);
+  const held = sql`${ident(document.alias)}.${ident(COMPUTED)}`;
+  return sql`${target} = (SELECT ${join(values(held), COMMA)} FROM (SELECT ${document.value} AS ${ident(COMPUTED)} OFFSET 0) AS ${ident(document.alias)})`;
+};
+
+/** Writes that share no column list run as the members of one `WITH`, in one round trip. */
+function Together(statements: readonly Sql[]): Sql {
+  if (statements.length === 1) {
+    return statements[0];
+  }
+  const named = statements.map(
+    (statement, index) => sql`${ident(`g${index}`)} AS (${statement})`,
+  );
+  return sql`WITH ${join(named, COMMA)} SELECT 1`;
+}
+
+const CONFLICT: ConflictSyntax = {
+  clause: (key, set) =>
+    sql`ON CONFLICT (${join(
+      key.map((column) => ident(column)),
+      COMMA,
+    )}) DO UPDATE SET ${set}`,
+  incoming: (column) => sql`EXCLUDED.${ident(column)}`,
+  merged: (stored, incoming) => sql`(${stored} || ${incoming})`,
+  together: Together,
+};
+
+export const WRITES: WriteSyntax = {
+  locksRead: false,
+  before: "written",
+  assignment: Assignment,
+  assignments: Assignments,
+  update: Update,
+  remove: (rows) => sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`,
+  conflict: CONFLICT,
+};
