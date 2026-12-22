@@ -51,16 +51,22 @@ function Read(n: number) {
 
 const READ_ALL = Array.from({ length: PROJECT_COUNT }, (_, n) => Read(n));
 
+/** A member as a read of the whole row answers it. */
+function Whole(n: number) {
+  return { _id: MemberId(n), _instance: INSTANCE, name: MemberName(n) };
+}
+
+function LookedUp(projects: ReturnType<typeof Projects>) {
+  return projects.lookup(Team(), "lead", "_id").lookup(Team(), "backup", "_id");
+}
+
 /** Projects by rank, both of their members looked up and then read out of the looked-up rows. */
 function Named(projects = Projects().orderBy("rank").slice(0, PROJECT_COUNT)) {
-  return projects
-    .lookup(Team(), "lead", "_id")
-    .lookup(Team(), "backup", "_id")
-    .map((row) => ({
-      rank: row.key("rank"),
-      lead: row.key("lead").key("name"),
-      backup: row.key("backup").key("name"),
-    }));
+  return LookedUp(projects).map((row) => ({
+    rank: row.key("rank"),
+    lead: row.key("lead").key("name"),
+    backup: row.key("backup").key("name"),
+  }));
 }
 
 describe("a page of rows with two lookups", function () {
@@ -94,6 +100,18 @@ describe("a page of rows with two lookups", function () {
   it("answers the page a slice ahead of the lookups takes", async () => {
     const page = Projects().orderBy("rank").slice(4, 3);
     expect(await Named(page).run()).to.deep.equal(READ_ALL.slice(4, 7));
+  });
+
+  it("answers the looked-up rows whole, where a map moves them", async () => {
+    const page = Projects().orderBy("rank").slice(4, 2);
+    const moved = LookedUp(page).map((row) => ({
+      lead: row.key("lead"),
+      backup: row.key("backup"),
+    }));
+    expect(await moved.run()).to.deep.equal([
+      { lead: Whole(4), backup: Whole(5) },
+      { lead: Whole(5), backup: Whole(6) },
+    ]);
   });
 
   it("answers the page a slice past the lookups takes, whatever comes before it", async () => {
