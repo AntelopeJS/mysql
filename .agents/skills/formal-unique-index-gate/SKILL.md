@@ -20,7 +20,7 @@ The check runs the real `Schemas.register`, `WaitForUniqueIndexes`, `Connect` an
 
 ## Run it
 
-From the repository root, with Node 22 or 24 and `pnpm install` done:
+From the repository root, with Node 24 and `pnpm install` done:
 
 ```sh
 node .agents/skills/formal-unique-index-gate/check.mjs            # CI bounds, prints failures only

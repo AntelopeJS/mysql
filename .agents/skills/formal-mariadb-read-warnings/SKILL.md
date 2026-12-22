@@ -20,7 +20,7 @@ The check runs the real `Read`, `Write` and `OpenStream` of `src/`, compiled wit
 
 ## Run it
 
-From the repository root, with Node 22 or 24 and `pnpm install` done:
+From the repository root, with Node 24 and `pnpm install` done:
 
 ```sh
 node .agents/skills/formal-mariadb-read-warnings/check.mjs          # CI bounds, prints failures only

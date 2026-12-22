@@ -20,7 +20,7 @@ The check runs the real `ReadFeedEvents`, `Sequence` and `ReapOnce` of `src/`, c
 
 ## Run it
 
-From the repository root, with Node 22 or 24 and `pnpm install` done:
+From the repository root, with Node 24 and `pnpm install` done:
 
 ```sh
 node .agents/skills/formal-change-feed-delivery/check.mjs          # CI bounds

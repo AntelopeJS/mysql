@@ -8,6 +8,13 @@ mode: how-to
 
 **No data migration is needed.** Each engine keeps the tables, columns, indexes, triggers and change log of its old package. A test opens a database that each old package wrote, and checks that no table, index, trigger or row changes. The locks have the same names too, so you can replace the processes of a deployment one after the other. An old process keeps the behaviour of its own package until you replace it. On PostgreSQL, do not start old and new processes at the same moment. An old one does not take the lock that guards the module's own functions, so a start can fail with `tuple concurrently updated`. Start that process again.
 
+<!-- antelopejs-docs-node:start -->
+
+This package requires Node.js `>=24`.
+<!-- antelopejs-docs-node:end -->
+
+Both old packages also ran on the major before it. **If you run an older Node.js, upgrade it before you change the package.**
+
 ## From `@antelopejs/postgres`
 
 1. In `antelope.config.ts`, change the package name:
