@@ -59,8 +59,8 @@ export interface SessionSyntax {
   readonly binaryCollation: string;
   /** A lock name for a purpose and a scope, within the engine's name limit whatever the scope. */
   lockName(purpose: string, scope: string): string;
-  /** Takes a named session lock, waiting at most `waitSeconds`; answers one row with `acquired` 1 or 0. */
-  acquireLock(name: string, waitSeconds: number): Sql;
+  /** Takes a named session lock without waiting; answers one row with `acquired` 1 or 0. */
+  acquireLock(name: string): Sql;
   /** Releases a named session lock this session holds. */
   releaseLock(name: string): Sql;
 }

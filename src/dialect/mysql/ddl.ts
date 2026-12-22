@@ -1,4 +1,5 @@
 import type { DdlFailure, DdlSyntax, InstancesTable, RowKey } from "../ddl";
+import { type TableName, TableReference } from "../names";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
 import { MAX_IDENTIFIER_CHARS } from "./spelling";
 import {
@@ -7,6 +8,7 @@ import {
   type KeyPart,
 } from "../../implementations/database/paths";
 import type {
+  ColumnPlan,
   DeclaredColumn,
   IndexPlan,
   TablePlan,
@@ -158,7 +160,8 @@ function DeclaredDefinition(
 
 function ColumnDefinition(
   engine: Engine,
-  column: TablePlan["columns"][number],
+  column: ColumnPlan,
+  comment: string,
 ): Sql {
   switch (column.role) {
     case "id":
@@ -167,7 +170,7 @@ function ColumnDefinition(
     case "extra":
       return sql`${ident(column.name)} ${engine.flavour.jsonType} NOT NULL DEFAULT (JSON_OBJECT())`;
     case "declared":
-      return DeclaredDefinition(engine, column, "");
+      return DeclaredDefinition(engine, column, comment);
   }
 }
 
@@ -218,12 +221,12 @@ function TableOptions(engine: Engine): Sql {
 
 function CreateTable(engine: Engine, plan: TablePlan, comment: string): Sql {
   const definitions = [
-    ...plan.columns.map((column) => ColumnDefinition(engine, column)),
+    ...plan.columns.map((column) => ColumnDefinition(engine, column, "")),
     ...plan.keyColumns.map((key) => KeyColumnDefinition(engine, key)),
     sql`PRIMARY KEY (${ROW_KEY})`,
     ...plan.indexes.map((index) => IndexDefinition(engine, index)),
   ];
-  return sql`CREATE TABLE ${ident(plan.table)} (${join(definitions, sql`, `)}) ${TableOptions(engine)} COMMENT=${lit(comment)}`;
+  return sql`CREATE TABLE ${TableReference(plan)} (${join(definitions, sql`, `)}) ${TableOptions(engine)} COMMENT=${lit(comment)}`;
 }
 
 /** Rows strictly after `after` in key order; every row when there is none. */
@@ -245,16 +248,16 @@ function Through(through: RowKey | undefined): Sql {
 }
 
 function BackfillBound(
-  table: string,
+  table: TableName,
   after: RowKey | undefined,
   rows: number,
 ): Sql {
-  return sql`SELECT ${ident(INSTANCE_COLUMN)} AS instance, ${ident(ID_COLUMN)} AS id FROM ${ident(table)} WHERE ${After(after)} ORDER BY ${ROW_KEY} LIMIT 1 OFFSET ${int(rows - 1)}`;
+  return sql`SELECT ${ident(INSTANCE_COLUMN)} AS instance, ${ident(ID_COLUMN)} AS id FROM ${TableReference(table)} WHERE ${After(after)} ORDER BY ${ROW_KEY} LIMIT 1 OFFSET ${int(rows - 1)}`;
 }
 
 function BackfillChunk(
   engine: Engine,
-  table: string,
+  table: TableName,
   column: DeclaredColumn,
   after: RowKey | undefined,
   through: RowKey | undefined,
@@ -266,11 +269,11 @@ function BackfillChunk(
     sql`JSON_EXTRACT(${extra}, ${key})`,
   );
   const target = ident(column.name);
-  return sql`UPDATE ${ident(table)} SET ${target} = ${value}, ${extra} = JSON_REMOVE(${extra}, ${key}) WHERE ${target} IS NULL AND ${value} IS NOT NULL AND ${After(after)} AND ${Through(through)}`;
+  return sql`UPDATE ${TableReference(table)} SET ${target} = ${value}, ${extra} = JSON_REMOVE(${extra}, ${key}) WHERE ${target} IS NULL AND ${value} IS NOT NULL AND ${After(after)} AND ${Through(through)}`;
 }
 
 function DropColumns(
-  table: string,
+  table: TableName,
   columns: readonly string[],
   indexes: readonly string[],
 ): Sql {
@@ -278,7 +281,7 @@ function DropColumns(
     ...indexes.map((name) => sql`DROP INDEX ${ident(name)}`),
     ...columns.map((name) => sql`DROP COLUMN ${ident(name)}`),
   ];
-  return sql`ALTER TABLE ${ident(table)} ${join(drops, sql`, `)}`;
+  return sql`ALTER TABLE ${TableReference(table)} ${join(drops, sql`, `)}`;
 }
 
 function CreateInstances(engine: Engine, registry: InstancesTable): Sql {
@@ -290,7 +293,7 @@ function CreateInstances(engine: Engine, registry: InstancesTable): Sql {
     sql`${ident(registry.created)} DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)`,
     sql`PRIMARY KEY (${schema}, ${instance})`,
   ];
-  return sql`CREATE TABLE IF NOT EXISTS ${ident(registry.table)} (${join(columns, sql`, `)}) ${TableOptions(engine)}`;
+  return sql`CREATE TABLE IF NOT EXISTS ${TableReference(registry)} (${join(columns, sql`, `)}) ${TableOptions(engine)}`;
 }
 
 /** A server error has a positive `errno`; a driver error that ended the connection is `fatal`. */
@@ -308,29 +311,40 @@ function Failure(error: Error): DdlFailure {
 export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
   const engine: Engine = { flavour, sql: syntax };
   return {
+    owns: (comment, observed) =>
+      observed.kind === "table" && observed.comment === comment,
     createTable: (plan, comment) => CreateTable(engine, plan, comment),
-    addColumn: (table, column, comment) =>
-      sql`ALTER TABLE ${ident(table)} ADD COLUMN ${DeclaredDefinition(engine, column, comment)}`,
+    addColumn: (table, column, comment) => [
+      sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${ColumnDefinition(engine, column, comment)}`,
+    ],
     modifyColumn: (table, column, comment) =>
-      sql`ALTER TABLE ${ident(table)} MODIFY COLUMN ${DeclaredDefinition(engine, column, comment)}`,
+      sql`ALTER TABLE ${TableReference(table)} MODIFY COLUMN ${DeclaredDefinition(engine, column, comment)}`,
     addKeyColumn: (table, key) =>
-      sql`ALTER TABLE ${ident(table)} ADD COLUMN ${KeyColumnDefinition(engine, key)}`,
+      sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${KeyColumnDefinition(engine, key)}`,
     dropColumns: DropColumns,
-    addIndex: (table, index) =>
-      sql`ALTER TABLE ${ident(table)} ADD ${IndexDefinition(engine, index)}, ${Online(index)}`,
-    swapIndex: (table, index) =>
-      sql`ALTER TABLE ${ident(table)} DROP INDEX ${ident(index.name)}, ADD ${IndexDefinition(engine, index)}, ${Online(index)}`,
+    addIndex: (table, index) => [
+      sql`ALTER TABLE ${TableReference(table)} ADD ${IndexDefinition(engine, index)}, ${Online(index)}`,
+    ],
+    swapIndex: (table, index) => [
+      sql`ALTER TABLE ${TableReference(table)} DROP INDEX ${ident(index.name)}, ADD ${IndexDefinition(engine, index)}, ${Online(index)}`,
+    ],
     dropIndex: (table, name) =>
-      sql`ALTER TABLE ${ident(table)} DROP INDEX ${ident(name)}, ALGORITHM=INPLACE, LOCK=NONE`,
-    backfillBound: BackfillBound,
-    backfillChunk: (table, column, after, through) =>
-      BackfillChunk(engine, table, column, after, through),
+      sql`ALTER TABLE ${TableReference(table)} DROP INDEX ${ident(name)}, ALGORITHM=INPLACE, LOCK=NONE`,
+    backfill: {
+      bound: BackfillBound,
+      chunk: (table, column, after, through) =>
+        BackfillChunk(engine, table, column, after, through),
+    },
     lockWait: (seconds) =>
       seconds === undefined
         ? sql`SET SESSION lock_wait_timeout = DEFAULT`
         : sql`SET SESSION lock_wait_timeout = ${int(seconds)}`,
     killQuery: (connectionId) => sql`KILL QUERY ${int(connectionId)}`,
     createInstances: (registry) => CreateInstances(engine, registry),
+    recordInstance: (registry, schema, instance) => {
+      const key = ident(registry.instance);
+      return sql`INSERT INTO ${TableReference(registry)} (${ident(registry.schema)}, ${key}) VALUES (${param(schema)}, ${param(instance)}) ON DUPLICATE KEY UPDATE ${key} = ${key}`;
+    },
     failure: Failure,
   };
 }

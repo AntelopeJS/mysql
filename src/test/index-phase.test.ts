@@ -21,7 +21,11 @@ import {
   RegisterBeforeDisconnect,
   type HeldConnection,
 } from "../connection";
-import { FailureOf, Interrupt } from "../implementations/database/locks";
+import {
+  FailureOf,
+  Interrupt,
+  LockName,
+} from "../implementations/database/locks";
 import { ConvergeIndexes } from "../implementations/database/migrate-indexes";
 import { SchemaKey } from "../implementations/database/registry";
 import {
@@ -147,12 +151,13 @@ async function TakePhaseLock(
   phase: "tables" | "indexes",
 ): Promise<Sql> {
   const dialect = GetDialect();
-  const [database] = await Read(dialect.catalog.readDatabase());
-  const name = dialect.session.lockName(
+  const name = await LockName(
+    { read: Read },
+    dialect,
     phase,
-    `${String(database?.get("name"))}/${SchemaKey(schemaId)}`,
+    SchemaKey(schemaId),
   );
-  return dialect.session.acquireLock(name, 0);
+  return dialect.session.acquireLock(name);
 }
 
 /**

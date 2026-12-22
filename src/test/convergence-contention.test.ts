@@ -22,7 +22,11 @@ import { BuildTablePlan } from "../implementations/database/plan";
 import { PENDING } from "../implementations/database/convergence";
 import { ConvergeTable } from "../implementations/database/migrate-tables";
 import { ConvergeIndexes } from "../implementations/database/migrate-indexes";
-import type { ConvergenceSession } from "../implementations/database/locks";
+import {
+  type ConvergenceSession,
+  LockName,
+} from "../implementations/database/locks";
+import { Observe } from "../implementations/database/observe";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import { BEFORE, CONTENDED } from "./contention-schema";
 import { type Exit, RegisterElsewhere } from "./elsewhere";
@@ -169,7 +173,8 @@ describe("a convergence step that meets another session", function () {
       },
     };
     try {
-      await ConvergeTable(raced, plan, "safe");
+      const observed = await Observe(raced, plan);
+      await ConvergeTable(raced, { plan, observed }, "safe");
       await ConvergeIndexes(raced, plan, new AbortController().signal);
     } finally {
       session.release();
@@ -189,14 +194,15 @@ async function HoldTablesPhasesElsewhere(
   schemaIds: readonly string[],
 ): Promise<Connection> {
   const dialect = GetDialect();
-  const [database] = await Read(dialect.catalog.readDatabase());
   const elsewhere = await createConnection(url);
   for (const schemaId of schemaIds) {
-    const name = dialect.session.lockName(
+    const name = await LockName(
+      { read: Read },
+      dialect,
       "tables",
-      `${String(database?.get("name"))}/${SchemaKey(schemaId)}`,
+      SchemaKey(schemaId),
     );
-    const take = Bind(dialect.session.acquireLock(name, 0));
+    const take = Bind(dialect.session.acquireLock(name));
     const [rows] = await elsewhere.query<RowDataPacket[]>(take.sql, [
       ...take.args,
     ]);

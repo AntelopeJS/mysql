@@ -1,7 +1,21 @@
+import { type Sql, ident, sql } from "../statement";
+
 /** Where a table lives: its name, and the namespace that holds it where the engine gives each schema id one. */
 export interface TableName {
   readonly namespace?: string;
   readonly table: string;
+}
+
+/** A table as a statement names it, within its namespace where the engine gives it one. */
+export function TableReference({ namespace, table }: TableName): Sql {
+  return namespace === undefined
+    ? ident(table)
+    : sql`${ident(namespace)}.${ident(table)}`;
+}
+
+/** A table as a message names it. */
+export function TableLabel({ namespace, table }: TableName): string {
+  return namespace === undefined ? table : `${namespace}.${table}`;
 }
 
 /** How an engine names what the module creates, within its own limit on a name's length. */
@@ -13,9 +27,11 @@ export interface NamingSyntax {
    */
   fit(name: string): string;
   /** A name as the engine compares it: two names that fold alike are one name. */
-  fold(name: string): string;
+  readonly fold: (name: string) => string;
   /** The physical table of a schema's table. */
   table(prefix: string, schemaId: string, tableId: string): TableName;
+  /** The table every schema's named instances are recorded in, shared by every prefix in the database. */
+  readonly instances: TableName;
   /** The physical name of a declared index. */
   index(tableId: string, indexId: string): string;
   /** The physical name of the unprefixed twin a `crossInstance` index also gets. */

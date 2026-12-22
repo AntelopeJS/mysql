@@ -5,7 +5,6 @@ import type {
 } from "@antelopejs/interface-database/schema";
 
 import type { Dialect, NamingSyntax, TableName } from "../../dialect";
-import { type Sql, ident, sql } from "../../statement";
 import type { SqlType } from "./types";
 import { ExpressionKeyParts } from "./expression-keys";
 import {
@@ -25,7 +24,7 @@ import {
 } from "./utils";
 
 /** One stored column, by the role it plays in a row. Key columns are planned apart, in {@link TablePlan.keyColumns}. */
-type ColumnPlan =
+export type ColumnPlan =
   | {
       readonly role: "id" | "instance";
       readonly name: string;
@@ -70,13 +69,6 @@ export interface IndexRefusal {
   readonly table: string;
   readonly index: string;
   readonly reason: string;
-}
-
-/** A table as a statement names it, within its namespace where the engine gives it one. */
-export function TableReference({ namespace, table }: TableName): Sql {
-  return namespace === undefined
-    ? ident(table)
-    : sql`${ident(namespace)}.${ident(table)}`;
 }
 
 export interface PlannedTable {

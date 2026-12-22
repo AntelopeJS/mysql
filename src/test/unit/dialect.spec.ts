@@ -115,8 +115,8 @@ describe("MySQL lock names", () => {
   });
 
   it("are taken and released by literal name", () => {
-    expect(Bind(session.acquireLock("ajs:tables:x", 60)).sql).to.equal(
-      "SELECT GET_LOCK('ajs:tables:x', 60) AS acquired",
+    expect(Bind(session.acquireLock("ajs:tables:x")).sql).to.equal(
+      "SELECT GET_LOCK('ajs:tables:x', 0) AS acquired",
     );
     expect(Bind(session.releaseLock("ajs:tables:x")).sql).to.equal(
       "SELECT RELEASE_LOCK('ajs:tables:x') AS released",

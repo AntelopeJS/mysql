@@ -7,7 +7,7 @@ import {
   RegisterBeforeDisconnect,
 } from "../../connection";
 import { CHANGE_LOG } from "./registry";
-import type { ConvergenceSession } from "./locks";
+import { type ConvergenceSession, LockName } from "./locks";
 import { InSessionTransaction, Sequence, UnsignedOf } from "./sequencer";
 
 /** How many passes a retention window gets, so the log holds at most about one and a half of them. */
@@ -54,15 +54,6 @@ function ReapBatch(
   });
 }
 
-/** The reaper's lock name, scoped to the connected database, since named locks are server-wide. */
-async function LockName(
-  session: ConvergenceSession,
-  dialect: Dialect,
-): Promise<string> {
-  const [row] = await session.read(dialect.catalog.readDatabase());
-  return dialect.session.lockName(LOCK_PURPOSE, String(row?.get("name")));
-}
-
 /**
  * Numbers what committed, then deletes what is past its retention, under the reaper's named lock,
  * giving the lock back on every path that took it.
@@ -82,12 +73,14 @@ export async function ReapOnce(
   dialect: Dialect,
   retentionMs: number,
 ): Promise<boolean> {
-  const present = await session.read(dialect.catalog.readTable(CHANGE_LOG.log));
+  const present = await session.read(
+    dialect.catalog.readTable({ table: CHANGE_LOG.log }),
+  );
   if (present.length === 0) {
     return false;
   }
-  const name = await LockName(session, dialect);
-  const [lock] = await session.read(dialect.session.acquireLock(name, 0));
+  const name = await LockName(session, dialect, LOCK_PURPOSE);
+  const [lock] = await session.read(dialect.session.acquireLock(name));
   if (Number(lock?.get("acquired")) !== 1) {
     return false;
   }

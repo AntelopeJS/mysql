@@ -6,7 +6,7 @@ import { DuplicateKeyError } from "@antelopejs/interface-database";
 import type { Dialect } from "../../dialect";
 import type { ConflictSyntax } from "../../dialect/write-types";
 import { type Sql, ident, join, sql } from "../../statement";
-import { TableReference } from "./plan";
+import { TableReference } from "../../dialect/names";
 import type { TableOrigin } from "./relation";
 import type { DecodingContext } from "./context";
 import { type Compiled, QualifiedColumn, TextParam } from "./sql";

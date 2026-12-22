@@ -18,6 +18,8 @@ export interface IndexSyntax {
   /** The most columns one index may key on, `_instance` included. */
   readonly maxColumns: number;
   readonly elements: ElementIndexSyntax;
+  /** Whether writes a unique index would check are refused while the server refuses to build it. */
+  readonly guardsWrites: boolean;
   /**
    * A key part in an index's signature. It is stored with the index, and an index whose signature
    * differs is built again, so a part keeps the text it was first signed with.

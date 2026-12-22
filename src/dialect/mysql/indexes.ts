@@ -41,6 +41,7 @@ function Signed(part: KeyPart): string {
 export function IndexesOf(flavour: Flavour): IndexSyntax {
   return {
     maxColumns: MAX_KEY_COLUMNS,
+    guardsWrites: true,
     elements: {
       supported: flavour.multiValuedIndex,
       method: "mv",

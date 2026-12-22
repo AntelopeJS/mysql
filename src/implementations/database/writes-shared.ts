@@ -7,7 +7,7 @@ import { type Sql, ident, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import type { InstanceScope, RootSelection } from "./selection";
-import { TableReference } from "./plan";
+import { TableReference } from "../../dialect/names";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { type Relation, RequireOrigin, type TableOrigin } from "./relation";
 import { AliasedColumns, ColumnRowSource, type RowSource } from "./row-source";

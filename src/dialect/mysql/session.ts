@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import type { SessionSettings, SessionSyntax } from "../types";
 import type { Flavour } from "./flavour";
-import { type Sql, int, join, lit, sql } from "../../statement";
+import { type Sql, join, lit, sql } from "../../statement";
 import { MAX_IDENTIFIER_CHARS } from "./spelling";
 
 /**
@@ -63,8 +63,7 @@ export function SessionOf(flavour: Flavour): SessionSyntax {
     uncapped: (statement) => flavour.uncapped(statement),
     binaryCollation: flavour.binaryCollation,
     lockName: LockName,
-    acquireLock: (name, waitSeconds) =>
-      sql`SELECT GET_LOCK(${lit(name)}, ${int(waitSeconds)}) AS acquired`,
+    acquireLock: (name) => sql`SELECT GET_LOCK(${lit(name)}, 0) AS acquired`,
     releaseLock: (name) => sql`SELECT RELEASE_LOCK(${lit(name)}) AS released`,
   };
 }

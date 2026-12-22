@@ -71,6 +71,7 @@ export const NAMES: NamingSyntax = {
   table: (prefix, schemaId, tableId) => ({
     table: Fit(`${prefix}${schemaId}${TABLE_SEPARATOR}${tableId}`),
   }),
+  instances: { table: "__antelope_instances" },
   index: IndexName,
   twin: (_tableId, indexId) => Fit(`${indexId}${CROSS_INSTANCE_INDEX_SUFFIX}`),
 };

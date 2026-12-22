@@ -230,7 +230,8 @@ async function Converge(
   plan: TablePlan,
   mode: MigrationMode,
 ): Promise<void> {
-  await ConvergeTable(session, plan, mode);
+  const observed = await Observe(session, plan);
+  await ConvergeTable(session, { plan, observed }, mode);
   await ConvergeIndexes(session, plan, NEVER);
 }
 
@@ -248,7 +249,7 @@ async function Start(
   if (crash.start) {
     const start = Plan(schemaId, crash.start);
     await Converge(session, start, SAFE);
-    const observed = await Observe(session, start.table);
+    const observed = await Observe(session, start);
     const install =
       observed &&
       PlanTriggerSwap(

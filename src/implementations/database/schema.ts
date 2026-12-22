@@ -165,6 +165,9 @@ function Converged(schemaId: string, registration: Unconverged): void {
  * index the engine cannot build is reported once and left out; every other refusal fails the
  * registration with its reason. The registration has converged once its index phase has ended
  * without a disconnect stopping it.
+ *
+ * A registration that a later one replaced meanwhile converges nothing, and settles as the later one
+ * does: the queries waiting for it read the current shape, and may find none of its tables before then.
  */
 async function initialize(
   schemaId: string,
@@ -190,9 +193,11 @@ async function initialize(
     new Map(planned.tables.map((plan) => [plan.tableId, plan])),
   );
   scanNotices.set(schemaId, SchemaScanNotices(schemaId, schema, model));
-  await ConvergeTables(schemaId, planned.tables, GetOptions().migrations);
-  if (unconverged.get(schemaId) !== registration) {
-    return;
+  const isCurrent = () => unconverged.get(schemaId) === registration;
+  const { migrations } = GetOptions();
+  await ConvergeTables(schemaId, planned.tables, migrations, isCurrent);
+  if (!isCurrent()) {
+    return WaitForSchemaReady(schemaId);
   }
   SupersedeIndexBuilds(schemaId);
   const phase = BuildIndexes(schemaId, planned.tables);
@@ -394,15 +399,19 @@ export async function WaitForUniqueIndexes(
   schemaId: string,
 ): Promise<readonly UnbuiltUniqueIndex[]> {
   for (;;) {
-    await WaitForSchemaReady(schemaId);
-    const gate = uniqueGates.get(schemaId);
+    const settled = WaitForSchemaReady(schemaId);
+    const registration = ready.get(schemaId);
+    await settled;
     try {
-      return (await gate)?.unbuilt ?? [];
+      const gate = await uniqueGates.get(schemaId);
+      if (ready.get(schemaId) === registration) {
+        return gate?.unbuilt ?? [];
+      }
     } catch (err) {
-      if (uniqueGates.get(schemaId) === gate) {
+      if (ready.get(schemaId) === registration) {
         throw err;
       }
-      assert(definitions.has(schemaId), UnregisteredWhileWaiting(schemaId));
     }
+    assert(definitions.has(schemaId), UnregisteredWhileWaiting(schemaId));
   }
 }

@@ -52,7 +52,7 @@ async function HoldTablesLock(schemaId: string): Promise<Connection> {
   const url = new URL(GetOptions().url ?? "");
   const database = decodeURIComponent(url.pathname.slice(1));
   const name = session.lockName("tables", `${database}/${SchemaKey(schemaId)}`);
-  const lock = Bind(session.acquireLock(name, 0));
+  const lock = Bind(session.acquireLock(name));
   await holder.query(lock.sql, [...lock.args]);
   return holder;
 }

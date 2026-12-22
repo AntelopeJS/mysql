@@ -36,7 +36,7 @@ const OPTIONS = { url: "mysql://root@fake/db", dialect: "mysql" as const, pool: 
 const TABLE = "items";
 
 /** Rules the code breaks today; SKILL.md records each one. */
-const FINDINGS: ReadonlySet<string> = new Set(["NeverOpensWithoutItsIndexWhenRegisteredAgain"]);
+const FINDINGS: ReadonlySet<string> = new Set();
 
 let numbered = 0;
 

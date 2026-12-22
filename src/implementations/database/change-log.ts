@@ -174,7 +174,7 @@ const installs = new Map<string, Promise<void>>();
 async function Install(plan: TablePlan): Promise<void> {
   const dialect = GetDialect();
   await WithTablesLock(SchemaKey(plan.schemaId), async (session) => {
-    const observed = await Observe(session, plan.table);
+    const observed = await Observe(session, plan);
     if (!observed) {
       throw new Error(
         `Table '${plan.table}' of '${plan.schemaId}.${plan.tableId}' does not exist, so its changes cannot be captured`,

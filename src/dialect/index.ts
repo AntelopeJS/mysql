@@ -4,6 +4,7 @@ import { mariadb } from "./mariadb";
 export type { Dialect } from "./types";
 export type { NamingSyntax, TableName } from "./names";
 export type {
+  BackfillSyntax,
   DdlFailure,
   DdlSyntax,
   InstancesTable,

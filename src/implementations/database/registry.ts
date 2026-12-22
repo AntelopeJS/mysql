@@ -8,12 +8,14 @@ import { GetDialect, GetSchemaPrefix } from "../../connection";
  * The table every schema's named instances are recorded in. It is shared by every schema and
  * every prefix in the database, so rows are keyed by {@link SchemaKey}.
  */
-export const INSTANCES: InstancesTable = {
-  table: "__antelope_instances",
-  schema: "schema_id",
-  instance: "instance_id",
-  created: "created_at",
-};
+export function InstancesOf({ names }: Dialect): InstancesTable {
+  return {
+    ...names.instances,
+    schema: "schema_id",
+    instance: "instance_id",
+    created: "created_at",
+  };
+}
 
 /**
  * The change log every watched table's triggers write to, shared by every schema and prefix in the
@@ -33,7 +35,7 @@ export const CHANGE_LOG: ChangeLogTables = {
  */
 export function RegistryStatements(dialect: Dialect): readonly Sql[] {
   return [
-    dialect.ddl.createInstances(INSTANCES),
+    dialect.ddl.createInstances(InstancesOf(dialect)),
     ...dialect.capture.bootstrap(CHANGE_LOG, randomUUID()),
   ];
 }

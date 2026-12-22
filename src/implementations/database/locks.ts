@@ -1,12 +1,14 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Logger } from "../../logger";
-import type { DdlFailure } from "../../dialect";
+import type { DdlFailure, Dialect, TableName } from "../../dialect";
+import type { TransactionalDdl } from "../../dialect/ddl";
 import {
   GetDialect,
   type HeldConnection,
   OnDedicatedConnection,
 } from "../../connection";
+import { Atomically } from "./transaction";
 
 /**
  * How long a DDL statement waits for a metadata lock. Short on purpose: while an `ALTER` waits, every
@@ -16,6 +18,13 @@ export const DDL_LOCK_WAIT_SECONDS = 5;
 
 /** How long a phase pauses between two attempts at a convergence lock another session holds. */
 const LOCK_RETRY_MS = 1000;
+
+/** The pause before a table an index is being built on is tried again; it doubles up to the longest. */
+const FIRST_CLAIM_PAUSE_MS = 10;
+const LONGEST_CLAIM_PAUSE_MS = 500;
+
+/** How many times a tables transaction runs again after the catalog beat it to an object it creates. */
+const STALE_PLAN_RETRIES = 2;
 
 /** How many times a step that timed out on a lock is tried before convergence gives up on it. */
 export const LOCK_ATTEMPTS = 6;
@@ -60,26 +69,26 @@ function Serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
   return result;
 }
 
-/** A lock name scoped to the connected database, since named locks are server-wide. */
-async function LockName(
-  session: ConvergenceSession,
+/** A lock name for `purpose` in the connected database, which names it where named locks are server-wide. */
+export async function LockName(
+  session: Pick<ConvergenceSession, "read">,
+  { catalog, session: locks }: Dialect,
   purpose: string,
-  schemaKey: string,
+  ...scope: readonly string[]
 ): Promise<string> {
-  const dialect = GetDialect();
-  const [row] = await session.read(dialect.catalog.readDatabase());
-  const database = row?.get("name") ?? "";
-  return dialect.session.lockName(purpose, `${String(database)}/${schemaKey}`);
+  if (!catalog.readDatabase) {
+    return locks.lockName(purpose, scope.join("/"));
+  }
+  const [row] = await session.read(catalog.readDatabase());
+  const database = String(row?.get("name") ?? "");
+  return locks.lockName(purpose, [database, ...scope].join("/"));
 }
 
 async function TakeLock(
   session: ConvergenceSession,
   name: string,
-  waitSeconds: number,
 ): Promise<boolean> {
-  const [row] = await session.read(
-    GetDialect().session.acquireLock(name, waitSeconds),
-  );
+  const [row] = await session.read(GetDialect().session.acquireLock(name));
   const acquired = row?.get("acquired");
   if (acquired === null || acquired === undefined) {
     throw new Error(`The server could not take the named lock '${name}'`);
@@ -91,11 +100,11 @@ async function TakeLock(
 async function Holding<T>(
   session: ConvergenceSession,
   name: string,
-  work: (session: ConvergenceSession) => Promise<T>,
+  work: () => Promise<T>,
 ): Promise<T> {
   const dialect = GetDialect();
   await session.apply(dialect.ddl.lockWait(DDL_LOCK_WAIT_SECONDS));
-  const result = await work(session);
+  const result = await work();
   await session.apply(dialect.ddl.lockWait(undefined));
   await session.read(dialect.session.releaseLock(name));
   return result;
@@ -153,11 +162,11 @@ function WithPhaseLock<T>(
   phase: Phase,
   schemaKey: string,
   hooks: PhaseHooks,
-  work: (session: ConvergenceSession) => Promise<T>,
+  work: (session: ConvergenceSession, isFirst: boolean) => Promise<T>,
 ): Promise<T> {
   return Serialized(`${phase}:${schemaKey}`, async () => {
     let waited = false;
-    for (;;) {
+    for (let isFirst = true; ; isFirst = false) {
       if (hooks.stop?.aborted) {
         throw new Error(
           `Stopped before the ${phase} phase of '${schemaKey}' began`,
@@ -170,9 +179,18 @@ function WithPhaseLock<T>(
           async (session): Promise<Attempt<T>> => {
             connected = true;
             await hooks.opened?.(session);
-            const name = await LockName(session, phase, schemaKey);
-            return (await TakeLock(session, name, 0))
-              ? { result: await Holding(session, name, work) }
+            const name = await LockName(
+              session,
+              GetDialect(),
+              phase,
+              schemaKey,
+            );
+            return (await TakeLock(session, name))
+              ? {
+                  result: await Holding(session, name, () =>
+                    work(session, isFirst),
+                  ),
+                }
               : undefined;
           },
         );
@@ -196,27 +214,105 @@ function WithPhaseLock<T>(
   });
 }
 
+/** An index is being built on a table the phase has to alter, so the phase starts again later. */
+class TableBeingIndexed extends Error {}
+
+/**
+ * Reserves the tables a tables phase is about to alter, before it changes anything: it runs again
+ * from the start when an index is being built on one of them. Reserves nothing on an engine whose
+ * DDL waits for an index build by itself.
+ */
+export type ClaimTables = (tables: readonly TableName[]) => Promise<void>;
+
+type TablesWork<T> = (
+  session: ConvergenceSession,
+  claim: ClaimTables,
+) => Promise<T>;
+
+/** Whether a statement of the phase, or what it was wrapped in, failed because its object exists already. */
+function FoundPresent(cause: unknown): boolean {
+  return (
+    cause instanceof Error &&
+    (FailureOf(cause) === "present" || FoundPresent(cause.cause))
+  );
+}
+
+/**
+ * Runs the tables phase in one transaction, which holds the schema's tables lock until it ends.
+ *
+ * It ends, and gives its connection back, before it waits for an index build: any wait inside the
+ * server may hold a snapshot the build waits for in turn. An object that something outside the lock
+ * created since the plan was made aborts the transaction, so the phase plans again.
+ */
+async function InTablesTransaction<T>(
+  schemaKey: string,
+  { lock, claim }: TransactionalDdl,
+  work: TablesWork<T>,
+): Promise<T> {
+  const dialect = GetDialect();
+  const attempt = () =>
+    Atomically(async (session) => {
+      await session.apply(dialect.ddl.lockWait(DDL_LOCK_WAIT_SECONDS));
+      await session.read(
+        lock(await LockName(session, dialect, "tables", schemaKey)),
+      );
+      const result = await work(session, async (tables) => {
+        if (tables.length === 0) {
+          return;
+        }
+        const [row] = await session.read(claim(tables));
+        if (Number(row?.get("acquired")) !== 1) {
+          throw new TableBeingIndexed();
+        }
+      });
+      await session.apply(dialect.ddl.lockWait(undefined));
+      return result;
+    });
+  let pause = FIRST_CLAIM_PAUSE_MS;
+  let stalePlans = 0;
+  for (;;) {
+    try {
+      return await attempt();
+    } catch (err) {
+      if (err instanceof TableBeingIndexed) {
+        await delay(pause);
+        pause = Math.min(pause * 2, LONGEST_CLAIM_PAUSE_MS);
+      } else if (stalePlans < STALE_PLAN_RETRIES && FoundPresent(err)) {
+        stalePlans += 1;
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
 /**
  * Runs the tables phase of a schema under its tables lock: the process that goes second reads the
  * catalog the first left, and finds nothing left to do.
  */
-export function WithTablesLock<T>(
+export async function WithTablesLock<T>(
   schemaKey: string,
-  work: (session: ConvergenceSession) => Promise<T>,
+  work: TablesWork<T>,
 ): Promise<T> {
-  return WithPhaseLock("tables", schemaKey, {}, work);
+  const { transactional } = GetDialect().ddl;
+  return transactional
+    ? InTablesTransaction(schemaKey, transactional, work)
+    : WithPhaseLock("tables", schemaKey, {}, (session) =>
+        work(session, () => Promise.resolve()),
+      );
 }
 
 /**
  * Runs the index phase of a schema under its indexes lock. The holder builds the schema's indexes
  * from its own plan, which may lack some of this one's, so this phase runs once it is done and finds
  * left only what that plan did not build. A write that waits for the phase therefore waits for the
- * other build too.
+ * other build too. `work` is told whether this is the phase's first try at the lock: on a later one,
+ * another process may have run a newer definition's phase meanwhile.
  */
 export function WithIndexesLock<T>(
   schemaKey: string,
   hooks: PhaseHooks,
-  work: (session: ConvergenceSession) => Promise<T>,
+  work: (session: ConvergenceSession, isFirst: boolean) => Promise<T>,
 ): Promise<T> {
   return WithPhaseLock("indexes", schemaKey, hooks, work);
 }

@@ -74,6 +74,7 @@ function Created(plan: TablePlan): ObservedTable {
       unique: index.unique,
       comment: index.signature,
       columns: index.parts.flatMap(PartColumns),
+      valid: true,
     })),
     triggers: [],
   };
@@ -132,7 +133,7 @@ function Text(step: TableStep | IndexStep | undefined): string {
     case "swapTriggers":
       return step.swap.statements.map((one) => Bind(one).sql).join("; ");
     default:
-      return Bind(step.sql).sql;
+      return step.statements.map((one) => Bind(one).sql).join("; ");
   }
 }
 
@@ -406,6 +407,7 @@ describe("NextIndexStep", () => {
           unique: false,
           comment,
           columns: ["_instance", "price"],
+          valid: true,
         },
       ],
     });
@@ -433,7 +435,13 @@ describe("NextIndexStep", () => {
       ...observed,
       indexes: [
         ...observed.indexes,
-        { name: "byHand", unique: false, comment: "", columns: [stale.name] },
+        {
+          name: "byHand",
+          unique: false,
+          comment: "",
+          columns: [stale.name],
+          valid: true,
+        },
       ],
     };
     expect(Index(used)).to.equal(undefined);
@@ -449,6 +457,7 @@ describe("NextIndexStep", () => {
           unique: false,
           comment: "antelopejs:1:btree:x",
           columns: [],
+          valid: true,
         },
       ],
     };
