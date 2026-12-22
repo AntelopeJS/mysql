@@ -7,6 +7,7 @@ import { postgres } from "..";
 import type { PostgresPoolSettings } from "../options";
 import { CELLS } from "./cells";
 import { PostgresConnection } from "./connection";
+import { ListenOn } from "./listener";
 
 export { AssertUsable } from "./ssl";
 
@@ -58,6 +59,7 @@ export async function Open({
     poolAdvice:
       "Raise pool.max, or set pool.connectionTimeoutMillis to fail rather than wait",
     acquire: async () => new PostgresConnection(await pool.connect()),
+    listen: (channel, heard) => ListenOn(url, channel, heard),
     end: () => pool.end(),
   };
 }
