@@ -11,32 +11,32 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { type Sql, param, sql } from "../statement";
-import { Bind } from "./bind";
-import { GetOptions, type ResolvedOptions } from "../config";
+import { type Sql, param, sql } from "../../statement";
+import { Bind } from "../bind";
+import { GetOptions, type ResolvedOptions } from "../../config";
 import {
   AcquireConnection,
   GetDialect,
   Read,
   RegisterBeforeDisconnect,
   type HeldConnection,
-} from "../connection";
+} from "../../connection";
 import {
   FailureOf,
   Interrupt,
   LockName,
-} from "../implementations/database/locks";
-import { ConvergeIndexes } from "../implementations/database/migrate-indexes";
-import { SchemaKey } from "../implementations/database/registry";
+} from "../../implementations/database/locks";
+import { ConvergeIndexes } from "../../implementations/database/migrate-indexes";
+import { SchemaKey } from "../../implementations/database/registry";
 import {
   GetTablePlan,
   Schemas,
   WaitForIndexes,
   WaitForSchemaReady,
   WaitForUniqueIndexes,
-} from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Reconnect, Run, StoredTable } from "./tables";
-import { SettlesWithin } from "./watch";
+} from "../../implementations/database/schema";
+import { Numbers, PhysicalTable, Reconnect, Run, StoredTable } from "../tables";
+import { SettlesWithin } from "../watch";
 
 interface Settling {
   isSettled: boolean;

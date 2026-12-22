@@ -1,9 +1,14 @@
 import { expect } from "chai";
 
-import { type Sql, ident, int, join, lit, param, sql } from "../statement";
-import { DIALECTS } from "../dialect";
-import { AcquireConnection, GetDialect, Read, type Row } from "../connection";
-import { ReadOn } from "./tables";
+import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
+import { DIALECTS } from "../../dialect";
+import {
+  AcquireConnection,
+  GetDialect,
+  Read,
+  type Row,
+} from "../../connection";
+import { ReadOn } from "../tables";
 
 const SESSION = sql`SELECT @@collation_connection AS collation, @@character_set_connection AS charset, @@time_zone AS zone, @@sql_mode AS mode, @@lc_messages AS messages`;
 

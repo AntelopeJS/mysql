@@ -4,24 +4,27 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { Logger } from "../logger";
-import { GetDialect, Read, type Row } from "../connection";
-import { type Sql, ident, param, sql } from "../statement";
-import { KeyColumnsOf, type KeyPart } from "../implementations/database/paths";
-import type { IndexPlan } from "../implementations/database/plan";
-import { KeyColumnsIn } from "../implementations/database/value-key";
+import { Logger } from "../../logger";
+import { GetDialect, Read, type Row } from "../../connection";
+import { type Sql, ident, param, sql } from "../../statement";
+import {
+  KeyColumnsOf,
+  type KeyPart,
+} from "../../implementations/database/paths";
+import type { IndexPlan } from "../../implementations/database/plan";
+import { KeyColumnsIn } from "../../implementations/database/value-key";
 import {
   GetTablePlan,
   Schemas,
   WaitForIndexes,
-} from "../implementations/database/schema";
+} from "../../implementations/database/schema";
 import {
   IndexExpression,
   Numbers,
   PhysicalTable,
   Run,
   StoredTable,
-} from "./tables";
+} from "../tables";
 
 interface CatalogIndex {
   readonly name: string;

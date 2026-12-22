@@ -27,7 +27,7 @@ const BEGIN: Record<Isolation, Sql> = {
 
 function ReportHeldFailure(err: Error): void {
   Logger.Warn(
-    "the connection under a borrowed PostgreSQL client failed while it was checked out",
+    "a pooled PostgreSQL connection failed while it was checked out",
     err,
   );
 }

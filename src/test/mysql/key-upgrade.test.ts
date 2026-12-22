@@ -2,17 +2,17 @@ import { expect } from "chai";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetDialect, Read } from "../connection";
-import { type Sql, ident, int, lit, param, sql } from "../statement";
-import type { KeyColumn } from "../implementations/database/paths";
-import { KeyColumnsIn } from "../implementations/database/value-key";
+import { GetDialect, Read } from "../../connection";
+import { type Sql, ident, int, lit, param, sql } from "../../statement";
+import type { KeyColumn } from "../../implementations/database/paths";
+import { KeyColumnsIn } from "../../implementations/database/value-key";
 import {
   GetTablePlan,
   Schemas,
   WaitForIndexes,
-} from "../implementations/database/schema";
-import { Compiled } from "./compiled";
-import { PhysicalTable, Run, StoredTable } from "./tables";
+} from "../../implementations/database/schema";
+import { Compiled } from "../compiled";
+import { PhysicalTable, Run, StoredTable } from "../tables";
 
 const SCHEMA_ID = "key_upgrade";
 const INSTANCE = "one";

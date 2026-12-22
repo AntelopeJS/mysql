@@ -7,6 +7,8 @@ import {
   Schemas,
 } from "../implementations/database/schema";
 
+import { OnPostgres } from "./native-sql";
+
 const SCHEMA_ID = "wave1_registration";
 
 const BLOG: SchemaDefinition = {
@@ -28,6 +30,20 @@ describe("a schema registered on a connected instance", () => {
   it("plans its tables with the server's dialect and the configured prefix", async () => {
     await Schemas.register(SCHEMA_ID, BLOG);
     const plan = GetTablePlan(SCHEMA_ID, "articles");
+    if (OnPostgres()) {
+      expect([plan.namespace, plan.table]).to.deep.equal([
+        SCHEMA_ID,
+        "articles",
+      ]);
+      expect(plan.indexes.map((index) => index.name)).to.deep.equal([
+        "articles_slug",
+        "articles_slug__g",
+        "articles_titleFr",
+        "articles_owner",
+      ]);
+      expect(plan.keyColumns).to.deep.equal([]);
+      return;
+    }
     expect(plan.table).to.equal(`${SCHEMA_ID}__articles`);
     expect(plan.indexes.map((index) => index.name)).to.deep.equal([
       "slug",

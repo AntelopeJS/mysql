@@ -32,6 +32,9 @@ export const ROWS: RowSyntax = {
   nestedLoopJoin: false,
   hold: Hold,
   holdBare: Hold,
+  nullFields: "null",
   returning: true,
   aggregatesGroupTerms: false,
+  termOfGroup: (term) => sql`(array_agg(${term}))[1]`,
+  anyRow: (condition) => sql`bool_or(${condition})`,
 };

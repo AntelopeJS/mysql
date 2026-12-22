@@ -6,8 +6,8 @@ import {
 } from "mysql2/promise";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { type Options, GetOptions } from "../config";
-import { Reconnect } from "./tables";
+import { type Options, GetOptions } from "../../config";
+import { Reconnect } from "../tables";
 
 const INSTANCE = "one";
 

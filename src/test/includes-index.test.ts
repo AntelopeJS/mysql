@@ -5,7 +5,9 @@ import { GetDialect, Read } from "../connection";
 import { type Sql, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { Run, StoredTable } from "./tables";
+import { OnPostgres } from "./native-sql";
+import { IndexesRead } from "./plans";
+import { Analyze } from "./tables";
 
 const SCHEMA_ID = "includes_index";
 const INSTANCE = "one";
@@ -42,10 +44,15 @@ async function KeyPartsUsed(statement: Sql): Promise<string[]> {
 const ELEMENTS_PART = /as char\(512\) array/;
 
 /**
- * How many multi-valued key parts the plan for `query` reads: one where the engine builds the index,
- * none where it has no such index and the rows are tested one by one.
+ * How many element-wise indexes the plan for `query` reads, a multi-valued key part on MySQL and a
+ * GIN index on PostgreSQL: one where the engine builds the index, none where it has no such index and
+ * the rows are tested one by one.
  */
 async function ElementsRead(query: Parameters<typeof Compiled>[0]) {
+  if (OnPostgres()) {
+    const indexes = await IndexesRead(Compiled(query));
+    return indexes.filter((index) => index === "items_tags").length;
+  }
   const parts = await KeyPartsUsed(Compiled(query));
   return parts.filter((part) => ELEMENTS_PART.test(part)).length;
 }
@@ -64,7 +71,7 @@ describe("a membership test on a column with a multi-valued index", function () 
       )
       .run();
     await WaitForIndexes(SCHEMA_ID);
-    await Run(sql`ANALYZE TABLE ${StoredTable(SCHEMA_ID)}`);
+    await Analyze(SCHEMA_ID);
   });
 
   it("reads the index's elements for `includes`, and finds the same rows", async () => {

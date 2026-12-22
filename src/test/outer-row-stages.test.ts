@@ -18,6 +18,7 @@ import {
   Unseed,
   Viewed,
 } from "./outer-row-fixture";
+import { OnPostgres } from "./native-sql";
 
 interface Read<T> {
   id: string;
@@ -61,10 +62,10 @@ async function FilterAfterGroup(): Promise<void> {
   );
 }
 
-/** Kinds from the last by text, a missing kind after every other one, as it sorts lowest. */
+/** Kinds from the last by text. A missing kind sorts lowest, but highest on PostgreSQL. */
 function Descending(left: KindCount, right: KindCount): number {
   if (left.kind === null || right.kind === null) {
-    return left.kind === null ? 1 : -1;
+    return (left.kind === null) === OnPostgres() ? -1 : 1;
   }
   return ByText(right.kind, left.kind);
 }

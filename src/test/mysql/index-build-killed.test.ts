@@ -7,13 +7,13 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { type Sql, int, lit, param, sql } from "../statement";
-import { AcquireConnection, Read, type HeldConnection } from "../connection";
-import { GetOptions } from "../config";
-import { Logger } from "../logger";
-import { Schemas, WaitForIndexes } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Run, StoredTable } from "./tables";
-import { SettlesWithin } from "./watch";
+import { type Sql, int, lit, param, sql } from "../../statement";
+import { AcquireConnection, Read, type HeldConnection } from "../../connection";
+import { GetOptions } from "../../config";
+import { Logger } from "../../logger";
+import { Schemas, WaitForIndexes } from "../../implementations/database/schema";
+import { Numbers, PhysicalTable, Run, StoredTable } from "../tables";
+import { SettlesWithin } from "../watch";
 
 const FIELDS = { sku: "string", price: "number" } as const;
 const BARE: SchemaDefinition = { items: { fields: FIELDS, indexes: {} } };

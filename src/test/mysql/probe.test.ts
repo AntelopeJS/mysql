@@ -2,10 +2,10 @@ import { expect } from "chai";
 import { type RowDataPacket, createConnection } from "mysql2/promise";
 import { randomBytes } from "node:crypto";
 
-import { GetOptions } from "../config";
-import { DetectDialect } from "../dialect";
-import { probe } from "../probe";
-import { TIMEOUT_MS, Unaborted } from "./unit/probe-fixture";
+import { GetOptions } from "../../config";
+import { DetectDialect } from "../../dialect";
+import { probe } from "../../probe";
+import { TIMEOUT_MS, Unaborted } from "../unit/probe-fixture";
 
 const DATABASE = "probe_shop";
 const EMPTY = "probe_empty";

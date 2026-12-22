@@ -37,6 +37,7 @@ describe("A stored row", () => {
         _extra: "{}",
       }),
       PEOPLE,
+      "absent",
     );
     expect(decoded.joined).to.deep.equal(new Date("2023-01-15T10:20:30.123Z"));
   });
@@ -45,6 +46,7 @@ describe("A stored row", () => {
     const decoded = DecodeRow(
       RowOf({ _id: "a", _instance: "", isActive: 0, _extra: "{}" }),
       PEOPLE,
+      "absent",
     );
     expect(decoded.isActive).to.equal(false);
   });
@@ -59,19 +61,28 @@ describe("A stored row", () => {
         _extra: "{}",
       }),
       PEOPLE,
+      "absent",
     );
     expect(decoded).to.deep.equal({ _id: "a", meta: { n: null } });
   });
 
   it("carries a named instance and drops the default one", () => {
     expect(
-      DecodeRow(RowOf({ _id: "a", _instance: "x", _extra: "{}" }), PEOPLE),
+      DecodeRow(
+        RowOf({ _id: "a", _instance: "x", _extra: "{}" }),
+        PEOPLE,
+        "absent",
+      ),
     ).to.deep.equal({
       _id: "a",
       _instance: "x",
     });
     expect(
-      DecodeRow(RowOf({ _id: "a", _instance: "", _extra: "{}" }), PEOPLE),
+      DecodeRow(
+        RowOf({ _id: "a", _instance: "", _extra: "{}" }),
+        PEOPLE,
+        "absent",
+      ),
     ).to.deep.equal({
       _id: "a",
     });
@@ -86,6 +97,7 @@ describe("A stored row", () => {
         _extra: '{"name": "old", "_id": "z", "k": [1]}',
       }),
       PEOPLE,
+      "absent",
     );
     expect(decoded).to.deep.equal({ _id: "a", name: "Ann", k: [1] });
   });

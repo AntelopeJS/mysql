@@ -1,15 +1,15 @@
 import { expect } from "chai";
 import type { ProbeAnswer } from "@antelopejs/interface-database-catalog";
 
-import { GetOptions } from "../config";
-import { probe } from "../probe";
-import { URL_OPTIONS } from "../dialect/mysql/probe/options";
+import { GetOptions } from "../../config";
+import { probe } from "../../probe";
+import { URL_OPTIONS } from "../../dialect/mysql/probe/options";
 import {
   type FakeServer,
   Relay,
   TIMEOUT_MS,
   Unaborted,
-} from "./unit/probe-fixture";
+} from "../unit/probe-fixture";
 
 /** What a sample value of each option leaves of the answer, beside the answer of a URL without it. */
 type Expected = "same answer" | "not signed in" | "refused before connecting";

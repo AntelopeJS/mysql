@@ -1,11 +1,11 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { sql } from "../statement";
-import { GetDialect, OnDedicatedConnection, Read } from "../connection";
-import { ReapOnce } from "../implementations/database/reaper";
-import { Run } from "./tables";
-import { DeliveredRow, Opened, Pause, type Row } from "./watch";
+import { sql } from "../../statement";
+import { GetDialect, OnDedicatedConnection, Read } from "../../connection";
+import { ReapOnce } from "../../implementations/database/reaper";
+import { Run } from "../tables";
+import { DeliveredRow, Opened, Pause, type Row } from "../watch";
 
 const RECOVERY_DEADLINE_MS = 30_000;
 const RETRY_MS = 100;
@@ -55,12 +55,6 @@ async function CrashOneBackend(): Promise<void> {
 
 describe("change feeds across the crash of a PostgreSQL backend", function () {
   this.timeout(60_000);
-
-  before(function () {
-    if (GetDialect().id !== "postgres") {
-      this.skip();
-    }
-  });
 
   it("end where they were open, and deliver where they open after it", async () => {
     const rows = crashed.instance().table("rows");

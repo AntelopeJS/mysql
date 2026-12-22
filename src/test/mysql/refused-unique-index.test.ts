@@ -6,10 +6,10 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { param, sql } from "../statement";
-import { Read } from "../connection";
-import { Schemas, WaitForIndexes } from "../implementations/database/schema";
-import { PhysicalTable, Run, StoredTable } from "./tables";
+import { param, sql } from "../../statement";
+import { Read } from "../../connection";
+import { Schemas, WaitForIndexes } from "../../implementations/database/schema";
+import { PhysicalTable, Run, StoredTable } from "../tables";
 
 interface Item {
   _id?: string;

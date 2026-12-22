@@ -365,6 +365,11 @@ export interface RowSyntax {
     value: Sql,
     alias: string,
   ): { readonly from: Sql; readonly value: Sql };
+  /**
+   * How a stored row reads a declared field whose column is NULL: as a key it lacks, or as `null`,
+   * or else the value of that name its overflow document still holds, which the column could not.
+   */
+  readonly nullFields: "null" | "absent";
   /** Whether an `INSERT` can answer values of the row it wrote, by a `RETURNING` clause. */
   readonly returning: boolean;
   /**
@@ -373,6 +378,10 @@ export interface RowSyntax {
    * select is read again for each row of an enclosing query.
    */
   readonly aggregatesGroupTerms: boolean;
+  /** A group's own term through an aggregate of the group, which answers it with the type it has. */
+  termOfGroup(term: Sql): Sql;
+  /** Whether a condition holds on any row of a group. */
+  anyRow(condition: Sql): Sql;
 }
 
 /** The expression members the compiler and the writes reach. */

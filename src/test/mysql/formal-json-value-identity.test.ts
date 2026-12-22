@@ -1,9 +1,9 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetDialect } from "../connection";
-import { type Sql, join, param, sql } from "../statement";
-import { DrawMaybeTemplate } from "./json-draw";
+import { GetDialect } from "../../connection";
+import { type Sql, join, param, sql } from "../../statement";
+import { DrawMaybeTemplate } from "../json-draw";
 import {
   ClassOf,
   Equal,
@@ -13,9 +13,9 @@ import {
   Order,
   type Template,
   type Written,
-} from "./json-model";
-import { Random, Spell, type Spelling } from "./json-spell";
-import { Run, StoredTable } from "./tables";
+} from "../json-model";
+import { Random, Spell, type Spelling } from "../json-spell";
+import { Run, StoredTable } from "../tables";
 
 const SCHEMA_ID = "formal_json_identity";
 const RUNS = Number(process.env.FORMAL_RUNS ?? 300);

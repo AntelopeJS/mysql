@@ -53,9 +53,13 @@ function Finite(value: Sql): Sql {
   return sql`NULLIF(NULLIF(NULLIF(${value}, 'NaN'::float8), 'Infinity'::float8), '-Infinity'::float8)`;
 }
 
-/** The low 32 bits of the truncated number, taken before the cast, so no magnitude overflows it. */
+/**
+ * The low 32 bits of the truncated number, taken before the cast, so no magnitude overflows it. The
+ * number is read through its text, which holds every digit, where a direct cast to `numeric` rounds
+ * it to 15.
+ */
 function ReadInt32(value: Sql): Sql {
-  return sql`(mod(trunc(${Finite(value)})::numeric, ${TWO_POW_32})::bigint::bit(32)::int)`;
+  return sql`(mod(trunc(${Finite(value)})::text::numeric, ${TWO_POW_32})::bigint::bit(32)::int)`;
 }
 
 function ShiftCount(count: Sql): Sql {

@@ -1,7 +1,7 @@
 import { expect } from "chai";
 
-import { GetOptions } from "../config";
-import { probe } from "../probe";
+import { GetOptions } from "../../config";
+import { probe } from "../../probe";
 import {
   CLOSE_SETTLE_MS,
   CommandCounter,
@@ -12,7 +12,7 @@ import {
   Relay,
   TIMEOUT_MS,
   Unaborted,
-} from "./unit/probe-fixture";
+} from "../unit/probe-fixture";
 
 /** The statement the probe prepares first: the listing of the relations, after the account's query. */
 const LISTING = 1;

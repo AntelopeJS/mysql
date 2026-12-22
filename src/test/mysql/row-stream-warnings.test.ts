@@ -1,11 +1,11 @@
 import { expect } from "chai";
 
-import { type Sql, ident, int, param, sql } from "../statement";
-import { Bind } from "./bind";
-import { AcquireConnection, GetDialect, Read } from "../connection";
-import { Native } from "./native";
-import { OpenStream } from "../implementations/database/cursors";
-import { Run } from "./tables";
+import { type Sql, ident, int, param, sql } from "../../statement";
+import { Bind } from "../bind";
+import { AcquireConnection, GetDialect, Read } from "../../connection";
+import { Native } from "../native";
+import { OpenStream } from "../../implementations/database/cursors";
+import { Run } from "../tables";
 
 const BATCH = 10;
 

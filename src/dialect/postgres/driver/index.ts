@@ -42,10 +42,7 @@ export async function Open({
     onConnect: Pin,
   });
   pool.on("error", (err) => {
-    Logger.Warn(
-      "the connection under an idle pooled PostgreSQL client failed",
-      err,
-    );
+    Logger.Warn("a pooled PostgreSQL connection failed while it was idle", err);
   });
   try {
     const client = await pool.connect();

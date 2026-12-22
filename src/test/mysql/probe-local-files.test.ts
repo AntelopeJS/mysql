@@ -4,8 +4,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { GetOptions } from "../config";
-import { probe } from "../probe";
+import { GetOptions } from "../../config";
+import { probe } from "../../probe";
 import {
   type Answer,
   Commands,
@@ -15,7 +15,7 @@ import {
   Relay,
   TIMEOUT_MS,
   Unaborted,
-} from "./unit/probe-fixture";
+} from "../unit/probe-fixture";
 
 const SECRET = `local-${randomBytes(6).toString("hex")}`;
 

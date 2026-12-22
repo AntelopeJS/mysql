@@ -3,12 +3,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Stream } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { param, sql } from "../statement";
-import { AcquireConnection, GetDialect, Read } from "../connection";
-import { GetOptions } from "../config";
-import { Reconnect } from "./tables";
-import { HandedOver, InBatchesOfOne } from "./batches";
-import type { Nest, Row } from "./watch";
+import { param, sql } from "../../statement";
+import { AcquireConnection, GetDialect, Read } from "../../connection";
+import { GetOptions } from "../../config";
+import { Reconnect } from "../tables";
+import { HandedOver, InBatchesOfOne } from "../batches";
+import type { Nest, Row } from "../watch";
 
 function Nested(levels: number): Nest {
   let value: Nest = "🦌 deep";

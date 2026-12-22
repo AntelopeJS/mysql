@@ -1,10 +1,11 @@
 import { expect } from "chai";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { ident, sql } from "../statement";
-import { AcquireConnection, GetSchemaPrefix, Read } from "../connection";
-import { DIALECTS } from "../dialect";
+import { type Sql, sql } from "../statement";
+import { AcquireConnection, Read } from "../connection";
 import { Schemas } from "../implementations/database/schema";
+import { OnPostgres } from "./native-sql";
+import { StoredTable } from "./tables";
 
 const SCHEMA_ID = "backfill_types";
 
@@ -24,18 +25,23 @@ const DECLARED: SchemaDefinition = {
   },
 };
 
-const TABLE = ident(DIALECTS.mysql.names.table("", SCHEMA_ID, "items").table);
-
 /**
  * `typed` holds a value of each declared type; `mistyped` holds values none of the columns can take;
  * `nulls` holds JSON null under every key; `impossible` holds a date-shaped string naming no day.
  */
 const ROWS = sql`('typed', '', '{"s": "x", "n": 1.5, "b": true, "d": "2024-01-02T03:04:05.678Z", "o": {"k": 1}, "l": ["a"], "keep": 1}'),
-  ('mistyped', '', '{"s": 5, "n": "7", "b": "true", "d": "yesterday", "keep": 2}'),
+  ('mistyped', '', '{"s": 5, "n": "7", "b": "true", "d": "someday", "keep": 2}'),
   ('nulls', '', '{"s": null, "n": null, "b": null, "d": null, "o": null, "l": null}'),
   ('impossible', '', '{"d": "2024-02-30T00:00:00.000Z"}')`;
 
 const EMPTY_COLUMNS = ["null", "null", "null", "null", "null", "null"];
+
+/** The day of `typed`, to the microsecond, as the engine formats one. */
+function FormattedDay(): Sql {
+  return OnPostgres()
+    ? sql`to_char(d, 'YYYY-MM-DD"T"HH24:MI:SS.US')`
+    : sql`DATE_FORMAT(d, '%Y-%m-%dT%H:%i:%s.%f')`;
+}
 
 /**
  * The declared columns as text, and `_extra` as the server prints it: MySQL prints a document's keys
@@ -48,7 +54,7 @@ interface Stored {
 
 async function Stored(): Promise<Map<string, Stored>> {
   const rows = await Read(
-    sql`SELECT _id, s, n, b, DATE_FORMAT(d, '%Y-%m-%dT%H:%i:%s.%f') AS d, o, l, _extra FROM ${TABLE} ORDER BY _id`,
+    sql`SELECT _id, s, n, b, ${FormattedDay()} AS d, o, l, _extra FROM ${StoredTable(SCHEMA_ID)} ORDER BY _id`,
   );
   return new Map(
     rows.map((row) => [
@@ -70,12 +76,12 @@ describe("a field declared over values already in _extra", function () {
   before(async () => {
     const connection = await AcquireConnection();
     try {
-      const session = connection;
-      await session.apply(sql`DROP TABLE IF EXISTS ${TABLE}`);
-      expect(GetSchemaPrefix()).to.equal("");
+      await connection.apply(
+        sql`DROP TABLE IF EXISTS ${StoredTable(SCHEMA_ID)}`,
+      );
       await Schemas.register(SCHEMA_ID, UNDECLARED);
-      await session.apply(
-        sql`INSERT INTO ${TABLE} (_id, _instance, _extra) VALUES ${ROWS}`,
+      await connection.apply(
+        sql`INSERT INTO ${StoredTable(SCHEMA_ID)} (_id, _instance, _extra) VALUES ${ROWS}`,
       );
     } finally {
       connection.release();
@@ -107,7 +113,7 @@ describe("a field declared over values already in _extra", function () {
     expect(mistyped?.columns).to.deep.equal(EMPTY_COLUMNS);
     expect(JSON.parse(mistyped?.extra ?? "null")).to.deep.equal({
       b: "true",
-      d: "yesterday",
+      d: "someday",
       n: "7",
       s: 5,
       keep: 2,

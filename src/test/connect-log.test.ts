@@ -10,7 +10,9 @@ const CONNECTION_LINE = /^(dis)?connected (to|from) /;
 
 async function ServerEngine(): Promise<string> {
   const [row] = await Read(sql`SELECT VERSION() AS version`);
-  return /mariadb/i.test(String(row.get("version"))) ? "MariaDB" : "MySQL";
+  const [engine = "MySQL"] =
+    /MariaDB|PostgreSQL/.exec(String(row.get("version"))) ?? [];
+  return engine;
 }
 
 describe("the connection log", function () {

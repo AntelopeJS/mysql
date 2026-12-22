@@ -3,13 +3,13 @@ import { createConnection } from "mysql2/promise";
 import { randomBytes } from "node:crypto";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetOptions, type Options } from "../config";
+import { GetOptions, type Options } from "../../config";
 import {
   Schemas,
   SettleRegistrations,
-} from "../implementations/database/schema";
-import { Reconnect } from "./tables";
-import { DeliveredRow, Opened, type Row } from "./watch";
+} from "../../implementations/database/schema";
+import { Reconnect } from "../tables";
+import { DeliveredRow, Opened, type Row } from "../watch";
 
 const PRIVILEGES =
   "CREATE, ALTER, INDEX, TRIGGER, LOCK TABLES, SELECT, INSERT, UPDATE, DELETE";

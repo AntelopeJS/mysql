@@ -131,7 +131,8 @@ export function DecodeRows(relation: Relation, rows: Row[]): RowValue[] {
     );
   }
   const model = RequireOrigin(relation).model;
-  return rows.map((row) => DecodeRow(row, model));
+  const { nullFields } = relation.dialect.sql.rows;
+  return rows.map((row) => DecodeRow(row, model, nullFields));
 }
 
 /**

@@ -345,11 +345,11 @@ function Folded(
  * select rather than in the query nested in the mapper, which then answers more than one row, or
  * the wrong one.
  *
- * The group's own term is read through `MIN`, which the group's select aggregates: MySQL 9.7 reads
- * a bare term that is not a column, over a group that aggregates in a temporary table, as the term
- * of one group for every group. Both engines refuse that `MIN` where the group's select is itself
- * inside the aggregate of an enclosing query, so a group two queries deep fails rather than answer
- * another group's rows.
+ * The group's own term is read through an aggregate of the group's select: MySQL 9.7 reads a bare
+ * term that is not a column, over a group that aggregates in a temporary table, as the term of one
+ * group for every group, and PostgreSQL refuses it. Every engine refuses that aggregate where the
+ * group's select is itself inside the aggregate of an enclosing query, so a group two queries deep
+ * fails rather than answer another group's rows.
  */
 function GroupRowsAgain(grouped: Relation, context: DecodingContext): Relation {
   const terms = grouped.groupBy.map((term) => term.sql);
@@ -363,10 +363,11 @@ function GroupRowsAgain(grouped: Relation, context: DecodingContext): Relation {
     sql: column,
     type: grouped.groupBy[index].type,
   }));
+  const syntax = context.dialect.sql.rows;
   const matches = columns.map((column, index) =>
-    context.dialect.sql.rows.nullSafeEqual(column, sql`MIN(${terms[index]})`),
+    syntax.nullSafeEqual(column, syntax.termOfGroup(terms[index])),
   );
-  rows.having = [sql`(MAX(${join(matches, sql` AND `)}) = 1)`];
+  rows.having = [syntax.anyRow(join(matches, sql` AND `))];
   return rows;
 }
 
@@ -469,12 +470,13 @@ function GroupTerms(
   );
 }
 
-/** A part of the key read through `MIN`, an aggregate of the group, which keeps its type. */
-function AggregatedPart(member: IndexedMember): IndexedMember {
-  return {
-    ...member,
-    value: { sql: sql`MIN(${member.value.sql})`, type: member.value.type },
-  };
+/** A part of the key read through an aggregate of the group, which keeps its type. */
+function AggregatedPart(
+  { sql: { rows } }: Dialect,
+  member: IndexedMember,
+): IndexedMember {
+  const { sql: term, type } = member.value;
+  return { ...member, value: { sql: rows.termOfGroup(term), type } };
 }
 
 /**
@@ -520,7 +522,10 @@ const GroupStage: PipelineStage = (relation, stage, context) => {
   const value = context.groupKey(
     GroupValue(parts, context),
     context.dialect.sql.rows.aggregatesGroupTerms
-      ? GroupValue(parts.map(AggregatedPart), context)
+      ? GroupValue(
+          parts.map((part) => AggregatedPart(context.dialect, part)),
+          context,
+        )
       : GroupValue(parts, context),
   );
   prepared.groupBy.push(

@@ -144,8 +144,11 @@ const MASKED_ROWS: RowSyntax = {
   nestedLoopJoin: false,
   hold: (value) => ({ from: Marked(value), value: Marked() }),
   holdBare: (value) => ({ from: Marked(value), value: Marked() }),
+  nullFields: "absent",
   returning: false,
   aggregatesGroupTerms: false,
+  termOfGroup: (term) => Marked(term),
+  anyRow: (condition) => Marked(condition),
 };
 
 function Matches(on: readonly RowMatch[]): Sql[] {
@@ -465,37 +468,37 @@ function CompiledCorpus(dialect: Dialect): [string, Bound][] {
   return [...reads, ...writes];
 }
 
+function CorpusText(dialect: Dialect): string {
+  return CompiledCorpus(dialect)
+    .map(([, statement]) => statement.sql)
+    .join("\n");
+}
+
+/** Each pipeline of the corpus whose statement holds one of the tokens, with that token. */
+function Spelled(dialect: Dialect, tokens: readonly string[]): string[] {
+  return CompiledCorpus(dialect).flatMap(([name, statement]) =>
+    tokens
+      .filter((token) => statement.sql.includes(token))
+      .map((token) => `${name} spells '${token}'`),
+  );
+}
+
 describe("The dialect seam", () => {
   it("leaves no engine-only spelling in the text the compiler writes itself", () => {
-    for (const [name, statement] of CompiledCorpus(MASKED)) {
-      for (const token of FORBIDDEN) {
-        expect(
-          statement.sql,
-          `${name} spells '${token}' outside the dialect`,
-        ).to.not.include(token);
-      }
-    }
+    expect(Spelled(MASKED, FORBIDDEN)).to.deep.equal([]);
   });
 
   it("masks every function the dialect spells, so the check reads the compiler's text alone", () => {
-    const masked = CompiledCorpus(MASKED)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
-    const real = CompiledCorpus(DIALECTS.mysql)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
+    const masked = CorpusText(MASKED);
+    const real = CorpusText(DIALECTS.mysql);
     expect(real).to.match(/JSON_EXTRACT|JSON_MERGE_PRESERVE|CAST\(/);
     expect(real).to.include("LEFT JOIN LATERAL (");
     expect(masked).to.not.match(/JSON_|CAST\(|DATE_FORMAT|NO_MERGE|<=>|LIMIT/);
   });
 
   it("masks the members the value stages read, so each engine spelling comes from the dialect alone", () => {
-    const masked = CompiledCorpus(MASKED)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
-    const real = CompiledCorpus(DIALECTS.mysql)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
+    const masked = CorpusText(MASKED);
+    const real = CorpusText(DIALECTS.mysql);
     const SPELLINGS = [
       "REGEXP_LIKE",
       "CONCAT(",
@@ -521,12 +524,6 @@ describe("The dialect seam", () => {
   });
 
   it("compiles every pipeline of the corpus with the MySQL dialect too", () => {
-    for (const [name, statement] of CompiledCorpus(DIALECTS.mysql)) {
-      for (const token of MYSQL_FORBIDDEN) {
-        expect(statement.sql, `${name} spells '${token}'`).to.not.include(
-          token,
-        );
-      }
-    }
+    expect(Spelled(DIALECTS.mysql, MYSQL_FORBIDDEN)).to.deep.equal([]);
   });
 });

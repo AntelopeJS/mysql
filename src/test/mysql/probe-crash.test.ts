@@ -2,8 +2,8 @@ import { expect } from "chai";
 import { execFile } from "node:child_process";
 import path from "node:path";
 
-import { GetOptions } from "../config";
-import { TIMEOUT_MS } from "./unit/probe-fixture";
+import { GetOptions } from "../../config";
+import { TIMEOUT_MS } from "../unit/probe-fixture";
 
 /**
  * Values of kept options that `mysql2` holds raw and uses only once the server has answered, on a
@@ -28,7 +28,7 @@ function ProbeInProcess(
   url: string,
   flags: readonly string[] = [],
 ): Promise<{ code: number; output: string }> {
-  const script = `require(${JSON.stringify(path.join(__dirname, "..", "probe"))})
+  const script = `require(${JSON.stringify(path.join(__dirname, "..", "..", "probe"))})
     .probe({ url: process.argv[1], timeoutMs: ${TIMEOUT_MS}, signal: new AbortController().signal })
     .then((answer) => console.log(JSON.stringify(answer)));`;
   return new Promise((resolve) => {

@@ -2,14 +2,14 @@ import { expect } from "chai";
 import { createConnection } from "mysql2/promise";
 import { randomBytes } from "node:crypto";
 
-import { GetOptions } from "../config";
-import { probe } from "../probe";
+import { GetOptions } from "../../config";
+import { probe } from "../../probe";
 import {
   CommandCounter,
   PREPARE_COMMAND,
   Relay,
   TIMEOUT_MS,
-} from "./unit/probe-fixture";
+} from "../unit/probe-fixture";
 
 const DATABASE = "probe_many";
 const RELATIONS = 1000;

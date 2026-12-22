@@ -64,8 +64,11 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     lookup: Lookup(flavour),
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
+    nullFields: "absent",
     returning: flavour.returning,
     aggregatesGroupTerms: flavour.aggregatesGroupTerms,
+    termOfGroup: (term) => sql`MIN(${term})`,
+    anyRow: (condition) => sql`(MAX(${condition}) = 1)`,
     hold: (value, alias) => {
       const held: Held = { name: "value", value, kind: "json" };
       return {

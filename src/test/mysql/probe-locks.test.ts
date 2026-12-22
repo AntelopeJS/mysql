@@ -2,9 +2,9 @@ import { expect } from "chai";
 import { type RowDataPacket, createConnection } from "mysql2/promise";
 import { randomBytes } from "node:crypto";
 
-import { GetOptions } from "../config";
-import { probe } from "../probe";
-import { TIMEOUT_MS, Unaborted } from "./unit/probe-fixture";
+import { GetOptions } from "../../config";
+import { probe } from "../../probe";
+import { TIMEOUT_MS, Unaborted } from "../unit/probe-fixture";
 
 const DATABASE = "probe_locked";
 const READER = "probe_locked_reader";

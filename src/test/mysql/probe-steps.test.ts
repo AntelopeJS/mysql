@@ -1,8 +1,8 @@
 import { expect } from "chai";
 import { createConnection } from "mysql2/promise";
 
-import { GetOptions } from "../config";
-import { probe } from "../probe";
+import { GetOptions } from "../../config";
+import { probe } from "../../probe";
 import {
   NthCommand,
   PREPARE_COMMAND,
@@ -11,7 +11,7 @@ import {
   Relay,
   TIMEOUT_MS,
   Unaborted,
-} from "./unit/probe-fixture";
+} from "../unit/probe-fixture";
 
 /** A database of one table, so the probe confirms a relation. */
 const DATABASE = "probe_steps";

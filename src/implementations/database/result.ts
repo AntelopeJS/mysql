@@ -1,4 +1,5 @@
 import type { Row } from "../../connection";
+import type { RowSyntax } from "../../dialect/sql-types";
 import type { TableModel } from "./fields";
 import type { SqlType } from "./types";
 import {
@@ -150,7 +151,11 @@ function OverflowOf(cell: Cell): RowObject {
  * overflow document's keys beside them. A key the overflow holds under a declared field's name or a
  * reserved name is the field's, as the document built in SQL reads it.
  */
-export function DecodeRow(row: Row, table: TableModel): RowObject {
+export function DecodeRow(
+  row: Row,
+  table: TableModel,
+  nullFields: RowSyntax["nullFields"],
+): RowObject {
   const document: RowObject = {};
   const id = row.get(ID_COLUMN);
   const instance = row.get(INSTANCE_COLUMN);
@@ -164,13 +169,15 @@ export function DecodeRow(row: Row, table: TableModel): RowObject {
   ) {
     document[INSTANCE_COLUMN] = String(instance);
   }
+  const overflow = OverflowOf(row.get(EXTRA_COLUMN));
   for (const [name, spec] of Object.entries(table.fields)) {
     const value = DecodeCell(row.get(spec.column), spec.type);
     if (value !== null) {
       document[name] = value;
+    } else if (nullFields === "null") {
+      document[name] = Object.hasOwn(overflow, name) ? overflow[name] : null;
     }
   }
-  const overflow = OverflowOf(row.get(EXTRA_COLUMN));
   const reserved = new Set([
     ID_COLUMN,
     INSTANCE_COLUMN,

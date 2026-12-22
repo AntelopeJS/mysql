@@ -1,10 +1,10 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { AcquireConnection, GetDialect } from "../connection";
-import { type Sql, join, param, sql } from "../statement";
-import { Compiled } from "./compiled";
-import { Run, StoredTable } from "./tables";
+import { AcquireConnection, GetDialect } from "../../connection";
+import { type Sql, join, param, sql } from "../../statement";
+import { Compiled } from "../compiled";
+import { Run, StoredTable } from "../tables";
 
 const SCHEMA_ID = "equal_numbers";
 
