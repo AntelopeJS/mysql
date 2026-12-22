@@ -74,6 +74,12 @@ export interface InstancesTable extends TableName {
  * statement that adds the column commits before any value moves.
  */
 export interface BackfillSyntax {
+  /**
+   * Marks the session's updates as moving stored values without changing any document, so a watched
+   * table's triggers log none of them, until `end` runs or the session ends.
+   */
+  readonly begin: Sql;
+  readonly end: Sql;
   /** The key of the `rows`-th row after `after`, in key order: where one chunk ends. */
   bound(table: TableName, after: RowKey | undefined, rows: number): Sql;
   /**

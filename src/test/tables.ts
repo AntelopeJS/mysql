@@ -1,4 +1,5 @@
 import { type Sql, ident, int, join, param, sql } from "../statement";
+import { TableReference } from "../dialect/names";
 import { StartReaper } from "../implementations/database/reaper";
 import { IsExternal, type Options } from "../config";
 import {
@@ -16,6 +17,11 @@ const DIGITS = sql`(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION AL
 /** The physical name of a schema's table under the configured prefix. */
 export function PhysicalTable(schemaId: string, tableId = "items"): string {
   return GetDialect().names.table(GetSchemaPrefix(), schemaId, tableId).table;
+}
+
+/** The change log, as a statement names it. */
+export function LogTable(): Sql {
+  return TableReference(GetDialect().capture.log);
 }
 
 /** Answers a statement's rows, read on `held` or else on a pooled connection of its own. */

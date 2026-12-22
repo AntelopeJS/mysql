@@ -14,14 +14,15 @@ import { errors } from "./errors";
 import { DdlOf, type FamilySql } from "./ddl";
 import { CatalogOf } from "./catalog";
 import { ExternalOf } from "./external";
-import { CaptureOf } from "./capture";
+import { CaptureOf, type FamilyCapture } from "./capture";
 
 export type { EscapedKeys, Flavour, Held, MemberPath } from "./flavour";
 export { SPELLING } from "./spelling";
 
-/** A dialect of the MySQL family, with the session its own driver and probe pin. */
+/** A dialect of the MySQL family, with the session its own driver and probe pin, and its numbered log. */
 export interface MysqlDialect extends Dialect {
   readonly session: FamilySession;
+  readonly capture: FamilyCapture;
 }
 
 /** The dialect of an engine of the MySQL family, from what it spells its own way. */

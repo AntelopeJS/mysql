@@ -4,7 +4,6 @@ import type { Dialect } from "../../dialect";
 import { type Sql, join, sql } from "../../statement";
 import { SplitWrite } from "./writes";
 import { AsJson } from "./readings";
-import { CHANGE_LOG } from "./registry";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
 import { QualifiedColumn } from "./sql";
@@ -18,6 +17,7 @@ import {
   type TableOrigin,
 } from "./relation";
 import { Render } from "./render";
+import { NEW_IMAGE_COLUMN, OLD_IMAGE_COLUMN } from "./utils";
 
 /** The alias the poll reads a log row at, which both sides read its images through. */
 export const EVENT_ALIAS = "ev";
@@ -190,15 +190,13 @@ export function CompileFeed(
   );
   const accepted = Accepted(stages);
   const projecting = Projecting(accepted);
-  const [before, after] = [CHANGE_LOG.oldImage, CHANGE_LOG.newImage].map(
-    (image) => {
-      const matched = Render(
-        Match(CompileSide(accepted, origin, context, image)),
-      );
-      const projected = CompileSide(projecting, origin, context, image);
-      return { matched, projected };
-    },
-  );
+  const [before, after] = [OLD_IMAGE_COLUMN, NEW_IMAGE_COLUMN].map((image) => {
+    const matched = Render(
+      Match(CompileSide(accepted, origin, context, image)),
+    );
+    const projected = CompileSide(projecting, origin, context, image);
+    return { matched, projected };
+  });
   return {
     old: Render(Side(before.projected, before.matched)),
     new: Render(Side(after.projected, after.matched)),

@@ -21,6 +21,7 @@ import {
   MAX_INSTANCE_ID_CHARS,
 } from "../../implementations/database/utils";
 import type { SqlSyntax } from "../types";
+import { MOVING } from "./capture";
 import type { Flavour } from "./flavour";
 import { UnplannedExpression } from "./indexes";
 import { type FamilyJson, KeyPath } from "./sql-json";
@@ -331,6 +332,8 @@ export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
     dropIndex: (table, name) =>
       sql`ALTER TABLE ${TableReference(table)} DROP INDEX ${ident(name)}, ALGORITHM=INPLACE, LOCK=NONE`,
     backfill: {
+      begin: sql`SET ${MOVING} = 1`,
+      end: sql`SET ${MOVING} = NULL`,
       bound: BackfillBound,
       chunk: (table, column, after, through) =>
         BackfillChunk(engine, table, column, after, through),

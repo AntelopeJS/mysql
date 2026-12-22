@@ -5,9 +5,10 @@ import { DIALECTS, type ChangeOperation } from "../../../src/dialect";
 import type { ConvergenceSession } from "../../../src/implementations/database/locks";
 import type { FeedEnvironment } from "../../../src/implementations/database/feeds";
 import { ParseTable } from "../../../src/implementations/database/fields";
+import { StateOf } from "../../../src/dialect/log-cells";
 import { BuildTablePlan } from "../../../src/implementations/database/plan";
 import type { TableOrigin } from "../../../src/implementations/database/relation";
-import { ReadFrontier, Sequence } from "../../../src/implementations/database/sequencer";
+import { Sequence } from "../../../src/implementations/database/sequencer";
 import type { Footprint, Schedule, Step } from "./explore";
 import { InnoDb, ModelError, POLLED, type Txn } from "./innodb";
 import { Parse } from "./statements";
@@ -184,16 +185,17 @@ export class FakeServer {
   /** The feed's environment: the real open sequence and poll, on sessions of this server. */
   feedEnvironment(probe: FeedProbe): FeedEnvironment {
     const dialect = DIALECTS.mysql;
+    const { capture } = dialect;
     return {
       dialect: () => dialect,
       origin: () => ORIGIN,
       install: () => Promise.resolve(),
       open: async () => {
         const session = this.session("feed open");
-        await Sequence(session, dialect, "wait");
-        const frontier = await ReadFrontier(session, dialect);
+        await Sequence(session, capture.numbering, "wait");
+        const opened = StateOf(await session.read(capture.opening));
         probe.openedAt = this.commits;
-        return frontier;
+        return capture.position(opened);
       },
       read: async (statement): Promise<Row[]> => {
         const rows = await this.session("feed poll").read(statement);
@@ -202,9 +204,9 @@ export class FakeServer {
       },
       subscribe: (_table, wake) => {
         probe.wake = wake;
-        return () => {
+        return Promise.resolve(() => {
           probe.wake = undefined;
-        };
+        });
       },
     };
   }

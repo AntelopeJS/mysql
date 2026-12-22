@@ -7,6 +7,10 @@ export const ID_COLUMN = "_id";
 export const INSTANCE_COLUMN = "_instance";
 export const EXTRA_COLUMN = "_extra";
 
+/** The change log's columns holding a row's image before and after a write, under one name on every engine. */
+export const OLD_IMAGE_COLUMN = "old_row";
+export const NEW_IMAGE_COLUMN = "new_row";
+
 /** Columns the adapter owns; no declared field and no overflow key may land in one. */
 export const RESERVED_COLUMNS: readonly string[] = [
   ID_COLUMN,

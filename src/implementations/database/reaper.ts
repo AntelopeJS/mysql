@@ -1,14 +1,16 @@
 import { Logger } from "../../logger";
 import { GetOptions } from "../../config";
 import type { Dialect } from "../../dialect";
+import type { NumberingSyntax } from "../../dialect/capture";
+import { OptionalUnsignedOf } from "../../dialect/log-cells";
+import type { Sql } from "../../statement";
 import {
   GetDialect,
   OnDedicatedConnection,
   RegisterBeforeDisconnect,
 } from "../../connection";
-import { CHANGE_LOG } from "./registry";
 import { type ConvergenceSession, LockName } from "./locks";
-import { InSessionTransaction, Sequence, UnsignedOf } from "./sequencer";
+import { InSessionTransaction, Sequence } from "./sequencer";
 
 /** How many passes a retention window gets, so the log holds at most about one and a half of them. */
 const PASSES_PER_WINDOW = 2;
@@ -22,9 +24,9 @@ const REAP_ROWS = 10_000;
 const LOCK_PURPOSE = "reaper";
 
 const REAP_FAILED =
-  "the MySQL change log could not be reaped and will grow until it can be; every table that was ever watched logs a row per write";
+  "the change log could not be reaped and will grow until it can be; every table that was ever watched logs a row per write";
 
-const REAP_RECOVERED = "the MySQL change log is being reaped again";
+const REAP_RECOVERED = "the change log is being reaped again";
 
 let timer: NodeJS.Timeout | undefined;
 let reaping: Promise<void> | undefined;
@@ -37,32 +39,59 @@ let isFailing = false;
  */
 function ReapBatch(
   session: ConvergenceSession,
-  { capture }: Dialect,
+  numbering: NumberingSyntax,
   retentionMs: number,
 ): Promise<number> {
   return InSessionTransaction(session, async () => {
     const [row] = await session.read(
-      capture.reapThrough(CHANGE_LOG, retentionMs, REAP_ROWS),
+      numbering.reapThrough(retentionMs, REAP_ROWS),
     );
-    const found = row?.get("through");
-    if (found === null || found === undefined) {
+    const through = row && OptionalUnsignedOf(row, "through");
+    if (through === undefined) {
       return 0;
     }
-    const through = UnsignedOf(row, "through");
-    await session.write(capture.raiseReaped(CHANGE_LOG, through));
-    return session.write(capture.reap(CHANGE_LOG, through));
+    await session.write(numbering.raiseReaped(through));
+    return session.write(numbering.reap(through));
   });
 }
 
 /**
- * Numbers what committed, then deletes what is past its retention, under the reaper's named lock,
- * giving the lock back on every path that took it.
+ * Numbers what committed, then deletes what is past its retention, a batch at a time.
  *
  * Only numbered rows are reaped, and their age counts from when they were numbered, which is about
  * when they committed: a long transaction's rows are not reaped the moment it commits. Each table's
  * high-water is its own, so a feed on a table nobody writes is never ended as lapsed because
  * another table's rows went. A pass runs the sequencer first, so the log never fills with
  * unnumbered rows while no feed is open.
+ */
+async function ReapNumbered(
+  session: ConvergenceSession,
+  numbering: NumberingSyntax,
+  retentionMs: number,
+): Promise<void> {
+  await Sequence(session, numbering, "skip");
+  let deleted = REAP_ROWS;
+  while (deleted >= REAP_ROWS) {
+    deleted = await ReapBatch(session, numbering, retentionMs);
+  }
+}
+
+/** The lock every reaping process takes in turn: one the engine's log names, or a named lock of the database. */
+async function ReaperLock(
+  session: ConvergenceSession,
+  dialect: Dialect,
+): Promise<{ readonly acquire: Sql; readonly release: Sql }> {
+  const { capture, session: locks } = dialect;
+  if (!capture.numbering) {
+    return capture.reaper;
+  }
+  const name = await LockName(session, dialect, LOCK_PURPOSE);
+  return { acquire: locks.acquireLock(name), release: locks.releaseLock(name) };
+}
+
+/**
+ * Deletes what is past its retention, under the reaper's lock, giving the lock back on every path
+ * that took it.
  *
  * A missing log is not a failure: a database no owned schema was ever registered on has none.
  * Answers whether the pass ran; another process holding the lock is the ordinary case on every
@@ -73,25 +102,24 @@ export async function ReapOnce(
   dialect: Dialect,
   retentionMs: number,
 ): Promise<boolean> {
-  const present = await session.read(
-    dialect.catalog.readTable({ table: CHANGE_LOG.log }),
-  );
+  const { capture, catalog } = dialect;
+  const present = await session.read(catalog.readTable(capture.log));
   if (present.length === 0) {
     return false;
   }
-  const name = await LockName(session, dialect, LOCK_PURPOSE);
-  const [lock] = await session.read(dialect.session.acquireLock(name));
-  if (Number(lock?.get("acquired")) !== 1) {
+  const lock = await ReaperLock(session, dialect);
+  const [taken] = await session.read(lock.acquire);
+  if (Number(taken?.get("acquired")) !== 1) {
     return false;
   }
   try {
-    await Sequence(session, dialect, "skip");
-    let deleted = REAP_ROWS;
-    while (deleted >= REAP_ROWS) {
-      deleted = await ReapBatch(session, dialect, retentionMs);
+    if (capture.numbering) {
+      await ReapNumbered(session, capture.numbering, retentionMs);
+    } else {
+      await session.write(capture.reaper.reap(retentionMs));
     }
   } finally {
-    await session.read(dialect.session.releaseLock(name));
+    await session.read(lock.release);
   }
   return true;
 }

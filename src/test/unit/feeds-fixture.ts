@@ -128,11 +128,14 @@ export function Reader(answers: readonly Answer[], opened = 0) {
     origin: () => FIELDLESS,
     install: () => Promise.resolve(),
     open: () =>
-      Promise.resolve({
-        epoch: EPOCH,
-        frontier: BigInt(opened),
-        pending: false,
-      }),
+      Promise.resolve(
+        DIALECTS.mysql.capture.position(
+          new Map([
+            ["epoch", EPOCH],
+            ["frontier", String(opened)],
+          ]),
+        ),
+      ),
     read: (statement) => {
       asked.push(Bind(statement));
       const answer = answers[Math.min(asked.length - 1, answers.length - 1)];
@@ -140,9 +143,9 @@ export function Reader(answers: readonly Answer[], opened = 0) {
     },
     subscribe: (_table, wake) => {
       wakes.push(wake);
-      return () => {
+      return Promise.resolve(() => {
         unsubscribed += 1;
-      };
+      });
     },
   };
   return { env, asked, wakes, unsubscribed: () => unsubscribed };

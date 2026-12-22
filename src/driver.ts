@@ -55,12 +55,26 @@ export interface HeldConnection {
   destroy(): void;
 }
 
+/** Told of one table, as `TableLabel` names it, or of none when any table may have changed. */
+export type Heard = (table?: string) => void;
+
 /** A pool of connections to one server, through the engine's own client library. */
 export interface Driver {
   readonly dialect: Dialect;
   /** What to change when no connection becomes available, in the names of the client's own options. */
   readonly poolAdvice: string;
   acquire(): Promise<HeldConnection>;
+  /**
+   * Tells `heard` of every announcement on `channel`, over a connection of its own, until the
+   * function it answers is called. It answers once the server listens, or once a first attempt
+   * failed: a connection that fails is opened again, and `heard` is then told that any table may
+   * have changed, since what was announced meanwhile is gone. Absent where the engine announces
+   * nothing.
+   */
+  readonly listen?: (
+    channel: string,
+    heard: Heard,
+  ) => Promise<() => Promise<void>>;
   end(): Promise<void>;
 }
 

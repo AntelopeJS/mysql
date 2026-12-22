@@ -9,8 +9,7 @@ import {
   OnDedicatedConnection,
 } from "../connection";
 import { ReapOnce } from "../implementations/database/reaper";
-import { CHANGE_LOG } from "../implementations/database/registry";
-import { PhysicalTable, Run } from "./tables";
+import { LogTable, PhysicalTable, Run } from "./tables";
 import {
   Delivered,
   type Feed,
@@ -180,7 +179,7 @@ async function ChurnPastRetention(count: number): Promise<void> {
     const left = await OnDedicatedConnection(async (session) => {
       await ReapOnce(session, dialect, RETENTION_MS);
       const [row] = await session.read(
-        sql`SELECT COUNT(*) AS n FROM ${ident(CHANGE_LOG.log)} WHERE tbl = ${param(logged)}`,
+        sql`SELECT COUNT(*) AS n FROM ${LogTable()} WHERE tbl = ${param(logged)}`,
       );
       return Number(row?.get("n"));
     });

@@ -9,6 +9,7 @@ import { ReapInterval, ReapOnce } from "../../implementations/database/reaper";
 import { SequenceOnce } from "../../implementations/database/sequencer";
 
 const MYSQL = DIALECTS.mysql;
+const NUMBERING = MYSQL.capture.numbering;
 const RETENTION_MS = 300_000;
 
 type Cell = string | number | null;
@@ -118,7 +119,7 @@ describe("a sequencer pass", () => {
         unsequenced: [[{ id: "7" }, { id: "9" }, { id: "12" }]],
       },
     });
-    expect(await SequenceOnce(session, MYSQL, "skip")).to.equal(3);
+    expect(await SequenceOnce(session, NUMBERING, "skip")).to.equal(3);
     const stamp = asked.find((one) => one.kind === "stamp");
     expect(stamp?.args).to.deep.equal(['["7","9","12"]', "41", "7", "9", "12"]);
     const advance = asked.find((one) => one.kind === "advance");
@@ -136,7 +137,7 @@ describe("a sequencer pass", () => {
 
   it("leaves the log to a pass another session is running, numbering nothing", async () => {
     const { session, kinds } = Recording({});
-    expect(await SequenceOnce(session, MYSQL, "skip")).to.equal(undefined);
+    expect(await SequenceOnce(session, NUMBERING, "skip")).to.equal(undefined);
     expect(kinds()).to.deep.equal(SKIPPED_PASS);
   });
 
@@ -144,7 +145,7 @@ describe("a sequencer pass", () => {
     const { session, kinds } = Recording({
       rows: { clock: [[{ next_seq: "1", epoch: "e" }]] },
     });
-    expect(await SequenceOnce(session, MYSQL, "skip")).to.equal(0);
+    expect(await SequenceOnce(session, NUMBERING, "skip")).to.equal(0);
     expect(kinds()).to.not.include("stamp");
     expect(kinds()).to.not.include("advance");
   });
@@ -157,7 +158,7 @@ describe("a sequencer pass", () => {
       },
       fails: "advance",
     });
-    await SequenceOnce(session, MYSQL, "skip").then(
+    await SequenceOnce(session, NUMBERING, "skip").then(
       () => expect.fail("the pass should have failed"),
       () => undefined,
     );

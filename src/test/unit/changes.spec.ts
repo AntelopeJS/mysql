@@ -19,7 +19,7 @@ import type { ConvergenceSession } from "../../implementations/database/locks";
 import { CatalogColumns } from "./catalog-fixture";
 
 const MYSQL = DIALECTS.mysql;
-const { capture } = MYSQL;
+const { triggers } = MYSQL.capture;
 
 const ITEMS: TableDefinition = {
   fields: { name: "string", price: "number", meta: "object" },
@@ -154,10 +154,10 @@ describe("planning a table's trigger swap", () => {
     expect(
       Texts(swap).map((text) => / AFTER (\w+) /.exec(text)?.[1]),
     ).to.deep.equal(["INSERT", "UPDATE", "DELETE"]);
-    expect(Bind(swap?.lock ?? capture.unlockTables).sql).to.equal(
+    expect(Bind(swap?.lock ?? triggers.unlock).sql).to.equal(
       "LOCK TABLES `shop__items` WRITE",
     );
-    expect(Bind(swap?.unlock ?? capture.lockTable("x")).sql).to.equal(
+    expect(Bind(swap?.unlock ?? triggers.lock("x")).sql).to.equal(
       "UNLOCK TABLES",
     );
   });

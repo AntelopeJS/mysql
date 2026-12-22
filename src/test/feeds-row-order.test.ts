@@ -1,3 +1,4 @@
+import assert from "node:assert";
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
@@ -8,9 +9,9 @@ import {
   Read,
   type HeldConnection,
 } from "../connection";
-import { CHANGE_LOG } from "../implementations/database/registry";
+import type { NumberingSyntax } from "../dialect/capture";
 import { SequenceOnce } from "../implementations/database/sequencer";
-import { Numbers, PhysicalTable, Run } from "./tables";
+import { LogTable, Numbers, PhysicalTable, Run } from "./tables";
 import { Delivered, type Feed, Opened, Pause, type Row } from "./watch";
 
 const SCHEMA_ID = "feeds-row-order";
@@ -43,7 +44,7 @@ const COMMIT_ON_SCAN = ident("feeds_row_order_commit_on_scan");
  * `executing` and MariaDB `Sending data`, while the statement before them is still being prepared.
  */
 function Scanning(id: Sql): Sql {
-  return sql`EXISTS (SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${id} AND STATE IN ('executing', 'Sending data') AND INFO LIKE 'SELECT%' AND LOCATE(${lit(CHANGE_LOG.log)}, INFO) > 0)`;
+  return sql`EXISTS (SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${id} AND STATE IN ('executing', 'Sending data') AND INFO LIKE 'SELECT%' AND LOCATE(${lit(GetDialect().capture.log.table)}, INFO) > 0)`;
 }
 
 /** Waits until `state` answers a row, and fails naming `premise` when it never does. */
@@ -93,12 +94,17 @@ describe("a sequencer pass reading the log while one document is written twice",
   let rewriter: HeldConnection;
   let sequencer: HeldConnection;
   let feed: Feed;
+  let numbering: NumberingSyntax | undefined;
 
   function Relabel(label: string) {
     return sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "rows"))} SET label = ${param(label)} WHERE _instance = '' AND _id = 'twice'`;
   }
 
-  before(async () => {
+  before(async function () {
+    ({ numbering } = GetDialect().capture);
+    if (!numbering) {
+      this.skip();
+    }
     writer = await AcquireConnection();
     backlog = await AcquireConnection();
     rewriter = await AcquireConnection();
@@ -112,6 +118,9 @@ describe("a sequencer pass reading the log while one document is written twice",
   });
 
   after(async () => {
+    if (!numbering) {
+      return;
+    }
     await feed.return?.();
     await Run(sql`DROP PROCEDURE IF EXISTS ${COMMIT_ON_SCAN}`);
     writer.release();
@@ -121,11 +130,12 @@ describe("a sequencer pass reading the log while one document is written twice",
   });
 
   it("numbers the first write before the second, though both commit while the pass reads", async () => {
+    assert(numbering, "only a numbered log has a sequencer");
     await Run(sql`START TRANSACTION`, writer);
     await Run(Relabel("first"), writer);
     await Run(sql`START TRANSACTION`, backlog);
     await Run(
-      sql`INSERT INTO ${ident(CHANGE_LOG.log)} (tbl, inst, op) SELECT 'backlog', '', 'added' FROM ${Numbers(BACKLOG_PLACES)} AS numbers`,
+      sql`INSERT INTO ${LogTable()} (tbl, inst, op) SELECT 'backlog', '', 'added' FROM ${Numbers(BACKLOG_PLACES)} AS numbers`,
       backlog,
     );
     const second = Run(Relabel("second"), rewriter);
@@ -143,7 +153,7 @@ describe("a sequencer pass reading the log while one document is written twice",
         sql`SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${param(writer.id)} AND INFO LIKE 'CALL%'`,
         "the procedure watches for the pass before the pass starts",
       );
-      pass = SequenceOnce(sequencer, GetDialect(), "wait");
+      pass = SequenceOnce(sequencer, numbering, "wait");
       await committing;
     } finally {
       await Run(sql`ROLLBACK`, writer);

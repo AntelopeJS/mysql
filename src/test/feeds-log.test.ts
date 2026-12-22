@@ -1,12 +1,11 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, sql } from "../statement";
+import { type Sql, sql } from "../statement";
 import { AcquireConnection, Read } from "../connection";
 import { Native } from "./native";
-import { CHANGE_LOG } from "../implementations/database/registry";
 import { Schemas } from "../implementations/database/schema";
-import { Run } from "./tables";
+import { LogTable, Run } from "./tables";
 import { DeliveredRow, Opened, Pause, QUIET_MS, type Row } from "./watch";
 
 const SCHEMA_ID = "feeds-log";
@@ -22,7 +21,7 @@ const logged = new Schema<{ rows: Row }>(SCHEMA_ID, DEFINITION);
 
 /** The statement that creates the log as it stands, comment and all, as `mysqldump` writes it. */
 async function LogDefinition(): Promise<string> {
-  const [shown] = await Read(sql`SHOW CREATE TABLE ${ident(CHANGE_LOG.log)}`);
+  const [shown] = await Read(sql`SHOW CREATE TABLE ${LogTable()}`);
   return String(shown?.get("Create Table"));
 }
 
@@ -44,7 +43,7 @@ describe("a change log dropped and created again", function () {
     try {
       await rows.insert({ _id: "unread", label: "lost with the log" }).run();
       await Pause(QUIET_MS);
-      await Run(sql`DROP TABLE ${ident(CHANGE_LOG.log)}`);
+      await Run(sql`DROP TABLE ${LogTable()}`);
       await Schemas.register(SCHEMA_ID, DEFINITION);
       await rows.insert({ _id: "after", label: "logged anew" }).run();
       const failure = await feed.next().then(
@@ -66,7 +65,7 @@ describe("a change log dropped and created again", function () {
         .insert({ _id: "unread-copied", label: "lost with the log" })
         .run();
       await Pause(NEXT_SECOND_MS);
-      await Run(sql`DROP TABLE ${ident(CHANGE_LOG.log)}`);
+      await Run(sql`DROP TABLE ${LogTable()}`);
       await RunText(definition);
       await Schemas.register(SCHEMA_ID, DEFINITION);
       await rows.insert({ _id: "after-copied", label: "logged anew" }).run();
@@ -107,7 +106,7 @@ describe("a change log emptied or altered under an open feed", function () {
   it("ends the feed with the loss when the log is truncated", async () => {
     const answer = await AnsweredAfter(
       "truncated",
-      sql`TRUNCATE TABLE ${ident(CHANGE_LOG.log)}`,
+      sql`TRUNCATE TABLE ${LogTable()}`,
     );
     expect(answer).to.contain(
       "the change log was recreated, altered or emptied",
@@ -117,7 +116,7 @@ describe("a change log emptied or altered under an open feed", function () {
   it("ends the feed with the loss when the log is altered", async () => {
     const answer = await AnsweredAfter(
       "altered",
-      sql`ALTER TABLE ${ident(CHANGE_LOG.log)} COMMENT = 'altered by hand'`,
+      sql`ALTER TABLE ${LogTable()} COMMENT = 'altered by hand'`,
     );
     expect(answer).to.contain(
       "the change log was recreated, altered or emptied",
@@ -126,10 +125,8 @@ describe("a change log emptied or altered under an open feed", function () {
 
   it("keeps a feed opened after the log was altered and emptied open through a registration", async () => {
     await Pause(NEXT_SECOND_MS);
-    await Run(
-      sql`ALTER TABLE ${ident(CHANGE_LOG.log)} COMMENT = 'altered again'`,
-    );
-    await Run(sql`TRUNCATE TABLE ${ident(CHANGE_LOG.log)}`);
+    await Run(sql`ALTER TABLE ${LogTable()} COMMENT = 'altered again'`);
+    await Run(sql`TRUNCATE TABLE ${LogTable()}`);
     const rows = logged.instance().table("rows");
     const feed = await Opened(rows, "reopened");
     try {

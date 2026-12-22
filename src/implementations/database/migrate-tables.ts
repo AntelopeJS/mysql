@@ -67,15 +67,14 @@ function RowKeyOf(row: Row): RowKey {
  */
 async function Backfill(
   session: ConvergenceSession,
-  { capture }: Dialect,
   plan: TablePlan,
   step: BackfillStep,
 ): Promise<void> {
-  await session.apply(capture.markMoves);
+  await session.apply(step.moves.begin);
   try {
     await BackfillChunks(session, plan, step);
   } finally {
-    await session.apply(capture.unmarkMoves);
+    await session.apply(step.moves.end);
   }
 }
 
@@ -105,7 +104,7 @@ async function Run(
 ): Promise<void> {
   switch (step.kind) {
     case "backfill":
-      await Backfill(session, GetDialect(), plan, step);
+      await Backfill(session, plan, step);
       await session.apply(step.settle);
       return;
     case "swapTriggers":

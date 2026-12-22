@@ -2,7 +2,7 @@ import { Logger } from "./logger";
 import type { Sql } from "./statement";
 import { ANY_ENGINE, DIALECTS, type Dialect } from "./dialect";
 import type { DriverModule } from "./dialect/families";
-import type { Driver, HeldConnection, Row } from "./driver";
+import type { Driver, Heard, HeldConnection, Row } from "./driver";
 import {
   ClearOptions,
   GetOptions,
@@ -281,6 +281,18 @@ export function Read(statement: Sql): Promise<Row[]> {
 /** {@link HeldConnection.write} on a pooled connection. */
 export function Write(statement: Sql): Promise<number> {
   return OnPooled((connection) => connection.write(statement));
+}
+
+/** {@link Driver.listen} on the connected server. */
+export function Listen(
+  channel: string,
+  heard: Heard,
+): Promise<() => Promise<void>> {
+  const { dialect, listen } = GetDriver();
+  if (!listen) {
+    throw new Error(`${dialect.name} announces no changes to listen for`);
+  }
+  return listen(channel, heard);
 }
 
 /** {@link HeldConnection.prepares} on a pooled connection. */
