@@ -1,4 +1,4 @@
-import type { InPlaceSyntax } from "../../dialect/sql-types";
+import type { InPlaceSyntax } from "../../dialect/sql-in-place-types";
 import { type Sql, join, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import {
