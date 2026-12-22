@@ -222,7 +222,7 @@ class TableBeingIndexed extends Error {}
  * from the start when an index is being built on one of them. Reserves nothing on an engine whose
  * DDL waits for an index build by itself.
  */
-export type ClaimTables = (tables: readonly TableName[]) => Promise<void>;
+type ClaimTables = (tables: readonly TableName[]) => Promise<void>;
 
 type TablesWork<T> = (
   session: ConvergenceSession,

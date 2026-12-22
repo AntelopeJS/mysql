@@ -7,7 +7,6 @@ export type { NamingSyntax, TableName } from "./names";
 export type {
   BackfillSyntax,
   DdlFailure,
-  DdlSyntax,
   InstancesTable,
   ObservedColumn,
   ObservedIndex,

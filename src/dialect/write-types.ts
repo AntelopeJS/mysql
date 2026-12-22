@@ -26,7 +26,7 @@ export interface RowChange {
 }
 
 /** A document a write computes from each row it changes, and an alias to hold it at. */
-export interface ComputedDocument {
+interface ComputedDocument {
   readonly value: Sql;
   readonly alias: string;
 }
