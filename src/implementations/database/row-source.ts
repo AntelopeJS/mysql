@@ -285,7 +285,8 @@ export class ColumnRowSource implements RowSource {
   /**
    * The instance a row is in, as the caller sees it: the default instance is stored as the empty
    * string so it compares like any other, and is answered as SQL NULL so a document carries the
-   * instance it came from only when there is a named one to carry.
+   * instance it came from only when there is a named one to carry. Every name sorts above the empty
+   * string, so `>` is what tells one: PostgreSQL bounds an index by it, and by `<>` it cannot.
    */
   private instance(): Compiled {
     const column = this.address(INSTANCE_COLUMN, TEXT).sql;
@@ -293,7 +294,7 @@ export class ColumnRowSource implements RowSource {
     return {
       sql: sql`NULLIF(${column}, ${unnamed})`,
       type: TEXT,
-      stored: { column, present: sql`${column} <> ${unnamed}` },
+      stored: { column, present: sql`${column} > ${unnamed}` },
     };
   }
 
