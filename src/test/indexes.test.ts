@@ -9,6 +9,7 @@ import { GetDialect, Read, type Row } from "../connection";
 import { type Sql, ident, param, sql } from "../statement";
 import { KeyColumnsOf, type KeyPart } from "../implementations/database/paths";
 import type { IndexPlan } from "../implementations/database/plan";
+import { KeyColumnsIn } from "../implementations/database/value-key";
 import {
   GetTablePlan,
   Schemas,
@@ -118,8 +119,8 @@ function ValueKeyEquals(
   const part = Planned(schemaId, name).parts.at(-1);
   expect(part?.kind, name).to.equal("value");
   const [held] = part ? PartColumns(part) : [];
-  const json = GetDialect().sql.json;
-  return sql`${ident(held)} = ${json.tagged(json.ranks[kind], param(text))}`;
+  const { ranks, tagged } = KeyColumnsIn(GetDialect());
+  return sql`${ident(held)} = ${tagged(ranks[kind], param(text))}`;
 }
 
 /** The index the server would read for a hand-written `SELECT _id ... WHERE condition`. */

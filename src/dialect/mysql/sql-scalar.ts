@@ -385,6 +385,9 @@ export function ScalarOf(flavour: Flavour): ScalarSyntax {
     bind: BindOf(flavour),
     parseNumber: (text) =>
       sql`(CASE WHEN ${text} REGEXP ${NUMERIC_TEXT} THEN CAST(${text} AS DOUBLE) END)`,
+    boolNumber: CASTS.float,
+    modulo: (left, right) => sql`MOD(${left}, NULLIF(${right}, 0))`,
+    canonicalFloat: (value) => sql`(${value} + 0e0)`,
     truncate: (value) => sql`TRUNCATE(${value}, 0)`,
     concat: (parts) => sql`CONCAT(${join(parts, sql`, `)})`,
     left: (text, width) => sql`LEFT(${text}, ${int(width)})`,

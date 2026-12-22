@@ -37,18 +37,22 @@ function Present(fragment: Sql | undefined): Sql[] {
 
 const MASKED_JSON: JsonSyntax = {
   member: (document) => Marked(document),
-  memberText: (document) => Marked(document),
-  defaultTexts: (value, def) => [...value, ...def],
+  texts: {
+    member: (document) => Marked(document),
+    orDefault: (value, def) => [...value, ...def],
+  },
   dynamicMember: (document, key) => Marked(document, key),
   is: (value) => Marked(value),
   as: (value) => Marked(value),
-  key: (_read, value) => Marked(value),
   compare: (left, right) => Marked(left, right),
   same: (left, right) => Marked(left, right),
   canonicalNumber: (value) => Marked(value),
   order: (value) => [Marked(value)],
-  ranks: { null: 0, number: 1, string: 2, object: 3, array: 4, boolean: 5 },
-  tagged: (_rank, text) => Marked(...Present(text)),
+  keyColumns: {
+    held: (_read, value) => Marked(value),
+    ranks: { null: 0, number: 1, string: 2, object: 3, array: 4, boolean: 5 },
+    tagged: (_rank, text) => Marked(...Present(text)),
+  },
   of: (value) => Marked(value),
   parse: (text) => Marked(text),
   text: (value) => Marked(value),
@@ -110,6 +114,9 @@ const MASKED_SCALAR: ScalarSyntax = {
     json: () => Marked(),
   },
   parseNumber: (text) => Marked(text),
+  boolNumber: (value) => Marked(value),
+  modulo: (left, right) => Marked(left, right),
+  canonicalFloat: (value) => Marked(value),
   truncate: (value) => Marked(value),
   concat: (parts) => Marked(...parts),
   left: (text) => Marked(text),
@@ -118,8 +125,7 @@ const MASKED_SCALAR: ScalarSyntax = {
 };
 
 const MASKED_TIME: TimeSyntax = {
-  part: (moment) => Marked(moment),
-  inZone: (moment, zone) => Marked(moment, zone),
+  part: (moment, _part, zone) => Marked(moment, ...Present(zone)),
   isoText: (value) => Marked(value),
   toEpochMs: (value) => Marked(value),
   fromEpochMs: (value) => Marked(value),

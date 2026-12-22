@@ -20,12 +20,17 @@ import {
 } from "../../implementations/database/utils";
 import type { SqlSyntax } from "../types";
 import type { Flavour } from "./flavour";
-import { KeyPath } from "./sql-json";
+import { type FamilyJson, KeyPath } from "./sql-json";
+
+/** The family's expressions, its key columns' included. */
+export interface FamilySql extends SqlSyntax {
+  readonly json: FamilyJson;
+}
 
 /** What the statements of this module are written with. */
 interface Engine {
   readonly flavour: Flavour;
-  readonly sql: SqlSyntax;
+  readonly sql: FamilySql;
 }
 
 /**
@@ -131,7 +136,8 @@ function KeyType(key: KeyColumn): Sql {
  */
 function KeyExpression(engine: Engine, key: KeyColumn): Sql {
   const { json, scalar } = engine.sql;
-  const value = json.key(key.read, json.member(ident(key.source), ...key.path));
+  const source = json.member(ident(key.source), ...key.path);
+  const value = json.keyColumns.held(key.read, source);
   return "fit" in key && key.fit.kind === "prefix"
     ? scalar.left(value, key.fit.width)
     : value;
@@ -296,7 +302,7 @@ function Failure(error: Error): DdlFailure {
   return FAILURES.get(errno) ?? "refused";
 }
 
-export function DdlOf(flavour: Flavour, syntax: SqlSyntax): DdlSyntax {
+export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
   const engine: Engine = { flavour, sql: syntax };
   return {
     createTable: (plan, comment) => CreateTable(engine, plan, comment),

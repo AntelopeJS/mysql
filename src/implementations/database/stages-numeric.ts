@@ -90,7 +90,10 @@ function NonZero(value: Sql): Sql {
 const Modulo: Arithmetic = (dialect, left, right) =>
   AsFloat(
     dialect,
-    sql`MOD(${Numeric(dialect, left).sql}, ${NonZero(Numeric(dialect, right).sql)})`,
+    dialect.sql.scalar.modulo(
+      Numeric(dialect, left).sql,
+      Numeric(dialect, right).sql,
+    ),
   );
 
 const Divide: Arithmetic = (dialect, left, right) => ({

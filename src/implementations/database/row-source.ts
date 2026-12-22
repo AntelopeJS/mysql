@@ -7,7 +7,7 @@ import { Defaulted } from "./readings";
 import { DocumentKeys, type TableModel } from "./fields";
 import type { KeyColumn, KeyPart, ValueKey } from "./paths";
 import { KeyAt, SortTerms, TypedKeyReference } from "./json";
-import { ValueReferenceOf } from "./value-key";
+import { KeyColumnsIn, ValueReferenceOf } from "./value-key";
 import {
   DEFAULT_INSTANCE_ID,
   EXTRA_COLUMN,
@@ -251,7 +251,7 @@ export class ColumnRowSource implements RowSource {
 
   private keyRead(read: TypedRead, value: Sql): Compiled {
     return {
-      sql: this.dialect.sql.json.key(read, value),
+      sql: KeyColumnsIn(this.dialect).held(read, value),
       type: KeyReadType(read),
     };
   }

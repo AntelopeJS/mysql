@@ -4,7 +4,7 @@ import type { Dialect } from "../../dialect";
 import { type Sql, join, sql } from "../../statement";
 import type { KeyColumn } from "./paths";
 import { IsJsonBacked, type SqlType } from "./types";
-import { ValueKeyAt, ValueKeyRead } from "./value-key";
+import { KeyColumnsIn, ValueKeyAt, ValueKeyRead } from "./value-key";
 import {
   type Compiled,
   Equal,
@@ -176,7 +176,9 @@ const MIRRORED: Record<Ordering, Ordering> = {
 /** The operand as a key column holds it: tagged as the column tags its kind, and cut to a prefix's width. */
 function Held(dialect: Dialect, key: KeyReference, other: Sql): Sql {
   const tagged =
-    key.tag === undefined ? other : dialect.sql.json.tagged(key.tag, other);
+    key.tag === undefined
+      ? other
+      : KeyColumnsIn(dialect).tagged(key.tag, other);
   const fit = "fit" in key.key ? key.key.fit : undefined;
   return fit?.kind === "prefix"
     ? dialect.sql.scalar.left(tagged, fit.width)
@@ -195,10 +197,10 @@ function TagRegion(
   if (key.tag === undefined || operator === "=") {
     return undefined;
   }
-  const json = dialect.sql.json;
+  const { tagged } = KeyColumnsIn(dialect);
   return operator === "<" || operator === "<="
-    ? sql`${key.column} >= ${json.tagged(key.tag)}`
-    : sql`${key.column} < ${json.tagged(key.tag + 1)}`;
+    ? sql`${key.column} >= ${tagged(key.tag)}`
+    : sql`${key.column} < ${tagged(key.tag + 1)}`;
 }
 
 function KeyedBound(

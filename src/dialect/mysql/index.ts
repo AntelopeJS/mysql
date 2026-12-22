@@ -1,4 +1,4 @@
-import type { Dialect, SqlSyntax } from "../types";
+import type { Dialect } from "../types";
 import { type Flavour, MYSQL } from "./flavour";
 import { SPELLING } from "./spelling";
 import { NAMES } from "./names";
@@ -9,7 +9,7 @@ import { ScalarOf } from "./sql-scalar";
 import { TimeOf } from "./sql-time";
 import { RowsOf } from "./sql-rows";
 import { errors } from "./errors";
-import { DdlOf } from "./ddl";
+import { DdlOf, type FamilySql } from "./ddl";
 import { CatalogOf } from "./catalog";
 import { ExternalOf } from "./external";
 import { CaptureOf } from "./capture";
@@ -19,7 +19,7 @@ export { SPELLING } from "./spelling";
 
 /** The dialect of an engine of the MySQL family, from what it spells its own way. */
 export function FamilyDialect(flavour: Flavour): Dialect {
-  const sql: SqlSyntax = {
+  const sql: FamilySql = {
     ...SqlCoreOf(flavour),
     json: JsonOf(flavour),
     scalar: ScalarOf(flavour),

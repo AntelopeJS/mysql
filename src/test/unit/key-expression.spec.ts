@@ -13,6 +13,7 @@ import {
 import { BuildTablePlan } from "../../implementations/database/plan";
 import { ColumnRowSource } from "../../implementations/database/row-source";
 import type { TablePlan } from "../../implementations/database/plan";
+import { KeyColumnsIn } from "../../implementations/database/value-key";
 
 const MYSQL = DIALECTS.mysql;
 const GENERATION = /GENERATED ALWAYS AS \((.*)\) VIRTUAL COMMENT /s;
@@ -77,7 +78,7 @@ function Reads(part: KeyPart): [KeyColumn, string][] {
   return KeyColumnsOf(part).map((key) => {
     const whole =
       part.kind === "value"
-        ? MYSQL.sql.json.key(key.read, value.sql)
+        ? KeyColumnsIn(MYSQL).held(key.read, value.sql)
         : value.sql;
     const fit = "fit" in key ? key.fit : undefined;
     const read =

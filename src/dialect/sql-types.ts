@@ -65,6 +65,44 @@ export interface Walk {
   aggregate(select: Sql, where?: Sql): Sql;
 }
 
+/** What the generated columns an index keys on hold for the JSON value each reads. */
+export interface KeyColumnSyntax {
+  /**
+   * What a key column of `read` holds for the value read out of its source, before it is cut to its
+   * width. The column's generation expression and the compiler's read of the same value are this
+   * member, so an index serves what a statement reads.
+   */
+  readonly held: (read: KeyColumn["read"], value: Sql) => Sql;
+  /**
+   * The place of each kind in the engine's own sort order of JSON values, lowest first. A value
+   * key's `text` column leads with it as a tag, and a boolean's value orders it further.
+   */
+  readonly ranks: Readonly<Record<JsonKind, number>>;
+  /**
+   * What a value key's `text` column holds for a value of the kind ranked `rank`: the rank's tag,
+   * followed by `text` where the kind has one. A value of a higher rank holds a greater one.
+   */
+  readonly tagged: (rank: number, text?: Sql) => Sql;
+}
+
+/**
+ * Texts read out of JSON in one read, on an engine whose typed read of a string reads the value
+ * twice.
+ */
+interface JsonTextSyntax {
+  /**
+   * The text of {@link JsonSyntax.member}'s value, as text in the session collation: a string's own
+   * text, SQL NULL where the value is absent or a JSON null, and some text for any other value. One
+   * read that stops at the member.
+   */
+  member(document: Sql, ...keys: readonly string[]): Sql;
+  /**
+   * The texts of a value that falls back to a default where it is absent or a JSON null, from the
+   * value's texts and the default's: wherever the result is a string, one of them is its text.
+   */
+  orDefault(value: readonly Sql[], def: readonly Sql[]): readonly Sql[];
+}
+
 /**
  * JSON access and construction. Every value going in and coming out is a JSON value except where a
  * member says it reads or takes a scalar; SQL NULL stays SQL NULL throughout.
@@ -75,42 +113,19 @@ export interface JsonSyntax {
    * NULL when a key is absent or the value above it is not an object. No key is the document.
    */
   member(document: Sql, ...keys: readonly string[]): Sql;
-  /**
-   * The text of {@link JsonSyntax.member}'s value, as text in the session collation: a string's own
-   * text, SQL NULL where the value is absent or a JSON null, and some text for any other value. One
-   * read that stops at the member.
-   */
-  memberText(document: Sql, ...keys: readonly string[]): Sql;
-  /**
-   * The texts of a value that falls back to a default where it is absent or a JSON null, from the
-   * value's texts and the default's: wherever the result is a string, one of them is its text.
-   */
-  defaultTexts(value: readonly Sql[], def: readonly Sql[]): readonly Sql[];
+  /** How a member's text is read in one read; absent where the typed read of a string is one already. */
+  readonly texts?: JsonTextSyntax;
   /** The value under a key the statement computes as text. */
   dynamicMember(document: Sql, key: Sql): Sql;
   /** Whether a value is of the kind: SQL NULL for SQL NULL, and never an error. */
   is(value: Sql, kinds: readonly JsonKind[]): Sql;
   /** A value read as a scalar of `kind`; SQL NULL where it holds another kind. */
   as(value: Sql, kind: ScalarKind): Sql;
+  /** What key columns hold; absent where an index keys on the expression a statement reads. */
+  readonly keyColumns?: KeyColumnSyntax;
   /**
-   * What a key column of `read` holds for the value read out of its source, before it is cut to its
-   * width. The column's generation expression and the compiler's read of the same value are this
-   * member, so an index serves what a statement reads.
-   */
-  key(read: KeyColumn["read"], value: Sql): Sql;
-  /**
-   * The place of each kind in the engine's own sort order of JSON values, lowest first. A value
-   * key's `text` column leads with it as a tag, and a boolean's value orders it further.
-   */
-  readonly ranks: Readonly<Record<JsonKind, number>>;
-  /**
-   * What a value key's `text` column holds for a value of the kind ranked `rank`: the rank's tag,
-   * followed by `text` where the kind has one. A value of a higher rank holds a greater one.
-   */
-  tagged(rank: number, text?: Sql): Sql;
-  /**
-   * Two JSON values compared as JSON: by kind in the order of {@link JsonSyntax.ranks}, then by
-   * value, so a number compares as a number however it is spelled.
+   * Two JSON values compared as JSON: by kind in the engine's own order of kinds, then by value, so
+   * a number compares as a number however it is spelled.
    */
   compare(left: Sql, right: Sql, operator: Ordering): Sql;
   /** The sort terms that put JSON values in the order {@link JsonSyntax.compare} compares them in. */
@@ -252,6 +267,12 @@ export interface ScalarSyntax {
   readonly bind: BindSyntax;
   /** Text read as a number where it spells a decimal literal, SQL NULL otherwise. */
   parseNumber(text: Sql): Sql;
+  /** A boolean as the number JavaScript reads it as, 1 or 0. */
+  boolNumber(value: Sql): Sql;
+  /** The remainder of two numbers with the dividend's sign; SQL NULL where the divisor is zero. */
+  modulo(left: Sql, right: Sql): Sql;
+  /** A number with a negative zero read as 0, where the engine's dedup tells the two apart. */
+  canonicalFloat(value: Sql): Sql;
   /** A number truncated toward zero. */
   truncate(value: Sql): Sql;
   /** Concatenated text; never an operator that reads as a boolean. */

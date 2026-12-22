@@ -158,7 +158,7 @@ const DEDUP_COUNT_BLOCKERS: readonly RelationFlag[] = [
  * that reads the rows rather than over a derived table of the dedup.
  */
 function DistinctTally(dialect: Dialect, value: Compiled): Compiled {
-  const absent = sql`(COUNT(*) > COUNT(${value.sql}))`;
+  const absent = sql`(CASE WHEN COUNT(*) > COUNT(${value.sql}) THEN 1 ELSE 0 END)`;
   return AsFloat(dialect, sql`COUNT(DISTINCT ${value.sql}) + ${absent}`);
 }
 
@@ -218,12 +218,15 @@ const DistinctStage: PipelineStage = (relation, stage, context) => {
 /**
  * The value a dedup compares, which `eq` finds equal exactly where the dedup keeps one of them: a
  * declared number with a negative zero read as 0, or a JSON value, a declared list or object
- * included, with each number in one spelling. A declared number's `+ 0e0` turns -0 into 0, as IEEE
- * 754 adds. A value of any other type cannot be a number spelled two ways.
+ * included, with each number in one spelling. A value of any other type cannot be a number spelled
+ * two ways.
  */
 export function Deduplicable(dialect: Dialect, value: Compiled): Compiled {
   if (value.type.kind === "float") {
-    return { sql: sql`(${value.sql} + 0e0)`, type: value.type };
+    return {
+      sql: dialect.sql.scalar.canonicalFloat(value.sql),
+      type: value.type,
+    };
   }
   if (IsJsonBacked(value.type)) {
     return {

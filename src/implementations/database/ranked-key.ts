@@ -3,6 +3,7 @@ import { type Sql, join, sql } from "../../statement";
 import { Text } from "./readings";
 import { IsNullJson } from "./value";
 import { IsOpaque } from "./types";
+import { KeyColumnsIn } from "./value-key";
 import {
   type Compiled,
   Equal,
@@ -38,16 +39,16 @@ function Textual(
   reference: ValueReference,
   text: Sql,
 ): RankedKey {
-  const json = dialect.sql.json;
+  const { ranks, tagged } = KeyColumnsIn(dialect);
   const fit = reference.key.text.fit;
-  const tagged = json.tagged(json.ranks.string, text);
+  const whole = tagged(ranks.string, text);
   const prefix = fit.kind === "prefix";
   return {
     kind: "ordered",
-    rank: json.ranks.string,
+    rank: ranks.string,
     pins: [],
     column: reference.text,
-    held: prefix ? dialect.sql.scalar.left(tagged, fit.width) : tagged,
+    held: prefix ? dialect.sql.scalar.left(whole, fit.width) : whole,
     prefix,
   };
 }
@@ -61,7 +62,9 @@ function Numeric(
   return {
     kind: "ordered",
     rank,
-    pins: [{ column: reference.text, value: dialect.sql.json.tagged(rank) }],
+    pins: [
+      { column: reference.text, value: KeyColumnsIn(dialect).tagged(rank) },
+    ],
     column: reference.number,
     held: value,
     prefix: false,
@@ -77,7 +80,7 @@ export function RankedKeyOf(
   reference: ValueReference,
   key: Compiled,
 ): RankedKey | undefined {
-  const ranks = dialect.sql.json.ranks;
+  const { ranks } = KeyColumnsIn(dialect);
   if (IsNullJson(dialect, key)) {
     return { kind: "null" };
   }
@@ -124,16 +127,16 @@ function Lower(
   reference: ValueReference,
   low: RankedKey,
 ): Sql | undefined {
-  const json = dialect.sql.json;
+  const { tagged } = KeyColumnsIn(dialect);
   switch (low.kind) {
     case "null":
       return undefined;
     case "region":
-      return sql`${reference.text} >= ${json.tagged(low.rank)}`;
+      return sql`${reference.text} >= ${tagged(low.rank)}`;
     case "ordered":
       return low.pins.length === 0
         ? sql`${low.column} >= ${low.held}`
-        : sql`((${Equal(low.pins)} AND ${low.column} >= ${low.held}) OR ${reference.text} > ${json.tagged(low.rank)})`;
+        : sql`((${Equal(low.pins)} AND ${low.column} >= ${low.held}) OR ${reference.text} > ${tagged(low.rank)})`;
   }
 }
 
@@ -143,16 +146,16 @@ function Upper(
   reference: ValueReference,
   high: RankedKey,
 ): Sql {
-  const json = dialect.sql.json;
+  const { tagged } = KeyColumnsIn(dialect);
   switch (high.kind) {
     case "null":
       return sql`FALSE`;
     case "region":
-      return sql`${reference.text} < ${json.tagged(high.rank + 1)}`;
+      return sql`${reference.text} < ${tagged(high.rank + 1)}`;
     case "ordered":
       return high.pins.length === 0
         ? sql`${high.column} ${Below(high)} ${high.held}`
-        : sql`((${Equal(high.pins)} AND ${high.column} < ${high.held}) OR ${reference.text} < ${json.tagged(high.rank)})`;
+        : sql`((${Equal(high.pins)} AND ${high.column} < ${high.held}) OR ${reference.text} < ${tagged(high.rank)})`;
   }
 }
 

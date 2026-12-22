@@ -5,6 +5,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { GetDialect, Read } from "../connection";
 import { type Sql, ident, int, lit, param, sql } from "../statement";
 import type { KeyColumn } from "../implementations/database/paths";
+import { KeyColumnsIn } from "../implementations/database/value-key";
 import {
   GetTablePlan,
   Schemas,
@@ -81,8 +82,8 @@ function ColumnType(key: KeyColumn): Sql {
 
 /** Regenerates a key column with the chained read, as a table an earlier release made holds it. */
 function Downgrade(key: KeyColumn): Sql {
-  const { json, scalar } = GetDialect().sql;
-  const read = json.key(key.read, ChainedRead(key));
+  const { scalar } = GetDialect().sql;
+  const read = KeyColumnsIn(GetDialect()).held(key.read, ChainedRead(key));
   const value = "fit" in key ? scalar.left(read, key.fit.width) : read;
   return sql`ALTER TABLE ${Table()} MODIFY COLUMN ${ident(key.name)} ${ColumnType(key)} GENERATED ALWAYS AS (${value}) VIRTUAL COMMENT ${lit(key.definition)}`;
 }
