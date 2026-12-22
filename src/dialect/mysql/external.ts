@@ -70,6 +70,7 @@ function Failure(
     code: String(errno),
     column: Named(mapping.column, error.message),
     constraint: Named(mapping.constraint, error.message),
+    detail: error.message,
   };
 }
 
@@ -83,6 +84,7 @@ function MeasuresOf(flavour: Flavour): ExternalMeasureSyntax {
       sql`START TRANSACTION READ ONLY`,
     ],
     close: sql`ROLLBACK`,
+    restores: false,
     failure: (error) => {
       const errno = ErrnoOf(error);
       return {
@@ -90,9 +92,12 @@ function MeasuresOf(flavour: Flavour): ExternalMeasureSyntax {
         timeout: errno !== undefined && timeouts.includes(errno),
       };
     },
-    sampled: (key, every) => sql`(CRC32(${key}) % ${int(every)} = 0)`,
-    sampledRandomly: (share) =>
-      sql`(RAND(${int(SAMPLE_SEED)}) < ${param(share)})`,
+    sampling: {
+      kind: "rows",
+      byKey: (key, every) => sql`(CRC32(${key}) % ${int(every)} = 0)`,
+      randomly: (share) => sql`(RAND(${int(SAMPLE_SEED)}) < ${param(share)})`,
+    },
+    ordered: (_column, value) => value,
     length: (text) => sql`CHAR_LENGTH(${text})`,
     bytes: (value) => sql`OCTET_LENGTH(${value})`,
     month: (instant) => sql`DATE_FORMAT(${instant}, '%Y-%m')`,

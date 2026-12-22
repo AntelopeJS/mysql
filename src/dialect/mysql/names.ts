@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 
 import type { NamingSyntax } from "../names";
+import {
+  MAX_INSTANCE_ID_CHARS,
+  MAX_KEY_CHARS,
+} from "../../implementations/database/utils";
 import { MAX_IDENTIFIER_CHARS } from "./spelling";
 
 const DIGEST_CHARS = 8;
@@ -68,6 +72,7 @@ export function KeyColumnName(
 export const NAMES: NamingSyntax = {
   fit: Fit,
   fold: Fold,
+  limits: { id: MAX_KEY_CHARS, instance: MAX_INSTANCE_ID_CHARS },
   table: (prefix, schemaId, tableId) => ({
     table: Fit(`${prefix}${schemaId}${TABLE_SEPARATOR}${tableId}`),
   }),

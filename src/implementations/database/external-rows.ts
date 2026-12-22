@@ -18,32 +18,16 @@ import { Chosen, NamedRow } from "./external-profile";
 import { SOURCE_ALIAS, SourceFor } from "./external-sample";
 import { QualifiedColumn } from "./sql";
 
-/** Column types whose values are bytes, which a sample answers by their length only. */
-const BINARY_TYPES: readonly string[] = [
-  "binary",
-  "varbinary",
-  "tinyblob",
-  "blob",
-  "mediumblob",
-  "longblob",
-  "bit",
-  "geometry",
-  "point",
-  "linestring",
-  "polygon",
-  "multipoint",
-  "multilinestring",
-  "multipolygon",
-  "geometrycollection",
-];
-
 interface SampledColumn {
   name: string;
   binary: boolean;
 }
 
 function SampledColumnOf(column: CatalogColumn): SampledColumn {
-  return { name: column.name, binary: BINARY_TYPES.includes(column.dataType) };
+  return {
+    name: column.name,
+    binary: GetDialect().external.types.binary(column),
+  };
 }
 
 function CheckedLimit(limit: number): number {

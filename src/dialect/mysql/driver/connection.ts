@@ -1,25 +1,19 @@
 import type { EventEmitter } from "node:events";
-import type {
-  Connection,
-  PoolConnection,
-  ResultSetHeader,
-  RowDataPacket,
-} from "mysql2/promise";
+import type { PoolConnection, ResultSetHeader } from "mysql2/promise";
 
 import { Logger } from "../../../logger";
 import {
   type HeldConnection,
   type Isolation,
-  ParseRow,
   type Row,
   type RowStream,
 } from "../../../driver";
 import { Bind, type Sql, sql } from "../../../statement";
-import type { Dialect } from "../../types";
 import type { MysqlDialect } from "..";
 import { SPELLING } from "../spelling";
 import { OpenRowStream } from "./row-stream";
 import { ReadGrowingSortBuffer } from "./sort-buffer";
+import { PreparesOn, ReadRows } from "./statements";
 import { CutBehind, WarnedFailure } from "./warnings";
 
 const CONNECTION_ERROR = "error";
@@ -57,46 +51,6 @@ export function GuardConnection<T extends EventEmitter>(
     }
   });
   return connection;
-}
-
-/** Runs a statement as written on `connection`, through the prepared-statement protocol, and answers its rows. */
-export async function ReadRows(
-  connection: Connection,
-  statement: Sql,
-): Promise<Row[]> {
-  const bound = Bind(statement, SPELLING);
-  const [rows] = await connection.execute<RowDataPacket[]>(bound.sql, [
-    ...bound.args,
-  ]);
-  return rows.map((row) => ParseRow(Object.entries(row)));
-}
-
-/**
- * Whether the server would take a statement from the account on `connection`. It prepares the
- * statement and forgets it, never running it, which checks the account's privileges on what the
- * statement names however they reached it. A refusal answers false; a lost connection, or a server
- * that could not take the statement up at all, still fails.
- */
-export async function PreparesOn(
-  connection: Connection,
-  { errors }: Dialect,
-  statement: Sql,
-): Promise<boolean> {
-  const bound = Bind(statement, SPELLING);
-  try {
-    await connection.prepare(bound.sql);
-    connection.unprepare(bound.sql);
-    return true;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      errors.classify(error).kind !== "connection" &&
-      !errors.unanswered(error)
-    ) {
-      return false;
-    }
-    throw error;
-  }
 }
 
 /** A connection of the pool that has run the session pin, under the pool's read timeout. */

@@ -26,8 +26,9 @@ import {
   GetSchema,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
-import { BIG_EVENTS_ROWS, CLIENT_USER } from "./fixture";
-import { Native, NativeCount } from "./sales";
+import { NativeSql, OnPostgres } from "../test/native-sql";
+import { BIG_EVENTS_ROWS } from "./fixture";
+import { Native, NativeCount, WhileLocked } from "./sales";
 
 const SALES = "sales";
 const SAMPLE_THRESHOLD = 1_000_000;
@@ -70,10 +71,12 @@ describe("the catalog of an external instance", function () {
 
   it("names the connection's engine, database and account", async () => {
     const info = await Info();
+    const { pathname, username } = new URL(GetOptions().url);
+    const mysql = /mariadb/i.test(info.version) ? "mariadb" : "mysql";
     expect(info).to.include({
-      engine: /mariadb/i.test(info.version) ? "mariadb" : "mysql",
-      database: SALES,
-      role: CLIENT_USER,
+      engine: OnPostgres() ? "postgresql" : mysql,
+      database: pathname.slice(1),
+      role: decodeURIComponent(username),
     });
   });
 
@@ -146,15 +149,17 @@ describe("the catalog of an external instance", function () {
     ).to.equal("Display name");
   });
 
-  it("marks generated and SET columns read-only, and an AUTO_INCREMENT key an identity by default", async () => {
+  it("marks read-only what no insert may write, and says how a key is generated", async () => {
     const [accounts] = await DescribeRelations(["sales.w_accounts"]);
     const readOnly = accounts.columns
       .filter((column) => column.readOnly)
       .map((column) => column.name);
-    expect(readOnly).to.have.members(["upper_code", "perms"]);
+    expect(readOnly).to.have.members(
+      OnPostgres() ? ["id", "upper_code", "tags"] : ["upper_code", "perms"],
+    );
     expect(
       accounts.columns.find((column) => column.name === "id")?.identity,
-    ).to.equal("by default");
+    ).to.equal(OnPostgres() ? "always" : "by default");
   });
 
   it("refuses to describe a relation the account cannot see, naming it", async () => {
@@ -180,18 +185,6 @@ describe("the catalog of an external instance", function () {
 
 describe("the privileges the catalog reports", function () {
   this.timeout(120_000);
-
-  it("keeps apart relations whose names differ only by case", async function () {
-    const [server] = await Native(
-      sql`SELECT @@lower_case_table_names AS folding`,
-    );
-    if (Number(server?.folding) !== 0) {
-      this.skip();
-    }
-    const listed = await ListRelations([SALES]);
-    expect(Named(listed, "countries")).to.not.have.property("unmappable");
-    expect(Named(listed, "COUNTRIES").unmappable).to.match(/cannot SELECT/);
-  });
 
   it("counts a SELECT the account holds only through a role of a role", async () => {
     expect(
@@ -253,7 +246,7 @@ describe("a profile of an external relation", function () {
     );
     expect(status?.traits).to.include("enum-like");
     const native = await Native(
-      sql`SELECT CAST(status AS CHAR) AS status, COUNT(*) AS n FROM sales.accounts GROUP BY 1`,
+      sql`SELECT ${NativeSql().text(sql`status`)} AS status, COUNT(*) AS n FROM sales.accounts GROUP BY 1`,
     );
     expect(status?.categories).to.deep.include({ status: "ok" });
     const value =
@@ -319,10 +312,9 @@ describe("a profile of an external relation", function () {
   it("answers timeout for a measure past its time, and still answers the profile", async () => {
     SetMeasureTimeoutForTests(1);
     try {
-      const big = await Profile({
-        relation: "sales.big_events",
-        columns: ["kind"],
-      });
+      const big = await WhileLocked("big_events", () =>
+        Profile({ relation: "sales.big_events", columns: ["kind"] }),
+      );
       const [kind] = big.columns;
       expect(kind.distinct).to.deep.equal({ status: "timeout" });
     } finally {
@@ -339,7 +331,10 @@ describe("a profile of an external relation", function () {
     const outcome = await WithMeasures((session) =>
       session.measure(sql`INSERT INTO sales.w_big VALUES (987654321, 'x')`),
     );
-    expect(outcome).to.deep.equal({ status: "error", code: "1792" });
+    expect(outcome).to.deep.equal({
+      status: "error",
+      code: OnPostgres() ? "25006" : "1792",
+    });
     expect(
       await NativeCount(
         sql`SELECT COUNT(*) FROM sales.w_big WHERE id = 987654321`,

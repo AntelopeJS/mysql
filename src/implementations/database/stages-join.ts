@@ -49,7 +49,7 @@ import {
 } from "./render";
 import { InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";
-import { ID_COLUMN, INSTANCE_COLUMN, MAX_KEY_CHARS, OptionsOf } from "./utils";
+import { ID_COLUMN, INSTANCE_COLUMN, OptionsOf } from "./utils";
 
 const MAPPER_OPERAND = 2;
 
@@ -347,7 +347,7 @@ function ElementList(dialect: Dialect, local: Sql): Sql {
 
 /**
  * Narrows a looked-up table to the rows an index finds by the elements of a list key. The
- * correlation still decides the rows, so an element longer than `_id` can be cut to its width. A key
+ * correlation still decides the rows, so an element longer than `_id` is cut to its width where it has one. A key
  * of a JSON type is left alone: it also equals a null or a container, which its key columns do not
  * tell apart. An index finds the rows in the order of the elements, so `_id` ends the order.
  */
@@ -377,9 +377,10 @@ function NarrowToElements(
   if (!lookedUp) {
     return;
   }
+  const { limits } = dialect.names;
   const sought =
-    lookedUp === ID_COLUMN
-      ? dialect.sql.scalar.left(value, MAX_KEY_CHARS)
+    lookedUp === ID_COLUMN && limits
+      ? dialect.sql.scalar.left(value, limits.id)
       : value;
   right.where.push(sql`(${column} IN ${walk.aggregate(sought)})`);
   right.orderBy.push({

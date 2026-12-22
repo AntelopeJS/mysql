@@ -1,5 +1,6 @@
-import { type Sql, ident, param, sql } from "../statement";
+import { type Sql, ident, join, param, sql } from "../statement";
 import { ExternalWriteError } from "../implementations/database/external-errors";
+import { NativeSql, OnPostgres } from "../test/native-sql";
 import { Native, NativeWrite } from "./sales";
 
 export async function Failure(work: () => Promise<void>): Promise<Error> {
@@ -44,22 +45,30 @@ export async function Reset(): Promise<void> {
 
 /** The stored text of a row's columns, as the database's own rendering shows them. */
 export async function Stored(id: string) {
+  const stored = join(
+    ["big", "rating", "seen", "at", "raw", "tags"].map((name) => {
+      const column = ident(name);
+      return sql`${NativeSql().text(column)} AS ${column}`;
+    }),
+    sql`, `,
+  );
   const [row] = await Native(
-    sql`SELECT CAST(big AS CHAR) AS big, CAST(rating AS CHAR) AS rating, CAST(seen AS CHAR) AS seen,
-      CAST(at AS CHAR) AS at, CAST(raw AS CHAR) AS raw, CAST(tags AS CHAR) AS tags, code, upper_code
-      FROM sales.w_accounts WHERE id = ${param(id)}`,
+    sql`SELECT ${stored}, code, upper_code FROM sales.w_accounts WHERE id = ${param(id)}`,
   );
   return row;
 }
 
+/** Seeds a row no lossy read can spell: on PostgreSQL its `json` even names a key twice. */
 export async function Seeded(code: string): Promise<string> {
+  const documents = OnPostgres()
+    ? sql`'{"k":1,"k":2}', ARRAY['a']`
+    : sql`'{"k": 1}', '["a"]'`;
   await NativeWrite(
     sql`INSERT INTO sales.w_accounts (code, big, rating, seen, at, raw, tags)
-     VALUES (${param(code)}, 9007199254740993, 0.1, '2026-01-01 10:00:00.123456', '2026-01-01 10:00:00.123456',
-       '{"k": 1}', '["a"]')`,
+     VALUES (${param(code)}, 9007199254740993, 0.1, '2026-01-01 10:00:00.123456', '2026-01-01 10:00:00.123456', ${documents})`,
   );
   const [row] = await Native(
-    sql`SELECT CAST(id AS CHAR) AS id FROM sales.w_accounts WHERE code = ${param(code)}`,
+    sql`SELECT ${NativeSql().text(sql`id`)} AS id FROM sales.w_accounts WHERE code = ${param(code)}`,
   );
   return String(row.id);
 }

@@ -6,10 +6,10 @@ import {
 } from "mysql2/promise";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetOptions } from "../config";
-import { Connect } from "../connection";
-import { sql } from "../statement";
-import { NativeWrite, RegisterSales, type SalesTables } from "./sales";
+import { GetOptions } from "../../config";
+import { Connect } from "../../connection";
+import { sql } from "../../statement";
+import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
 
 const ROW = sql`INSERT INTO sales.w_accounts (code, raw) VALUES ('txA', '{"k": "0"}')`;
 

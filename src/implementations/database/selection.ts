@@ -18,7 +18,6 @@ import {
 import { DEFAULT_INSTANCE_ID, INSTANCE_COLUMN, OptionsOf } from "./utils";
 import { IsString } from "./guards";
 import type { ExternalRelation } from "./fields";
-import { RelationName } from "./external-refusals";
 
 export const SCHEMA_STAGE = "schema";
 const INSTANCE_STAGE = "instance";
@@ -137,7 +136,7 @@ function RefuseNamedInstance(
   ];
   if (!unscoped.includes(id)) {
     throw new Error(
-      `${RelationName(external)} is an external relation and has no instances, so instance '${String(id)}' names nothing: read it through the default instance`,
+      `${external.label} is an external relation and has no instances, so instance '${String(id)}' names nothing: read it through the default instance`,
     );
   }
 }

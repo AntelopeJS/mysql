@@ -36,19 +36,25 @@ if [[ ${1:-} == --build ]]; then
   wait
 fi
 
-if [[ -f dist/test/helpers/test-files.js ]]; then
-  node dist/test/helpers/test-files.js >"$logs/files" || exit 1
-fi
-if ! grep -qs $'\t'dist/test/ "$logs/files"; then
-  echo "no test files under dist/test; run pnpm run build first" >&2
-  exit 1
-fi
-{
-  cut -f1 "$logs/files" | sort -u
-  printf '%s\n' external decorators chains
-} >"$logs/units"
+family_of() {
+  [[ $1 == postgres* ]] && echo postgres || echo mysql
+}
 
-awk -F'\t' -v servers="$servers" '
+plan_family() {
+  local family
+  family=$(family_of "$1")
+  if [[ -f dist/test/helpers/test-files.js ]]; then
+    MYSQL_TEST_URL=$1 node dist/test/helpers/test-files.js >"$logs/files.$family" || exit 1
+  fi
+  if ! grep -qs $'\t'dist/test/ "$logs/files.$family"; then
+    echo "no test files under dist/test; run pnpm run build first" >&2
+    exit 1
+  fi
+  {
+    cut -f1 "$logs/files.$family" | sort -u
+    printf '%s\n' external decorators chains
+  } >"$logs/units.$family"
+  awk -F'\t' -v servers="$servers" '
   FILENAME == ARGV[1] { weight[$2] = $1; if ($1 > top) top = $1; next }
   { units[++n] = $1; w[n] = ($1 in weight) ? weight[$1] : top + 1 }
   END {
@@ -61,7 +67,11 @@ awk -F'\t' -v servers="$servers" '
       print best "\t" units[i]
     }
   }
-' "$weights" "$logs/units" >"$logs/plan"
+' "$weights" "$logs/units.$family" >"$logs/plan.$family"
+}
+for image in ${MYSQL_TEST_URL:-$images}; do
+  plan_family "$image"
+done
 
 run_unit() {
   local url=$1 unit=$2 args=() file
@@ -70,7 +80,7 @@ run_unit() {
     decorators) MYSQL_TEST_URL=$url scripts/decorators.sh ;;
     chains) MYSQL_TEST_URL=$url node .agents/skills/formal-pipeline-chains/check.mjs --no-build ;;
     *)
-      while read -r file; do args+=(-f "$file"); done < <(awk -F'\t' -v units=" $unit " 'index(units, " " $1 " ") { print $2 }' "$logs/files")
+      while read -r file; do args+=(-f "$file"); done < <(awk -F'\t' -v units=" $unit " 'index(units, " " $1 " ") { print $2 }' "$logs/files.$(family_of "$url")")
       MYSQL_TEST_URL=$url "$ajs" module test --timeout 30000 . "${args[@]}"
       ;;
   esac
@@ -84,7 +94,7 @@ run_bin() {
       external | decorators | chains) suites+=("$unit") ;;
       *) owned+=("$unit") ;;
     esac
-  done <"$logs/plan"
+  done <"$logs/plan.$(family_of "$url")"
   if [[ -n $record ]]; then
     batch=("${owned[@]}" "${suites[@]}")
   else
@@ -108,8 +118,24 @@ run_bin() {
   fi
 }
 
+start_postgres() {
+  local image=$1 name=$2 tries=0 port
+  docker run -d --rm --name "$name" --tmpfs /var/lib/postgresql -e POSTGRES_PASSWORD="$password" -p 127.0.0.1::5432 "$image" >/dev/null || return 1
+  until docker exec "$name" pg_isready -qh127.0.0.1; do
+    tries=$((tries + 1))
+    [[ $tries -gt 180 ]] && return 1
+    sleep 1
+  done
+  port=$(docker port "$name" 5432/tcp | head -n 1)
+  echo "postgres://postgres:$password@127.0.0.1:${port##*:}/postgres"
+}
+
 start_server() {
   local image=$1 name=$2 tries=0 port client=mysql args=()
+  if [[ $(family_of "$image") == postgres ]]; then
+    start_postgres "$image" "$name"
+    return
+  fi
   [[ $image == *mariadb* ]] && client=mariadb args=(--log-bin=mariadb-bin --server-id=1)
   docker run -d --rm --name "$name" --tmpfs /var/lib/mysql -e MYSQL_ROOT_PASSWORD="$password" -p 127.0.0.1::3306 "$image" "${args[@]}" >/dev/null || return 1
   until docker exec "$name" "$client" -uroot -p"$password" -h127.0.0.1 -e 'SELECT 1' >/dev/null 2>&1; do
@@ -174,7 +200,8 @@ fi
 if [[ -n "${MYSQL_TEST_URL:-}" ]]; then
   if ((shard_index == 0)); then
     servers=1
-    awk -F'\t' '{ print "1\t" $2 }' "$logs/plan" >"$logs/plan.one" && mv "$logs/plan.one" "$logs/plan"
+    plan="$logs/plan.$(family_of "$MYSQL_TEST_URL")"
+    awk -F'\t' '{ print "1\t" $2 }' "$plan" >"$plan.one" && mv "$plan.one" "$plan"
     run_bin "$MYSQL_TEST_URL" url 1
   fi
   finish 0

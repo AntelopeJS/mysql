@@ -1,9 +1,9 @@
 import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { Read } from "../connection";
-import { param, sql } from "../statement";
-import { NativeWrite, RegisterSales, type SalesTables } from "./sales";
+import { Read } from "../../connection";
+import { param, sql } from "../../statement";
+import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
 
 /** The bytes of JSON text each document holds. */
 const DOCUMENT_BYTES = 400 * 1024;

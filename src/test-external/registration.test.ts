@@ -6,6 +6,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../logger";
+import { OnPostgres, Quoted } from "../test/native-sql";
 import {
   GetTableModel,
   WaitForSchemaReady,
@@ -70,7 +71,7 @@ describe("registering an external schema", () => {
     const message = await Refusal({ accounts: Table({ nickname: "string" }) });
     expect(message)
       .to.contain("sales.accounts.nickname")
-      .and.to.contain("`nickname`");
+      .and.to.contain(Quoted("nickname"));
   });
 
   it("fails when a declared type cannot read its column, naming the column's type", async () => {
@@ -79,7 +80,7 @@ describe("registering an external schema", () => {
     });
     expect(message)
       .to.contain("sales.accounts.external_ref")
-      .and.to.contain("char(36)");
+      .and.to.contain(OnPostgres() ? "uuid" : "char(36)");
   });
 
   it("fails over a column type no field type reads", async () => {
@@ -139,9 +140,11 @@ describe("registering an external schema", () => {
     expect(lossy.find((line) => line.includes("created_at"))).to.contain(
       "microseconds",
     );
-    expect(lossy.find((line) => line.includes("last_seen"))).to.not.contain(
-      "microseconds",
-    );
+    expect(
+      lossy
+        .find((line) => line.includes("last_seen"))
+        ?.includes("microseconds"),
+    ).to.equal(OnPostgres());
   });
 
   it("registers a declared index the database does not back, and warns that it may be slow", async () => {

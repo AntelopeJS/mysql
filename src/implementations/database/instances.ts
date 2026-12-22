@@ -1,15 +1,71 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
+import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, param, sql } from "../../statement";
 import { GetDialect, GetSchemaPrefix, Read, Write } from "../../connection";
 import { TableReference } from "../../dialect/names";
 import { Atomically } from "./transaction";
+import { IsBoolean, IsNumber, IsObject, IsString } from "./guards";
 import { InstancesOf, SchemaKey } from "./registry";
-import {
-  DEFAULT_INSTANCE_ID,
-  INSTANCE_COLUMN,
-  NormalizeInstanceId,
-} from "./utils";
+import { DEFAULT_INSTANCE_ID, INSTANCE_COLUMN, OptionsOf } from "./utils";
+
+const CREATE_INSTANCE = "createInstance";
+const DESTROY_INSTANCE = "destroyInstance";
+
+/**
+ * The lifecycle stages that resolve an instance id, named once for both the
+ * handler map that dispatches them and the errors that report them.
+ */
+export type InstanceOperation =
+  | typeof CREATE_INSTANCE
+  | typeof DESTROY_INSTANCE;
+
+/** How a value a caller passed instead of a string is named, first match wins. */
+const RECEIVED_KINDS = [
+  ["number", IsNumber],
+  ["boolean", IsBoolean],
+  ["list", Array.isArray],
+  ["document", IsObject],
+] as const;
+
+/**
+ * Resolves the instance id an instance lifecycle stage names.
+ *
+ * An omitted id means the default instance, which is stored as the empty
+ * string rather than as NULL so it compares like any other. An id passed
+ * explicitly as `""` is that same default instance, not a named instance whose
+ * name happens to be empty — the two are indistinguishable by construction.
+ * `CROSS_INSTANCE` selects rows across instances and so has no meaning for an
+ * operation that creates, destroys or enumerates one; it is rejected by name so
+ * the caller sees which stage refused it. An id longer than `limit`, the width
+ * of an `_instance` column the engine bounds, is refused with it, rather than failing in the statement.
+ */
+export function NormalizeInstanceId(
+  operation: InstanceOperation,
+  stage: QueryStage,
+  limit: number | undefined,
+): string {
+  const id: unknown = OptionsOf(stage)?.id;
+  if (id === CROSS_INSTANCE) {
+    throw new Error(
+      `${operation} does not accept CROSS_INSTANCE: pass a string id or omit it for the default instance`,
+    );
+  }
+  if (id === undefined || id === null) {
+    return DEFAULT_INSTANCE_ID;
+  }
+  if (!IsString(id)) {
+    throw new Error(
+      `${operation} expects a string instance id, received ${RECEIVED_KINDS.find(([, test]) => test(id))?.[0] ?? "value"}`,
+    );
+  }
+  if (limit !== undefined && Array.from(id).length > limit) {
+    throw new Error(
+      `${operation} received an instance id longer than ${limit} characters, the most an instance id may hold`,
+    );
+  }
+  return id;
+}
 
 /** The registry's table and the two columns of its key, as a statement names them. */
 function Registry(): Record<"table" | "schema" | "instance", Sql> {
@@ -32,8 +88,12 @@ export async function CreateInstance(
   schemaId: string,
   stage: QueryStage,
 ): Promise<string> {
-  const instanceId = NormalizeInstanceId("createInstance", stage);
   const dialect = GetDialect();
+  const instanceId = NormalizeInstanceId(
+    "createInstance",
+    stage,
+    dialect.names.limits?.instance,
+  );
   await Write(
     dialect.ddl.recordInstance(
       InstancesOf(dialect),
@@ -59,7 +119,13 @@ export async function DestroyInstance(
   tableIds: readonly string[],
   stage: QueryStage,
 ): Promise<void> {
-  const instanceId = param(NormalizeInstanceId("destroyInstance", stage));
+  const instanceId = param(
+    NormalizeInstanceId(
+      "destroyInstance",
+      stage,
+      GetDialect().names.limits?.instance,
+    ),
+  );
   const { names } = GetDialect();
   const prefix = GetSchemaPrefix();
   const registry = Registry();

@@ -1,17 +1,15 @@
-import type { ClientBase, PoolClient, QueryResultRow } from "pg";
+import type { PoolClient } from "pg";
 
 import { Logger } from "../../../logger";
 import {
   type HeldConnection,
   type Isolation,
-  ParseRow,
   type Row,
   type RowStream,
 } from "../../../driver";
-import { Bind, type Sql, sql } from "../../../statement";
-import { ERRORS } from "../errors";
-import { SPELLING } from "../spelling";
+import { type Sql, sql } from "../../../statement";
 import { OpenRowStream } from "./row-stream";
+import { PreparesOn, ReadRows, Run } from "./statements";
 
 declare module "pg" {
   interface ClientBase {
@@ -34,11 +32,6 @@ function ReportHeldFailure(err: Error): void {
   );
 }
 
-function Run(client: ClientBase, statement: Sql) {
-  const bound = Bind(statement, SPELLING);
-  return client.query<QueryResultRow>(bound.sql, [...bound.args]);
-}
-
 /**
  * A client checked out of the pool, whose session the pool pinned as it connected.
  *
@@ -57,9 +50,8 @@ export class PostgresConnection implements HeldConnection {
     return this.native.processID ?? 0;
   }
 
-  public async read(statement: Sql): Promise<Row[]> {
-    const { rows } = await Run(this.native, statement);
-    return rows.map((row) => ParseRow(Object.entries(row)));
+  public read(statement: Sql): Promise<Row[]> {
+    return ReadRows(this.native, statement);
   }
 
   public async write(statement: Sql): Promise<number> {
@@ -71,21 +63,8 @@ export class PostgresConnection implements HeldConnection {
     return this.write(statement);
   }
 
-  /** `EXPLAIN` checks the account's privileges on what the statement names, which `PREPARE` does not. */
-  public async prepares(statement: Sql): Promise<boolean> {
-    try {
-      await Run(this.native, sql`EXPLAIN ${statement}`);
-      return true;
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        ERRORS.classify(error).kind !== "connection" &&
-        !ERRORS.unanswered(error)
-      ) {
-        return false;
-      }
-      throw error;
-    }
+  public prepares(statement: Sql): Promise<boolean> {
+    return PreparesOn(this.native, statement);
   }
 
   public async begin(isolation: Isolation): Promise<void> {

@@ -5,7 +5,9 @@ import {
   IsNumber,
   IsString,
 } from "../implementations/database/guards";
+import { Client, type QueryResult, type QueryResultRow } from "pg";
 import { Connection, PoolConnection } from "mysql2/promise";
+import { OnPostgres } from "../test/native-sql";
 
 /** Whether a parsed JSON value is one `ResultValue` spells, every nested element checked. */
 function IsResultValue(value: unknown): value is ResultValue {
@@ -31,24 +33,27 @@ function ParseResult(json: string): ResultValue {
   return parsed;
 }
 
+/** Is told each result set a tapped connection receives, as JSON; the function a tap answers takes it off. */
+type Told = (json: string) => void;
+
+type PostgresQuery = (
+  this: Client,
+  text: string,
+  values: unknown[],
+) => Promise<QueryResult<QueryResultRow>>;
+
 /**
- * Every result set the module's pooled connections receive while `work` runs, as JSON: each
- * statement they run goes through the `execute` or `query` mysql2's promise `PoolConnection`
- * inherits from its `Connection`, which a method of its own shadows for the while.
+ * Taps `mysql2`: each statement of a pooled connection goes through the `execute` or `query` its
+ * promise `PoolConnection` inherits from its `Connection`, which a method of its own shadows for
+ * the while.
  */
-export async function Received<T>(
-  work: () => Promise<T>,
-): Promise<{ answer: T; results: string; sets: ResultValue[] }> {
-  const results: string[] = [];
-  const sets: ResultValue[] = [];
+function TapMysql(told: Told): () => void {
   const tapped = PoolConnection.prototype;
   Object.defineProperty(tapped, "execute", {
     configurable: true,
     async value(this: Connection, ...args: Parameters<Connection["execute"]>) {
       const answer = await Connection.prototype.execute.call(this, ...args);
-      const json = JSON.stringify(answer[0]);
-      results.push(json);
-      sets.push(ParseResult(json));
+      told(JSON.stringify(answer[0]));
       return answer;
     },
   });
@@ -56,16 +61,56 @@ export async function Received<T>(
     configurable: true,
     async value(this: Connection, ...args: Parameters<Connection["query"]>) {
       const answer = await Connection.prototype.query.call(this, ...args);
-      const json = JSON.stringify(answer[0]);
-      results.push(json);
-      sets.push(ParseResult(json));
+      told(JSON.stringify(answer[0]));
       return answer;
     },
   });
-  try {
-    return { answer: await work(), results: results.join("\n"), sets };
-  } finally {
+  return () => {
     Reflect.deleteProperty(tapped, "execute");
     Reflect.deleteProperty(tapped, "query");
+  };
+}
+
+function IsQuery(value: unknown): value is PostgresQuery {
+  return typeof value === "function";
+}
+
+/** Taps `pg`, whose pooled clients all answer through the one `query` of their prototype. */
+function TapPostgres(told: Told): () => void {
+  const tapped = Client.prototype;
+  const original = Object.getOwnPropertyDescriptor(tapped, "query");
+  const run: unknown = original?.value;
+  if (!original || !IsQuery(run)) {
+    throw new Error("pg's Client has no query of its own");
+  }
+  Object.defineProperty(tapped, "query", {
+    configurable: true,
+    async value(this: Client, text: string, values: unknown[] = []) {
+      const answer = await run.call(this, text, values);
+      told(JSON.stringify(answer.rows ?? []));
+      return answer;
+    },
+  });
+  return () => {
+    Object.defineProperty(tapped, "query", original);
+  };
+}
+
+/** Every result set the module's pooled connections receive while `work` runs, as JSON. */
+export async function Received<T>(
+  work: () => Promise<T>,
+): Promise<{ answer: T; results: string; sets: ResultValue[] }> {
+  const results: string[] = [];
+  const untap = (OnPostgres() ? TapPostgres : TapMysql)((json) => {
+    results.push(json);
+  });
+  try {
+    return {
+      answer: await work(),
+      results: results.join("\n"),
+      sets: results.map(ParseResult),
+    };
+  } finally {
+    untap();
   }
 }

@@ -12,13 +12,9 @@ import {
   type StartedPostgreSqlContainer,
 } from "@testcontainers/postgresql";
 
-import {
-  CLIENT_DATABASE,
-  CLIENT_USER,
-  ClientAccount,
-  Fixture,
-  READER_PASSWORD,
-} from "../test-external/fixture";
+import { READER_PASSWORD } from "../test-external/fixture";
+import { MysqlClient } from "../test-external/fixture-mysql";
+import { POSTGRES_CLIENT } from "../test-external/fixture-postgres";
 import { DetectDialect } from "../dialect";
 
 const DEFAULT_IMAGE = "mysql:8.4";
@@ -203,18 +199,18 @@ async function SuiteDatabase(url: string): Promise<string> {
 
 /**
  * Builds the client database as its owner would, and answers the URL of the account the module is
- * given: the database the external suite reads is one the adapter did not create.
+ * given: the database the external suite reads is one the adapter did not create. The owner's own
+ * URL goes to `SQL_TEST_OWNER_URL`, for a test that acts as the client does.
  */
 async function ClientDatabase(url: string): Promise<string> {
-  const engine = await EngineOf(url);
-  const caseSensitiveNames = await CaseSensitiveNames(url);
-  await Run(url, [
-    `DROP DATABASE IF EXISTS ${CLIENT_DATABASE}`,
-    `CREATE DATABASE ${CLIENT_DATABASE}`,
-    ...Fixture(engine, caseSensitiveNames),
-    ...ClientAccount(engine, caseSensitiveNames),
-  ]);
-  return WithDatabase(url, CLIENT_DATABASE, CLIENT_USER);
+  const client = IsPostgres(url)
+    ? POSTGRES_CLIENT
+    : MysqlClient(await EngineOf(url), await CaseSensitiveNames(url));
+  const ownerUrl = WithDatabase(url, client.database);
+  await Run(url, client.create);
+  await Run(ownerUrl, client.fill);
+  process.env.SQL_TEST_OWNER_URL = ownerUrl;
+  return WithDatabase(url, client.database, client.user);
 }
 
 export default defineConfig({

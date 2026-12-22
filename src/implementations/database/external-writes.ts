@@ -6,7 +6,7 @@ import {
 } from "@antelopejs/interface-database/common";
 
 import type { Dialect } from "../../dialect";
-import type { HeldConnection } from "../../connection";
+import { type HeldConnection, Read } from "../../connection";
 import type { RowMatch, TargetedRows } from "../../dialect/write-types";
 import { type Sql, join, sql } from "../../statement";
 import type { DecodingContext } from "./context";
@@ -32,12 +32,14 @@ import {
   ExternalOf,
   IdOfWrittenRow,
   RequireKey,
+  type ServerCheck,
   Validate,
+  VerdictColumn,
   WriteColumn,
   Written,
 } from "./external-write-shared";
 import { ExternalInsert } from "./external-insert";
-import { ExternalWriteFailure } from "./external-errors";
+import { ExternalWriteFailure, InvalidValues } from "./external-errors";
 import { Atomically, InTransaction } from "./transaction";
 import { Assignment, WRITE_ALIAS, type WriteTarget } from "./writes-shared";
 import { ClassifyMember, type DocumentView, StageOperand } from "./member";
@@ -191,6 +193,7 @@ function ChangeStatement(
   key: ColumnDescriptor[],
   payload: ExternalPayload,
   context: DecodingContext,
+  check: ServerCheck | undefined,
 ): ExternalWrite {
   const assignments = payload.assignments;
   if (assignments.length === 0) {
@@ -215,6 +218,7 @@ function ChangeStatement(
       where,
       computedDefault: ResetsComputedDefault(assignments),
     }),
+    check,
   };
 }
 
@@ -227,8 +231,8 @@ function ChangeWrite(mode: ExternalWriteMode): ExternalWriteCompiler {
       context,
       mode,
     );
-    Validate(ExternalOf(target), payload, mode);
-    return ChangeStatement(target, key, payload, context);
+    const check = Validate(ExternalOf(target), [payload], mode, context);
+    return ChangeStatement(target, key, payload, context, check);
   };
 }
 
@@ -280,12 +284,32 @@ async function InsertOne(
   return String(written?.get(ID_COLUMN));
 }
 
+/** Refuses the write, naming every constant the server says its column cannot hold. */
+async function AssertHeld({ statement, refusals }: ServerCheck): Promise<void> {
+  const [verdicts] = await Read(statement);
+  const refused = refusals.filter(
+    (_, position) => Number(verdicts?.get(VerdictColumn(position))) !== 1,
+  );
+  if (refused.length > 0) {
+    throw InvalidValues(refused);
+  }
+}
+
 async function Execute(write: ExternalWrite): Promise<string[] | number> {
+  if (write.check) {
+    await AssertHeld(write.check);
+  }
   if (write.kind === "count") {
     const { statement } = write;
     return statement
       ? Atomically((connection) => connection.write(statement))
       : 0;
+  }
+  if (write.kind === "ids") {
+    const rows = await Atomically((connection) =>
+      connection.read(write.statement),
+    );
+    return rows.map((row) => String(row.get(ID_COLUMN)));
   }
   if (write.rows.length === 0) {
     return [];

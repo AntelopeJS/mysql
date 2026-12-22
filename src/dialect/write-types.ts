@@ -41,6 +41,8 @@ export interface ConflictSyntax {
   readonly merged: (stored: Sql, incoming: Sql) => Sql;
   /** Several inserts as one statement. */
   together(statements: readonly Sql[]): Sql;
+  /** Several inserts that each answer one `column`, as one statement answering them in the order given. */
+  answered(inserts: readonly Sql[], column: string): Sql;
 }
 
 /** How an engine changes the rows a read of the same table selects. */
@@ -64,6 +66,8 @@ export interface WriteSyntax {
   ): Sql;
   update(rows: TargetedRows, change: RowChange): Sql;
   remove(rows: TargetedRows): Sql;
+  /** What an insert that names no column gives in place of its columns and their values. */
+  readonly defaults: Sql;
   /** Absent where an insert that finds a key taken acts on any unique key, whichever row it collided with. */
   readonly conflict?: ConflictSyntax;
 }

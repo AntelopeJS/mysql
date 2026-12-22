@@ -1,8 +1,8 @@
 import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { param, sql } from "../statement";
-import { NativeWrite, RegisterSales, type SalesTables } from "./sales";
+import { param, sql } from "../../statement";
+import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
 
 /** Elements of each document, which fill 4.4 MB of text, more than a ninth of `max_allowed_packet`. */
 const ELEMENTS = 2_200_000;

@@ -1,8 +1,8 @@
 import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { sql } from "../statement";
-import { NativeWrite, RegisterSales, type SalesTables } from "./sales";
+import { sql } from "../../statement";
+import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
 
 /**
  * Spellings of 0, 1, 1.5, 1e19, 1e20, the greatest double below 2^64, 2^64 and 2^64 - 1, 1e35, 2e35, the greatest double and a 1 nested in an array or an

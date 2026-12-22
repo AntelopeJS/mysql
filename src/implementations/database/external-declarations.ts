@@ -1,16 +1,21 @@
 import type { Dialect } from "../../dialect";
 import type { CatalogColumn } from "../../dialect/external";
 import { SCALAR_KINDS } from "./external-types";
-import type { SqlType } from "./types";
+import { ArrayOf, type SqlType } from "./types";
 
-const FIELD_TOKENS: Record<SqlType["kind"], string> = {
+const FIELD_TOKENS: Record<Exclude<SqlType["kind"], "array">, string> = {
   text: "string",
   float: "number",
   bool: "boolean",
   timestamp: "date",
   json: "object",
-  array: "any[]",
 };
+
+function FieldToken(kind: SqlType): string {
+  return kind.kind === "array"
+    ? `${FieldToken(kind.elem)}[]`
+    : FIELD_TOKENS[kind.kind];
+}
 
 /** A declaration registration accepts for a column, as the `@Field` token and the parsed kind. */
 export interface AcceptedDeclaration {
@@ -19,13 +24,14 @@ export interface AcceptedDeclaration {
   lossy?: string;
 }
 
-function ProposedFirst(
-  kinds: readonly SqlType[],
-  proposed: SqlType,
-): SqlType[] {
+/** Every kind a column could be declared as, the proposed one first; an array's are arrays too. */
+function Candidates(proposed: SqlType): SqlType[] {
+  if (proposed.kind === "array") {
+    return Candidates(proposed.elem).map(ArrayOf);
+  }
   return [
-    ...kinds.filter((kind) => kind.kind === proposed.kind),
-    ...kinds.filter((kind) => kind.kind !== proposed.kind),
+    ...SCALAR_KINDS.filter((kind) => kind.kind === proposed.kind),
+    ...SCALAR_KINDS.filter((kind) => kind.kind !== proposed.kind),
   ];
 }
 
@@ -39,14 +45,14 @@ export function AcceptedDeclarations(
   column: CatalogColumn,
 ): AcceptedDeclaration[] {
   const types = dialect.external.types;
-  const family = types.family(column);
-  if (!family) {
+  const proposed = types.proposed(column);
+  if (!proposed) {
     return [];
   }
-  return ProposedFirst(SCALAR_KINDS, types.proposed(family)).flatMap((kind) => {
+  return Candidates(proposed).flatMap((kind) => {
     const reading = types.reading(kind, column);
     return reading
-      ? [{ declared: FIELD_TOKENS[kind.kind], kind, lossy: reading.lossy }]
+      ? [{ declared: FieldToken(kind), kind, lossy: reading.lossy }]
       : [];
   });
 }

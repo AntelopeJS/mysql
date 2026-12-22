@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { Profile } from "@antelopejs/interface-database-catalog";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { RegisterSales, type SalesTables } from "./sales";
+import { RegisterSales, type SalesTables } from "../sales";
 
 let sales: Schema<SalesTables>;
 

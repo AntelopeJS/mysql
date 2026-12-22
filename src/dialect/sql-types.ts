@@ -260,6 +260,8 @@ export interface Int32Syntax {
 
 /** Regular expressions, in the flavour of the engine and written in JavaScript's. */
 export interface RegexSyntax {
+  /** Whether a number, a boolean or an instant is matched by its text, an instant's being ISO 8601. */
+  readonly matchesRendering: boolean;
   /**
    * A JavaScript pattern rewritten for the engine, where the two flavours disagree on what `.`,
    * `$` and a nested class mean.

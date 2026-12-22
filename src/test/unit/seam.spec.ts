@@ -103,6 +103,7 @@ const MASKED_INT32: Int32Syntax = {
 };
 
 const MASKED_REGEX: RegexSyntax = {
+  matchesRendering: false,
   translate: (pattern) => pattern,
   matches: (text, pattern) => Marked(text, pattern),
 };
@@ -165,7 +166,9 @@ const MASKED_WRITES: WriteSyntax = {
     incoming: () => Marked(),
     merged: (stored, incoming) => Marked(stored, incoming),
     together: (statements) => Marked(...statements),
+    answered: (inserts) => Marked(...inserts),
   },
+  defaults: Marked(),
 };
 
 const MASKED_SYNTAX: CompilerSyntax = {

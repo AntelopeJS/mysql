@@ -84,7 +84,7 @@ export interface FeedEnvironment {
 }
 
 /** The connected server, which a test wraps to watch what a feed reads. */
-export const LIVE: FeedEnvironment = {
+const LIVE: FeedEnvironment = {
   dialect: GetDialect,
   origin: RegisteredOrigin,
   install: async (plan) => {

@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
-import { NormalizeInstanceId } from "../../implementations/database/utils";
+import { NormalizeInstanceId } from "../../implementations/database/instances";
 
 describe("NormalizeInstanceId from an untyped caller", () => {
   it("maps a null id to the default instance", () => {

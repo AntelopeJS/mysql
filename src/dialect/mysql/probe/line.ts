@@ -11,17 +11,15 @@ import type {
 
 import { ParseRow, type Row } from "../../../driver";
 import type { Session } from "../../../session";
-import { IsString } from "../../../implementations/database/guards";
 import {
-  Confirmed,
-  Creates,
-  Deletes,
+  AnyRead,
+  AnyWrite,
   ReadRelationAccess,
-} from "../../../implementations/database/external-catalog";
+} from "../../../implementations/database/relation-access";
 import { Bind, int, type Sql, sql } from "../../../statement";
 import { DIALECTS, DetectDialect } from "../..";
-import type { RelationAccess } from "../../external";
-import { PreparesOn, ReadRows } from "../driver/connection";
+import { CodeOf, MessageOf } from "../../probe";
+import { PreparesOn, ReadRows } from "../driver/statements";
 import { MODULE_POOL_OPTIONS } from "../options";
 import { SPELLING } from "../spelling";
 
@@ -109,9 +107,6 @@ const ACCOUNT = sql`SELECT CURRENT_USER() AS account, DATABASE() AS current_data
  */
 const NO_SOCKET = "Nothing answered at the socket path.";
 
-/** The message of a failure that says nothing and carries no code. */
-const UNSAID = "the connection failed without a message";
-
 const MS_PER_SECOND = 1000;
 
 /**
@@ -121,30 +116,6 @@ const MS_PER_SECOND = 1000;
  */
 function LockWait(timeoutMs: number): Sql {
   return sql`SET SESSION lock_wait_timeout = ${int(Math.ceil(timeoutMs / MS_PER_SECOND) + 1)}`;
-}
-
-/** The code `mysql2` gives an error: `ER_*` for one the server answered, a Node code for one of the network. */
-function CodeOf(error: Error): string | undefined {
-  if (!("code" in error)) {
-    return undefined;
-  }
-  return IsString(error.code) ? error.code : undefined;
-}
-
-/**
- * What a failure says, never empty. Node fails a host name with several addresses, such as
- * `localhost`, with an `AggregateError` whose own message is empty, so its errors speak for it.
- */
-function MessageOf(error: Error): string {
-  const message =
-    error instanceof AggregateError && error.message === ""
-      ? error.errors
-          .map((each) =>
-            MessageOf(each instanceof Error ? each : new Error(String(each))),
-          )
-          .join("; ")
-      : error.message;
-  return message === "" ? (CodeOf(error) ?? UNSAID) : message;
 }
 
 function Text(row: Row | undefined, column: string): string | undefined {
@@ -270,39 +241,10 @@ class Line {
   }
 }
 
-/** Whether the account may insert, update or delete in any of the relations, as the catalog decides each. */
-async function AnyWrite(
-  session: Session,
-  rows: readonly RelationAccess[],
-): Promise<boolean> {
-  for (const row of rows.filter((listed) => listed.insert || listed.update)) {
-    const confirmed = await Confirmed(session, row);
-    if (confirmed.insert || confirmed.update) {
-      return true;
-    }
-  }
-  for (const row of rows) {
-    if (await Deletes(session, row)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** Whether the account may read any of the relations, as the catalog confirms each, or sees none. */
-async function AnyRead(
-  session: Session,
-  rows: readonly RelationAccess[],
-): Promise<boolean> {
-  if (rows.length === 0) {
-    return true;
-  }
-  for (const row of rows.filter((listed) => listed.readable)) {
-    if ((await Confirmed(session, row)).readable) {
-      return true;
-    }
-  }
-  return false;
+/** Whether the account may create a table in `schema`: once the server prepares one, which creates nothing. */
+async function Creates(session: Session, schema: string): Promise<boolean> {
+  const { prepared } = session.dialect.external.catalog;
+  return prepared !== undefined && session.prepares(prepared.creation(schema));
 }
 
 /**

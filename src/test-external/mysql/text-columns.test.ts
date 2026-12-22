@@ -1,9 +1,9 @@
 import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, sql } from "../statement";
-import { ExternalWriteError } from "../implementations/database/external-errors";
-import { NativeWrite, RegisterSales, type SalesTables } from "./sales";
+import { type Sql, ident, sql } from "../../statement";
+import { ExternalWriteError } from "../../implementations/database/external-errors";
+import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
 
 let sales: Schema<SalesTables>;
 

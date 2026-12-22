@@ -112,6 +112,7 @@ function TranslatePattern(pattern: string): string {
 }
 
 const REGEX: RegexSyntax = {
+  matchesRendering: true,
   translate: TranslatePattern,
   matches: (text, pattern) => sql`(${text} ~ ${pattern})`,
 };

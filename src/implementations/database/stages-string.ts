@@ -56,10 +56,14 @@ const ConcatStage = Lift((value, args, stage, context) => {
 });
 
 const MatchStage = LiftRaw((value, stage, context) => {
-  if (value.type.kind !== TEXT.kind && !IsJsonBacked(value.type)) {
+  const dialect = context.dialect;
+  if (
+    value.type.kind !== TEXT.kind &&
+    !IsJsonBacked(value.type) &&
+    !dialect.sql.scalar.regex.matchesRendering
+  ) {
     return { sql: sql`FALSE`, type: BOOL };
   }
-  const dialect = context.dialect;
   const raw = StageOperand(stage, FIRST_OPERAND);
   const pattern = IsString(raw)
     ? TextParam(dialect, dialect.sql.scalar.regex.translate(raw))
@@ -111,8 +115,9 @@ const SplitStage = LiftRaw((value, stage, context) => {
  *   UTF-16 code units, so the two disagree on an astral-plane character.
  * - `str_concat` is `CONCAT`, whose NULL operand makes the whole result NULL. MySQL's `||` is OR
  *   and is never emitted.
- * - `str_match` answers a boolean, false wherever the value is not text: a number, a boolean, an
- *   instant, `null`, an array or an object is never matched through its text rendering. A literal
+ * - `str_match` answers a boolean, false wherever the value is absent, `null`, an array or an
+ *   object. The dialect says whether a declared number, boolean or instant is matched by its text
+ *   rendering or is false too; a JSON one is false on every engine. A literal
  *   pattern is rewritten from JavaScript's flavour into the engine's by the dialect; a pattern
  *   computed from a value is bound as it is.
  * - `str_split` carries its separator and its bound in `stage.options` and takes no arguments,

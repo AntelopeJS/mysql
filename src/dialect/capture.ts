@@ -102,7 +102,7 @@ export interface ColumnTriggers {
 }
 
 /** Triggers that log whatever columns a row has, so a table keeps the ones its first feed installed. */
-export interface RowTriggers {
+interface RowTriggers {
   readonly kind: "wholeRow";
   /** Installs a table's triggers; run again, they leave the table as it was. */
   install(table: TableName): readonly Sql[];

@@ -20,5 +20,5 @@ export const FAMILY: EngineFamily = {
     AssertPoolSettings(pool),
   describeConnectFailure: DescribeConnectFailure,
   load: () => import("./driver/index.js"),
-  probe: () => Promise.reject(new Error("STUB: probe is not ported yet")),
+  probe: async (request) => (await import("./probe/index.js")).probe(request),
 };

@@ -1,10 +1,10 @@
-import type { ExternalSyntax } from "../external";
 import type { Dialect } from "../types";
 import { ident } from "../../statement";
 import { CAPTURE } from "./capture";
 import { CATALOG } from "./catalog";
 import { DDL } from "./ddl";
 import { ERRORS } from "./errors";
+import { EXTERNAL } from "./external";
 import { INDEXES } from "./indexes";
 import { NAMES } from "./names";
 import { SESSION } from "./session";
@@ -14,7 +14,6 @@ import { ROWS } from "./sql-rows";
 import { SCALAR } from "./sql-scalar";
 import { TIME } from "./sql-time";
 import { PhysicalType } from "./sql-types";
-import { Unported } from "./unported";
 import { WRITES } from "./writes";
 
 /** PostgreSQL. */
@@ -37,8 +36,6 @@ export const postgres: Dialect = {
   errors: ERRORS,
   ddl: DDL,
   catalog: CATALOG,
-  get external(): ExternalSyntax {
-    return Unported("external mode");
-  },
+  external: EXTERNAL,
   capture: CAPTURE,
 };

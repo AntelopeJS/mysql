@@ -28,6 +28,11 @@ export interface NamingSyntax {
   fit(name: string): string;
   /** A name as the engine compares it: two names that fold alike are one name. */
   readonly fold: (name: string) => string;
+  /**
+   * The most characters an `_id` and an instance id hold, where the engine bounds the columns that
+   * store them; absent where they hold any text.
+   */
+  readonly limits?: { readonly id: number; readonly instance: number };
   /** The physical table of a schema's table. */
   table(prefix: string, schemaId: string, tableId: string): TableName;
   /** The table every schema's named instances are recorded in, shared by every prefix in the database. */

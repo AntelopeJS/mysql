@@ -377,6 +377,7 @@ function TranslatePattern(pattern: string): string {
 
 export function ScalarOf(flavour: Flavour): ScalarSyntax {
   const regex: RegexSyntax = {
+    matchesRendering: false,
     translate: TranslatePattern,
     matches: (text, pattern) => flavour.matches(text, pattern),
   };

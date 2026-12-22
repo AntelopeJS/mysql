@@ -10,7 +10,7 @@ The MySQL and MariaDB backend of AntelopeJS. It implements `@antelopejs/interfac
 - `src/dialect/`: what each engine does its own way, in `mysql/` and `mariadb/`: its SQL, and the driver over its client library.
 - `src/connection.ts` and `src/driver.ts`: the pool, over the driver of the configured engine.
 - `src/probe.ts`: the connection probe, exported as `dist/probe`; each engine's own sits in its directory.
-- `src/test/`: tests against a live server, `*.test.ts`, with unit specs in `src/test/unit/`. `src/test-external/` holds the external-mode tests.
+- `src/test/`: tests against a live server, `*.test.ts`, with unit specs in `src/test/unit/`. `src/test-external/` holds the external-mode tests. A directory `mysql/` or `postgres/` of either holds the tests only that family of engines runs.
 - `docs/`: user-facing reference, indexed in `README.md`. `bench/`: benchmarks.
 
 ## Tests

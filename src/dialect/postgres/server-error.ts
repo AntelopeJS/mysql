@@ -19,6 +19,7 @@ const CONNECTION_CLASS = "08";
 export interface ServerError {
   readonly state: string;
   readonly constraint?: string;
+  readonly column?: string;
   readonly detail?: string;
   readonly schema?: string;
 }
@@ -52,6 +53,7 @@ export function ServerErrorOf(error: Error): ServerError | undefined {
     : {
         state,
         constraint: Field(error, "constraint"),
+        column: Field(error, "column"),
         detail: Field(error, "detail"),
         schema: Field(error, "schema"),
       };

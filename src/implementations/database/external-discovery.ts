@@ -18,12 +18,12 @@ import type {
   RelationRow,
 } from "../../dialect/external";
 import {
-  Deletes,
   KeyOf,
   ReadColumns,
   ReadIndexes,
   ReadReferences,
 } from "./external-catalog";
+import { Deletes } from "./relation-access";
 import {
   AcceptedDeclarations,
   UnsupportedReason,
@@ -71,13 +71,13 @@ interface Estimate {
 const NO_ESTIMATE: Estimate = { estimatedRows: null, estimate: null };
 
 /**
- * The server's statistics where it keeps them, which is every base table, else the optimizer's
- * estimate, which is all a view has; the optimizer estimates a view only for an account that may
- * see its definition.
+ * The server's own count where it keeps one, which is nearly every base table, else the optimizer's
+ * estimate, which is all a view has; MySQL's optimizer estimates a view only for an account that
+ * may see its definition.
  */
 export async function EstimateOf(row: RelationRow): Promise<Estimate> {
-  if (row.statistics !== null) {
-    return { estimatedRows: row.statistics, estimate: "statistics" };
+  if (row.counted) {
+    return { estimatedRows: row.counted.rows, estimate: row.counted.source };
   }
   if (!row.readable) {
     return NO_ESTIMATE;
@@ -169,7 +169,7 @@ function DescribeColumn(
     nullable: !column.notNull,
     hasDefault: column.hasDefault,
     generated: column.generated,
-    identity: column.autoIncrement ? "by default" : null,
+    identity: column.identity,
     accepts,
     comment: column.comment,
   };

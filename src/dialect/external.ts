@@ -1,4 +1,9 @@
-import type { CatalogInfo } from "@antelopejs/interface-database-catalog";
+import type {
+  CatalogInfo,
+  ColumnDescription,
+  EstimateSource,
+  RelationKind,
+} from "@antelopejs/interface-database-catalog";
 
 import type { Row } from "../connection";
 import type { Sql } from "../statement";
@@ -23,7 +28,8 @@ export type NativeFamily =
   | "date"
   | "datetime"
   | "timestamp"
-  | "json";
+  | "json"
+  | "array";
 
 /** One column of a relation the adapter did not create, as the engine's catalog describes it. */
 export interface CatalogColumn {
@@ -32,12 +38,19 @@ export interface CatalogColumn {
   readonly native: string;
   /** The type's bare name, e.g. `varchar`. */
   readonly dataType: string;
+  /** The schema that holds the type, on an engine whose schemas hold types. */
+  readonly typeSchema: string | null;
+  /** The type two columns share when the server compares them as they are, without a conversion. */
+  readonly compared: string;
+  /** The bare name of an array's element type. */
+  readonly element: string | null;
   readonly notNull: boolean;
   readonly hasDefault: boolean;
   /** The expression the server evaluates for a default, where the default is one. */
   readonly defaultExpression: string | null;
   readonly generated: boolean;
-  readonly autoIncrement: boolean;
+  /** Whether the server numbers the column, and whether a write may give it a value all the same. */
+  readonly identity: ColumnDescription["identity"];
   readonly comment: string | null;
   /** An enum's labels, in their sort order. */
   readonly enumLabels: readonly string[] | null;
@@ -54,11 +67,10 @@ export interface CatalogIndex {
   /** Every part is a column, and the index is visible to the optimizer. */
   readonly total: boolean;
   readonly notNull: boolean;
+  /** Whether it serves a read by its leading columns. */
+  readonly serves: boolean;
   readonly columns: readonly string[];
 }
-
-/** The kinds of relation an engine lists, as the catalog interface names them. */
-export type ExternalRelationKind = "table" | "partitioned" | "view";
 
 /** What the account may do with a relation, however the privileges reached it. */
 export interface RelationAccess {
@@ -72,12 +84,14 @@ export interface RelationAccess {
   readonly insert: boolean;
   /** The account may UPDATE every column; false on a relation it cannot read. */
   readonly update: boolean;
+  /** The account may DELETE rows; absent where only {@link PreparedAccess} tells. */
+  readonly delete?: boolean;
 }
 
 export interface RelationRow extends RelationAccess {
-  readonly kind: ExternalRelationKind;
-  /** The engine's own row estimate, absent for a relation that keeps none. */
-  readonly statistics: number | null;
+  readonly kind: RelationKind;
+  /** The rows the server itself says the relation holds, absent for a relation it keeps no count of. */
+  readonly counted?: { readonly rows: number; readonly source: EstimateSource };
   readonly comment: string | null;
 }
 
@@ -90,6 +104,29 @@ export interface ReferenceRow {
   readonly toColumns: readonly string[];
 }
 
+/**
+ * Statements that tell what an account may do where the catalog does not, by whether the server
+ * takes them: they are only prepared, and never run.
+ */
+interface PreparedAccess {
+  /**
+   * Reads every column of a relation: the server refuses it when the account may not SELECT some
+   * column, including one the catalog's columns omit because the account holds no privilege on it
+   * at all.
+   */
+  selection(schema: string, table: string): Sql;
+  /**
+   * Deletes every row of a relation: the server refuses it when the account may not delete from
+   * the relation, which no column privilege tells.
+   */
+  deletion(schema: string, table: string): Sql;
+  /**
+   * Creates a table in a schema: the server refuses it when the account may not create tables
+   * there, whether or not the name is taken.
+   */
+  creation(schema: string): Sql;
+}
+
 /** Reads the engine's catalog and parses what it answers into the shapes above. */
 export interface ExternalCatalogSyntax {
   /** Every relation in `schemas`, or in every schema but the engine's own when absent. */
@@ -98,10 +135,10 @@ export interface ExternalCatalogSyntax {
   namedRelations(names: readonly string[]): Sql;
   readonly parseRelation: (row: Row) => RelationRow;
   /**
-   * The relations in `schemas`, as `relations` lists them, with what the account may do and
-   * nothing else: no kind, row estimate or comment, which MariaDB opens every table to read.
+   * The relations `relations` lists, with what the account may do and nothing else: no kind, row
+   * estimate or comment, which MariaDB opens every table to read.
    */
-  access(schemas: readonly string[]): Sql;
+  access(schemas: readonly string[] | undefined): Sql;
   readonly parseAccess: (row: Row) => RelationAccess;
   columns(schema: string, table: string): Sql;
   readonly parseColumn: (row: Row) => CatalogColumn;
@@ -119,22 +156,8 @@ export interface ExternalCatalogSyntax {
   /** Foreign keys out of and into a relation. */
   references(schema: string, table: string): Sql;
   parseReferences(rows: readonly Row[]): ReferenceRow[];
-  /**
-   * A statement that reads every column of a relation, which the catalog only prepares: the server
-   * refuses it when the account may not SELECT some column, including one the catalog's columns
-   * omit because the account holds no privilege on it at all.
-   */
-  selection(schema: string, table: string): Sql;
-  /**
-   * A statement that deletes every row of a relation, which the catalog only prepares: the server
-   * refuses it when the account may not delete from the relation, which no column privilege tells.
-   */
-  deletion(schema: string, table: string): Sql;
-  /**
-   * A statement that creates a table in a schema, which the probe only prepares: the server
-   * refuses it when the account may not create tables there, whether or not the name is taken.
-   */
-  creation(schema: string): Sql;
+  /** Absent where the catalog itself tells everything an account may do. */
+  readonly prepared?: PreparedAccess;
   info(): Sql;
   parseInfo(row: Row): Omit<CatalogInfo, "engine">;
   /** The optimizer's row estimate for reading a relation whole. */
@@ -161,8 +184,8 @@ export type ValueCheck = (value: CheckedValue) => string | undefined;
  * `value` is the column read as the kind; `conversion` lets a comparison keep the column bare, so
  * the client's index serves it; `numeric` lets an aggregate read the column itself, exactly;
  * `writing` brings a written value into the column's type, absent for a column no write assigns,
- * whose reason `readOnly` gives; `check` is what a written constant must pass before the statement
- * runs.
+ * whose reason `readOnly` gives; `check` and `valid` are what a written constant must pass before
+ * the statement runs.
  */
 export interface ColumnReading {
   readonly family: NativeFamily;
@@ -184,6 +207,8 @@ export interface ColumnReading {
   readonly writing?: (value: Sql) => Sql;
   readonly readOnly?: string;
   readonly check?: ValueCheck;
+  /** Whether the server can bring a value into the column's type, which it answers without failing. */
+  readonly valid?: (value: Sql) => Sql;
 }
 
 /** The engine's type policy: which column types read as which declared kinds, and how. */
@@ -193,8 +218,10 @@ export interface ExternalTypeSyntax {
   reading(kind: SqlType, column: CatalogColumn): ColumnReading | undefined;
   /** The column read as the text `_id` is built from, or nothing when it cannot serve as a key. */
   keyReading(column: CatalogColumn): ColumnReading | undefined;
-  /** The kind a generator proposes first for a family. */
-  proposed(family: NativeFamily): SqlType;
+  /** The kind a generator proposes first for a column, or nothing for a type no field reads. */
+  proposed(column: CatalogColumn): SqlType | undefined;
+  /** Whether a column holds bytes, which a sample answers by their length only. */
+  binary(column: CatalogColumn): boolean;
   /** A value at the precision a read of `kind` answers it, which is what "unchanged" means. */
   asRead(kind: SqlType, value: Sql): Sql;
   /** A composite key's `_id`: its parts' texts, as the text of one JSON array. */
@@ -222,19 +249,46 @@ export interface ExternalFailure {
   readonly code: string;
   readonly column?: string;
   readonly constraint?: string;
+  /** What the server says of the row it refused. */
+  readonly detail: string;
 }
+
+/** How a measure reads a share of a table too large to read whole. */
+export type SamplingSyntax =
+  | {
+      readonly kind: "blocks";
+      /** What follows the table's alias to read about `percent` of its blocks, the same ones every time. */
+      clause(percent: number): Sql;
+    }
+  | {
+      readonly kind: "rows";
+      /** A filter keeping about one row in `every`, the same rows every time, chosen by `key`. */
+      byKey(key: Sql, every: number): Sql;
+      /** A filter keeping about `share` of the rows, for a relation with no key to sample by. */
+      randomly(share: number): Sql;
+    };
 
 /** The statements a profile's read-only session runs, and the errors that mean it ran out of time. */
 export interface ExternalMeasureSyntax {
   /** Opens a read-only transaction whose reads stop after `timeoutMs` and wait for no lock long. */
   open(timeoutMs: number): readonly Sql[];
   readonly close: Sql;
+  /** Whether `close` undoes what `open` set, so the connection is as the pool lent it. */
+  readonly restores: boolean;
+  /**
+   * What holds a measure apart from the others of its transaction, on an engine where a failed
+   * statement ends the transaction; absent where the next statement runs all the same.
+   */
+  readonly savepoint?: {
+    readonly open: Sql;
+    readonly release: Sql;
+    readonly rollback: Sql;
+  };
   /** The code a failed measure answers with, and whether it means the measure ran out of time. */
   failure(error: Error): { readonly code: string; readonly timeout: boolean };
-  /** A filter keeping about one row in `every`, the same rows every time, chosen by `key`. */
-  sampled(key: Sql, every: number): Sql;
-  /** A filter keeping about `share` of the rows, for a relation with no key to sample by. */
-  sampledRandomly(share: number): Sql;
+  readonly sampling: SamplingSyntax;
+  /** A column's value as the type the engine orders, groups and aggregates it by. */
+  ordered(column: CatalogColumn, value: Sql): Sql;
   /** Characters in a text. */
   length(text: Sql): Sql;
   /** Bytes in a binary value. */

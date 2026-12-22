@@ -7,7 +7,8 @@ import { DIALECTS, DetectDialect } from "../..";
 import type { MysqlDialect } from "..";
 import { MODULE_POOL_OPTIONS, type MysqlPoolSettings } from "../options";
 import { SPELLING } from "../spelling";
-import { GuardConnection, MysqlConnection, ReadRows } from "./connection";
+import { GuardConnection, MysqlConnection } from "./connection";
+import { ReadRows } from "./statements";
 
 const VERSION_QUERY = sql`SELECT VERSION() AS version`;
 

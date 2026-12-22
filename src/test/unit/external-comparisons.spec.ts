@@ -14,6 +14,7 @@ import { DecodingContext } from "../../implementations/database/context";
 import { CompileSubquery } from "../../implementations/database/subquery";
 import { CompileExpression } from "../../implementations/database/expression";
 import {
+  type ExternalRelation,
   ParseFieldType,
   type SchemaModel,
 } from "../../implementations/database/fields";
@@ -53,6 +54,15 @@ const ORDER_ID = Column("order_id", "int");
 const LINE_NO = Column("line_no", "int");
 const SIGNED_ON = Column("signed_on", "date");
 
+function External(table: string, key?: CatalogColumn[]): ExternalRelation {
+  return {
+    schema: "sales",
+    table,
+    label: `\`sales\`.\`${table}\``,
+    key: key && Key(key),
+  };
+}
+
 const MODELS: SchemaModel = {
   accounts: {
     fields: {
@@ -61,23 +71,19 @@ const MODELS: SchemaModel = {
       revenue: Field(REVENUE, "number"),
       signed_on: Field(SIGNED_ON, "date"),
     },
-    external: { schema: "sales", table: "accounts", key: Key([ID]) },
+    external: External("accounts", [ID]),
   },
   contacts: {
     fields: { account_id: Field(ACCOUNT_ID, "string") },
-    external: { schema: "sales", table: "contacts", key: Key([CONTACT_ID]) },
+    external: External("contacts", [CONTACT_ID]),
   },
   order_lines: {
     fields: {},
-    external: {
-      schema: "sales",
-      table: "order_lines",
-      key: Key([ORDER_ID, LINE_NO]),
-    },
+    external: External("order_lines", [ORDER_ID, LINE_NO]),
   },
   raw_log: {
     fields: { msg: Field(Column("msg", "text"), "string") },
-    external: { schema: "sales", table: "raw_log" },
+    external: External("raw_log"),
   },
 };
 

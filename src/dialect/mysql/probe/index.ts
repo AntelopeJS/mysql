@@ -11,19 +11,13 @@ import {
   type WorkerMessage,
   type WorkerTask,
 } from "./line";
+import { Aborted } from "../../probe";
 import { ProbeTarget } from "./options";
 
 const WORKER = path.join(__dirname, "worker.js");
 
-const ABORTED = "The probe was aborted.";
-
 /** What the probe answers when its worker ended without an answer or an error. */
 const ENDED = "the probe ended without an answer";
-
-/** What a probe answers once its signal has aborted. */
-function Aborted(): ProbeAnswer {
-  return { outcome: "unreachable", message: ABORTED };
-}
 
 /**
  * Runs a probe's task in a worker of its own and answers what the worker answers. A host that

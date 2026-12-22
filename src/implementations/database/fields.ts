@@ -43,6 +43,8 @@ interface FieldSpec {
 export interface ExternalRelation {
   schema: string;
   table: string;
+  /** The relation as a message names it, quoted as the engine quotes it. */
+  label: string;
   key?: ColumnDescriptor[];
 }
 

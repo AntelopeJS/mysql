@@ -67,4 +67,5 @@ export const WRITES: WriteSyntax = {
   update: Update,
   remove: (rows) =>
     sql`DELETE ${Hint(rows)} ${ident(rows.alias)} FROM ${Joined(rows)}`,
+  defaults: sql`() VALUES ()`,
 };

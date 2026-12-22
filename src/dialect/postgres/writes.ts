@@ -4,11 +4,12 @@ import type {
   TargetedRows,
   WriteSyntax,
 } from "../write-types";
-import { type Sql, ident, join, sql } from "../../statement";
+import { type Sql, ident, int, join, sql } from "../../statement";
 
 const AND = sql` AND `;
 const COMMA = sql`, `;
 const COMPUTED = "doc";
+const POSITION = ident("position");
 
 /** A `SET` names a column bare: PostgreSQL refuses one behind the table's alias. */
 function Assignment(_alias: string, column: string, value: Sql): Sql {
@@ -56,6 +57,21 @@ function Together(statements: readonly Sql[]): Sql {
   return sql`WITH ${join(named, COMMA)} SELECT 1`;
 }
 
+/** Each insert is a member of one `WITH`, numbered, so the statement states the order it answers in. */
+function Answered(inserts: readonly Sql[], column: string): Sql {
+  if (inserts.length === 1) {
+    return inserts[0];
+  }
+  const members = inserts.map(
+    (insert, index) => sql`${ident(`i${index}`)} AS (${insert})`,
+  );
+  const answers = inserts.map(
+    (_, index) =>
+      sql`SELECT ${int(index)} AS ${POSITION}, ${ident(column)} FROM ${ident(`i${index}`)}`,
+  );
+  return sql`WITH ${join(members, COMMA)} ${join(answers, sql` UNION ALL `)} ORDER BY ${POSITION}`;
+}
+
 const CONFLICT: ConflictSyntax = {
   clause: (key, set) =>
     sql`ON CONFLICT (${join(
@@ -65,6 +81,7 @@ const CONFLICT: ConflictSyntax = {
   incoming: (column) => sql`EXCLUDED.${ident(column)}`,
   merged: (stored, incoming) => sql`(${stored} || ${incoming})`,
   together: Together,
+  answered: Answered,
 };
 
 export const WRITES: WriteSyntax = {
@@ -74,5 +91,6 @@ export const WRITES: WriteSyntax = {
   assignments: Assignments,
   update: Update,
   remove: (rows) => sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`,
+  defaults: sql`DEFAULT VALUES`,
   conflict: CONFLICT,
 };
