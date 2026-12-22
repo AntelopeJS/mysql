@@ -59,6 +59,8 @@ export interface InPlaceSyntax {
    * its offset and count.
    */
   collect(element: Sql, rows: CollectedRows): Sql;
+  /** Whether {@link InPlaceSyntax.collect} answers rows its order ties in the reverse of the order it read them in. */
+  readonly reversesTies: boolean;
   /**
    * The text a dedup compares a JSON value by, which two values share exactly when a `DISTINCT`
    * keeps one of them; SQL NULL stays SQL NULL.

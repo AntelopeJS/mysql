@@ -337,6 +337,7 @@ const MARIADB: Flavour = {
   collectsDistinct: true,
   inPlace: {
     collect: CollectInPlace,
+    reversesTies: true,
     dedupText: DedupText,
     hash: Hash,
     hashRow: OneHash,
