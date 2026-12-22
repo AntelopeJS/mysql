@@ -195,7 +195,8 @@ function Within(
   return terms.reduceRight((later, term) => {
     const value = edge.value(term.sortedBy);
     const [first, second] = upper ? [term.sql, value] : [value, term.sql];
-    return sql`(${Precedes(first, second, term.descending)} OR (${term.sql} <=> ${value} AND ${later}))`;
+    const ties = relation.dialect.sql.rows.nullSafeEqual(term.sql, value);
+    return sql`(${Precedes(first, second, term.descending)} OR (${ties} AND ${later}))`;
   }, identity);
 }
 

@@ -165,7 +165,7 @@ export interface DdlSyntax {
   /** Stops the statement another session is running. */
   killQuery(connectionId: number): Sql;
   /** The table instance ids are recorded in, created when absent. */
-  createInstances(registry: InstancesTable): Sql;
+  readonly createInstances: (registry: InstancesTable) => Sql;
   /** Records an instance of a schema, and changes nothing where it is recorded already. */
   recordInstance(
     registry: InstancesTable,

@@ -3,7 +3,7 @@ import { type RowDataPacket, createConnection } from "mysql2/promise";
 import { randomBytes } from "node:crypto";
 
 import { GetOptions } from "../config";
-import { type DialectId, DetectDialect } from "../dialect";
+import { DetectDialect } from "../dialect";
 import { probe } from "../probe";
 import { TIMEOUT_MS, Unaborted } from "./unit/probe-fixture";
 
@@ -76,7 +76,7 @@ describe("probe, against a live server", function () {
   }
 
   async function AsAdmin(
-    statements: (engine: DialectId) => readonly string[],
+    statements: (engine: ReturnType<typeof DetectDialect>) => readonly string[],
   ): Promise<void> {
     const connection = await createConnection(admin.toString());
     try {

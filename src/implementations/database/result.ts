@@ -124,7 +124,10 @@ export function DecodeCell(cell: Cell, type: SqlType): RowValue {
     case "bool":
       return BooleanOf(cell);
     case "timestamp":
-      return IsString(cell) ? InstantOf(cell) : new Date(cell);
+      if (IsString(cell)) {
+        return InstantOf(cell);
+      }
+      return Number.isFinite(cell) ? new Date(cell) : cell;
     case "text":
       return String(cell);
     case "json":

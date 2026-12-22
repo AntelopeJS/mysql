@@ -363,8 +363,8 @@ function GroupRowsAgain(grouped: Relation, context: DecodingContext): Relation {
     sql: column,
     type: grouped.groupBy[index].type,
   }));
-  const matches = columns.map(
-    (column, index) => sql`(${column} <=> MIN(${terms[index]}))`,
+  const matches = columns.map((column, index) =>
+    context.dialect.sql.rows.nullSafeEqual(column, sql`MIN(${terms[index]})`),
   );
   rows.having = [sql`(MAX(${join(matches, sql` AND `)}) = 1)`];
   return rows;

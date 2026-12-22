@@ -34,8 +34,13 @@ export const CHANGE_LOG: ChangeLogTables = {
  * when absent. Every tables phase runs them before it converges a table.
  */
 export function RegistryStatements(dialect: Dialect): readonly Sql[] {
+  const { createInstances, createNamespace } = dialect.ddl;
+  const { namespace } = dialect.names.instances;
   return [
-    dialect.ddl.createInstances(InstancesOf(dialect)),
+    ...(namespace !== undefined && createNamespace
+      ? [createNamespace(namespace)]
+      : []),
+    createInstances(InstancesOf(dialect)),
     ...dialect.capture.bootstrap(CHANGE_LOG, randomUUID()),
   ];
 }

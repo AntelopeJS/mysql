@@ -2,7 +2,8 @@ import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, sql } from "../../statement";
+import { type Sql, sql } from "../../statement";
+import { TableReference } from "../../dialect/names";
 import { IndexFields } from "./plan";
 import { ClassifyMember, type Member, StageOperand } from "./member";
 import type { DecodingContext } from "./context";
@@ -149,7 +150,10 @@ function ExternalRoot(
   context: DecodingContext,
 ): Relation {
   RefuseNamedInstance(external, instance);
-  const from = sql`${ident(external.schema)}.${ident(external.table)}`;
+  const from = TableReference({
+    namespace: external.schema,
+    table: external.table,
+  });
   return TableRelation(context.dialect, from, context.nextAlias(), origin);
 }
 
@@ -180,7 +184,7 @@ export function BuildRoot(
   const alias = context.nextAlias();
   const relation = TableRelation(
     context.dialect,
-    ident(origin.plan.table),
+    TableReference(origin.plan),
     alias,
     origin,
   );
