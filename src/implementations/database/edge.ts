@@ -16,8 +16,8 @@ import {
   JoinOn,
   OrderTerms,
   Render,
-  SINGLE_ROW,
 } from "./render";
+import { SINGLE_ROW } from "./row-window";
 import { OPAQUE } from "./types";
 import { MAX_INSTANCE_ID_CHARS, MAX_KEY_CHARS } from "./utils";
 

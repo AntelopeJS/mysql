@@ -66,6 +66,20 @@ describe("a row bound", () => {
     );
   });
 
+  it("bounds the rows a projection computes by a slice after the stages that keep them", () => {
+    const aged = Root()
+      .orderBy("age")
+      .map((person) => ({ next: person.key("age").add(1) }))
+      .map((row) => ({ next: row.key("next").add(1) }));
+    const page = Compile(aged.slice(10, 5));
+    expect(page.sql).to.match(
+      /ORDER BY `t0`\.`age` ASC LIMIT \?\) AS `t1` ORDER BY `t1`\.`_order0` ASC LIMIT \? OFFSET \?$/,
+    );
+    expect(page.args.slice(-3)).to.deep.equal([15, 5, 10]);
+    const chosen = aged.filter((row) => row.key("next").gt(3)).slice(10, 5);
+    expect(Compile(chosen).sql.match(/LIMIT/g)).to.have.length(1);
+  });
+
   it("names the row numbers apart from a declared field that takes their name", () => {
     const sql = Compile(EntriesRoot().slice(0, Other().count())).sql;
     expect(sql).to.include(

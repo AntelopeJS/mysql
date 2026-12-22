@@ -20,13 +20,8 @@ import {
   SetProjection,
   ValueRelation,
 } from "./relation";
-import {
-  Numbered,
-  type RelationFlag,
-  Render,
-  SINGLE_ROW,
-  WHERE_BLOCKERS,
-} from "./render";
+import { Numbered, type RelationFlag, Render, WHERE_BLOCKERS } from "./render";
+import { ConstantCount, SINGLE_ROW } from "./row-window";
 import { ConcatenatedInPlace, InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";
 import { ClassifyMember, StageOperand } from "./member";
@@ -71,13 +66,6 @@ type RowBound =
   | { readonly kind: "computed"; readonly count: Sql };
 
 const UNBOUNDED: RowBound = { kind: "constant", count: undefined };
-
-/** A row count the caller wrote as a number, as {@link Bound} reads it: none where it is infinite. */
-export function ConstantCount(value: number): number | undefined {
-  return Number.isFinite(value)
-    ? Math.min(Math.max(Math.trunc(value), 0), Number.MAX_SAFE_INTEGER)
-    : undefined;
-}
 
 /**
  * Reads a caller's row bound: the count truncated toward zero and held between zero and the largest

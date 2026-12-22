@@ -1,7 +1,7 @@
 import { expect } from "chai";
 
 import { DIALECTS } from "../../dialect";
-import { Compile, CompiledRelation, Root } from "./pipeline-fixture";
+import { Compile, CompiledRelation, Other, Root } from "./pipeline-fixture";
 
 const FROM_PEOPLE =
   "FROM `directory__people` AS `t0` WHERE (`t0`.`_instance` = ?)";
@@ -74,6 +74,16 @@ describe("the derived table a group reads a mapped record from", () => {
     expect(Compile(Reduced(), DIALECTS.postgres).sql).to.match(
       /OFFSET 0\) AS `t1` GROUP BY/,
     );
+  });
+
+  it("is fenced on MariaDB, which stores it, only for a member that runs a query", () => {
+    const queried = Root()
+      .map((row) => ({ name: row.key("name"), others: Other().count() }))
+      .group("name", (rows) => [rows.min("others"), rows.max("others")]);
+    const bounds = [Reduced(), queried].map(
+      (query) => Compile(query, DIALECTS.mariadb).sql.match(/LIMIT/g)?.length,
+    );
+    expect(bounds).to.deep.equal([undefined, 1]);
   });
 });
 

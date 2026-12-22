@@ -44,9 +44,9 @@ import {
   Nested,
   type RelationFlag,
   Render,
-  SINGLE_ROW,
   WHERE_BLOCKERS,
 } from "./render";
+import { SINGLE_ROW } from "./row-window";
 import { InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";
 import { ID_COLUMN, INSTANCE_COLUMN, OptionsOf } from "./utils";
@@ -445,9 +445,9 @@ function Replaced(
  * row that the dialect brings in. `single` survives, because the relation is not wrapped on the
  * common path.
  */
-const LookupStage: PipelineStage = (relation, stage, context) => {
+const LookupStage: PipelineStage = (relation, stage, context, later) => {
   const keys = KeysOf(stage);
-  const prepared = Prepare(relation, LOOKUP_BLOCKERS, context);
+  const prepared = Prepare(relation, LOOKUP_BLOCKERS, context, later);
   const local = prepared.source.field(keys.localKey);
   const form = FormOf(local, keys.localKey);
   const other = LookedUp(stage, context);

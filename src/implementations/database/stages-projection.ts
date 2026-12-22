@@ -10,7 +10,6 @@ import { BuildDocument, type DocumentMember } from "./row-source";
 import {
   DecodeOperand,
   FIRST_OPERAND,
-  SECOND_OPERAND,
   FieldNames,
   FieldOf,
   RequireOperand,
@@ -25,9 +24,8 @@ import {
   SetPlainProjection,
   SetProjection,
 } from "./relation";
-import { type RelationFlag, SINGLE_ROW } from "./render";
-import { ClassifyMember, StageOperand } from "./member";
-import { ConstantCount } from "./stages-rows";
+import type { RelationFlag } from "./render";
+import { RowsReadBy } from "./row-window";
 import { Prepare } from "./wrap";
 
 /**
@@ -36,13 +34,13 @@ import { Prepare } from "./wrap";
  */
 const PROJECTION_BLOCKERS: readonly RelationFlag[] = ["projection"];
 
-const KeyStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
+const KeyStage: PipelineStage = (relation, stage, context, later) => {
+  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
   return SetProjection(prepared, FieldOf(prepared.source, stage, context));
 };
 
-const DefaultStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
+const DefaultStage: PipelineStage = (relation, stage, context, later) => {
+  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
   const def =
     DecodeOperand(stage, FIRST_OPERAND, context) ?? NullJson(context.dialect);
   return SetProjection(
@@ -51,69 +49,22 @@ const DefaultStage: PipelineStage = (relation, stage, context) => {
   );
 };
 
-/** The rows a relation answers, from the first it reads past `offset`, `limit` of them where set. */
-interface RowWindow {
-  readonly offset: number;
-  readonly limit?: number;
-}
-
-/** The rows of `window` that a bound of `offset` and `limit` keeps. */
-function Within(window: RowWindow, offset: number, limit?: number): RowWindow {
-  const left =
-    window.limit === undefined ? undefined : Math.max(0, window.limit - offset);
-  const kept = [left, limit].filter((count) => count !== undefined);
-  return {
-    offset: Math.min(window.offset + offset, Number.MAX_SAFE_INTEGER),
-    limit: kept.length > 0 ? Math.min(...kept) : undefined,
-  };
-}
-
-/** A later stage's row bound written as a number, `null` where the statement computes it. */
-function LaterBound(
-  stage: QueryStage,
-  index: number,
-): number | undefined | null {
-  if (stage.args[index] === undefined) {
-    return undefined;
-  }
-  const member = ClassifyMember(StageOperand(stage, index));
-  return member.kind === "number" ? ConstantCount(member.value) : null;
-}
-
-/** The stages that reshape each row and read no other, so a bound after them bounds a map before. */
-const PROJECTIONS = ["key", "default", "map", "pluck", "without"] as const;
-
 /**
- * The rows the mapper runs on: the relation, within the bounds of each later `slice` and `nth`
- * that only {@link PROJECTIONS} separate from it, which keep fewer of them. Any other stage reads
- * every mapped row, so a bound after it bounds none of them. None where a bound that does is one
- * the statement computes, and none for bounded rows that read the row of a query outside, which
- * MariaDB reads only through a derived table that cannot read it.
+ * The rows the mapper runs on: the relation, within the rows {@link RowsReadBy} the later stages.
+ * None where those are unknown, and none for bounded rows that read the row of a query outside,
+ * which MariaDB reads only through a derived table that cannot read it.
  */
 function MappedRows(
   relation: Relation,
   later: readonly QueryStage[],
   readsOuterRow: boolean,
 ): Relation | undefined {
-  let window: RowWindow = {
+  const window = RowsReadBy(later, {
     offset: relation.offset ?? 0,
     limit: relation.limit,
-  };
-  const projections: ReadonlySet<string> = new Set(PROJECTIONS);
-  for (const next of later) {
-    if (projections.has(next.stage)) {
-      continue;
-    }
-    if (next.stage !== "slice" && next.stage !== "nth") {
-      break;
-    }
-    const offset = LaterBound(next, FIRST_OPERAND);
-    const limit =
-      next.stage === "nth" ? SINGLE_ROW : LaterBound(next, SECOND_OPERAND);
-    if (offset === null || limit === null) {
-      return undefined;
-    }
-    window = Within(window, offset ?? 0, limit);
+  });
+  if (!window) {
+    return undefined;
   }
   const bounded = window.offset > 0 || window.limit !== undefined;
   if (bounded && readsOuterRow) {
@@ -132,7 +83,7 @@ function MappedRows(
  * answers.
  */
 const MapStage: PipelineStage = (relation, stage, context, later) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
+  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
   const rows = MappedRows(prepared, later, context.readsOuterRow);
   const windowed =
     prepared.orderBy.length > 0 ||
@@ -162,8 +113,8 @@ const MapStage: PipelineStage = (relation, stage, context, later) => {
 };
 
 /** Builds a document from the named fields alone; `_id` is present only if it was asked for. */
-const PluckStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
+const PluckStage: PipelineStage = (relation, stage, context, later) => {
+  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
   const source = prepared.source;
   const members = FieldNames(stage).map((name): DocumentMember => ({
     name,
@@ -201,8 +152,8 @@ function Remaining(
   };
 }
 
-const WithoutStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context);
+const WithoutStage: PipelineStage = (relation, stage, context, later) => {
+  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
   return SetProjection(
     prepared,
     Remaining(context.dialect, CurrentValue(prepared), FieldNames(stage)),
@@ -216,4 +167,4 @@ export const PROJECTION_STAGES: PipelineStageMap = {
   map: MapStage,
   pluck: PluckStage,
   without: WithoutStage,
-} satisfies Record<(typeof PROJECTIONS)[number], PipelineStage>;
+};

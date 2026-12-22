@@ -39,7 +39,8 @@ import {
   ScanColumns,
   type TableOrigin,
 } from "./relation";
-import { SINGLE_ROW, WHERE_BLOCKERS } from "./render";
+import { WHERE_BLOCKERS } from "./render";
+import { SINGLE_ROW } from "./row-window";
 import { Prepare } from "./wrap";
 import { IsString } from "./guards";
 import { ClassifyMember, IsList, StageOperand } from "./member";

@@ -48,9 +48,7 @@ function Lookup(flavour: Flavour): RowSyntax["lookup"] {
  * MariaDB merges a derived table that holds no row bound, and 11.8 ignores the `NO_MERGE` hint, so
  * a bound that keeps every row keeps it unmerged.
  */
-function Unmerged(select: Sql): Sql {
-  return sql`${select} LIMIT ${NO_LIMIT}`;
-}
+const EVERY_ROW = sql`LIMIT ${NO_LIMIT}`;
 
 /** MariaDB keys a derived table on an equality that reads its column bare, and on nothing else. */
 function Unindexed(column: Sql): Sql {
@@ -95,8 +93,9 @@ export function RowsOf(flavour: Flavour): RowSyntax {
   return nestedLoop
     ? {
         ...rows,
+        fence: { clause: EVERY_ROW, streams: false },
         keyedJoin: {
-          unmerged: Unmerged,
+          unmerged: (select) => sql`${select} ${EVERY_ROW}`,
           unindexed: Unindexed,
           jsonHash: nestedLoop.jsonHash,
         },

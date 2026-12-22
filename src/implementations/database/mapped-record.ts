@@ -122,7 +122,10 @@ function NestedRecord(
   const rows = IsBounded(relation) ? relation : { ...relation, orderBy: [] };
   const wrapped = ProjectedRelation(
     relation.dialect,
-    sql`(${RenderColumns(Fenced(rows, members), columns)})`,
+    sql`(${RenderColumns(
+      Fenced(rows, members, { offset: 0, answered: true }),
+      columns,
+    )})`,
     alias,
     document,
     new RecordRowSource(relation.dialect, document),

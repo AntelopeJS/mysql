@@ -168,6 +168,21 @@ export function IsQualifiedName(statement: Sql): boolean {
   );
 }
 
+/** Whether a fragment holds a query of its own. */
+export function HoldsSubselect(statement: Sql): boolean {
+  let holds = false;
+  Sql.Visit(statement, (leaf) => {
+    if (
+      !(leaf instanceof Identifier) &&
+      !(leaf instanceof Literal) &&
+      !(leaf instanceof BoundValue)
+    ) {
+      holds ||= /\bSELECT\b/.test(leaf);
+    }
+  });
+  return holds;
+}
+
 /** Marks each kind of leaf in {@link Identity} by a character no identifier or literal holds. */
 const MARKED: Spelling = {
   identifier: (name) => `${NUL}i${name}${NUL}`,

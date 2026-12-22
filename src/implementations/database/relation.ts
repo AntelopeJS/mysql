@@ -134,6 +134,11 @@ export interface Relation {
   /** Whether the block is kept apart from the statement that reads it, as {@link Fenced} decides. */
   fenced?: true;
   /**
+   * Whether `from` is a derived table no engine merges into the statement that reads it, or merges
+   * one that is.
+   */
+  overUnmerged?: true;
+  /**
    * Whether `from` reads a column of a query outside the statement, as a feed's side holds the
    * image of the logged event its poll selects. Kept by every stage that keeps the relation's rows,
    * walked back or not, so a wrap of them reads that column where the engine can.

@@ -339,6 +339,13 @@ interface AmongSyntax {
   readonly needsIndex: boolean;
 }
 
+/** The clause that keeps a derived table from being merged into the statement that reads it. */
+interface FenceSyntax {
+  readonly clause: Sql;
+  /** Whether a fenced table is read row by row, rather than stored whole before its first row is. */
+  readonly streams: boolean;
+}
+
 /** Row-level constructs that differ between engines in algorithm, not only in spelling. */
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
@@ -393,11 +400,8 @@ export interface RowSyntax {
    * or else the value of that name its overflow document still holds, which the column could not.
    */
   readonly nullFields: "null" | "absent";
-  /**
-   * The clause that keeps a derived table from being merged into the statement that reads it, so
-   * each value it computes is computed once per row; absent where the engine is left to choose.
-   */
-  readonly fence?: Sql;
+  /** How a derived table is kept unmerged; absent where the engine is left to choose. */
+  readonly fence?: FenceSyntax;
   /** Whether an `INSERT` can answer values of the row it wrote, by a `RETURNING` clause. */
   readonly returning: boolean;
   /**

@@ -38,7 +38,7 @@ export const ROWS: RowSyntax = {
   hold: Hold,
   holdBare: Hold,
   nullFields: "null",
-  fence: sql`OFFSET 0`,
+  fence: { clause: sql`OFFSET 0`, streams: true },
   returning: true,
   aggregatesGroupTerms: false,
   termOfGroup: (term) => sql`(array_agg(${term}))[1]`,
