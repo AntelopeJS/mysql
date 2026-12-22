@@ -2,7 +2,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
-images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3}
+images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3 postgres:18-alpine}
 parallel=${MYSQL_TEST_PARALLEL:-2}
 servers=${MYSQL_TEST_SERVERS:-4}
 record=${MYSQL_TEST_TIMES:-}

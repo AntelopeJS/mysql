@@ -97,6 +97,8 @@ export interface Tables {
   readonly items: readonly Doc[];
   readonly extras: readonly Doc[];
   readonly owners: readonly Doc[];
+  /** Whether an absent value sorts after every other, as PostgreSQL sorts it, rather than before. */
+  readonly absentLast: boolean;
 }
 
 /** What a chain answers: rows in order, or rows whose order is not defined. */
@@ -154,7 +156,7 @@ function Rank(value: Json | undefined): number {
   return value === null ? 1 : 2;
 }
 
-/** Orders values as the module's `orderBy` does: an absent value first, then numbers and text. */
+/** Orders values as MySQL and MariaDB sort them: an absent value first, then numbers and text. */
 export function Order(left: Json | undefined, right: Json | undefined): number {
   if (Rank(left) !== Rank(right)) {
     return Rank(left) - Rank(right);
@@ -241,13 +243,18 @@ function Stable(
   rows: readonly Doc[],
   field: string,
   direction: "asc" | "desc",
+  absentLast: boolean,
 ): Doc[] {
   const sign = direction === "asc" ? 1 : -1;
+  const compare = (left: Json | undefined, right: Json | undefined) =>
+    absentLast && Present(left) !== Present(right)
+      ? Order(right, left)
+      : Order(left, right);
   return rows
     .map((row, index) => ({ row, index }))
     .sort(
       (left, right) =>
-        sign * Order(Member(left.row, field), Member(right.row, field)) ||
+        sign * compare(Member(left.row, field), Member(right.row, field)) ||
         left.index - right.index,
     )
     .map(({ row }) => row);
@@ -342,7 +349,7 @@ export function Evaluate(
         }));
         break;
       case "orderBy":
-        rows = Stable(rows, stage.field, stage.direction);
+        rows = Stable(rows, stage.field, stage.direction, tables.absentLast);
         break;
       case "slice":
         rows = rows.slice(
