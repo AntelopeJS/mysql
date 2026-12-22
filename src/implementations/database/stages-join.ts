@@ -304,7 +304,7 @@ const SINGLE_FORM: LookupForm = {
 
 const COLLECTED_FORM: LookupForm = {
   correlate: (dialect, other, local) =>
-    dialect.sql.json.includes(local.sql, other.sql),
+    dialect.sql.json.keyHolds(local.sql, other.sql),
   subselect: CollectedRows,
   replaced: ArrayOf,
 };
@@ -337,19 +337,20 @@ const PUSHDOWN_BLOCKERS: readonly RelationFlag[] = WHERE_BLOCKERS.filter(
 );
 
 /**
- * The elements of a list key. A walk finds none in a scalar, which the correlation reads as a list
- * of itself. An object is left as it is, since no column of a scalar type equals one.
+ * The elements of a list key, which the correlation reads as a list of itself where it stores a
+ * bare scalar. An object has none, since no column of a scalar type equals one.
  */
 function ElementList(dialect: Dialect, local: Sql): Sql {
   const { json } = dialect.sql;
-  return sql`(CASE WHEN ${json.is(local, ["array", "object"])} THEN ${local} ELSE ${json.array([local])} END)`;
+  return sql`(CASE WHEN ${json.is(local, ["array"])} THEN ${local} WHEN ${json.is(local, ["object"])} THEN ${json.emptyArray} ELSE ${json.array([local])} END)`;
 }
 
 /**
  * Narrows a looked-up table to the rows an index finds by the elements of a list key. The
- * correlation still decides the rows, so an element longer than `_id` is cut to its width where it has one. A key
- * of a JSON type is left alone: it also equals a null or a container, which its key columns do not
- * tell apart. An index finds the rows in the order of the elements, so `_id` ends the order.
+ * correlation still decides the rows, so an element longer than `_id` is cut to its width where it
+ * has one. A key of a JSON type is left alone: it also equals a null or a container, which its key
+ * columns do not tell apart. An index finds the rows in the order of the elements, so `_id` ends the
+ * order.
  */
 function NarrowToElements(
   right: Relation,
@@ -374,7 +375,8 @@ function NarrowToElements(
   const lookedUp = InstanceLookupColumns(table.plan).find(
     (name) => spelled === Identity(QualifiedColumn(alias, name)),
   );
-  if (!lookedUp) {
+  const { among } = dialect.sql.rows;
+  if (among.needsIndex && !lookedUp) {
     return;
   }
   const { limits } = dialect.names;
@@ -382,7 +384,7 @@ function NarrowToElements(
     lookedUp === ID_COLUMN && limits
       ? dialect.sql.scalar.left(value, limits.id)
       : value;
-  right.where.push(sql`(${column} IN ${walk.aggregate(sought)})`);
+  right.where.push(among.test(column, walk.aggregate(sought)));
   right.orderBy.push({
     sql: QualifiedColumn(alias, ID_COLUMN),
     descending:
@@ -406,7 +408,7 @@ function Correlate(
   const dialect = right.dialect;
   if (IsArray(other.type) && !IsArray(local.type)) {
     const element = AsJson(dialect, local).sql;
-    right.where.push(dialect.sql.json.includes(other.sql, element));
+    right.where.push(dialect.sql.json.keyHolds(other.sql, element));
     return;
   }
   if (IsArray(local.type)) {

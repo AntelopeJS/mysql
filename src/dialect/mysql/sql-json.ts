@@ -429,6 +429,7 @@ export function JsonOf(flavour: Flavour): FamilyJson {
     setKeys: SetKeys,
     hasKey: HasKey(flavour),
     includes: (array, element) => flavour.includes(array, element),
+    keyHolds: (key, value) => flavour.includes(key, value),
     indexedElements: (column) => sql`JSON_EXTRACT(${column}, '$')`,
     truthy: (value) =>
       sql`(NOT ${flavour.includes(flavour.json(FALSY), value)})`,

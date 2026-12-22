@@ -28,6 +28,10 @@ export const ROWS: RowSyntax = {
     join: sql`LEFT JOIN LATERAL (${subselect}) AS ${ident(alias)} ON true`,
     value: sql`${ident(alias)}.${ident(column)}`,
   }),
+  among: {
+    test: (value, rows) => sql`(${value} = ANY (ARRAY${rows}))`,
+    needsIndex: false,
+  },
   joinScope: (column, value) => sql`(${column} = ${value})`,
   nestedLoopJoin: false,
   hold: Hold,

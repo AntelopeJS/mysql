@@ -184,6 +184,8 @@ export interface JsonSyntax {
   hasKey(document: Sql, key: string): Sql;
   /** Whether a JSON array holds the scalar or JSON element, as an index over its elements serves. */
   includes(array: Sql, element: Sql): Sql;
+  /** Whether a key that declares a list holds the JSON value, where the key may store a bare value instead. */
+  keyHolds(key: Sql, value: Sql): Sql;
   /**
    * The array a column's multi-valued index is built on. A test that names the column through it,
    * as `includes` does, is served by the index; one that names the bare column is not.
@@ -319,6 +321,14 @@ export interface KeyedJoinSyntax {
   unindexed(column: Sql): Sql;
 }
 
+/** How a scalar is tested against the rows of a subselect of one column. */
+interface AmongSyntax {
+  /** Whether a value equals one of the rows, in the form an index over the value serves. */
+  test(value: Sql, rows: Sql): Sql;
+  /** Whether a test no index serves costs far more than reading the value, so it is asked only where one does. */
+  readonly needsIndex: boolean;
+}
+
 /** Row-level constructs that differ between engines in algorithm, not only in spelling. */
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
@@ -333,6 +343,7 @@ export interface RowSyntax {
    * `alias`; `column` is the one column it selects. A row it answers nothing for reads SQL NULL.
    */
   lookup(subselect: Sql, alias: string, column: string): CorrelatedRead;
+  readonly among: AmongSyntax;
   /**
    * Restricts a table joined as itself to the rows whose `column`, the one every index of the table
    * leads with, holds `value`, as part of the join's condition. `lookup` says whether an index can

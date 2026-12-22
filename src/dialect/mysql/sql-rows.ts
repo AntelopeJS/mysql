@@ -62,6 +62,10 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     nullSafeEqual: (left, right) => sql`(${left} <=> ${right})`,
     limit: Limit,
     lookup: Lookup(flavour),
+    among: {
+      test: (value, rows) => sql`(${value} IN ${rows})`,
+      needsIndex: true,
+    },
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
     nullFields: "absent",

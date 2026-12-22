@@ -195,6 +195,7 @@ export const JSON_SYNTAX: JsonSyntax = {
   hasKey: HasKey,
   includes: (array, element) =>
     sql`(${array} @> jsonb_build_array(${element}))`,
+  keyHolds: (key, value) => sql`(${key} @> ${value})`,
   indexedElements: (column) => column,
   truthy: (value) => sql`(${value} <> ALL (${FALSY}))`,
   collect: Collect,
