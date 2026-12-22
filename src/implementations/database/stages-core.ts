@@ -136,6 +136,17 @@ function TextBound(
   return tests && sql`(${join(tests, sql` OR `)})`;
 }
 
+/** The equality on the column a side is stored in, which an index of that column serves. */
+function StoredBound(pair: CompiledPair): Sql | undefined {
+  const { left, right } = pair;
+  const stored = left.stored ?? right.stored;
+  if (!stored) {
+    return undefined;
+  }
+  const other = left.stored ? right : left;
+  return sql`${stored.present} AND ${stored.column} = ${other.sql}`;
+}
+
 function Comparison(
   dialect: Dialect,
   value: Compiled,
@@ -147,7 +158,9 @@ function Comparison(
     pair,
     Compare(dialect, pair.left, pair.right, operator),
   );
-  const bound = TextBound(dialect, pair, operator);
+  const bound =
+    (operator === "=" ? StoredBound(pair) : undefined) ??
+    TextBound(dialect, pair, operator);
   return {
     sql: compared,
     type: BOOL,

@@ -1,5 +1,10 @@
 import { type Flavour, type Held, FamilyDialect } from "../mysql";
-import type { CollectedRows, HashRow, HeldKeys, HeldTexts } from "../sql-types";
+import type {
+  CollectedRows,
+  HashRow,
+  HeldKeys,
+  HeldTexts,
+} from "../sql-in-place-types";
 import { Bind, type Sql, ident, int, join, lit, sql } from "../../statement";
 import { CATALOG } from "./catalog";
 import { ESCAPED_KEYS } from "./escaped-keys";
@@ -337,6 +342,7 @@ const MARIADB: Flavour = {
   collectsDistinct: true,
   inPlace: {
     collect: CollectInPlace,
+    reversesTies: true,
     dedupText: DedupText,
     hash: Hash,
     hashRow: OneHash,
