@@ -62,3 +62,31 @@ describe("generated names", () => {
     expect(KeyColumnName(["a b", "c`d"], "d")).to.match(/^__k_a_b_c_d_/);
   });
 });
+
+describe("PostgreSQL's names", () => {
+  const { names } = DIALECTS.postgres;
+
+  it("cuts a name past 63 bytes to 55 and a digest, as @antelopejs/postgres stored it", () => {
+    expect(names.fit("a".repeat(63))).to.equal("a".repeat(63));
+    expect(names.fit(LONG)).to.equal(`${"a".repeat(55)}_2816597`);
+    expect(names.fit(LONG)).to.not.equal(names.fit(`${LONG}b`));
+  });
+
+  it("never splits a character of several bytes", () => {
+    const name = names.fit("é".repeat(40));
+    expect(name).to.match(/^é{27}_[0-9a-f]{7}$/);
+    expect(Buffer.byteLength(name)).to.be.at.most(63);
+  });
+
+  it("puts a schema id in a schema of its own, after the prefix", () => {
+    expect(names.table("app_", "shop", "orders")).to.deep.equal({
+      namespace: "app_shop",
+      table: "orders",
+    });
+  });
+
+  it("starts an index's name with its table's, since they share a schema", () => {
+    expect(names.index("orders", "customerId")).to.equal("orders_customerId");
+    expect(names.twin("orders", "customerId")).to.equal("orders_customerId__g");
+  });
+});

@@ -1,5 +1,6 @@
 import { expect } from "chai";
 
+import { DIALECTS } from "../../dialect";
 import { ident, int, join, lit, param, sql } from "../../statement";
 import { Bind } from "../bind";
 
@@ -73,5 +74,27 @@ describe("join", () => {
 
   it("joins nothing into empty text", () => {
     expect(Bind(join([], sql`, `))).to.deep.equal({ sql: "", args: [] });
+  });
+});
+
+describe("a statement as PostgreSQL spells it", () => {
+  const { spelling } = DIALECTS.postgres;
+
+  it("numbers its arguments, and binds one it repeats once", () => {
+    const guarded = sql`(${param("x")} IS NULL OR ${param("y")} = 1)`;
+    expect(Bind(sql`${guarded} AND ${guarded}`, spelling)).to.deep.equal({
+      sql: "($1 IS NULL OR $2 = 1) AND ($1 IS NULL OR $2 = 1)",
+      args: ["x", "y"],
+    });
+  });
+
+  it("quotes a name with double quotes, up to 63 bytes", () => {
+    expect(Bind(ident('we"ird'), spelling).sql).to.equal('"we""ird"');
+    expect(() => Bind(ident("é".repeat(32)), spelling)).to.throw(/64 bytes/);
+  });
+
+  it("marks a literal that holds a backslash, whatever standard_conforming_strings is", () => {
+    expect(Bind(lit("o'brien"), spelling).sql).to.equal("'o''brien'");
+    expect(Bind(lit("a\\'b"), spelling).sql).to.equal("E'a\\\\''b'");
   });
 });
