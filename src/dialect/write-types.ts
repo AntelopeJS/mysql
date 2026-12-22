@@ -55,9 +55,10 @@ export interface ConflictSyntax {
 /** How an engine changes the rows a read of the same table selects. */
 export interface WriteSyntax {
   /**
-   * Whether the read must lock each row exclusively as it reaches it, in a transaction that runs
-   * again after a deadlock. An engine where it need not checks a row it waited for once more before
-   * it changes it, so a lone statement loses no concurrent change.
+   * Whether the read must lock each row exclusively as it reaches it, in a transaction. An engine
+   * where it need not computes a write from the row as it stands once its lock is held, so a lone
+   * statement loses no concurrent change. It does not run the read again: a row that left the
+   * selection while the statement waited for it is still written.
    */
   readonly locksRead: boolean;
   /** Which side holds a row as it was before the statement, for the values a write computes from it. */

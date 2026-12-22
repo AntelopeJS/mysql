@@ -27,7 +27,7 @@ import {
 } from "./writes-shared";
 import { CompileWrite, SplitWrite, type WriteSplit, WriteRead } from "./writes";
 import { ATOMIC_MUTATION, ExecuteAtomicWrite } from "./writes-atomic";
-import { InTransaction } from "./transaction";
+import { InTransaction, Rerunning } from "./transaction";
 import { ID_COLUMN, OptionsOf } from "./utils";
 import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
 import { CloseOneFeed, ReadFeedEvents } from "./feeds";
@@ -170,7 +170,7 @@ async function Execute(
     case "count":
       return dialect.sql.writes.locksRead
         ? InTransaction((connection) => connection.write(statement.statement))
-        : Write(statement.statement);
+        : Rerunning(() => Write(statement.statement));
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
     case "insert": {

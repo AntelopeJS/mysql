@@ -78,27 +78,33 @@ async function Attempt<T>(
 const NEVER: RetryPredicate = () => false;
 
 /**
- * Runs a write unit in one transaction at READ COMMITTED on a connection of its own.
- *
- * A deadlock or a lock wait timeout rolls the unit back and runs it again, as does any failure
- * `retries` accepts, after a random pause, up to as many attempts in all as {@link ATTEMPTS} gives
- * the failure: every unit given here reads what it writes against inside the transaction, so
- * running it twice converges on the same rows.
+ * Runs a write the server rolls back whole when it fails, and again after a deadlock, a lock wait
+ * timeout or any failure `retries` accepts. A random pause comes first, and {@link ATTEMPTS} caps
+ * the attempts by failure. Each attempt must read what it writes against, so that running it twice
+ * converges on the same rows.
  */
-export async function InTransaction<T>(
-  unit: TransactionUnit<T>,
+export async function Rerunning<T>(
+  write: () => Promise<T>,
   retries: RetryPredicate = NEVER,
   attempt = 1,
 ): Promise<T> {
   try {
-    return await Attempt(unit, "read-committed");
+    return await write();
   } catch (err) {
     if (err instanceof Error && attempt < Allowed(err, retries)) {
       await Pause(attempt);
-      return InTransaction(unit, retries, attempt + 1);
+      return Rerunning(write, retries, attempt + 1);
     }
     throw err;
   }
+}
+
+/** Runs a write unit in one transaction at READ COMMITTED on a connection of its own, {@link Rerunning} it. */
+export function InTransaction<T>(
+  unit: TransactionUnit<T>,
+  retries: RetryPredicate = NEVER,
+): Promise<T> {
+  return Rerunning(() => Attempt(unit, "read-committed"), retries);
 }
 
 /**
