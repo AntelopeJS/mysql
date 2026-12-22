@@ -9,7 +9,7 @@ import { param, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
 import { IndexName, LookedUpThrough } from "./plans";
-import { Run, StoredTable } from "./tables";
+import { Analyze, Run, StoredTable } from "./tables";
 
 interface Owner {
   _id: string;
@@ -49,6 +49,11 @@ const DEFINITION: SchemaDefinition = {
 
 const OWNER_NAMES = ["a", "b", "1", "true", "null", '["a"]', '{"a": 1}'];
 const FOREIGN_NAMES = ["a", "c"];
+
+/** Owners no list names, enough of them that reading them all costs more than the index does. */
+const UNLISTED = Array.from({ length: 200 }, (_, n) =>
+  MakeOwner(`unlisted-${n}`, 1000 + n),
+);
 
 const STORED_LISTS: StoredList[] = [
   { holds: "a repeated id", stored: '["b", "a", "b"]', matches: ["a", "b"] },
@@ -111,7 +116,9 @@ async function SeedTables(): Promise<void> {
   await WaitForIndexes(SCHEMA_ID);
   await schema.createInstance(INSTANCE).run();
   await schema.createInstance(OTHER_INSTANCE).run();
-  await Table("owners").insert(OWNER_NAMES.map(MakeOwner)).run();
+  await Table("owners")
+    .insert([...OWNER_NAMES.map(MakeOwner), ...UNLISTED])
+    .run();
   await Table("owners", OTHER_INSTANCE)
     .insert(FOREIGN_NAMES.map(MakeOwner))
     .run();
@@ -119,6 +126,7 @@ async function SeedTables(): Promise<void> {
     await StoreList(holds, stored);
   }
   await StoreList(RANKED_ID, RANKED_LIST);
+  await Analyze(SCHEMA_ID, "owners");
 }
 
 describe("a lookup on an array local key", function () {

@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
- * Builds the module and runs `dist/test/formal-json-value-identity.test.js` against a MySQL or MariaDB server, passing `--full`,
+ * Builds the module and runs `dist/test/mysql/formal-json-value-identity.test.js` against a MySQL or MariaDB server, passing `--full`,
  * `--runs <n>` and `--seed <n>` on as `FORMAL_RUNS` and `FORMAL_SEED`. The server is
  * `MYSQL_TEST_URL`, or else a container of `MYSQL_TEST_IMAGE` (default `mysql:8.4`) that the test
  * starts and stops. Prints nothing and exits 0 when the property holds. Exits 1 and prints
@@ -40,7 +40,7 @@ if (build.status !== 0) {
   process.exit(TOOL_ERROR);
 }
 const ajs = path.join(root, "node_modules", "@antelopejs", "core", "dist", "core", "cli", "index.js");
-const test = spawnSync(process.execPath, [ajs, "module", "test", ".", "-f", "dist/test/formal-json-value-identity.test.js"], {
+const test = spawnSync(process.execPath, [ajs, "module", "test", ".", "-f", "dist/test/mysql/formal-json-value-identity.test.js"], {
   cwd: root,
   env,
   encoding: "utf8",

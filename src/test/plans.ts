@@ -88,14 +88,19 @@ export async function JoinRead(statement: Sql): Promise<string> {
   return [join?.["Node Type"], ...indexes].join(" ");
 }
 
-/** The indexes the live server reads a statement through, as its plan names them. */
+/** What MySQL and MariaDB note beside a table function, which no index could serve. */
+const TABLE_FUNCTION = /^Table function/;
+
+/** The index each stored table the live server reads is read through, `null` where it is none. */
 export async function IndexesRead(statement: Sql): Promise<string[]> {
   if (OnPostgres()) {
     const scans = await PostgresIndexes(statement);
     return scans.map((scan) => scan["Index Name"]);
   }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
-  return plan.map((row) => String(row.get("key")));
+  return plan
+    .filter((row) => !TABLE_FUNCTION.test(String(row.get("Extra"))))
+    .map((row) => String(row.get("key")));
 }
 
 /** A condition on the instance and on what an index keys on after it. */

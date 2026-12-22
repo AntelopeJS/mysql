@@ -20,7 +20,7 @@ node .agents/skills/formal-json-value-identity/check.mjs          # 300 scenario
 node .agents/skills/formal-json-value-identity/check.mjs --full   # 2000 scenarios
 ```
 
-`--runs <n>` and `--seed <n>` override the bounds and the seed. The check builds the module, then runs `src/test/formal-json-value-identity.test.ts` with `ajs module test`, against the server in `MYSQL_TEST_URL` or else a container of `MYSQL_TEST_IMAGE` (default `mysql:8.4`). It prints nothing when the property holds. It exits 1 and prints `BROKEN JsonValueIdentity`, the seed, the fewest rows that still disagree and what each side read; it exits 2 when it could not run. `pnpm test` runs the same file on all four images.
+`--runs <n>` and `--seed <n>` override the bounds and the seed. The check builds the module, then runs `src/test/mysql/formal-json-value-identity.test.ts` with `ajs module test`, against the server in `MYSQL_TEST_URL` or else a container of `MYSQL_TEST_IMAGE` (default `mysql:8.4`). It prints nothing when the property holds. It exits 1 and prints `BROKEN JsonValueIdentity`, the seed, the fewest rows that still disagree and what each side read; it exits 2 when it could not run. `pnpm test` runs the same file on all four images.
 
 | Bounds | Scenarios | Rows per scenario | Wall time on one engine |
 | --- | --- | --- | --- |
@@ -39,7 +39,7 @@ A scenario draws a pool of one to five values, then each row spells two of them 
 | `joinInner` on `eq` | The pairs are exactly the pairs of present, equal values |
 | `orderBy("v")`, both directions | No pair is put the wrong way round by absent, null, numbers, strings, objects, arrays, false, true; objects and arrays are not compared with each other |
 
-`src/test/json-model.ts` is the reference model. A number is an integer of 64 bits compared exactly, or a double; an integral double compares by the digits of its shortest decimal, as `src/test/equal-numbers.test.ts` records for every engine.
+`src/test/json-model.ts` is the reference model. A number is an integer of 64 bits compared exactly, or a double; an integral double compares by the digits of its shortest decimal, as `src/test/mysql/equal-numbers.test.ts` records for every engine.
 
 ## Findings
 

@@ -78,6 +78,10 @@ function MakeBook(fr: string, position: number): Book {
 }
 
 const BOOKS = FRENCH.map(MakeBook);
+/** Books enough that reading them all costs more than an index does. */
+const MORE_BOOKS = Array.from({ length: 200 }, (_, n) =>
+  MakeBook(`more-${n}`, BOOKS.length + n),
+);
 const BY_FRENCH = [...BOOKS]
   .sort((left, right) => left.title.fr.localeCompare(right.title.fr))
   .map((book) => book._id);
@@ -249,6 +253,7 @@ describe("dotted names read nested paths", function () {
   });
 
   it("the index over a path serves a sort and a match by that path", async () => {
+    await Table("booksIndexed").insert(MORE_BOOKS).run();
     await Analyze(SCHEMA_ID, "booksIndexed");
     const sorted = Table("booksIndexed").orderBy("titleFr").slice(0, 1);
     expect(await IndexesRead(Compiled(sorted))).to.deep.equal([
