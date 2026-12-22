@@ -152,7 +152,7 @@ function DecodeEntries(
   const parts: [string, Compiled["sql"]][] = [];
   const keyTypes: Record<string, SqlType> = {};
   for (const [name, item] of entries) {
-    const compiled = DecodeValue(item, context);
+    const compiled = DecodeValue(item, context) ?? context.undefinedMember;
     if (!compiled) {
       continue;
     }

@@ -45,6 +45,29 @@ function Update(rows: TargetedRows, change: RowChange): Sql {
   return sql`UPDATE ${Hint(rows)} ${Joined(rows)} SET ${set}${narrowed}`;
 }
 
+/** The materialized read holds the document in one more column, which every assignment then reads. */
+const Assignments: WriteSyntax["assignments"] = (
+  rows,
+  columns,
+  document,
+  values,
+) => {
+  const read = ident(rows.readAlias);
+  const column = ident(document.column);
+  return {
+    rows: {
+      ...rows,
+      read: sql`SELECT ${read}.*, ${document.value} AS ${column} FROM (${rows.read}) AS ${read}`,
+    },
+    set: join(
+      values(sql`${read}.${column}`).map((value, position) =>
+        Assignment(rows.alias, columns[position], value),
+      ),
+      sql`, `,
+    ),
+  };
+};
+
 /**
  * The family's writes. No insert settles a taken key by itself: `ON DUPLICATE KEY UPDATE` fires on
  * any unique key and would rewrite the other row a secondary index collided with.
@@ -57,13 +80,7 @@ export const WRITES: WriteSyntax = {
   locksRead: true,
   before: "read",
   assignment: Assignment,
-  assignments: (alias, columns, document, values) =>
-    join(
-      values(document.value).map((value, position) =>
-        Assignment(alias, columns[position], value),
-      ),
-      sql`, `,
-    ),
+  assignments: Assignments,
   update: Update,
   remove: (rows) =>
     sql`DELETE ${Hint(rows)} ${ident(rows.alias)} FROM ${Joined(rows)}`,

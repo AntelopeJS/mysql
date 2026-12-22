@@ -17,9 +17,11 @@ import { Render } from "./render";
 import { EXTRA_COLUMN, ID_COLUMN } from "./utils";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, DocumentKeys, type TableModel } from "./fields";
+import { FreeNames } from "./grouped";
 import {
   DecodeValue,
   FUNCTION_BODY,
+  NullJson,
   type RecordedFunction,
   WithBoundArguments,
 } from "./value";
@@ -73,6 +75,8 @@ function RowsOf(target: WriteTarget, readAlias: string): TargetedRows {
  * stating no column-by-column values.
  */
 interface ChangedColumns {
+  /** The rows to update, where the change computes a column of its own beside them. */
+  rows?: TargetedRows;
   set: Sql;
   sets: string[];
   modified?: Sql;
@@ -141,7 +145,7 @@ function UpdateStatement(
   const { writes } = target.relation.dialect.sql;
   return {
     kind: "count",
-    statement: writes.update(rows, { set: changed.set, where }),
+    statement: writes.update(changed.rows ?? rows, { set: changed.set, where }),
     sets: changed.sets,
   };
 }
@@ -242,15 +246,16 @@ function MappedKeyTypes(model: TableModel): KeyTypes {
 }
 
 /**
- * The value each column takes from a mapper's document whose keys are not statically known: each
- * declared column reads its own member, and the overflow column is the document without them,
- * guarded on the document being an object and defaulted to an empty one, since the column is
- * `NOT NULL`.
+ * The value each column takes from a mapper's document whose keys are not statically known. A
+ * declared column reads its own member, and keeps what the row holds where the document names none:
+ * a member set to null is a JSON null, never SQL NULL. The overflow column merges in the members
+ * that have no column of their own. A document that is not an object names no member.
  */
 function MappedValues(
   dialect: Dialect,
   model: TableModel,
   document: Sql,
+  alias: string,
 ): Sql[] {
   const json = dialect.sql.json;
   const mapped: Compiled = {
@@ -258,10 +263,14 @@ function MappedValues(
     type: JsonOf(MappedKeyTypes(model)),
   };
   const source = new JsonRowSource(dialect, mapped);
-  const kept = json.removeKeys(document, DocumentKeys(model));
+  const existing = ExistingExtra(dialect);
+  const undeclared = json.removeKeys(document, DocumentKeys(model));
   return [
-    ...Object.keys(model.fields).map((name) => source.field(name).sql),
-    sql`COALESCE(CASE WHEN ${json.is(document, ["object"])} THEN ${kept} END, ${json.emptyObject})`,
+    ...Object.entries(model.fields).map(
+      ([name, spec]) =>
+        sql`(CASE WHEN ${json.member(document, name)} IS NULL THEN ${QualifiedColumn(WRITE_ALIAS, spec.column)} ELSE ${source.field(name).sql} END)`,
+    ),
+    sql`(CASE WHEN ${json.is(document, ["object"])} THEN ${json.shallowMerge(existing, undeclared, alias)} ELSE ${existing} END)`,
   ];
 }
 
@@ -290,22 +299,26 @@ function MappedColumns(
     return ChangedColumnsOf(dialect, split, stage);
   }
   const document = WithBoundArguments(mapper, context, bindings, () =>
-    DecodeValue(body, context),
+    context.withUndefinedAs(NullJson(dialect), () =>
+      DecodeValue(body, context),
+    ),
   );
   assert(
     document,
     `The '${stage.stage}' stage was given a mapper that returned nothing: return the document the rows become`,
   );
   const sets = [...DeclaredColumns(model), EXTRA_COLUMN];
-  return {
-    set: writes.assignments(
-      rows.alias,
-      sets,
-      { value: AsJson(dialect, document).sql, alias: context.nextAlias() },
-      (held) => MappedValues(dialect, model, held),
-    ),
-    sets,
+  const [column] = FreeNames(target.origin, ["doc"]);
+  const computed = {
+    value: AsJson(dialect, document).sql,
+    alias: context.nextAlias(),
+    column,
   };
+  const merge = context.nextAlias();
+  const change = writes.assignments(rows, sets, computed, (held) =>
+    MappedValues(dialect, model, held, merge),
+  );
+  return { ...change, sets };
 }
 
 /**

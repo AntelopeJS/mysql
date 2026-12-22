@@ -190,7 +190,10 @@ function HeldGroup(
 }
 
 /** Each name, prefixed until it is free of every column of the table, which compare without case. */
-function FreeNames(table: TableOrigin, names: readonly string[]): string[] {
+export function FreeNames(
+  table: TableOrigin,
+  names: readonly string[],
+): string[] {
   const taken = new Set(
     [...table.plan.columns, ...table.plan.keyColumns].map((column) =>
       column.name.toLowerCase(),

@@ -129,6 +129,7 @@ export class DecodingContext {
   /** Fragments built while the subquery they are in read no parameter bound outside it. */
   private readonly outerFree = new WeakSet<Sql>();
   private aliasCounter = 0;
+  private undefinedAs?: Compiled;
 
   /**
    * @param compilers The nested compilations this statement's layers reach back for.
@@ -253,6 +254,21 @@ export class DecodingContext {
       elementMap: this.elementMapDepth > group.elementMaps,
       window: this.windowDepth > group.windows,
     };
+  }
+
+  /** What a document builds a member set to `undefined` as, or nothing when it leaves it out. */
+  public get undefinedMember(): Compiled | undefined {
+    return this.undefinedAs;
+  }
+
+  /** Runs a compilation whose documents build a member set to `undefined` as the given value. */
+  public withUndefinedAs<T>(value: Compiled, compile: () => T): T {
+    this.undefinedAs = value;
+    try {
+      return compile();
+    } finally {
+      this.undefinedAs = undefined;
+    }
   }
 
   /** Builds a fold of the rows of the group whose key {@link DecodingContext.groupKey} bound. */

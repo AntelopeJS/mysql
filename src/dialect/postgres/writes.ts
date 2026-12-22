@@ -8,7 +8,6 @@ import { type Sql, ident, int, join, sql } from "../../statement";
 
 const AND = sql` AND `;
 const COMMA = sql`, `;
-const COMPUTED = "doc";
 const POSITION = ident("position");
 
 /** A `SET` names a column bare: PostgreSQL refuses one behind the table's alias. */
@@ -35,15 +34,20 @@ function Update(rows: TargetedRows, { set, where }: RowChange): Sql {
 
 /** `OFFSET 0` keeps the planner from copying the document into the read of each column. */
 const Assignments: WriteSyntax["assignments"] = (
-  _alias,
+  rows,
   columns,
   document,
   values,
 ) => {
   const names = columns.map((column) => ident(column));
   const target = names.length === 1 ? names[0] : Tuple(names);
-  const held = sql`${ident(document.alias)}.${ident(COMPUTED)}`;
-  return sql`${target} = (SELECT ${join(values(held), COMMA)} FROM (SELECT ${document.value} AS ${ident(COMPUTED)} OFFSET 0) AS ${ident(document.alias)})`;
+  const alias = ident(document.alias);
+  const column = ident(document.column);
+  const read = join(values(sql`${alias}.${column}`), COMMA);
+  return {
+    rows,
+    set: sql`${target} = (SELECT ${read} FROM (SELECT ${document.value} AS ${column} OFFSET 0) AS ${alias})`,
+  };
 };
 
 /** Writes that share no column list run as the members of one `WITH`, in one round trip. */

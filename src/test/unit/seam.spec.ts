@@ -159,8 +159,10 @@ const MASKED_WRITES: WriteSyntax = {
   locksRead: false,
   before: "written",
   assignment: (_alias, _column, value) => Marked(value),
-  assignments: (_alias, _columns, document, values) =>
-    Marked(...values(document.value)),
+  assignments: (rows, _columns, document, values) => ({
+    rows,
+    set: Marked(...values(document.value)),
+  }),
   update: ({ table, read, on }, { set, where }) =>
     Marked(table, read, ...Matches(on), set, ...where),
   remove: ({ table, read, on }) => Marked(table, read, ...Matches(on)),

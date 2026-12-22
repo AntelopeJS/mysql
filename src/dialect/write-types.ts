@@ -25,10 +25,17 @@ export interface RowChange {
   readonly computedDefault?: boolean;
 }
 
-/** A document a write computes from each row it changes, and an alias to hold it at. */
+/** A document a write computes from each row it changes, and names free to hold it at. */
 interface ComputedDocument {
   readonly value: Sql;
   readonly alias: string;
+  readonly column: string;
+}
+
+/** The `SET` list that takes a computed document apart, and the rows to update, which may hold the document. */
+interface ComputedChange {
+  readonly rows: TargetedRows;
+  readonly set: Sql;
 }
 
 /** An insert that settles a taken key by itself, in the one statement. */
@@ -57,13 +64,13 @@ export interface WriteSyntax {
   readonly before: "written" | "read";
   /** One column of the written table, at `alias`, given a value. */
   assignment(alias: string, column: string, value: Sql): Sql;
-  /** Columns given the values read out of one document, which is computed once where the engine can. */
+  /** Columns given the values read out of one document, which is computed once per row. */
   assignments(
-    alias: string,
+    rows: TargetedRows,
     columns: readonly string[],
     document: ComputedDocument,
     values: (document: Sql) => readonly Sql[],
-  ): Sql;
+  ): ComputedChange;
   update(rows: TargetedRows, change: RowChange): Sql;
   remove(rows: TargetedRows): Sql;
   /** What an insert that names no column gives in place of its columns and their values. */
