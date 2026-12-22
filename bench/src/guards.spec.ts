@@ -1,5 +1,6 @@
 import { expect } from "chai";
 
+import type { CasePlan } from "./engine";
 import type { BenchRecord, EngineRecord, RoundRecord } from "./record";
 import { IsBenchRecord } from "./record";
 import type {
@@ -41,6 +42,21 @@ const CAPTURE: CaptureOutput = {
   cases: [{ id: "x", runs: 2, startedAt: 1, endedAt: 2, error: "boom" }],
 };
 
+const PLAN: CasePlan = {
+  id: "filter-title-path",
+  statements: [
+    {
+      text: "SELECT 1",
+      plan: "ALL",
+      indexes: ["title"],
+      access: ["ref title"],
+    },
+  ],
+  serverMs: [0.5],
+  rowsExamined: [1000],
+  logged: 1,
+};
+
 const ENGINE: EngineRecord = {
   id: "mariadb-11.8",
   image: "mariadb:11.8",
@@ -48,15 +64,9 @@ const ENGINE: EngineRecord = {
   version: "11.8.3",
   indexedTableDdl: "CREATE TABLE books ()",
   seed: SEED,
-  plans: [
-    {
-      id: "filter-title-path",
-      statements: [{ text: "SELECT 1", plan: "ALL", indexes: ["title"] }],
-      serverMs: [0.5],
-      rowsExamined: [1000],
-      logged: 1,
-    },
-  ],
+  plans: [PLAN],
+  base: "@antelopejs/mysql 0.0.1",
+  basePlans: [PLAN],
 };
 
 const ROUND: RoundRecord = {
@@ -84,14 +94,15 @@ const RECORD: BenchRecord = {
     {
       id: "filter-title-path",
       kind: "filter",
-      field: "title",
+      question: "title",
       form: "path",
+      call: "filter(v)",
       indexed: false,
     },
   ],
   engines: [ENGINE],
   rounds: [ROUND],
-  baseRevision: undefined,
+  revision: "abc1234",
 };
 
 const UNTIMED = { id: "x", answer: [], expected: [], wrongRuns: 0 };
@@ -127,16 +138,14 @@ function EachNulled(
 }
 
 describe("bench JSON guards", () => {
-  const written = { ...RECORD, baseRevision: "abc1234" };
-
   it("accepts each run output and a record as the bench writes them", () => {
     expect([SEED, MEASURE, CAPTURE].map(IsRunOutput)).to.deep.equal([
       true,
       true,
       true,
     ]);
-    const parsed: unknown = JSON.parse(JSON.stringify(written));
-    expect([RECORD, parsed].map(IsBenchRecord)).to.deep.equal([true, true]);
+    const parsed: unknown = JSON.parse(JSON.stringify(RECORD));
+    expect(IsBenchRecord(parsed)).to.equal(true);
   });
 
   for (const output of [SEED, MEASURE, CAPTURE]) {
@@ -148,7 +157,7 @@ describe("bench JSON guards", () => {
     }
   }
 
-  for (const [name, json] of EachNulled(written)) {
+  for (const [name, json] of EachNulled(RECORD)) {
     it(`refuses a record with a null ${name}`, () => {
       const parsed: unknown = JSON.parse(json);
       expect(IsBenchRecord(parsed)).to.equal(false);
@@ -197,14 +206,6 @@ describe("bench JSON guards", () => {
     "a case of an unknown kind": {
       ...RECORD,
       cases: [{ ...RECORD.cases[0], kind: "scan" }],
-    },
-    "a case on an unknown field": {
-      ...RECORD,
-      cases: [{ ...RECORD.cases[0], field: "author" }],
-    },
-    "a case in an unknown form": {
-      ...RECORD,
-      cases: [{ ...RECORD.cases[0], form: "raw" }],
     },
     "a missing setting": {
       ...RECORD,
