@@ -4,9 +4,9 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
-import { type Sql, sql } from "../../statement";
-import { Compare } from "./json";
-import { UnifyOperands } from "./coerce";
+import { Identity, type Sql, sql } from "../../statement";
+import { Compare, EqualityKey } from "./json";
+import { Cast, UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
 import { type JoinedSide, KeyedSide } from "./join-key";
 import { AsJson, Holds, Predicate } from "./readings";
@@ -18,10 +18,12 @@ import { type Compiled, QualifiedColumn, ReadsColumn } from "./sql";
 import {
   ArrayOf,
   IsArray,
+  IsJsonBacked,
   IsOpaque,
   JsonOf,
   type KeyTypes,
   MergeKeyTypes,
+  OPAQUE,
   type SqlType,
 } from "./types";
 import {
@@ -47,7 +49,7 @@ import {
 } from "./render";
 import { InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";
-import { ID_COLUMN, INSTANCE_COLUMN, OptionsOf } from "./utils";
+import { ID_COLUMN, INSTANCE_COLUMN, MAX_KEY_CHARS, OptionsOf } from "./utils";
 
 const MAPPER_OPERAND = 2;
 
@@ -335,23 +337,79 @@ const PUSHDOWN_BLOCKERS: readonly RelationFlag[] = WHERE_BLOCKERS.filter(
 );
 
 /**
+ * The elements of a list key. A walk finds none in a scalar, which the correlation reads as a list
+ * of itself. An object is left as it is, since no column of a scalar type equals one.
+ */
+function ElementList(dialect: Dialect, local: Sql): Sql {
+  const { json } = dialect.sql;
+  return sql`(CASE WHEN ${json.is(local, ["array", "object"])} THEN ${local} ELSE ${json.array([local])} END)`;
+}
+
+/**
+ * Narrows a looked-up table to the rows an index finds by the elements of a list key. The
+ * correlation still decides the rows, so an element longer than `_id` can be cut to its width. A key
+ * of a JSON type is left alone: it also equals a null or a container, which its key columns do not
+ * tell apart. An index finds the rows in the order of the elements, so `_id` ends the order.
+ */
+function NarrowToElements(
+  right: Relation,
+  other: Compiled,
+  local: Compiled,
+  context: DecodingContext,
+): void {
+  const { table, alias, dialect } = right;
+  if (!table || right.crossInstance || IsJsonBacked(other.type)) {
+    return;
+  }
+  const walk = dialect.sql.json.walk(
+    "elements",
+    ElementList(dialect, local.sql),
+    context.nextAlias(),
+  );
+  const element = Cast(dialect, { sql: walk.value, type: OPAQUE }, other.type);
+  const [{ column, value }] = EqualityKey(dialect, other, element.sql) ?? [
+    { column: other.sql, value: element.sql },
+  ];
+  const spelled = Identity(column);
+  const lookedUp = InstanceLookupColumns(table.plan).find(
+    (name) => spelled === Identity(QualifiedColumn(alias, name)),
+  );
+  if (!lookedUp) {
+    return;
+  }
+  const sought =
+    lookedUp === ID_COLUMN
+      ? dialect.sql.scalar.left(value, MAX_KEY_CHARS)
+      : value;
+  right.where.push(sql`(${column} IN ${walk.aggregate(sought)})`);
+  right.orderBy.push({
+    sql: QualifiedColumn(alias, ID_COLUMN),
+    descending:
+      right.orderBy.length > 0 &&
+      dialect.sql.json.inPlace?.reversesTies === true,
+  });
+}
+
+/**
  * Pushes the correlation onto the looked-up relation. The other key is a {@link NamedField}, so the
  * correlation reaches the key column an index over `title.fr` holds. A scalar key against a list on
  * the other side matches a row whose list holds it.
  */
 function Correlate(
   right: Relation,
-  source: RowSource,
-  keys: LookupKeys,
+  other: Compiled,
   local: Compiled,
   form: LookupForm,
+  context: DecodingContext,
 ): void {
   const dialect = right.dialect;
-  const other = NamedField(dialect, source, keys.otherKey);
   if (IsArray(other.type) && !IsArray(local.type)) {
     const element = AsJson(dialect, local).sql;
     right.where.push(dialect.sql.json.includes(other.sql, element));
     return;
+  }
+  if (IsArray(local.type)) {
+    NarrowToElements(right, other, local, context);
   }
   const unified = UnifyOperands(dialect, other, local);
   right.where.push(form.correlate(dialect, unified.left, unified.right));
@@ -392,11 +450,13 @@ const LookupStage: PipelineStage = (relation, stage, context) => {
   const other = LookedUp(stage, context);
   const under = Correlatable(other);
   if (under) {
-    Correlate(other, under, keys, local, form);
+    const key = NamedField(context.dialect, under, keys.otherKey);
+    Correlate(other, key, local, form, context);
   }
   const right = under ? other : Prepare(other, WHERE_BLOCKERS, context);
   if (!under) {
-    Correlate(right, right.source, keys, local, form);
+    const key = NamedField(context.dialect, right.source, keys.otherKey);
+    Correlate(right, key, local, form, context);
   }
   const answer = CurrentValue(right);
   const subselect = form.subselect(SetProjection(right, answer), context);
