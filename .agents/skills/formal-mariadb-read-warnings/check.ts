@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 import fc from "fast-check";
 
-import { Connect, Disconnect, AcquireConnection, GetDialect, Read, Write } from "../../../src/connection";
+import { Connect, Disconnect, AcquireConnection, GetDialect, Read, type Row, Write } from "../../../src/connection";
 import { IsNumber, IsString } from "../../../src/implementations/database/guards";
 import { OpenStream } from "../../../src/implementations/database/cursors";
 import { ident, lit, type Sql, sql } from "../../../src/statement";
@@ -55,9 +55,9 @@ function withinHang<T>(work: Promise<T>): Promise<T | "hung"> {
   return Promise.race([work, hung]).finally(() => clearTimeout(timer));
 }
 
-function asOut(row: ReadonlyMap<string, unknown>): Out {
+function asOut(row: Row): Out {
   const out: Record<string, Cell> = {};
-  for (const [column, value] of row) {
+  for (const [column, value] of row.entries()) {
     if (!IsString(value) && !IsNumber(value) && value !== null) {
       throw new ModelError(`column ${column} arrived as a cell the engine never answers`);
     }
