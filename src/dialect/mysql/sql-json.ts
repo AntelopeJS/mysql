@@ -391,8 +391,6 @@ export function JsonOf(flavour: Flavour): FamilyJson {
   const text = (value: Sql) => sql`CAST(${value} AS CHAR)`;
   const parse = (value: Sql) => flavour.json(value);
   const of = (value: Sql, kind: ScalarKind) => writings[kind](value);
-  const collect: JsonSyntax["collect"] = (element, ordinal, distinct) =>
-    flavour.collect(element, ordinal, distinct);
   return {
     member: Member(flavour),
     texts: {
@@ -433,7 +431,7 @@ export function JsonOf(flavour: Flavour): FamilyJson {
     indexedElements: (column) => sql`JSON_EXTRACT(${column}, '$')`,
     truthy: (value) =>
       sql`(NOT ${flavour.includes(flavour.json(FALSY), value)})`,
-    collect,
+    collect: flavour.collect,
     collectsDistinct: flavour.collectsDistinct,
     inPlace: flavour.inPlace,
     length: (container) => sql`JSON_LENGTH(${container})`,
@@ -442,7 +440,13 @@ export function JsonOf(flavour: Flavour): FamilyJson {
     shallowMerge: (left, right, alias) =>
       ShallowMerge(flavour, left, right, alias),
     split: (value, separator, limit, alias) =>
-      Split({ flavour, parse, of, collect }, value, separator, limit, alias),
+      Split(
+        { flavour, parse, of, collect: flavour.collect },
+        value,
+        separator,
+        limit,
+        alias,
+      ),
     walk: (kind, source, alias) => WalkRows(flavour, kind, source, alias),
   };
 }

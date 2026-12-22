@@ -41,4 +41,6 @@ export const ROWS: RowSyntax = {
   aggregatesGroupTerms: false,
   termOfGroup: (term) => sql`(array_agg(${term}))[1]`,
   anyRow: (condition) => sql`bool_or(${condition})`,
+  aggregateOf: (call, operand, kept) =>
+    sql`${call(operand)} FILTER (WHERE ${kept})`,
 };

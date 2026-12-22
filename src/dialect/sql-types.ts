@@ -196,9 +196,15 @@ export interface JsonSyntax {
   /**
    * Aggregates JSON elements into an array, empty rather than SQL NULL over no row, in the order of
    * `ordinal`, a distinct positive integer per row, or deduplicated, never both. A dedup is asked
-   * of it only where {@link JsonSyntax.collectsDistinct} holds.
+   * of it only where {@link JsonSyntax.collectsDistinct} holds. Given `kept`, it collects the rows
+   * that meet that condition alone.
    */
-  collect(element: Sql, ordinal: Sql | undefined, distinct: boolean): Sql;
+  collect(
+    element: Sql,
+    ordinal: Sql | undefined,
+    distinct: boolean,
+    kept?: Sql,
+  ): Sql;
   /**
    * Whether {@link JsonSyntax.collect} deduplicates elements as a `DISTINCT` does. Where it does
    * not, a dedup collects the elements ordered by `ordinal`, a number that two elements share
@@ -393,6 +399,8 @@ export interface RowSyntax {
   termOfGroup(term: Sql): Sql;
   /** Whether a condition holds on any row of a group. */
   anyRow(condition: Sql): Sql;
+  /** An aggregate that skips SQL NULL, applied by `call` to an operand of the rows that meet a condition. */
+  aggregateOf(call: (operand: Sql) => Sql, operand: Sql, kept: Sql): Sql;
 }
 
 /** The expression members the compiler and the writes reach. */

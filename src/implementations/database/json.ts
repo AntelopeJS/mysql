@@ -285,17 +285,19 @@ export function EqualityKey(
  * Where the order matters it is named by `ordinal`, a distinct positive integer per row, such as a
  * walk's position or a row number, and `distinct` dedups the elements. The two are exclusive:
  * nothing asks for both. Where the dialect's aggregate takes no dedup, a caller passes the number
- * of each element's value as `ordinal` instead, and one element is kept per number.
+ * of each element's value as `ordinal` instead, and one element is kept per number. `kept` is the
+ * condition a row must meet to be collected.
  */
 export function Collected(
   dialect: Dialect,
   ordinal: Sql | undefined,
   target: Sql,
   distinct = false,
+  kept?: Sql,
 ): Sql {
   assert(
     !distinct || ordinal === undefined,
     "A collected aggregate orders its elements or dedups them, never both",
   );
-  return dialect.sql.json.collect(target, ordinal, distinct);
+  return dialect.sql.json.collect(target, ordinal, distinct, kept);
 }

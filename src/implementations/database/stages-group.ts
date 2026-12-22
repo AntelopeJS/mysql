@@ -5,7 +5,7 @@ import type { Dialect } from "../../dialect";
 import { type Sql, join, sql } from "../../statement";
 import { ArrayOf, FLOAT, IsOpaque, OPAQUE, type SqlType } from "./types";
 import { Collected } from "./json";
-import { AsFloat, AsJson } from "./readings";
+import { AsJson, Holds } from "./readings";
 import type { Compiled } from "./sql";
 import { DecodeFunction, RecordedLambda } from "./value";
 import { FIRST_OPERAND, RequireOperand } from "./stage";
@@ -15,6 +15,7 @@ import { BuildDocument, JsonRowSource, type RowSource } from "./row-source";
 import {
   type Aggregation,
   Deduplicable,
+  DISTINCT_VALUES,
   Maximum,
   Mean,
   Minimum,
@@ -46,7 +47,7 @@ import { OptionsOf } from "./utils";
 
 /**
  * What a sub-stream has reduced a group's rows to so far: what one row yields, how a field name
- * resolves against it, and a pending dedup only the terminal after it can spend.
+ * resolves against it, and a pending dedup and condition only the terminal after them can spend.
  *
  * `source` is carried beside `value` so a named field still reaches the table's own typed column,
  * and `sum("age")` inside a group is the text `SUM(t0.age)` outside one.
@@ -55,6 +56,8 @@ interface SubStream {
   source: RowSource;
   value: Compiled;
   distinct: boolean;
+  /** What a row must meet for the terminal to take it; absent where no `filter` ran. */
+  kept?: Sql;
   /** The group's first term, a column of the group's rows or a value computed from them. */
   term: Sql;
   /**
@@ -103,11 +106,9 @@ function Revalued(
   context: DecodingContext,
 ): SubStream {
   return {
+    ...state,
     source: new JsonRowSource(context.dialect, value),
     value,
-    distinct: state.distinct,
-    term: state.term,
-    anchor: state.anchor,
   };
 }
 
@@ -119,6 +120,18 @@ const MapSubStream: SubStreamStage = (state, stage, context) => {
     ...Revalued(state, RequireOperand(body, stage, FIRST_OPERAND), context),
     anchor: state.term,
   };
+};
+
+const FilterSubStream: SubStreamStage = (state, stage, context) => {
+  assert(
+    !state.distinct,
+    "The 'filter' stage cannot follow a 'distinct' in a group's sub-stream: filter the rows first",
+  );
+  const body = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
+    state.source,
+  ]);
+  const test = sql`(${Holds(context.dialect, RequireOperand(body, stage, FIRST_OPERAND))})`;
+  return { ...state, kept: state.kept ? sql`${state.kept} AND ${test}` : test };
 };
 
 /**
@@ -155,27 +168,27 @@ const CountSubStream: SubStreamStage = (state, stage, context) => {
   const dialect = context.dialect;
   const field = NamedField(stage);
   if (field !== undefined) {
-    return Tally(dialect, Operand(state, stage, context));
-  }
-  const deduped = Deduped(state, context);
-  if (deduped !== undefined) {
-    return Tally(dialect, deduped);
+    return Tally(dialect, Operand(state, stage, context), {
+      ...state,
+      ...DISTINCT_VALUES,
+    });
   }
   const row = Anchored(dialect, state.term, { sql: sql`1`, type: FLOAT });
-  return AsFloat(dialect, sql`COUNT(${row.sql})`);
+  return Tally(dialect, Deduped(state, context) ?? row, state);
 };
 
 function AggregateSubStream(aggregate: Aggregation): SubStreamStage {
   return (state, stage, context) =>
-    aggregate(context.dialect, Operand(state, stage, context), state.distinct);
+    aggregate(context.dialect, Operand(state, stage, context), state);
 }
 
 /**
  * The stages a sub-stream accepts. A sub-stream either reduces its group to one value through one
  * of the five aggregates the whole stream uses, or it is still a stream at the end, the bare
- * parameter or a `map` or `distinct` of it, and answers the group's rows as one JSON array.
+ * parameter or a `filter`, `map` or `distinct` of it, and answers the group's rows as one JSON array.
  */
 const SUB_STREAM_STAGES = new Map<string, SubStreamStage>([
+  ["filter", FilterSubStream],
   ["map", MapSubStream],
   ["distinct", DistinctSubStream],
   ["count", CountSubStream],
@@ -244,13 +257,16 @@ function CollectedRows(
   const type = ArrayOf(state.value.type);
   if (!state.distinct || dialect.sql.json.collectsDistinct) {
     return {
-      sql: Collected(dialect, undefined, element, state.distinct),
+      sql: Collected(dialect, undefined, element, state.distinct, state.kept),
       type,
     };
   }
   const numbers = ValueNumbers(rows, element, context);
   joins.push(numbers.join);
-  return { sql: Collected(dialect, numbers.number, element), type };
+  return {
+    sql: Collected(dialect, numbers.number, element, false, state.kept),
+    type,
+  };
 }
 
 /**

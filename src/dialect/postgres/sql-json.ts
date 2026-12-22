@@ -100,10 +100,12 @@ function Collect(
   element: Sql,
   ordinal: Sql | undefined,
   distinct: boolean,
+  kept?: Sql,
 ): Sql {
   const deduped = distinct ? sql`DISTINCT ${element}` : element;
   const ordered = ordinal ? sql` ORDER BY ${ordinal}` : sql``;
-  return sql`COALESCE(jsonb_agg(${deduped}${ordered}), ${EMPTY_ARRAY})`;
+  const filtered = kept ? sql` FILTER (WHERE ${kept})` : sql``;
+  return sql`COALESCE(jsonb_agg(${deduped}${ordered})${filtered}, ${EMPTY_ARRAY})`;
 }
 
 const ORDINAL = "ord";

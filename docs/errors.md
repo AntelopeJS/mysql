@@ -18,7 +18,7 @@ Everything this module refuses, with the message it refuses with. The module fil
 | Read a feed up to an event whose document nests deeper than the server builds  | `change feed on '{schema}.{table}' cannot deliver its next event after seq {seq}: the event's document nests deeper than the server builds a JSON document (100 levels on MySQL), so it cannot continue; re-open the feed to read on from the newest event`                                                                                                                                                                                                                                                                                                                   |
 | Opened a feed with an account without `SUPER`, on a server with binary logging | `A change feed needs row triggers on the table, and MySQL refused to create one (errno 1419): the server has binary logging on, which lets only an account with the SUPER privilege create a trigger unless log_bin_trust_function_creators is 1. Either grant the account in the configured url that privilege (GRANT SUPER ON *.* TO the account), or set the variable on the server (SET GLOBAL log_bin_trust_function_creators = 1, and in its configuration file to keep it across a restart). See https://dev.mysql.com/doc/refman/8.4/en/stored-programs-logging.html` |
 
-The refused stages are `orderBy`, `slice`, `nth`, `count`, `sum`, `avg`, `min`, `max`, `distinct`, `group`, `union` and `join`. Each is legal on the query one level out, which is why the message names the position as well as the stage. The four writes, `insert`, `update`, `replace` and `delete`, are refused before `changes()` too, with the same message. A write is refused because it writes and a feed reads, not because it lacks a total order.
+The refused stages are `orderBy`, `slice`, `nth`, `count`, `sum`, `avg`, `min`, `max`, `distinct`, `group`, `union` and `join`. Each is legal on the query one level out. The four writes, `insert`, `update`, `replace` and `delete`, are refused before `changes()` too, with the same message, because a feed only reads.
 
 The same message ends a registration that has to swap the triggers of a table that is already watched, after `Converging table '{table}' of '{schema}.{table}' failed at swapTriggers '{target}': `. See [What the account needs](./change-feeds.md#what-the-account-needs).
 
@@ -101,15 +101,18 @@ A write that would give a second row of an instance the key of a unique index th
 
 Under `conflict: "update"` or `"replace"`, an existing `_id` is upserted, not refused. A clash on a unique secondary index is still refused. A batch `insert` stores none of its rows when any of them is refused.
 
-`replace({})` is not refused. It clears every column it does not name, so it is a well-formed statement that empties the row. `update({})` writes nothing at all, and the module refuses it as shown under [Writing](#writing).
+`replace({})` is not refused. It clears every column it does not name, which empties the row. `update({})` writes nothing at all, and the module refuses it as shown under [Writing](#writing).
 
 ## Grouping
 
-| What you did                                                                                                 | Message                                                                                                               |
-| ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `filter`, `orderBy`, `slice`, `nth`, `join`, `lookup`, `union` or a nested `group` inside a `group` callback | `The '{stage}' stage cannot appear in a group's sub-stream, though it is legal on the query outside the group`        |
-| Two aggregates in one sub-stream, such as `stream.count().count()`                                           | `The '{stage}' stage cannot follow an aggregate in a group's sub-stream, since an aggregate may not read another one` |
-| A stream read [MariaDB refuses](behaviour.md#group-callbacks-that-hold-nested-queries)                       | `ANTELOPEJS_MYSQL_NESTED_GROUP_READ`                                                                                  |
+| What you did                                                                                       | Message                                                                                                               |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `orderBy`, `slice`, `nth`, `join`, `lookup`, `union` or a nested `group` inside a `group` callback | `The '{stage}' stage cannot appear in a group's sub-stream, though it is legal on the query outside the group`        |
+| `filter` after `distinct`, such as `stream.distinct("city").filter(…)`                             | `The 'filter' stage cannot follow a 'distinct' in a group's sub-stream: filter the rows first`                        |
+| Two aggregates in one sub-stream, such as `stream.count().count()`                                 | `The '{stage}' stage cannot follow an aggregate in a group's sub-stream, since an aggregate may not read another one` |
+| A stream read [MariaDB refuses](behaviour.md#group-callbacks-that-hold-nested-queries)             | `ANTELOPEJS_MYSQL_NESTED_GROUP_READ`                                                                                  |
+
+A group's callback accepts `filter`, `map`, `distinct`, `count`, `sum`, `avg`, `min` and `max`.
 
 ## Instances and configuration
 

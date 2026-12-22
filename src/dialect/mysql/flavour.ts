@@ -120,7 +120,7 @@ export interface Flavour {
   /** Whether a JSON array holds an element, which a JSON value or a scalar can be. */
   includes(array: Sql, element: Sql): Sql;
   /** The JSON syntax's `collect`, which depends on the order the engine's aggregates keep. */
-  collect(element: Sql, ordinal: Sql | undefined, distinct: boolean): Sql;
+  readonly collect: JsonSyntax["collect"];
   /** The JSON syntax's `collectsDistinct`, which depends on what the engine's aggregates take. */
   readonly collectsDistinct: boolean;
   /** The JSON syntax's `inPlace`, where a derived table reads no outer column. */
@@ -181,21 +181,32 @@ const ORDINAL_DIGITS = 20;
  * object's keys sorted, and `$.*` reads its members in that order. It takes no dedup either, so a
  * dedup passes the number of each element's value as the ordinal, and the object keeps one member
  * per number.
+ *
+ * Both aggregates keep a member per row, a SQL NULL one included, so the rows `kept` leaves out are
+ * dropped from what they built: as elements without the member a kept one is held in, or as the one
+ * member under an empty key.
  */
 function Collect(
   element: Sql,
   ordinal: Sql | undefined,
   distinct: boolean,
+  kept?: Sql,
 ): Sql {
   assert(
     !distinct,
     "MySQL collects a dedup by the number of each element's value, never by its aggregate",
   );
   if (ordinal === undefined) {
-    return sql`COALESCE(JSON_ARRAYAGG(${element}), JSON_ARRAY())`;
+    const collected = kept
+      ? sql`JSON_EXTRACT(JSON_ARRAYAGG(CASE WHEN ${kept} THEN JSON_OBJECT('v', ${element}) END), '$[*].v')`
+      : sql`JSON_ARRAYAGG(${element})`;
+    return sql`COALESCE(${collected}, JSON_ARRAY())`;
   }
   const key = sql`LPAD(${ordinal}, ${int(ORDINAL_DIGITS)}, '0')`;
-  return sql`COALESCE(JSON_EXTRACT(JSON_OBJECTAGG(${key}, ${element}), '$.*'), JSON_ARRAY())`;
+  const members = kept
+    ? sql`JSON_REMOVE(JSON_OBJECTAGG(CASE WHEN ${kept} THEN ${key} ELSE '' END, ${element}), '$.""')`
+    : sql`JSON_OBJECTAGG(${key}, ${element})`;
+  return sql`COALESCE(JSON_EXTRACT(${members}, '$.*'), JSON_ARRAY())`;
 }
 
 /** How the row reads back a value {@link Flavour.hold} holds at `alias`. */

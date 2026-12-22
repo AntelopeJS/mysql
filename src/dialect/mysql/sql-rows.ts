@@ -73,6 +73,8 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     aggregatesGroupTerms: flavour.aggregatesGroupTerms,
     termOfGroup: (term) => sql`MIN(${term})`,
     anyRow: (condition) => sql`(MAX(${condition}) = 1)`,
+    aggregateOf: (call, operand, kept) =>
+      call(sql`CASE WHEN ${kept} THEN ${operand} END`),
     hold: (value, alias) => {
       const held: Held = { name: "value", value, kind: "json" };
       return {

@@ -77,7 +77,8 @@ const MASKED_JSON: JsonSyntax = {
   keyHolds: (key, value) => Marked(key, value),
   indexedElements: (column) => Marked(column),
   truthy: (value) => Marked(value),
-  collect: (element, order) => Marked(element, ...Present(order)),
+  collect: (element, order, _distinct, kept) =>
+    Marked(element, ...Present(order), ...Present(kept)),
   collectsDistinct: true,
   length: (container) => Marked(container),
   at: (array, position) => Marked(array, position),
@@ -151,6 +152,7 @@ const MASKED_ROWS: RowSyntax = {
   aggregatesGroupTerms: false,
   termOfGroup: (term) => Marked(term),
   anyRow: (condition) => Marked(condition),
+  aggregateOf: (call, operand, kept) => Marked(call(operand), kept),
 };
 
 function Matches(on: readonly RowMatch[]): Sql[] {

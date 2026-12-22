@@ -114,13 +114,21 @@ describe("a group's sub-stream", () => {
 
   it("refuses a stage it cannot take, naming the stage and the position", () => {
     expect(() =>
+      Compile(Root().group("name", (stream) => ({ kept: stream.slice(0, 2) }))),
+    ).to.throw(
+      "The 'slice' stage cannot appear in a group's sub-stream, though it is legal on the query outside the group",
+    );
+  });
+
+  it("refuses a filter after a distinct, whose dedup only the terminal spells", () => {
+    expect(() =>
       Compile(
         Root().group("name", (stream) => ({
-          kept: stream.filter((row) => row.key("age").gt(1)),
+          kept: stream.distinct("age").filter((age) => age.gt(1)),
         })),
       ),
     ).to.throw(
-      "The 'filter' stage cannot appear in a group's sub-stream, though it is legal on the query outside the group",
+      "The 'filter' stage cannot follow a 'distinct' in a group's sub-stream: filter the rows first",
     );
   });
 });

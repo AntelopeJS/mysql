@@ -26,14 +26,19 @@ const AGGREGATE_BLOCKERS: readonly RelationFlag[] = [
 ];
 
 /**
- * An aggregate over an operand, optionally over its *distinct* values. A group's sub-stream spends
- * a pending `distinct` through the flag; `min` and `max` take it harmlessly, since a dedup cannot
- * move an extremum.
+ * What an aggregate takes of its rows, which a group's sub-stream leaves pending: the *distinct*
+ * values alone, or the rows that meet a condition. `min` and `max` take a dedup harmlessly, since it
+ * cannot move an extremum.
  */
+interface AggregatedRows {
+  readonly distinct?: boolean;
+  readonly kept?: Sql;
+}
+
 export type Aggregation = (
   dialect: Dialect,
   operand: Compiled,
-  distinct?: boolean,
+  rows?: AggregatedRows,
 ) => Compiled;
 
 /**
@@ -65,22 +70,31 @@ const SUM = sql`SUM`;
 const AVG = sql`AVG`;
 const MIN = sql`MIN`;
 const MAX = sql`MAX`;
+const COUNT = sql`COUNT`;
 
 /** The one spelling of an aggregate call, and the one owner of its `DISTINCT` prefix. */
-function Applied(func: Sql, argument: Sql, distinct = false): Sql {
-  const deduped = distinct ? sql`DISTINCT ${argument}` : argument;
-  return sql`${func}(${deduped})`;
+function Applied(
+  dialect: Dialect,
+  func: Sql,
+  argument: Sql,
+  { distinct, kept }: AggregatedRows = {},
+): Sql {
+  const call = (operand: Sql) =>
+    distinct ? sql`${func}(DISTINCT ${operand})` : sql`${func}(${operand})`;
+  return kept
+    ? dialect.sql.rows.aggregateOf(call, argument, kept)
+    : call(argument);
 }
 
 /** ReQL's sum of an empty stream is 0, where `SUM` over no row is NULL. */
-export const Total: Aggregation = (dialect, operand, distinct) =>
+export const Total: Aggregation = (dialect, operand, rows) =>
   AsFloat(
     dialect,
-    sql`COALESCE(${Applied(SUM, Summand(dialect, operand), distinct)}, 0)`,
+    sql`COALESCE(${Applied(dialect, SUM, Summand(dialect, operand), rows)}, 0)`,
   );
 
-export const Mean: Aggregation = (dialect, operand, distinct) =>
-  AsFloat(dialect, Applied(AVG, Summand(dialect, operand), distinct));
+export const Mean: Aggregation = (dialect, operand, rows) =>
+  AsFloat(dialect, Applied(dialect, AVG, Summand(dialect, operand), rows));
 
 /** An external column of an exact numeric type is summed as itself, so the total stays exact. */
 function Summand(dialect: Dialect, operand: Compiled): Sql {
@@ -102,11 +116,11 @@ const ORDERED_KINDS: ReadonlySet<SqlType["kind"]> = new Set([
  * number is read as a double, once, after every row has been reduced to it.
  */
 function Extremum(func: Sql): Aggregation {
-  return (dialect, operand, distinct) => {
+  return (dialect, operand, rows) => {
     const ordered = ORDERED_KINDS.has(operand.type.kind)
       ? operand
       : Numeric(dialect, operand);
-    const applied = Applied(func, ordered.sql, distinct);
+    const applied = Applied(dialect, func, ordered.sql, rows);
     return ordered.type.kind === "float"
       ? AsFloat(dialect, applied)
       : { sql: sql`(${applied})`, type: ordered.type };
@@ -118,14 +132,11 @@ export const Minimum: Aggregation = Extremum(MIN);
 export const Maximum: Aggregation = Extremum(MAX);
 
 /**
- * Counts rows, or the *distinct* values of an operand, as the contract asserts `count("car")`
- * against `new Set(cars).size`. The engine's count is an integer the driver hands back as text, so
- * it is read as a double.
+ * Counts the values of an operand that are not SQL NULL. The engine's count is an integer the driver
+ * hands back as text, so it is read as a double.
  */
-export function Tally(dialect: Dialect, operand?: Compiled): Compiled {
-  const counted = operand ? sql`COUNT(DISTINCT ${operand.sql})` : sql`COUNT(*)`;
-  return AsFloat(dialect, counted);
-}
+export const Tally: Aggregation = (dialect, operand, rows) =>
+  AsFloat(dialect, Applied(dialect, COUNT, operand.sql, rows));
 
 /** Moves the relation into value mode over the one row an aggregate yields, clearing the order. */
 function SetAggregate(relation: Relation, value: Compiled): Relation {
@@ -162,6 +173,9 @@ function DistinctTally(dialect: Dialect, value: Compiled): Compiled {
   return AsFloat(dialect, sql`COUNT(DISTINCT ${value.sql}) + ${absent}`);
 }
 
+/** What a count of a field takes: the contract asserts `count("car")` against `new Set(cars).size`. */
+export const DISTINCT_VALUES: AggregatedRows = { distinct: true };
+
 /** The one aggregate that reads the *presence* of its field rather than the field. */
 const CountStage: PipelineStage = (relation, stage, context) => {
   const field = NamedField(stage);
@@ -175,9 +189,11 @@ const CountStage: PipelineStage = (relation, stage, context) => {
     return SetAggregate(relation, DistinctTally(context.dialect, deduped));
   }
   const prepared = Prepare(relation, AGGREGATE_BLOCKERS, context);
-  const operand =
-    field === undefined ? undefined : prepared.source.field(field);
-  return SetAggregate(prepared, Tally(context.dialect, operand));
+  const counted =
+    field === undefined
+      ? AsFloat(context.dialect, sql`COUNT(*)`)
+      : Tally(context.dialect, prepared.source.field(field), DISTINCT_VALUES);
+  return SetAggregate(prepared, counted);
 };
 
 /**
