@@ -42,6 +42,9 @@ importers:
       '@antelopejs/interface-database-decorators':
         specifier: ~0.6.0
         version: 0.6.0(@antelopejs/interface-api@0.4.0(@antelopejs/interface-core@0.5.5))(@antelopejs/interface-core@0.5.5)(@antelopejs/interface-database@0.4.6(@antelopejs/interface-core@0.5.5))
+      '@antelopejs/mysql':
+        specifier: ~0.2.13
+        version: 0.2.13(@types/node@22.20.8)
       '@antelopejs/postgres':
         specifier: ~0.4.2
         version: 0.4.11
@@ -153,6 +156,10 @@ packages:
     resolution: {integrity: sha512-FC/EyXHpVl9Q9cZUaP9eNjtPULLcDU7LiSmQmLv8LeRMJO4ZBJYSkNoFetV8zyZgbiqZq3BqcA3xqTcCKTYoIA==}
     peerDependencies:
       '@antelopejs/interface-core': ~0.5.1
+
+  '@antelopejs/mysql@0.2.13':
+    resolution: {integrity: sha512-KURTiRUd54CdTeuAVw6rRpzFCYHqgCTuazUnp6c7D4Zqrpf4njvjNJzGHI5kZIbhAUgu0+ymGmgKcmfHjHEyAA==}
+    engines: {node: '>=22'}
 
   '@antelopejs/postgres@0.4.11':
     resolution: {integrity: sha512-t9dbnBwt2YphqRDxnA03CJguKoBfGeOREtUMuZOYQS7AJt2BTwPjn72AO4qVNANOVsg1cRsNB2GaqSLcjH2dFQ==}
@@ -2761,6 +2768,15 @@ snapshots:
   '@antelopejs/interface-database@0.4.6(@antelopejs/interface-core@0.5.5)':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
+
+  '@antelopejs/mysql@0.2.13(@types/node@22.20.8)':
+    dependencies:
+      '@antelopejs/interface-core': 0.5.5
+      '@antelopejs/interface-database': 0.4.6(@antelopejs/interface-core@0.5.5)
+      '@antelopejs/interface-database-catalog': 0.1.2(@antelopejs/interface-core@0.5.5)
+      mysql2: 3.27.0(@types/node@22.20.8)
+    transitivePeerDependencies:
+      - '@types/node'
 
   '@antelopejs/postgres@0.4.11':
     dependencies:

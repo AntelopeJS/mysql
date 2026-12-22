@@ -2,6 +2,7 @@ import { type Sql, ident, int, join, param, sql } from "../statement";
 import { type TableName, TableReference } from "../dialect/names";
 import { StartReaper } from "../implementations/database/reaper";
 import { IsExternal, type Options } from "../config";
+import { IsObject } from "../implementations/database/guards";
 import {
   AcquireConnection,
   Connect,
@@ -118,9 +119,19 @@ export interface TableSnapshot {
 function Cells(rows: readonly Row[]): string[][] {
   return rows.map((row) =>
     [...row.values()].map((cell) =>
-      Buffer.isBuffer(cell) ? cell.toString("utf8") : String(cell),
+      Buffer.isBuffer(cell)
+        ? cell.toString("utf8")
+        : String(IsObject(cell) ? JSON.stringify(cell) : cell),
     ),
   );
+}
+
+/** Rows in the order of their texts, for a table with no column every table has. */
+function Sorted(rows: string[][]): string[][] {
+  return rows
+    .map((cells) => ({ cells, text: JSON.stringify(cells) }))
+    .sort((left, right) => (left.text < right.text ? -1 : 1))
+    .map(({ cells }) => cells);
 }
 
 /** The expression a functional key part indexes, which MariaDB's catalog has no column for. */
@@ -159,9 +170,7 @@ export async function Snapshot(
     columns: await read(catalog.columns),
     indexes: await read(catalog.indexes),
     triggers: await read(catalog.triggers),
-    rows: await read(
-      sql`SELECT * FROM ${TableReference(table)} ORDER BY _instance, _id`,
-    ),
+    rows: Sorted(await read(sql`SELECT * FROM ${TableReference(table)}`)),
   };
 }
 
