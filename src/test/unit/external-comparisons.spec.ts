@@ -118,6 +118,8 @@ function EmptyPlan(tableId: string): TablePlan {
     table: tableId,
     columns: [],
     keyColumns: [],
+    valueKeys: [],
+    elementColumns: [],
     indexes: [],
   };
 }

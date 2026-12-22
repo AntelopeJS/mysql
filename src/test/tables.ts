@@ -118,7 +118,7 @@ export interface TableSnapshot {
 
 function Cells(rows: readonly Row[]): string[][] {
   return rows.map((row) =>
-    [...row.values()].map((cell) =>
+    [...row.entries()].map(([, cell]) =>
       Buffer.isBuffer(cell)
         ? cell.toString("utf8")
         : String(IsObject(cell) ? JSON.stringify(cell) : cell),

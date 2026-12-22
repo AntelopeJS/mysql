@@ -189,7 +189,7 @@ export async function Native(
   const rows = await Read(statement);
   return rows.map((row) =>
     Object.fromEntries(
-      [...row].map(([column, cell]) => [
+      [...row.entries()].map(([column, cell]) => [
         column,
         Buffer.isBuffer(cell) ? cell.toString("utf8") : cell,
       ]),
@@ -230,7 +230,8 @@ export async function WhileLocked<T>(
 /** The first column of the first row of a native query, as a number: a count. */
 export async function NativeCount(statement: Sql): Promise<number> {
   const [row] = await Read(statement);
-  return Number([...row.values()][0]);
+  const [[, count]] = row.entries();
+  return Number(count);
 }
 
 /** A native statement that writes, answering the rows it matched. */

@@ -108,7 +108,9 @@ const TABLELESS = sql`SELECT 1 AS one`;
 /** Long enough for a result of one row to end after the row was read. */
 const END_ARRIVES_MS = 300;
 
-function Ones(rows: readonly ReadonlyMap<string, unknown>[]): number[] {
+function Ones(
+  rows: readonly Pick<ReadonlyMap<string, unknown>, "get">[],
+): number[] {
   return rows.map((row) => Number(row.get("one")));
 }
 

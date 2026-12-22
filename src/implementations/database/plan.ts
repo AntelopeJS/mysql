@@ -61,6 +61,10 @@ export interface TablePlan extends TableName {
   readonly tableId: string;
   readonly columns: readonly ColumnPlan[];
   readonly keyColumns: readonly KeyColumn[];
+  /** The value keys the indexes key on, through which a typed read of a value of no declared type is served. */
+  readonly valueKeys: readonly ValueKey[];
+  /** The columns the multi-valued indexes are built over, where a membership test can be served by one. */
+  readonly elementColumns: readonly string[];
   readonly indexes: readonly IndexPlan[];
 }
 
@@ -312,10 +316,9 @@ function DistinctKeyColumns(indexes: readonly IndexPlan[]): KeyColumn[] {
   return [...byName.values()];
 }
 
-/** The value keys a table's indexes key on, through which a typed read of a value of no declared type is served. */
-export function ValueKeys(plan: TablePlan): ValueKey[] {
+function DistinctValueKeys(indexes: readonly IndexPlan[]): ValueKey[] {
   const byText = new Map<string, ValueKey>();
-  for (const part of plan.indexes.flatMap((index) => index.parts)) {
+  for (const part of indexes.flatMap((index) => index.parts)) {
     if (part.kind === "value") {
       byText.set(part.key.text.name, part.key);
     }
@@ -323,9 +326,8 @@ export function ValueKeys(plan: TablePlan): ValueKey[] {
   return [...byText.values()];
 }
 
-/** The columns a table's multi-valued indexes are built over, where a membership test can be served by one. */
-export function ElementColumns(plan: TablePlan): string[] {
-  const columns = plan.indexes
+function ElementColumns(indexes: readonly IndexPlan[]): string[] {
+  const columns = indexes
     .flatMap((index) => index.parts)
     .flatMap((part) => (part.kind === "elements" ? [part.column] : []));
   return [...new Set(columns)];
@@ -410,6 +412,8 @@ export function BuildTablePlan(
     ...dialect.names.table(prefix, schemaId, tableId),
     columns: PhysicalOrder(ID_PLAN, INSTANCE_PLAN, declared, EXTRA_PLAN),
     keyColumns: DistinctKeyColumns(indexes),
+    valueKeys: DistinctValueKeys(indexes),
+    elementColumns: ElementColumns(indexes),
     indexes,
   };
   AssertDistinctNames(dialect.names, plan);

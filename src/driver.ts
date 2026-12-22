@@ -5,7 +5,11 @@ import type { Sql } from "./statement";
 type Cell = string | number | null | Buffer;
 
 /** One result row, keyed by column alias. */
-export type Row = ReadonlyMap<string, Cell>;
+export interface Row {
+  get(column: string): Cell | undefined;
+  /** The columns with their cells, in the order the statement selects them. */
+  entries(): Iterable<readonly [string, Cell]>;
+}
 
 /** What a cursor reads from, and the one thing it must give back: the connection it holds. */
 export interface RowStream {
@@ -87,16 +91,49 @@ function IsCell(value: unknown): value is Cell {
   );
 }
 
-/** Reads the cells of one driver row into a {@link Row}, refusing a value the module's driver options never produce. */
+/** The failure of a cell the module's driver options never produce, of the kind `Object.prototype.toString` names. */
+function UnexpectedCell(column: string, kind: string): Error {
+  return new Error(
+    `Column '${column}' arrived as ${kind}, which the module's driver options never produce`,
+  );
+}
+
+/** Reads the cells of one driver row into a {@link Row}. */
 export function ParseRow(cells: Iterable<readonly [string, unknown]>): Row {
   const parsed = new Map<string, Cell>();
   for (const [column, value] of cells) {
     if (!IsCell(value)) {
-      throw new Error(
-        `Column '${column}' arrived as ${Object.prototype.toString.call(value)}, which the module's driver options never produce`,
-      );
+      throw UnexpectedCell(column, Object.prototype.toString.call(value));
     }
     parsed.set(column, value);
   }
   return parsed;
+}
+
+/** A row whose cells arrive in order, beside the position of each column, which the rows of a result share. */
+export class PositionedRow implements Row {
+  public constructor(
+    private readonly positions: ReadonlyMap<string, number>,
+    private readonly cells: readonly unknown[],
+  ) {}
+
+  public get(column: string): Cell | undefined {
+    const position = this.positions.get(column);
+    return position === undefined ? undefined : this.cell(column, position);
+  }
+
+  public entries(): Iterable<readonly [string, Cell]> {
+    return Array.from(
+      this.positions,
+      ([column, position]) => [column, this.cell(column, position)] as const,
+    );
+  }
+
+  private cell(column: string, position: number): Cell {
+    const cell = this.cells[position];
+    if (!IsCell(cell)) {
+      throw UnexpectedCell(column, Object.prototype.toString.call(cell));
+    }
+    return cell;
+  }
 }

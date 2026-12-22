@@ -403,7 +403,7 @@ describe("eq on JSON numbers whose exponent passes a 64-bit integer", function (
         .map((row) => row.key("_id"))
         .run();
       expect({
-        values: Number([...(values?.values() ?? [])][0]),
+        values: Number([...(values?.entries() ?? [])][0]?.[1]),
         warnings: Number(counted?.get("w")),
         zeros: zeros.sort(),
       }).to.deep.equal({ values: 3, warnings: 0, zeros: ["0", "1"] });

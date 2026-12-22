@@ -122,6 +122,8 @@ function ExternalPlan(schemaId: string, tableId: string): TablePlan {
     table: tableId,
     columns: [],
     keyColumns: [],
+    valueKeys: [],
+    elementColumns: [],
     indexes: [],
   };
 }

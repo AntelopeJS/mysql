@@ -55,16 +55,39 @@ class Sql {
     this.#parts = parts;
   }
 
+  /** The fragment `call` holds between exactly `opening` and a closing parenthesis, if it is such a call. */
+  public static Operand(call: Sql, opening: string): Sql | undefined {
+    const [start, operand, end] = call.#parts;
+    return call.#parts.length === 3 &&
+      start === opening &&
+      operand instanceof Sql &&
+      end === ")"
+      ? operand
+      : undefined;
+  }
+
   /** Hands every leaf of the statement to `visit`, in textual order. */
   public static Visit(statement: Sql, visit: (leaf: Leaf) => void): void {
-    const pending: Part[] = [statement];
-    for (let part = pending.pop(); part !== undefined; part = pending.pop()) {
-      if (part instanceof Sql) {
-        for (let index = part.#parts.length - 1; index >= 0; index -= 1) {
-          pending.push(part.#parts[index]);
+    const suspended: (readonly [readonly Part[], number])[] = [];
+    let parts = statement.#parts;
+    let next = 0;
+    for (;;) {
+      if (next < parts.length) {
+        const part = parts[next];
+        next += 1;
+        if (part instanceof Sql) {
+          suspended.push([parts, next]);
+          parts = part.#parts;
+          next = 0;
+        } else {
+          visit(part);
         }
       } else {
-        visit(part);
+        const outer = suspended.pop();
+        if (!outer) {
+          return;
+        }
+        [parts, next] = outer;
       }
     }
   }
@@ -83,10 +106,13 @@ export function sql(
   strings: TemplateStringsArray,
   ...fragments: readonly Sql[]
 ): Sql {
-  const parts: Part[] = [strings[0]];
-  fragments.forEach((fragment, index) => {
-    parts.push(fragment, strings[index + 1]);
-  });
+  const parts: Part[] = strings[0] === "" ? [] : [strings[0]];
+  for (const [index, fragment] of fragments.entries()) {
+    parts.push(fragment);
+    if (strings[index + 1] !== "") {
+      parts.push(strings[index + 1]);
+    }
+  }
   return new Sql(parts);
 }
 
@@ -122,11 +148,14 @@ export function param(value: SqlValue): Sql {
 
 /** Joins fragments with a separator, as `Array.prototype.join` does for text. */
 export function join(fragments: readonly Sql[], separator: Sql): Sql {
-  return new Sql(
-    fragments.flatMap((fragment, index) =>
-      index === 0 ? [fragment] : [separator, fragment],
-    ),
-  );
+  const parts: Part[] = [];
+  for (const fragment of fragments) {
+    if (parts.length > 0) {
+      parts.push(separator);
+    }
+    parts.push(fragment);
+  }
+  return new Sql(parts);
 }
 
 /** Writes a statement as an engine spells it, with its arguments in the order of their placeholders. */
@@ -142,7 +171,9 @@ export function Bind(statement: Sql, spelling: Spelling): Bound {
     } else if (leaf instanceof BoundValue) {
       const known = spelling.namesArguments ? positions.get(leaf) : undefined;
       const position = known ?? args.push(leaf.value);
-      positions.set(leaf, position);
+      if (spelling.namesArguments) {
+        positions.set(leaf, position);
+      }
       text += spelling.placeholder(position);
     } else {
       text += leaf;
@@ -151,13 +182,16 @@ export function Bind(statement: Sql, spelling: Spelling): Bound {
   return { sql: text, args };
 }
 
+/** The operand of a call of one operand written as `opening`, such as `to_jsonb(`; undefined for any other fragment. */
+export function OperandOf(call: Sql, opening: string): Sql | undefined {
+  return Sql.Operand(call, opening);
+}
+
 /** Whether a fragment is one identifier behind another, such as a column behind its table's alias. */
 export function IsQualifiedName(statement: Sql): boolean {
   const leaves: Leaf[] = [];
   Sql.Visit(statement, (leaf) => {
-    if (leaf !== "") {
-      leaves.push(leaf);
-    }
+    leaves.push(leaf);
   });
   const [qualifier, dot, name] = leaves;
   return (

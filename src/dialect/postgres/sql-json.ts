@@ -7,7 +7,16 @@ import type {
   WalkKind,
 } from "../sql-types";
 import type { Ordering } from "../../implementations/database/json";
-import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
+import {
+  type Sql,
+  ident,
+  int,
+  join,
+  lit,
+  param,
+  sql,
+  OperandOf,
+} from "../../statement";
 import { ParsesAsInstant } from "./sql-time";
 
 const COMMA = sql`, `;
@@ -60,8 +69,12 @@ const ORDERINGS: Record<Ordering, Sql> = {
   ">=": sql`>=`,
 };
 
+/** `jsonb_build_object` converts a member as `to_jsonb` does, so it takes the value and converts it once. */
 function BuiltObject(entries: readonly (readonly [string, Sql])[]): Sql {
-  const members = entries.map(([name, value]) => sql`${lit(name)}, ${value}`);
+  const members = entries.map(
+    ([name, value]) =>
+      sql`${lit(name)}, ${OperandOf(value, "to_jsonb(") ?? value}`,
+  );
   return sql`jsonb_build_object(${join(members, COMMA)})`;
 }
 

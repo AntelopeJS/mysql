@@ -8,7 +8,7 @@ import {
   ID_COLUMN,
   INSTANCE_COLUMN,
 } from "./utils";
-import { IsBoolean, IsDocument, IsNumber, IsString } from "./guards";
+import { IsDocument, IsString } from "./guards";
 
 /** A decoded value: JSON's values, and a `Date` revived where the type declares one. */
 export type RowValue =
@@ -29,29 +29,8 @@ export interface RowObject {
 /** A cell as the driver hands it over: JSON, instants and integers arrive as text. */
 type Cell = ReturnType<Row["get"]>;
 
-/** What `JSON.parse` yields: the values JSON spells, and nothing else. */
-function IsParsed(value: unknown): value is RowValue {
-  if (
-    value === null ||
-    IsString(value) ||
-    IsNumber(value) ||
-    IsBoolean(value)
-  ) {
-    return true;
-  }
-  if (Array.isArray(value)) {
-    return value.every(IsParsed);
-  }
-  return IsDocument(value) && Object.values(value).every(IsParsed);
-}
-
-function ParseJson(text: string): RowValue {
-  const parsed: unknown = JSON.parse(text);
-  if (!IsParsed(parsed)) {
-    throw new Error("A JSON column held a value JSON cannot spell");
-  }
-  return parsed;
-}
+/** `JSON.parse`, typed by what it answers: the values JSON spells, and nothing else. */
+const JSON_TEXT: { parse(text: string): RowValue } = JSON;
 
 /** `DATETIME(6)` as the driver spells it, in the session's UTC. */
 const STORED_INSTANT = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(\.\d{1,6})?$/;
@@ -133,7 +112,7 @@ export function DecodeCell(cell: Cell, type: SqlType): RowValue {
       return String(cell);
     case "json":
     case "array":
-      return ReviveValue(ParseJson(String(cell)), type);
+      return ReviveValue(JSON_TEXT.parse(String(cell)), type);
   }
 }
 
@@ -142,51 +121,52 @@ function OverflowOf(cell: Cell): RowObject {
   if (cell === null || cell === undefined) {
     return {};
   }
-  const parsed = ParseJson(String(cell));
+  const parsed = JSON_TEXT.parse(String(cell));
   return IsDocument(parsed) ? parsed : {};
 }
 
 /**
- * The document a stored row holds: its key, its named instance, its declared fields, and the
- * overflow document's keys beside them. A key the overflow holds under a declared field's name or a
- * reserved name is the field's, as the document built in SQL reads it.
+ * Decodes the stored rows of a table into the documents they hold: the key, the named instance, the
+ * declared fields, and the overflow document's keys beside them. A key the overflow holds under a
+ * declared field's name or a reserved name is the field's, as the document built in SQL reads it.
  */
-export function DecodeRow(
-  row: Row,
+export function RowDecoder(
   table: TableModel,
   nullFields: RowSyntax["nullFields"],
-): RowObject {
-  const document: RowObject = {};
-  const id = row.get(ID_COLUMN);
-  const instance = row.get(INSTANCE_COLUMN);
-  if (id !== null && id !== undefined) {
-    document[ID_COLUMN] = String(id);
-  }
-  if (
-    instance !== null &&
-    instance !== undefined &&
-    instance !== DEFAULT_INSTANCE_ID
-  ) {
-    document[INSTANCE_COLUMN] = String(instance);
-  }
-  const overflow = OverflowOf(row.get(EXTRA_COLUMN));
-  for (const [name, spec] of Object.entries(table.fields)) {
-    const value = DecodeCell(row.get(spec.column), spec.type);
-    if (value !== null) {
-      document[name] = value;
-    } else if (nullFields === "null") {
-      document[name] = Object.hasOwn(overflow, name) ? overflow[name] : null;
+): (row: Row) => RowObject {
+  const fields = Object.entries(table.fields);
+  return (row) => {
+    const document: RowObject = {};
+    const id = row.get(ID_COLUMN);
+    const instance = row.get(INSTANCE_COLUMN);
+    if (id !== null && id !== undefined) {
+      document[ID_COLUMN] = String(id);
     }
-  }
-  const reserved = new Set([
-    ID_COLUMN,
-    INSTANCE_COLUMN,
-    ...Object.keys(table.fields),
-  ]);
-  for (const [name, value] of Object.entries(overflow)) {
-    if (!reserved.has(name)) {
-      document[name] = value;
+    if (
+      instance !== null &&
+      instance !== undefined &&
+      instance !== DEFAULT_INSTANCE_ID
+    ) {
+      document[INSTANCE_COLUMN] = String(instance);
     }
-  }
-  return document;
+    const overflow = OverflowOf(row.get(EXTRA_COLUMN));
+    for (const [name, spec] of fields) {
+      const value = DecodeCell(row.get(spec.column), spec.type);
+      if (value !== null) {
+        document[name] = value;
+      } else if (nullFields === "null") {
+        document[name] = Object.hasOwn(overflow, name) ? overflow[name] : null;
+      }
+    }
+    for (const name of Object.keys(overflow)) {
+      if (
+        name !== ID_COLUMN &&
+        name !== INSTANCE_COLUMN &&
+        !Object.hasOwn(table.fields, name)
+      ) {
+        document[name] = overflow[name];
+      }
+    }
+    return document;
+  };
 }

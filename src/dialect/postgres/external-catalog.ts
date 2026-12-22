@@ -198,8 +198,8 @@ function ParseReferences(rows: readonly Row[]): ReferenceRow[] {
 
 /** The planner's row estimate, off the root of a plan read as JSON. */
 function ParsePlannedRows(rows: readonly Row[]): number | null {
-  const [cell] = rows[0]?.values() ?? [];
-  const plans: unknown = JSON.parse(String(cell));
+  const [column] = rows[0]?.entries() ?? [];
+  const plans: unknown = JSON.parse(String(column?.[1]));
   const root: unknown = Array.isArray(plans) ? plans[0] : undefined;
   const plan: unknown = IsDocument(root) ? root.Plan : undefined;
   const planned: unknown = IsDocument(plan) ? plan["Plan Rows"] : undefined;

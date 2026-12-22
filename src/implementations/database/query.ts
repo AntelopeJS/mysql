@@ -7,7 +7,7 @@ import { GetDialect, Read, type Row, Write } from "../../connection";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
 import { CompileExpression } from "./expression";
-import { DecodeCell, DecodeRow, type RowValue } from "./result";
+import { DecodeCell, RowDecoder, type RowValue } from "./result";
 import { ApplyStages, CHANGES_STAGE, CompileRelation } from "./pipeline";
 import {
   DuplicateKeyFailure,
@@ -132,7 +132,7 @@ export function DecodeRows(relation: Relation, rows: Row[]): RowValue[] {
   }
   const model = RequireOrigin(relation).model;
   const { nullFields } = relation.dialect.sql.rows;
-  return rows.map((row) => DecodeRow(row, model, nullFields));
+  return rows.map(RowDecoder(model, nullFields));
 }
 
 /**

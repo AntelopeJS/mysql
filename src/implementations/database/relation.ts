@@ -3,7 +3,7 @@ import assert from "node:assert";
 import type { Dialect } from "../../dialect";
 import { type Sql, sql } from "../../statement";
 import type { SqlType } from "./types";
-import { ElementColumns, type TablePlan, ValueKeys } from "./plan";
+import type { TablePlan } from "./plan";
 import type { TableModel } from "./fields";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { SortTerms } from "./json";
@@ -290,8 +290,8 @@ function TableSource(
       ? {
           alias,
           columns: origin.plan.keyColumns,
-          values: ValueKeys(origin.plan),
-          elements: ElementColumns(origin.plan),
+          values: origin.plan.valueKeys,
+          elements: origin.plan.elementColumns,
         }
       : undefined;
   return new ColumnRowSource(
