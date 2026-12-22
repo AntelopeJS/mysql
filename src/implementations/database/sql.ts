@@ -114,8 +114,20 @@ export interface Compiled {
    * false where `sql` is SQL NULL, so only a reader of the truth alone, such as a `WHERE`, takes it.
    */
   holds?: Sql;
+  /** The column this value is read from converted, which a comparison narrows its rows through. */
+  stored?: StoredColumn;
   /** The column underneath, in its own type, where `sql` reads it converted (external relations only). */
   native?: NativeOperand;
+}
+
+/**
+ * A column that holds a value as is wherever `present` is true, the value being SQL NULL elsewhere.
+ * `present` and an equality on `column` are false where the value's own equality is SQL NULL, so
+ * only a reader of the truth alone takes them.
+ */
+export interface StoredColumn {
+  readonly column: Sql;
+  readonly present: Sql;
 }
 
 /**

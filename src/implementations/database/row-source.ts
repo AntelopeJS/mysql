@@ -288,10 +288,12 @@ export class ColumnRowSource implements RowSource {
    * instance it came from only when there is a named one to carry.
    */
   private instance(): Compiled {
-    const stored = this.address(INSTANCE_COLUMN, TEXT);
+    const column = this.address(INSTANCE_COLUMN, TEXT).sql;
+    const unnamed = this.dialect.sql.scalar.bind.text(DEFAULT_INSTANCE_ID);
     return {
-      sql: sql`NULLIF(${stored.sql}, ${this.dialect.sql.scalar.bind.text(DEFAULT_INSTANCE_ID)})`,
+      sql: sql`NULLIF(${column}, ${unnamed})`,
       type: TEXT,
+      stored: { column, present: sql`${column} <> ${unnamed}` },
     };
   }
 
