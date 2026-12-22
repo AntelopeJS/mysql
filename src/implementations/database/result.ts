@@ -53,7 +53,7 @@ function ReviveTimestamp(value: RowValue): RowValue {
   return Number.isNaN(date.getTime()) ? value : date;
 }
 
-/** Revives the instants a type declares inside a value already decoded. */
+/** Revives, in place, the instants a type declares inside a value that was just parsed. */
 function ReviveValue(value: RowValue, type: SqlType): RowValue {
   if (value === null || value === undefined) {
     return value;
@@ -69,13 +69,12 @@ function ReviveValue(value: RowValue, type: SqlType): RowValue {
       if (!type.keys || !IsDocument(value)) {
         return value;
       }
-      const result = { ...value };
       for (const name of Object.keys(type.keys)) {
-        if (Object.hasOwn(result, name)) {
-          result[name] = ReviveValue(result[name], type.keys[name]);
+        if (Object.hasOwn(value, name)) {
+          value[name] = ReviveValue(value[name], type.keys[name]);
         }
       }
-      return result;
+      return value;
     }
     default:
       return value;

@@ -7,7 +7,7 @@ import { SPELLING } from "../spelling";
 
 export function Run(client: ClientBase, statement: Sql) {
   const bound = Bind(statement, SPELLING);
-  return client.query<QueryResultRow>(bound.sql, [...bound.args]);
+  return client.query<QueryResultRow>(bound.sql, bound.args);
 }
 
 /** A statement's rows, read on any client whose cells `CELLS` parses. */
