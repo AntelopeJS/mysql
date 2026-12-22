@@ -1,6 +1,10 @@
 import { expect } from "chai";
 import type { QueryStage } from "@antelopejs/interface-database/common";
-import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
+import {
+  CROSS_INSTANCE,
+  Schema,
+  type SchemaDefinition,
+} from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, sql } from "../statement";
 import { Read } from "../connection";
@@ -11,6 +15,7 @@ import {
 } from "../implementations/database/instances";
 import { Schemas } from "../implementations/database/schema";
 import { PhysicalTable, Run } from "./tables";
+import { Compiled } from "./compiled";
 
 const SCHEMA_ID = "instances_registry";
 const OTHER_SCHEMA_ID = "instances_neighbour";
@@ -19,6 +24,14 @@ const DEFINITION: SchemaDefinition = {
   items: { fields: { name: "string" }, indexes: {} },
   notes: { fields: { text: "string" }, indexes: {} },
 };
+
+interface Item {
+  _id: string;
+  _instance?: string;
+  name: string;
+}
+
+const schema = new Schema<{ items: Item }>(SCHEMA_ID, DEFINITION);
 
 function Create(id?: string): QueryStage {
   return { stage: "createInstance", args: [], options: { id } };
@@ -124,5 +137,26 @@ describe("the instance registry", function () {
       "alpha",
       "beta",
     ]);
+  });
+
+  it("reads instances by id through the primary key, the default one comparing as SQL NULL", async () => {
+    const all = () => schema.instance(CROSS_INSTANCE).table("items");
+    const named = [
+      all().getAll(["", "beta"], "_instance"),
+      all().filter((row) => row.key("_instance").eq("beta")),
+    ];
+    for (const query of named) {
+      const rows = await query.run();
+      expect(rows.map((row) => row._instance)).to.deep.equal(["beta"]);
+      const [plan] = await Read(
+        sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(query)}`,
+      );
+      expect(String(plan.get("possible_keys"))).to.include("PRIMARY");
+    }
+    const equal = await all()
+      .orderBy("_instance")
+      .map((row) => row.key("_instance").eq("beta"))
+      .run();
+    expect(equal).to.deep.equal([null, false, true]);
   });
 });
