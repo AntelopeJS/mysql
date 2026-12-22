@@ -88,7 +88,7 @@ describe("the connection's warnings and refusals", function () {
   it("names either engine when no server has been reached", async () => {
     await Disconnect();
     expect(await Refusal(() => Read(sql`SELECT 1`))).to.equal(
-      "MySQL or MariaDB adapter is not connected: construct() has not run yet",
+      "PostgreSQL, MySQL, or MariaDB adapter is not connected: construct() has not run yet",
     );
   });
 });

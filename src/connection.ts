@@ -1,6 +1,7 @@
 import { Logger } from "./logger";
 import type { Sql } from "./statement";
 import { ANY_ENGINE, DIALECTS, type Dialect } from "./dialect";
+import type { DriverModule } from "./dialect/families";
 import type { Driver, HeldConnection, Row } from "./driver";
 import {
   ClearOptions,
@@ -64,10 +65,23 @@ async function ToleratesConnectFailure(): Promise<boolean> {
   return IsExternal() && (await IsCatalogEnabled());
 }
 
-/** Loads the client library of the configured engine, and only that one, and opens its pool. */
-async function Open(options: ResolvedOptions): Promise<Driver> {
-  const client = await options.family.load();
-  return client.Open(options, options.family.name);
+/**
+ * Loads the client library of the configured engine, and only that one. Settings it cannot use fail
+ * construct whatever the instance tolerates of a server.
+ */
+async function Load({
+  family,
+  url,
+  pool,
+}: ResolvedOptions): Promise<DriverModule> {
+  try {
+    const client = await family.load();
+    client.AssertUsable?.(url, pool);
+    return client;
+  } catch (err) {
+    ClearOptions();
+    throw err;
+  }
 }
 
 /**
@@ -83,13 +97,14 @@ async function Open(options: ResolvedOptions): Promise<Driver> {
 export async function Connect(options?: Options) {
   await Disconnect();
   const resolved = SetOptions(options);
+  const client = await Load(resolved);
   engineName =
     resolved.dialect === "auto"
       ? resolved.family.name
       : DIALECTS[resolved.dialect].name;
   let opened: Driver;
   try {
-    opened = await Open(resolved);
+    opened = await client.Open(resolved, resolved.family.name);
   } catch (err) {
     if (err instanceof Error && (await ToleratesConnectFailure())) {
       connectFailure = resolved.family.describeConnectFailure(

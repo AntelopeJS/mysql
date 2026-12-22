@@ -99,12 +99,12 @@ export interface Options {
   catalog?: CatalogOptions;
 }
 
-export interface ResolvedOptions {
+export interface ResolvedOptions<Pool = PoolSettings> {
   /** The engines the URL's scheme, or the named dialect, chose. */
   family: EngineFamily;
   mode: Mode;
   url: string;
-  pool: PoolSettings;
+  pool: Pool;
   dialect: DialectSetting;
   schemaPrefix: string;
   migrations: MigrationMode;

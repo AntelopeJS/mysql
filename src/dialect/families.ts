@@ -5,9 +5,11 @@ import type { Driver } from "../driver";
 import type { DialectId } from "./index";
 import { FAMILY as MYSQL } from "./mysql/family";
 import type { MysqlPoolSettings } from "./mysql/options";
+import { FAMILY as POSTGRES } from "./postgres/family";
+import type { PostgresPoolSettings } from "./postgres/options";
 
 /** The pool options of the engine's client library a project may set: connection limits, timeouts, TLS. */
-export type PoolSettings = MysqlPoolSettings;
+export type PoolSettings = MysqlPoolSettings | PostgresPoolSettings;
 
 /** What an engine's options are where a project leaves them out. */
 interface EngineDefaults {
@@ -19,7 +21,12 @@ interface EngineDefaults {
 }
 
 /** The module of a family that imports its client library, loaded only once the family is used. */
-interface DriverModule {
+export interface DriverModule {
+  /**
+   * Refuses settings the client library would end the process on, before it opens anything; absent
+   * where it has none.
+   */
+  AssertUsable?(url: string, pool: PoolSettings): void;
   /**
    * Opens a pool, settles the dialect and verifies the server is reachable; ends the pool where it
    * is not. `engineName` is what a message calls an engine the project did not name.
@@ -45,7 +52,7 @@ export interface EngineFamily {
 }
 
 /** Every family. A new client library is one entry here and one directory beside this file. */
-const FAMILIES: readonly EngineFamily[] = [MYSQL];
+const FAMILIES: readonly EngineFamily[] = [POSTGRES, MYSQL];
 
 /** The family of an instance that names neither a URL nor a dialect. */
 export const DEFAULT_FAMILY = MYSQL;

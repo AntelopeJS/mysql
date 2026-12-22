@@ -1,6 +1,6 @@
 import type { EngineFamily } from "../families";
 import { DescribeConnectFailure } from "./driver/connect-failure";
-import { AssertPoolSettings } from "./options";
+import { AssertPoolSettings, type MysqlPoolSettings } from "./options";
 
 /** The connections `mysql2` opens for a pool that sets no `connectionLimit`. */
 const DRIVER_CONNECTION_LIMIT = 10;
@@ -14,9 +14,10 @@ export const FAMILY: EngineFamily = {
     url: "mysql://root@localhost:3306/antelopejs",
     cursorBatchSize: 100,
     changePollIntervalMs: 100,
-    poolSize: (pool) => pool.connectionLimit ?? DRIVER_CONNECTION_LIMIT,
+    poolSize: (pool: MysqlPoolSettings) =>
+      pool.connectionLimit ?? DRIVER_CONNECTION_LIMIT,
   },
-  assertSettings: (_url, pool) => AssertPoolSettings(pool),
+  assertSettings: (_url, pool: MysqlPoolSettings) => AssertPoolSettings(pool),
   describeConnectFailure: DescribeConnectFailure,
   load: () => import("./driver/index.js"),
   probe: async (request) => (await import("./probe/index.js")).probe(request),

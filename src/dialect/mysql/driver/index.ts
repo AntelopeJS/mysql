@@ -5,7 +5,7 @@ import type { Driver } from "../../../driver";
 import { Bind, sql } from "../../../statement";
 import { DIALECTS, DetectDialect } from "../..";
 import type { MysqlDialect } from "..";
-import { MODULE_POOL_OPTIONS } from "../options";
+import { MODULE_POOL_OPTIONS, type MysqlPoolSettings } from "../options";
 import { SPELLING } from "../spelling";
 import { GuardConnection, MysqlConnection, ReadRows } from "./connection";
 
@@ -15,7 +15,9 @@ const VERSION_QUERY = sql`SELECT VERSION() AS version`;
 const pinned = new WeakSet<object>();
 
 /** The dialect the project names, where it names one of the family. */
-function Configured({ dialect }: ResolvedOptions): MysqlDialect | undefined {
+function Configured({
+  dialect,
+}: Pick<ResolvedOptions, "dialect">): MysqlDialect | undefined {
   return dialect === "mysql" || dialect === "mariadb"
     ? DIALECTS[dialect]
     : undefined;
@@ -70,7 +72,7 @@ async function Prepared<T>(
  * comes from `SELECT VERSION()` on the first connection unless the options name one.
  */
 export async function Open(
-  options: ResolvedOptions,
+  options: ResolvedOptions<MysqlPoolSettings>,
   engineName: string,
 ): Promise<Driver> {
   const { url, pool: settings, statementTimeoutMs } = options;
