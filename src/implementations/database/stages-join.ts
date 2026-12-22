@@ -48,7 +48,7 @@ import {
 } from "./render";
 import { SINGLE_ROW } from "./row-window";
 import { InPlaceFor, Prepare, Walked } from "./wrap";
-import { IsString } from "./guards";
+import { Assert, IsString } from "./guards";
 import { ID_COLUMN, INSTANCE_COLUMN, OptionsOf } from "./utils";
 
 const MAPPER_OPERAND = 2;
@@ -310,9 +310,10 @@ const COLLECTED_FORM: LookupForm = {
 };
 
 function FormOf(local: Compiled, key: string): LookupForm {
-  assert(
+  Assert(
     !IsOpaque(local.type),
-    `The 'lookup' stage takes its form from the local key's declared type, and '${key}' has none;` +
+    () =>
+      `The 'lookup' stage takes its form from the local key's declared type, and '${key}' has none;` +
       " declare it on the table, as an array to look up a list and as anything else for one row",
   );
   return IsArray(local.type) ? COLLECTED_FORM : SINGLE_FORM;

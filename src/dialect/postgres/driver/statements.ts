@@ -1,6 +1,6 @@
 import type { ClientBase, QueryResultRow } from "pg";
 
-import { PositionedRow, type Row } from "../../../driver";
+import { ClientRow, type Row } from "../../../driver";
 import { Bind, type Sql, sql } from "../../../statement";
 import { ERRORS } from "../errors";
 import { SPELLING } from "../spelling";
@@ -16,10 +16,7 @@ export async function ReadRows(
   statement: Sql,
 ): Promise<Row[]> {
   const { rows } = await Run(client, statement);
-  const positions = new Map(
-    Object.keys(rows[0] ?? {}).map((column, position) => [column, position]),
-  );
-  return rows.map((row) => new PositionedRow(positions, Object.values(row)));
+  return rows.map((row) => new ClientRow(row));
 }
 
 /**

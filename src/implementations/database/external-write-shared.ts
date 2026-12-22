@@ -14,6 +14,7 @@ import { ClassifyMember, type Member } from "./member";
 import type { DecodingContext } from "./context";
 import { DecodeValue } from "./value";
 import { WrittenAs } from "./readings";
+import { Assert } from "./guards";
 
 /**
  * One document an `insert` writes: the statement, the read that answers the row's `_id` in the
@@ -94,7 +95,7 @@ export function IdOfWrittenRow(
 
 /** A value brought into its column's type, for a column a write may assign. */
 export function Written(descriptor: ColumnDescriptor, value: Compiled): Sql {
-  assert(descriptor.writing, `Column ${descriptor.label} has no writing`);
+  Assert(descriptor.writing, () => `Column ${descriptor.label} has no writing`);
   return descriptor.writing(value.sql);
 }
 

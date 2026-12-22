@@ -36,6 +36,12 @@ function ParseResult(json: string): ResultValue {
 /** Is told each result set a tapped connection receives, as JSON; the function a tap answers takes it off. */
 type Told = (json: string) => void;
 
+/** What a caller of `pg` that waits on no promise is called back with. */
+type Answered = (
+  failure: Error | null,
+  result?: QueryResult<QueryResultRow>,
+) => void;
+
 type PostgresQuery = (
   this: Client,
   text: string,
@@ -75,7 +81,7 @@ function IsQuery(value: unknown): value is PostgresQuery {
   return typeof value === "function";
 }
 
-/** Taps `pg`, whose pooled clients all answer through the one `query` of their prototype. */
+/** Taps `pg`, whose pooled clients all answer through the one `query` of their prototype, by promise or by callback. */
 function TapPostgres(told: Told): () => void {
   const tapped = Client.prototype;
   const original = Object.getOwnPropertyDescriptor(tapped, "query");
@@ -85,10 +91,19 @@ function TapPostgres(told: Told): () => void {
   }
   Object.defineProperty(tapped, "query", {
     configurable: true,
-    async value(this: Client, text: string, values: unknown[] = []) {
-      const answer = await run.call(this, text, values);
-      told(JSON.stringify(answer.rows ?? []));
-      return answer;
+    value(
+      this: Client,
+      text: string,
+      values: unknown[] = [],
+      answered?: Answered,
+    ) {
+      const answer = run.call(this, text, values).then((result) => {
+        told(JSON.stringify(result.rows ?? []));
+        return result;
+      });
+      return answered
+        ? answer.then((result) => answered(null, result), answered)
+        : answer;
     },
   });
   return () => {

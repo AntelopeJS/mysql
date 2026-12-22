@@ -1,13 +1,16 @@
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
 
 import { Logger } from "../../../logger";
 import {
   type HeldConnection,
   type Isolation,
+  ClientRow,
   type Row,
   type RowStream,
+  type StatementRunner,
 } from "../../../driver";
-import { type Sql, sql } from "../../../statement";
+import { Bind, type Sql, sql } from "../../../statement";
+import { SPELLING } from "../spelling";
 import { OpenRowStream } from "./row-stream";
 import { PreparesOn, ReadRows, Run } from "./statements";
 
@@ -92,4 +95,44 @@ export class PostgresConnection implements HeldConnection {
     this.native.off(CONNECTION_ERROR, ReportHeldFailure);
     this.native.release(true);
   }
+}
+
+/** Runs one statement on the next client of the pool, which goes back as soon as the server answered. */
+function OnNextClient<T>(
+  pool: Pool,
+  statement: Sql,
+  answer: (result: QueryResult<QueryResultRow>) => T,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const bound = Bind(statement, SPELLING);
+    pool.connect((refused, client) => {
+      if (!client) {
+        reject(refused);
+        return;
+      }
+      client.on(CONNECTION_ERROR, ReportHeldFailure);
+      client.query<QueryResultRow>(bound.sql, bound.args, (failed, result) => {
+        client.off(CONNECTION_ERROR, ReportHeldFailure);
+        client.release();
+        if (failed) {
+          reject(failed);
+        } else {
+          resolve(answer(result));
+        }
+      });
+    });
+  });
+}
+
+/** {@link Driver.idle} over a pool: a client is idle for a caller while more are idle than callers wait. */
+export function IdleClients(pool: Pool): () => StatementRunner | undefined {
+  const runner: StatementRunner = {
+    read: (statement) =>
+      OnNextClient(pool, statement, ({ rows }) =>
+        rows.map((row) => new ClientRow(row)),
+      ),
+    write: (statement) =>
+      OnNextClient(pool, statement, ({ rowCount }) => rowCount ?? 0),
+  };
+  return () => (pool.idleCount > pool.waitingCount ? runner : undefined);
 }

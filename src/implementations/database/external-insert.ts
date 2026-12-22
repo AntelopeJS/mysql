@@ -36,7 +36,7 @@ import {
 } from "./writes-shared";
 import type { Dialect } from "../../dialect";
 import type { ConflictSyntax } from "../../dialect/write-types";
-import { IsString } from "./guards";
+import { Assert, IsString } from "./guards";
 
 const CONFLICT_MODES: readonly string[] = ["update", "replace"];
 const AND = sql` AND `;
@@ -56,9 +56,10 @@ function ConflictOf(stage: QueryStage): Conflict | undefined {
   if (conflict === undefined || conflict === null) {
     return undefined;
   }
-  assert(
+  Assert(
     IsString(conflict) && IsConflict(conflict),
-    `The '${stage.stage}' stage takes a conflict mode of ${CONFLICT_MODES.join(" or ")}, received ${JSON.stringify(conflict)}`,
+    () =>
+      `The '${stage.stage}' stage takes a conflict mode of ${CONFLICT_MODES.join(" or ")}, received ${JSON.stringify(conflict)}`,
   );
   return conflict;
 }
@@ -233,9 +234,9 @@ function SettledInsert(
   const sets = UpsertSets(target, key, columns, conflict, dialect);
   if (sets.length === 0) {
     const [{ column }] = key;
-    assert(
+    Assert(
       !IsReadOnly(key[0]),
-      `An upsert into ${external.label} names no column to update`,
+      () => `An upsert into ${external.label} names no column to update`,
     );
     sets.push(
       dialect.sql.writes.assignment(

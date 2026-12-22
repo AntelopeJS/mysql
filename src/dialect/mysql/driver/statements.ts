@@ -1,6 +1,6 @@
 import type { Connection, RowDataPacket } from "mysql2/promise";
 
-import { ParseRow, type Row } from "../../../driver";
+import { ClientRow, type Row } from "../../../driver";
 import { Bind, type Sql } from "../../../statement";
 import type { Dialect } from "../../types";
 import { SPELLING } from "../spelling";
@@ -14,7 +14,7 @@ export async function ReadRows(
   const [rows] = await connection.execute<RowDataPacket[]>(bound.sql, [
     ...bound.args,
   ]);
-  return rows.map((row) => ParseRow(Object.entries(row)));
+  return rows.map((row) => new ClientRow(row));
 }
 
 /**

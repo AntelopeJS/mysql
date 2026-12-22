@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import { randomUUID } from "node:crypto";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import { DuplicateKeyError } from "@antelopejs/interface-database";
@@ -33,6 +32,7 @@ import {
   WriteTable,
 } from "./writes-shared";
 import type { DocumentView } from "./member";
+import { Assert } from "./guards";
 
 const INSERTED: PayloadOptions = { id: ID_AS_KEY };
 const COMMA = sql`, `;
@@ -54,9 +54,10 @@ function ConflictModeOf(stage: QueryStage): ConflictMode | undefined {
   if (conflict === undefined || conflict === null) {
     return undefined;
   }
-  assert(
+  Assert(
     IsConflictMode(conflict),
-    `The '${stage.stage}' stage takes a conflict mode of ${CONFLICT_MODES.join(" or ")}, received ${JSON.stringify(conflict)}`,
+    () =>
+      `The '${stage.stage}' stage takes a conflict mode of ${CONFLICT_MODES.join(" or ")}, received ${JSON.stringify(conflict)}`,
   );
   return conflict;
 }
@@ -74,9 +75,10 @@ function SuppliedId(document: DocumentView): string | undefined {
   if (supplied === undefined || NoIdSupplied(supplied)) {
     return undefined;
   }
-  assert(
+  Assert(
     supplied.kind === "text",
-    `An inserted document's '${ID_COLUMN}' must be a string, received ${supplied.kind}`,
+    () =>
+      `An inserted document's '${ID_COLUMN}' must be a string, received ${supplied.kind}`,
   );
   return supplied.value;
 }

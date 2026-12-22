@@ -9,7 +9,7 @@ import type {
   ProbeRefusal,
 } from "@antelopejs/interface-database-catalog";
 
-import { ParseRow, type Row } from "../../../driver";
+import { ClientRow, type Row } from "../../../driver";
 import type { Session } from "../../../session";
 import {
   AnyRead,
@@ -260,7 +260,7 @@ async function Inspect(line: Line): Promise<ProbeAnswer> {
   const [cells] = await line.answer(
     client.query<RowDataPacket[]>(Bind(ACCOUNT, SPELLING).sql),
   );
-  const account = cells[0] && ParseRow(Object.entries(cells[0]));
+  const account = cells[0] && new ClientRow(cells[0]);
   const signedIn: Pick<SignedIn, "outcome" | "latencyMs" | "user"> = {
     outcome: "signed-in",
     latencyMs: Math.ceil(performance.now() - started),

@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
@@ -19,6 +18,7 @@ import {
   IsList,
   StageOperand,
 } from "./member";
+import { Assert } from "./guards";
 
 /**
  * The rows a write changes, and everything it may know about them.
@@ -48,8 +48,8 @@ export function WriteTargetOf(
 /**
  * What a write compiles to, and the answer it owes.
  *
- * - `count`: one statement, which a deadlock or a lock wait runs again, as `again` where it is
- *   given, answered by the rows it matched.
+ * - `count`: one statement, which a deadlock or a lock wait runs again, as `again` builds it
+ *   where it is given, answered by the rows it matched.
  * - `insert`: one statement, answered by the keys known before it runs, in input order. None at all
  *   is an insert of no documents. A deadlock or a lock wait runs it again where it `settles` a taken
  *   key, and fails it where a taken key would fail it too.
@@ -65,7 +65,11 @@ export type WriteStatement = WriteExecution & {
 };
 
 type WriteExecution =
-  | { readonly kind: "count"; readonly statement: Sql; readonly again?: Sql }
+  | {
+      readonly kind: "count";
+      readonly statement: Sql;
+      readonly again?: () => Sql;
+    }
   | {
       readonly kind: "insert";
       readonly ids: string[];
@@ -150,9 +154,10 @@ export function InsertedDocuments(stage: QueryStage): DocumentView[] {
   const list = IsList(argument) ? argument : [argument];
   return list.map((entry, position) => {
     const { document, kind } = ClassifyMember(entry);
-    assert(
+    Assert(
       document,
-      `The '${stage.stage}' stage takes documents, received ${kind} at position ${position}`,
+      () =>
+        `The '${stage.stage}' stage takes documents, received ${kind} at position ${position}`,
     );
     return document;
   });
@@ -167,9 +172,10 @@ export function RequireInstance(
   stage: QueryStage,
 ): Compiled {
   const scope = target.instance;
-  assert(
+  Assert(
     scope !== CROSS_INSTANCE,
-    `The '${stage.stage}' stage cannot write under CROSS_INSTANCE: name the instance the rows belong to, or omit the instance id for the default one`,
+    () =>
+      `The '${stage.stage}' stage cannot write under CROSS_INSTANCE: name the instance the rows belong to, or omit the instance id for the default one`,
   );
   return scope;
 }

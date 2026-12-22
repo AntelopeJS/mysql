@@ -275,12 +275,18 @@ export async function OnDedicatedConnection<T>(
 
 /** {@link HeldConnection.read} on a pooled connection. */
 export function Read(statement: Sql): Promise<Row[]> {
-  return OnPooled((connection) => connection.read(statement));
+  const idle = driver?.idle?.();
+  return idle
+    ? idle.read(statement)
+    : OnPooled((connection) => connection.read(statement));
 }
 
 /** {@link HeldConnection.write} on a pooled connection. */
 export function Write(statement: Sql): Promise<number> {
-  return OnPooled((connection) => connection.write(statement));
+  const idle = driver?.idle?.();
+  return idle
+    ? idle.write(statement)
+    : OnPooled((connection) => connection.write(statement));
 }
 
 /** {@link Driver.listen} on the connected server. */

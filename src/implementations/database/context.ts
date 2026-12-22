@@ -7,6 +7,7 @@ import type { Compiled } from "./sql";
 import type { Relation } from "./relation";
 import type { RowSource } from "./row-source";
 import type { OriginResolver } from "./selection";
+import { Assert } from "./guards";
 
 /**
  * The key a lambda parameter is bound under. A `func` rebuilt from JSON may carry an id of any
@@ -186,7 +187,7 @@ export class DecodingContext {
   public arg(id: ParameterId): ArgumentBinding {
     const key = String(id);
     const binding = this.bindings.get(key);
-    assert(binding, `Unbound lambda parameter ${id}`);
+    Assert(binding, () => `Unbound lambda parameter ${id}`);
     const depth = this.bindingDepths.get(key) ?? 0;
     for (const subquery of this.open.slice(depth)) {
       subquery.reads++;

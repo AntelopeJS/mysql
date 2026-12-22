@@ -1,15 +1,14 @@
-import assert from "node:assert";
-
 import type { Dialect } from "../../dialect";
 import type { JsonKind, KeyColumnSyntax } from "../../dialect/sql-types";
 import { sql } from "../../statement";
 import type { KeyColumn, ValueKey } from "./paths";
 import { type KeyReference, QualifiedColumn, type ValueReference } from "./sql";
+import { Assert } from "./guards";
 
 /** What the key columns of a table hold, which only an engine that keys an index on them is asked. */
 export function KeyColumnsIn(dialect: Dialect): KeyColumnSyntax {
   const syntax = dialect.sql.json.keyColumns;
-  assert(syntax, `${dialect.name} keys no index on a generated column`);
+  Assert(syntax, () => `${dialect.name} keys no index on a generated column`);
   return syntax;
 }
 

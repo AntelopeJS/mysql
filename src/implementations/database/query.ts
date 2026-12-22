@@ -7,7 +7,7 @@ import { GetDialect, Read, type Row, Write } from "../../connection";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
 import { CompileExpression } from "./expression";
-import { DecodeCell, RowDecoder, type RowValue } from "./result";
+import { CellDecoder, RowDecoder, type RowValue } from "./result";
 import { ApplyStages, CHANGES_STAGE, CompileRelation } from "./pipeline";
 import {
   DuplicateKeyFailure,
@@ -126,9 +126,8 @@ function Lifecycle(stages: QueryStage[]): Promise<LifecycleAnswer> | undefined {
 export function DecodeRows(relation: Relation, rows: Row[]): RowValue[] {
   const projection = relation.projection;
   if (projection) {
-    return rows.map((row) =>
-      DecodeCell(row.get(OUTPUT_COLUMN), projection.type),
-    );
+    const decode = CellDecoder(projection.type);
+    return rows.map((row) => decode(row.get(OUTPUT_COLUMN)));
   }
   const model = RequireOrigin(relation).model;
   const { nullFields } = relation.dialect.sql.rows;
@@ -173,7 +172,7 @@ async function Execute(
         : Rerunning((attempt) =>
             Write(
               attempt > 1 && statement.again
-                ? statement.again
+                ? statement.again()
                 : statement.statement,
             ),
           );

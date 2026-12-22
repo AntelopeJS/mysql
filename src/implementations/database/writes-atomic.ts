@@ -35,7 +35,7 @@ import {
   type WrittenColumn,
   WriteRowSource,
 } from "./writes-shared";
-import { IsString } from "./guards";
+import { Assert, IsString } from "./guards";
 import { ClassifyMember } from "./member";
 
 export const ATOMIC_MUTATION = "atomicMutation";
@@ -60,9 +60,10 @@ function RevisionPredicate(
     ? target.origin.model.fields[revisionField]
     : undefined;
   if (declared) {
-    assert(
+    Assert(
       IsString(expectedRevision),
-      `Missing revision bootstrap is unsupported for declared ${dialect.name} columns: absent and null share SQL NULL`,
+      () =>
+        `Missing revision bootstrap is unsupported for declared ${dialect.name} columns: absent and null share SQL NULL`,
     );
     assert(
       declared.type.kind === "text",

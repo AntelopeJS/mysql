@@ -2,7 +2,7 @@ import type { Readable } from "node:stream";
 import { PoolConnection as CallbackPoolConnection } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
 
-import { ParseRow, type Row, type RowStream } from "../../../driver";
+import { ClientRow, type Row, type RowStream } from "../../../driver";
 import { IsDocument } from "../../../implementations/database/guards";
 import { Bind, type Sql, sql } from "../../../statement";
 import type { Dialect } from "../../types";
@@ -219,7 +219,7 @@ export async function OpenRowStream(
       attempt.failure ??= stream.errored ?? undefined;
       if (IsDocument(row)) {
         attempt.isRead = true;
-        rows.push(ParseRow(Object.entries(row)));
+        rows.push(new ClientRow(row));
       } else if (
         !attempt.isRead &&
         !isLadderSpent &&

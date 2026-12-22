@@ -24,6 +24,7 @@ import {
   ServesCrossInstance,
   type TablePlan,
 } from "./plan";
+import { Assert } from "./guards";
 
 /** Told the name a `CROSS_INSTANCE` read scans a table by. */
 export type CrossInstanceScanNotice = (indexId: string) => void;
@@ -309,29 +310,33 @@ export async function SettleRegistrations(): Promise<void> {
 
 export function GetSchema(schemaId: string): SchemaDefinition {
   const schema = definitions.get(schemaId);
-  assert(schema, MissingSchema(schemaId));
+  Assert(schema, () => MissingSchema(schemaId));
   return schema;
 }
 
 export function GetTable(schemaId: string, tableId: string): TableDefinition {
   const schema = GetSchema(schemaId);
-  assert(Object.hasOwn(schema, tableId), MissingTable(schemaId, tableId));
-  return schema[tableId];
+  if (Object.hasOwn(schema, tableId)) {
+    return schema[tableId];
+  }
+  return assert.fail(MissingTable(schemaId, tableId));
 }
 
 export function GetTableModel(schemaId: string, tableId: string): TableModel {
   const model = schemaModels.get(schemaId);
-  assert(model, MissingSchema(schemaId));
-  assert(Object.hasOwn(model, tableId), MissingTable(schemaId, tableId));
-  return model[tableId];
+  Assert(model, () => MissingSchema(schemaId));
+  if (Object.hasOwn(model, tableId)) {
+    return model[tableId];
+  }
+  return assert.fail(MissingTable(schemaId, tableId));
 }
 
 /** The physical plan of a registered table: its name, columns, key columns and indexes. */
 export function GetTablePlan(schemaId: string, tableId: string): TablePlan {
   const plans = schemaPlans.get(schemaId);
-  assert(plans, MissingSchema(schemaId));
+  Assert(plans, () => MissingSchema(schemaId));
   const plan = plans.get(tableId);
-  assert(plan, MissingTable(schemaId, tableId));
+  Assert(plan, () => MissingTable(schemaId, tableId));
   return plan;
 }
 
@@ -356,7 +361,10 @@ export function GetIndex(
   if (Object.hasOwn(indexes, indexId)) {
     return indexes[indexId];
   }
-  assert(!onlyIndex, `Unknown index '${indexId}' on '${schemaId}.${tableId}'`);
+  Assert(
+    !onlyIndex,
+    () => `Unknown index '${indexId}' on '${schemaId}.${tableId}'`,
+  );
   return { fields: [indexId] };
 }
 
@@ -366,9 +374,11 @@ export function GetCrossInstanceScanNotice(
   tableId: string,
 ): CrossInstanceScanNotice {
   const notices = scanNotices.get(schemaId);
-  assert(notices, MissingSchema(schemaId));
-  assert(Object.hasOwn(notices, tableId), MissingTable(schemaId, tableId));
-  return notices[tableId];
+  Assert(notices, () => MissingSchema(schemaId));
+  if (Object.hasOwn(notices, tableId)) {
+    return notices[tableId];
+  }
+  return assert.fail(MissingTable(schemaId, tableId));
 }
 
 /**
@@ -414,6 +424,6 @@ export async function WaitForUniqueIndexes(
         throw err;
       }
     }
-    assert(definitions.has(schemaId), UnregisteredWhileWaiting(schemaId));
+    Assert(definitions.has(schemaId), () => UnregisteredWhileWaiting(schemaId));
   }
 }

@@ -1,7 +1,7 @@
 import type { Row } from "../../connection";
 import type { RowSyntax } from "../../dialect/sql-types";
 import type { TableModel } from "./fields";
-import type { SqlType } from "./types";
+import type { KeyTypes, SqlType } from "./types";
 import {
   DEFAULT_INSTANCE_ID,
   EXTRA_COLUMN,
@@ -53,66 +53,102 @@ function ReviveTimestamp(value: RowValue): RowValue {
   return Number.isNaN(date.getTime()) ? value : date;
 }
 
-/** Revives, in place, the instants a type declares inside a value that was just parsed. */
-function ReviveValue(value: RowValue, type: SqlType): RowValue {
-  if (value === null || value === undefined) {
-    return value;
-  }
+type Revive = (value: RowValue) => RowValue;
+
+/**
+ * Revives, in place, the instants a type declares inside a value that was just parsed. Answers
+ * nothing for a type that declares none, so most values are not walked.
+ */
+function ReviverOf(type: SqlType): Revive | undefined {
   switch (type.kind) {
     case "timestamp":
-      return ReviveTimestamp(value);
-    case "array":
-      return Array.isArray(value)
-        ? value.map((item) => ReviveValue(item, type.elem))
-        : value;
-    case "json": {
-      if (!type.keys || !IsDocument(value)) {
-        return value;
-      }
-      for (const name of Object.keys(type.keys)) {
-        if (Object.hasOwn(value, name)) {
-          value[name] = ReviveValue(value[name], type.keys[name]);
-        }
-      }
-      return value;
+      return ReviveTimestamp;
+    case "array": {
+      const revive = ReviverOf(type.elem);
+      return (
+        revive &&
+        ((value) =>
+          Array.isArray(value) ? value.map((item) => revive(item)) : value)
+      );
     }
+    case "json":
+      return DocumentReviver(type.keys ?? {});
     default:
-      return value;
+      return undefined;
   }
 }
 
-/** A boolean arrives as the integer 1 or 0, as text where the server typed it a `BIGINT`. */
-function BooleanOf(cell: string | number): boolean {
-  return Number(cell) !== 0;
+function DocumentReviver(keys: KeyTypes): Revive | undefined {
+  const revivers = Object.entries(keys).flatMap(([name, type]) => {
+    const revive = ReviverOf(type);
+    return revive ? [{ name, revive }] : [];
+  });
+  if (revivers.length === 0) {
+    return undefined;
+  }
+  return (value) => {
+    if (IsDocument(value)) {
+      for (const { name, revive } of revivers) {
+        if (Object.hasOwn(value, name)) {
+          value[name] = revive(value[name]);
+        }
+      }
+    }
+    return value;
+  };
+}
+
+/** An instant from its text, or a number the driver answers for an infinite one. */
+function InstantCell(cell: string | number): RowValue {
+  if (IsString(cell)) {
+    return InstantOf(cell);
+  }
+  return Number.isFinite(cell) ? new Date(cell) : cell;
+}
+
+type DecodeHeld = (cell: string | number) => RowValue;
+
+export type Decode = (cell: Cell) => RowValue;
+
+/** Decodes a cell that holds a value. A boolean arrives as 1 or 0, as text where the server typed it a `BIGINT`. */
+function HeldDecoder(type: SqlType): DecodeHeld {
+  switch (type.kind) {
+    case "float":
+      return Number;
+    case "bool":
+      return (cell) => Number(cell) !== 0;
+    case "timestamp":
+      return InstantCell;
+    case "text":
+      return String;
+    case "json":
+    case "array": {
+      const revive = ReviverOf(type);
+      return (cell) => {
+        const parsed = JSON_TEXT.parse(String(cell));
+        return revive ? revive(parsed) : parsed;
+      };
+    }
+  }
 }
 
 /**
- * Decodes one cell as the type the compiler gave it: a number from its text where the server
- * counted it, a boolean from its integer, an instant from its UTC text, JSON from its text.
+ * Decodes the cells of a column as the type the compiler gave it: a number from its text where the
+ * server counted it, a boolean from its integer, an instant from its UTC text, JSON from its text.
  */
+export function CellDecoder(type: SqlType): Decode {
+  const decode = HeldDecoder(type);
+  return (cell) => {
+    if (cell === null || cell === undefined) {
+      return null;
+    }
+    return Buffer.isBuffer(cell) ? cell.toString("utf8") : decode(cell);
+  };
+}
+
+/** One cell decoded as {@link CellDecoder} decodes a column's. */
 export function DecodeCell(cell: Cell, type: SqlType): RowValue {
-  if (cell === null || cell === undefined) {
-    return null;
-  }
-  if (Buffer.isBuffer(cell)) {
-    return cell.toString("utf8");
-  }
-  switch (type.kind) {
-    case "float":
-      return Number(cell);
-    case "bool":
-      return BooleanOf(cell);
-    case "timestamp":
-      if (IsString(cell)) {
-        return InstantOf(cell);
-      }
-      return Number.isFinite(cell) ? new Date(cell) : cell;
-    case "text":
-      return String(cell);
-    case "json":
-    case "array":
-      return ReviveValue(JSON_TEXT.parse(String(cell)), type);
-  }
+  return CellDecoder(type)(cell);
 }
 
 /** The document a decoded overflow cell holds, empty where it holds none. */
@@ -133,7 +169,11 @@ export function RowDecoder(
   table: TableModel,
   nullFields: RowSyntax["nullFields"],
 ): (row: Row) => RowObject {
-  const fields = Object.entries(table.fields);
+  const fields = Object.entries(table.fields).map(([name, spec]) => ({
+    name,
+    column: spec.column,
+    decode: CellDecoder(spec.type),
+  }));
   return (row) => {
     const document: RowObject = {};
     const id = row.get(ID_COLUMN);
@@ -149,8 +189,8 @@ export function RowDecoder(
       document[INSTANCE_COLUMN] = String(instance);
     }
     const overflow = OverflowOf(row.get(EXTRA_COLUMN));
-    for (const [name, spec] of fields) {
-      const value = DecodeCell(row.get(spec.column), spec.type);
+    for (const { name, column, decode } of fields) {
+      const value = decode(row.get(column));
       if (value !== null) {
         document[name] = value;
       } else if (nullFields === "null") {

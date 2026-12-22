@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type {
   QueryStage,
   QueryValue,
@@ -34,7 +33,7 @@ import {
   StageOperand,
 } from "./member";
 import type { Dialect } from "../../dialect";
-import { IsBoolean, IsNumber, IsString } from "./guards";
+import { Assert, IsBoolean, IsNumber, IsString } from "./guards";
 
 /** The JSON null every `null` in a query decodes to: the dialect's one fragment for it. */
 export function NullJson(dialect: Dialect): Compiled {
@@ -236,7 +235,10 @@ export function RecordedLambda(
   index: number,
 ): RecordedFunction {
   const lambda = StageOperand(stage, index);
-  assert(IsLambdaStage(lambda), `Stage '${stage.stage}' requires a callback`);
+  Assert(
+    IsLambdaStage(lambda),
+    () => `Stage '${stage.stage}' requires a callback`,
+  );
   return lambda;
 }
 

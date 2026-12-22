@@ -1,5 +1,13 @@
 import type { Row } from "../../driver";
-import { type Sql, ident, int, join, param, sql } from "../../statement";
+import {
+  Settled,
+  type Sql,
+  ident,
+  int,
+  join,
+  param,
+  sql,
+} from "../../statement";
 import type {
   FeedLoss,
   FeedPosition,
@@ -7,6 +15,7 @@ import type {
   PollRequest,
 } from "../capture";
 import { OptionalUnsignedOf, TextOf } from "../log-cells";
+import { SPELLING } from "./spelling";
 import {
   BIRTH_SEQ,
   HIGH_WATER,
@@ -49,7 +58,8 @@ function Standing(withNewest: boolean): Sql {
   ${withNewest ? NEWEST_SEQ : sql`NULL::bigint`} AS newest_seq`;
 }
 
-export const OPENING = Standing(true);
+export const OPENING = Settled(Standing(true), SPELLING);
+const RESTING = Settled(Standing(false), SPELLING);
 
 /** The rows one poll read: all its snapshot sees, or those up to `through` when its batch was full. */
 interface ReadRows {
@@ -78,6 +88,21 @@ function Unread(log: Sql, read: readonly ReadRows[]): Sql {
   return join(conditions, sql` AND `);
 }
 
+/** Selects the events a feed asks for, before the bounds its position sets. */
+function Events(request: PollRequest): Sql {
+  const ev = ident(request.alias);
+  const scope =
+    request.instance === undefined
+      ? sql``
+      : sql` AND ${ev}.${INSTANCE} = ${param(request.instance)}`;
+  return Settled(
+    sql`SELECT ${ev}.${SEQ} AS seq, ${ev}.${OPERATION} AS op, ${request.old} AS old_side, ${request.new} AS new_side
+  FROM ${LOG} AS ${ev}
+  WHERE ${ev}.${SCHEMA} = ${param(request.table.namespace ?? "")} AND ${ev}.${TABLE} = ${param(request.table.table)}${scope}`,
+    SPELLING,
+  );
+}
+
 /** Counts the transactions below `xid` still open; ids from the snapshot's `xmax` on count as open. */
 function OpenBelow(snapshot: string, xid: bigint): bigint {
   const [, xmax, listed] = snapshot.split(":");
@@ -99,6 +124,8 @@ export class SnapshotPosition implements FeedPosition {
   #read: readonly ReadRows[] = [];
   #fence?: Fence;
   #reaperPass: ReturnType<Row["get"]>;
+  /** The last request a poll was made for, beside the part of its statement that every poll of it repeats. */
+  #asked?: { readonly request: PollRequest; readonly events: Sql };
   /** When a poll next reads the log's newest `seq`, which costs more than the rest of the poll's state. */
   #fenceDueAt = 0;
   /** What {@link SnapshotPosition.#fenceDueAt} becomes once the poll in flight is recorded. */
@@ -127,17 +154,13 @@ export class SnapshotPosition implements FeedPosition {
     this.#nextFenceAt = isFenceDue
       ? now + request.intervalMs
       : this.#fenceDueAt;
+    if (request !== this.#asked?.request) {
+      this.#asked = { request, events: Events(request) };
+    }
     const ev = ident(request.alias);
-    const scope =
-      request.instance === undefined
-        ? sql``
-        : sql` AND ${ev}.${INSTANCE} = ${param(request.instance)}`;
-    const events = sql`SELECT ${ev}.${SEQ} AS seq, ${ev}.${OPERATION} AS op, ${request.old} AS old_side, ${request.new} AS new_side
-  FROM ${LOG} AS ${ev}
-  WHERE ${ev}.${SCHEMA} = ${param(request.table.namespace ?? "")} AND ${ev}.${TABLE} = ${param(request.table.table)}${scope}
-    AND ${ev}.${SEQ} > ${param(this.#watermark.toString())}::bigint AND ${Unread(ev, this.#read)}
+    const events = sql`${this.#asked.events} AND ${ev}.${SEQ} > ${param(this.#watermark.toString())}::bigint AND ${Unread(ev, this.#read)}
   ORDER BY ${ev}.${SEQ} LIMIT ${int(request.limit)}`;
-    return sql`SELECT * FROM (${Standing(isFenceDue)}) AS c LEFT JOIN (${events}) AS e ON true ORDER BY e.seq`;
+    return sql`SELECT * FROM (${isFenceDue ? OPENING : RESTING}) AS c LEFT JOIN (${events}) AS e ON true ORDER BY e.seq`;
   }
 
   public record({ head, last, full }: PollAnswer): FeedLoss | undefined {

@@ -62,12 +62,21 @@ export interface HeldConnection {
 /** Told of one table, as `TableLabel` names it, or of none when any table may have changed. */
 export type Heard = (table?: string) => void;
 
+/** Runs one statement at a time, as a {@link HeldConnection} does. */
+export type StatementRunner = Pick<HeldConnection, "read" | "write">;
+
 /** A pool of connections to one server, through the engine's own client library. */
 export interface Driver {
   readonly dialect: Dialect;
   /** What to change when no connection becomes available, in the names of the client's own options. */
   readonly poolAdvice: string;
   acquire(): Promise<HeldConnection>;
+  /**
+   * Runs statements on a connection that is idle now, which costs less than taking the connection out
+   * of the pool. Answers nothing where none is idle: the caller then takes one, and waits for it.
+   * Absent where a statement needs its connection for more than one round trip.
+   */
+  readonly idle?: () => StatementRunner | undefined;
   /**
    * Tells `heard` of every announcement on `channel`, over a connection of its own, until the
    * function it answers is called. It answers once the server listens, or once a first attempt
@@ -91,49 +100,30 @@ function IsCell(value: unknown): value is Cell {
   );
 }
 
-/** The failure of a cell the module's driver options never produce, of the kind `Object.prototype.toString` names. */
-function UnexpectedCell(column: string, kind: string): Error {
-  return new Error(
-    `Column '${column}' arrived as ${kind}, which the module's driver options never produce`,
-  );
-}
+/** A row as the client library built it, keyed by column. A cell is checked as it is read. */
+export class ClientRow<
+  T extends Readonly<Record<string, unknown>>,
+> implements Row {
+  public constructor(private readonly cells: T) {}
 
-/** Reads the cells of one driver row into a {@link Row}. */
-export function ParseRow(cells: Iterable<readonly [string, unknown]>): Row {
-  const parsed = new Map<string, Cell>();
-  for (const [column, value] of cells) {
-    if (!IsCell(value)) {
-      throw UnexpectedCell(column, Object.prototype.toString.call(value));
-    }
-    parsed.set(column, value);
-  }
-  return parsed;
-}
-
-/** A row whose cells arrive in order, beside the position of each column, which the rows of a result share. */
-export class PositionedRow implements Row {
-  public constructor(
-    private readonly positions: ReadonlyMap<string, number>,
-    private readonly cells: readonly unknown[],
-  ) {}
-
+  /** Refuses a value the module's driver options never produce. */
   public get(column: string): Cell | undefined {
-    const position = this.positions.get(column);
-    return position === undefined ? undefined : this.cell(column, position);
+    if (!Object.hasOwn(this.cells, column)) {
+      return undefined;
+    }
+    const cell = this.cells[column];
+    if (!IsCell(cell)) {
+      const kind = Object.prototype.toString.call(cell);
+      throw new Error(
+        `Column '${column}' arrived as ${kind}, which the module's driver options never produce`,
+      );
+    }
+    return cell;
   }
 
   public entries(): Iterable<readonly [string, Cell]> {
-    return Array.from(
-      this.positions,
-      ([column, position]) => [column, this.cell(column, position)] as const,
+    return Object.keys(this.cells).map(
+      (column) => [column, this.get(column) ?? null] as const,
     );
-  }
-
-  private cell(column: string, position: number): Cell {
-    const cell = this.cells[position];
-    if (!IsCell(cell)) {
-      throw UnexpectedCell(column, Object.prototype.toString.call(cell));
-    }
-    return cell;
   }
 }

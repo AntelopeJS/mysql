@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type { Dialect } from "../../dialect";
 import type { Conversion } from "../../dialect/external";
 import { type Sql, join, sql } from "../../statement";
@@ -16,6 +15,7 @@ import {
   type RowSource,
 } from "./row-source";
 import { type KeyTypes, OPAQUE, TEXT } from "./types";
+import { Assert } from "./guards";
 
 /**
  * The names a row of an external relation answers with, `_id` first when it has a key.
@@ -135,7 +135,7 @@ export class ExternalRowSource implements RowSource {
     const spec = Object.hasOwn(this.table.fields, name)
       ? this.table.fields[name]
       : undefined;
-    assert(spec, `No declared field ${name}`);
+    Assert(spec, () => `No declared field ${name}`);
     if (this.reads === "output" || !spec.native) {
       return { sql: this.column(name), type: spec.type };
     }

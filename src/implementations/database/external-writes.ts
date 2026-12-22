@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import {
   IsQueryStage,
   type QueryStage,
@@ -43,6 +42,7 @@ import { ExternalWriteFailure, InvalidValues } from "./external-errors";
 import { Atomically, InTransaction } from "./transaction";
 import { Assignment, WRITE_ALIAS, type WriteTarget } from "./writes-shared";
 import { ClassifyMember, type DocumentView, StageOperand } from "./member";
+import { Assert } from "./guards";
 
 const SOURCE_ALIAS = "src";
 const AND = sql` AND `;
@@ -176,14 +176,16 @@ function ResetsComputedDefault(assignments: ExternalAssignment[]): boolean {
 }
 
 function DocumentOf(stage: QueryStage): DocumentView {
-  assert(
+  Assert(
     !(IsQueryStage(stage, "update") && UpdatesByFunction(stage)),
-    `The '${stage.stage}' stage on an external relation takes a document, received a function; an expression mapper is not supported on external relations in this version`,
+    () =>
+      `The '${stage.stage}' stage on an external relation takes a document, received a function; an expression mapper is not supported on external relations in this version`,
   );
   const { document, kind } = ClassifyMember(StageOperand(stage, FIRST_OPERAND));
-  assert(
+  Assert(
     document,
-    `The '${stage.stage}' stage on an external relation takes a document, received ${kind}; an expression mapper is not supported on external relations in this version`,
+    () =>
+      `The '${stage.stage}' stage on an external relation takes a document, received ${kind}; an expression mapper is not supported on external relations in this version`,
   );
   return document;
 }
@@ -259,7 +261,7 @@ export function CompileExternalWrite(
   context: DecodingContext,
 ): ExternalWrite {
   const compile = EXTERNAL_WRITES.get(stage.stage);
-  assert(compile, `Unsupported write stage '${stage.stage}'`);
+  Assert(compile, () => `Unsupported write stage '${stage.stage}'`);
   return compile(target, stage, context);
 }
 

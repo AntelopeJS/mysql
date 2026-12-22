@@ -4,7 +4,12 @@ import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import { Logger } from "../../logger";
 import type { Sql } from "../../statement";
 import type { Dialect } from "../../dialect";
-import type { FeedGap, FeedLoss, FeedPosition } from "../../dialect/capture";
+import type {
+  FeedGap,
+  FeedLoss,
+  FeedPosition,
+  PollRequest,
+} from "../../dialect/capture";
 import { StateOf } from "../../dialect/log-cells";
 import { TableLabel } from "../../dialect/names";
 import { GetOptions, IsExternal, type ResolvedOptions } from "../../config";
@@ -107,6 +112,8 @@ interface FeedState {
   chain: Promise<unknown>;
   target?: FeedTarget;
   plan?: FeedPlan;
+  /** What each poll asks for, until the plan or the size of a batch changes. */
+  request?: PollRequest;
   /** The declaration `plan` was compiled from, which a registration of the table replaces. */
   model?: TableModel;
   position?: FeedPosition;
@@ -292,13 +299,14 @@ async function Poll(
 ): Promise<void> {
   const { target, plan, position } = state;
   const limit = state.narrow ? NARROW_LIMIT : options.changeBatchSize;
-  const statement = position.poll(
-    RequestOf(plan, target, limit, options.changePollIntervalMs),
+  state.request ??= RequestOf(
+    plan,
+    target,
+    limit,
+    options.changePollIntervalMs,
   );
-  const { head, scanned } = ReadPoll(
-    await state.env.read(statement),
-    plan.type,
-  );
+  const rows = await state.env.read(position.poll(state.request));
+  const { head, scanned } = ReadPoll(rows, plan.decode);
   const full = scanned.length >= limit;
   const loss = position.record({ head, last: scanned.at(-1)?.seq, full });
   if (loss) {
@@ -329,6 +337,7 @@ async function Polled(
   if (origin.model !== state.model) {
     state.plan = CompileFeed(Between(stages), origin, state.env.dialect());
     state.model = origin.model;
+    state.request = undefined;
   }
   return Poll(reqId, state, options);
 }
@@ -435,6 +444,7 @@ async function Opened(
 function Deepened(reqId: number, state: OpenFeed): void {
   if (!state.narrow) {
     state.narrow = true;
+    state.request = undefined;
     state.full = true;
     return;
   }

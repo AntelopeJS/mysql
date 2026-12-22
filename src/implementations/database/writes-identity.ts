@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import {
   IsQueryStage,
   type QueryStage,
@@ -48,6 +47,7 @@ import {
   type WrittenColumn,
 } from "./writes-shared";
 import { ClassifyMember, type DocumentView, StageOperand } from "./member";
+import { Assert } from "./guards";
 
 /** Neither `update` nor `replace` is keyed by its payload: an `_id` it names states a target. */
 const CHANGED: PayloadOptions = { id: ID_AS_ASSERTION };
@@ -69,16 +69,19 @@ function RowsOf(target: WriteTarget, readAlias: string): TargetedRows {
   };
 }
 
-/** The statement that writes `rows`, and the one it runs as again where the engine has writers take turns. */
+/** The statement that writes `rows`, and what builds the one it runs as again where the engine has writers take turns. */
 function InTurn(
   target: WriteTarget,
   rows: TargetedRows,
   write: (rows: TargetedRows) => Sql,
-): { readonly statement: Sql; readonly again?: Sql } {
+): { readonly statement: Sql; readonly again?: () => Sql } {
   const { turns } = target.relation.dialect.sql.writes;
   return turns === undefined || target.relation.single
     ? { statement: write(rows) }
-    : { statement: write(turns.first(rows)), again: write(turns.again(rows)) };
+    : {
+        statement: write(turns.first(rows)),
+        again: () => write(turns.again(rows)),
+      };
 }
 
 /**
@@ -129,9 +132,10 @@ function RequireAddressedRow(
   stage: QueryStage,
   identity: Compiled | undefined,
 ): void {
-  assert(
+  Assert(
     target.relation.single || !identity,
-    `The '${stage.stage}' stage was given a payload naming '${ID_COLUMN}' over a selection of many rows: address the row with get(${ID_COLUMN}) first, or leave '${ID_COLUMN}' out of the payload`,
+    () =>
+      `The '${stage.stage}' stage was given a payload naming '${ID_COLUMN}' over a selection of many rows: address the row with get(${ID_COLUMN}) first, or leave '${ID_COLUMN}' out of the payload`,
   );
 }
 
@@ -166,9 +170,9 @@ function UpdateStatement(
 
 function ChangedDocument(stage: QueryStage): DocumentView {
   const { document, kind } = ClassifyMember(StageOperand(stage, FIRST_OPERAND));
-  assert(
+  Assert(
     document,
-    `The '${stage.stage}' stage takes a document, received ${kind}`,
+    () => `The '${stage.stage}' stage takes a document, received ${kind}`,
   );
   return document;
 }
@@ -212,9 +216,10 @@ function UpdatedColumns(
   if (extra) {
     written.push({ column: EXTRA_COLUMN, value: extra });
   }
-  assert(
+  Assert(
     written.length > 0,
-    `The '${stage.stage}' stage was given a payload with nothing to write: name a field to set, or set one to undefined to remove it`,
+    () =>
+      `The '${stage.stage}' stage was given a payload with nothing to write: name a field to set, or set one to undefined to remove it`,
   );
   return written;
 }
@@ -317,9 +322,10 @@ function MappedColumns(
       DecodeValue(body, context),
     ),
   );
-  assert(
+  Assert(
     document,
-    `The '${stage.stage}' stage was given a mapper that returned nothing: return the document the rows become`,
+    () =>
+      `The '${stage.stage}' stage was given a mapper that returned nothing: return the document the rows become`,
   );
   const sets = [...DeclaredColumns(model), EXTRA_COLUMN];
   const [column] = FreeNames(target.origin, ["doc"]);
@@ -340,9 +346,9 @@ function MappedColumns(
  * `CROSS_INSTANCE`, since `_instance` is never assigned and each row keeps its own instance.
  */
 export const UpdateWrite: WriteCompiler = (target, stage, context) => {
-  assert(
+  Assert(
     IsQueryStage(stage, "update"),
-    `The '${stage.stage}' stage is not an update`,
+    () => `The '${stage.stage}' stage is not an update`,
   );
   const rows = RowsOf(target, context.nextAlias());
   const changed = UpdatesByFunction(stage)

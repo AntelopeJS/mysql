@@ -14,6 +14,7 @@ import {
   IsReadOnly,
   ReadOnlyReason,
 } from "./external-types";
+import { Assert } from "./guards";
 
 /** Which statement a payload is split for: the three treat keys and absences differently. */
 export type ExternalWriteMode = "insert" | "update" | "replace";
@@ -277,7 +278,7 @@ function TakeField(walk: ExternalWalk, name: string, value: Member): void {
   const spec = Object.hasOwn(walk.model.fields, name)
     ? walk.model.fields[name]
     : undefined;
-  assert(spec, `No declared field ${name}`);
+  Assert(spec, () => `No declared field ${name}`);
   const supplied = value.kind !== "absent" && value.kind !== "null";
   const descriptor = spec.native;
   assert(descriptor, "An external field needs the column it was resolved to");

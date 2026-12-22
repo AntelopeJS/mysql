@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { InsertWrite } from "./writes-insert";
@@ -11,6 +10,7 @@ import type {
   WriteTarget,
 } from "./writes-shared";
 import { type Relation, RequireOrigin } from "./relation";
+import { Assert } from "./guards";
 
 /**
  * One terminal stage, and whether it reads the rows it is applied to: a write that ignores the
@@ -53,9 +53,10 @@ const WRITE_STAGES = new Map<string, WriteSpec>([
 
 function RefuseWrites(stages: QueryStage[]): void {
   for (const stage of stages) {
-    assert(
+    Assert(
       !WRITE_STAGES.has(stage.stage),
-      `The '${stage.stage}' stage writes and can only be the last stage of a query`,
+      () =>
+        `The '${stage.stage}' stage writes and can only be the last stage of a query`,
     );
   }
 }
@@ -99,6 +100,6 @@ export function CompileWrite(
   context: DecodingContext,
 ): WriteStatement {
   const spec = WRITE_STAGES.get(stage.stage);
-  assert(spec, `Unsupported write stage '${stage.stage}'`);
+  Assert(spec, () => `Unsupported write stage '${stage.stage}'`);
   return spec.compile(target, stage, context);
 }

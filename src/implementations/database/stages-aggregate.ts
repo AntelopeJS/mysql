@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { type Sql, sql } from "../../statement";
@@ -10,7 +9,7 @@ import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import { CurrentValue, type Relation, SetProjection } from "./relation";
 import { AbsorbOrder, HasFlag, type RelationFlag } from "./render";
 import { Prepare } from "./wrap";
-import { IsString } from "./guards";
+import { Assert, IsString } from "./guards";
 import { OptionsOf } from "./utils";
 
 /**
@@ -51,9 +50,9 @@ export function NamedField(stage: QueryStage): string | undefined {
   if (field === undefined) {
     return undefined;
   }
-  assert(
+  Assert(
     IsString(field),
-    `The '${stage.stage}' stage was given a field that is not a name`,
+    () => `The '${stage.stage}' stage was given a field that is not a name`,
   );
   return field;
 }
