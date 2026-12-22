@@ -2,8 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { Sql } from "../../statement";
 import type { ChangeLogTables, Dialect, InstancesTable } from "../../dialect";
-import { GetSchemaPrefix } from "../../connection";
-import { MysqlIdentifier } from "./identifier";
+import { GetDialect, GetSchemaPrefix } from "../../connection";
 
 /**
  * The table every schema's named instances are recorded in. It is shared by every schema and
@@ -44,5 +43,5 @@ export function RegistryStatements(dialect: Dialect): readonly Sql[] {
  * fitted to an identifier, so two deployments with different prefixes never share an entry.
  */
 export function SchemaKey(schemaId: string): string {
-  return MysqlIdentifier(`${GetSchemaPrefix()}${schemaId}`);
+  return GetDialect().names.fit(`${GetSchemaPrefix()}${schemaId}`);
 }

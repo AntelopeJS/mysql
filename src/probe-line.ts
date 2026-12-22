@@ -234,7 +234,8 @@ class Line {
     const client = this.connection.promise();
     return {
       dialect,
-      read: (statement) => this.answer(ReadRows(client, statement)),
+      read: (statement) =>
+        this.answer(ReadRows(client, statement, dialect.spelling)),
       prepares: (statement) =>
         this.answer(PreparesOn(client, dialect, statement)),
     };
@@ -314,7 +315,7 @@ async function Inspect(line: Line): Promise<ProbeAnswer> {
   line.reach("signed-in");
   const started = performance.now();
   const [cells] = await line.answer(
-    client.query<RowDataPacket[]>(Bind(ACCOUNT).sql),
+    client.query<RowDataPacket[]>(Bind(ACCOUNT, DIALECTS.mysql.spelling).sql),
   );
   const account = cells[0] && ParseRow(Object.entries(cells[0]));
   const signedIn: Pick<SignedIn, "outcome" | "latencyMs" | "user"> = {
@@ -333,8 +334,12 @@ async function Inspect(line: Line): Promise<ProbeAnswer> {
   }
   const dialect = DIALECTS[DetectDialect(Text(account, "version") ?? "")];
   try {
-    await line.answer(client.query(Bind(dialect.session.pin({})).sql));
-    await line.answer(client.query(Bind(LockWait(line.timeoutMs)).sql));
+    await line.answer(
+      client.query(Bind(dialect.session.pin({}), dialect.spelling).sql),
+    );
+    await line.answer(
+      client.query(Bind(LockWait(line.timeoutMs), dialect.spelling).sql),
+    );
     const session = line.session(dialect);
     const rows = await ReadRelationAccess(session, [database]);
     return {

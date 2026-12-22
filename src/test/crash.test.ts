@@ -197,8 +197,8 @@ function Plan(schemaId: string, definition: TableDefinition): TablePlan {
     schemaId,
     "items",
     definition,
-    ParseTable(definition, `${schemaId}.items`),
-    { prefix: GetSchemaPrefix(), session: GetDialect().session },
+    ParseTable(definition, `${schemaId}.items`, GetDialect().names),
+    { prefix: GetSchemaPrefix(), dialect: GetDialect() },
   ).plan;
 }
 

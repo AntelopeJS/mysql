@@ -1,6 +1,7 @@
 import { expect } from "chai";
 
-import { Bind, type Sql, ident, int, param, sql } from "../statement";
+import { type Sql, ident, int, param, sql } from "../statement";
+import { Bind } from "./bind";
 import { AcquireConnection, GetDialect, Read } from "../connection";
 import { OpenRowStream } from "../implementations/database/row-stream";
 import { Run } from "./tables";

@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import type { TableDefinition } from "@antelopejs/interface-database/schema";
 
-import { Bind } from "../../statement";
+import { Bind } from "../bind";
 import { DIALECTS, type ObservedTable } from "../../dialect";
 import { ParseTable } from "../../implementations/database/fields";
 import {
@@ -36,8 +36,8 @@ function Plan(definition: TableDefinition): TablePlan {
     "shop",
     "items",
     definition,
-    ParseTable(definition, "shop.items"),
-    { prefix: "", session: MYSQL.session },
+    ParseTable(definition, "shop.items", MYSQL.names),
+    { prefix: "", dialect: MYSQL },
   ).plan;
 }
 

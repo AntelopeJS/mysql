@@ -13,7 +13,8 @@ import {
   GetSchemaPrefix,
   Read,
 } from "../connection";
-import { Bind, ident, lit, sql } from "../statement";
+import { ident, lit, sql } from "../statement";
+import { Bind } from "./bind";
 import { GetOptions, type ResolvedOptions } from "../config";
 import { SchemaKey } from "../implementations/database/registry";
 import { ParseTable } from "../implementations/database/fields";
@@ -152,8 +153,8 @@ describe("a convergence step that meets another session", function () {
       schemaId,
       "items",
       CONTENDED.items,
-      ParseTable(CONTENDED.items, `${schemaId}.items`),
-      { prefix: GetSchemaPrefix(), session: GetDialect().session },
+      ParseTable(CONTENDED.items, `${schemaId}.items`, GetDialect().names),
+      { prefix: GetSchemaPrefix(), dialect: GetDialect() },
     ).plan;
     const connection = await AcquireConnection();
     const session = SessionOf(connection);

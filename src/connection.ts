@@ -9,7 +9,7 @@ import {
 } from "mysql2/promise";
 
 import { Logger } from "./logger";
-import { Bind, type Sql, sql } from "./statement";
+import { Bind, type Spelling, type Sql, sql } from "./statement";
 import { ANY_ENGINE, DIALECTS, type Dialect, DetectDialect } from "./dialect";
 import { DescribeConnectFailure } from "./connect-failure";
 import { ReadGrowingSortBuffer } from "./sort-buffer";
@@ -171,8 +171,9 @@ export function Uncapped(statement: Sql): Sql {
 export async function ReadRows(
   connection: Connection,
   statement: Sql,
+  spelling: Spelling,
 ): Promise<Row[]> {
-  const bound = Bind(statement);
+  const bound = Bind(statement, spelling);
   const [rows] = await connection.execute<RowDataPacket[]>(bound.sql, [
     ...bound.args,
   ]);
@@ -180,7 +181,7 @@ export async function ReadRows(
 }
 
 function ReadOn(connection: PoolConnection, statement: Sql): Promise<Row[]> {
-  return ReadRows(connection, Uncapped(statement));
+  return ReadRows(connection, Uncapped(statement), GetDialect().spelling);
 }
 
 async function DetectedDialect(
@@ -190,7 +191,11 @@ async function DetectedDialect(
   if (setting !== "auto") {
     return DIALECTS[setting];
   }
-  const [row] = await ReadOn(connection, VERSION_QUERY);
+  const [row] = await ReadRows(
+    connection,
+    VERSION_QUERY,
+    DIALECTS.mysql.spelling,
+  );
   return DIALECTS[DetectDialect(String(row.get("version")))];
 }
 
@@ -200,7 +205,9 @@ async function Pin(connection: PoolConnection, engine: Dialect) {
     return;
   }
   const settings = { statementTimeoutMs: GetOptions().statementTimeoutMs };
-  await connection.query(Bind(engine.session.pin(settings)).sql);
+  await connection.query(
+    Bind(engine.session.pin(settings), engine.spelling).sql,
+  );
   pinned.add(connection.connection);
 }
 
@@ -430,7 +437,8 @@ export async function AcquireUncapped(): Promise<PoolConnection> {
     return connection;
   }
   try {
-    await connection.query(Bind(GetDialect().session.statementTimeout(0)).sql);
+    const { session, spelling } = GetDialect();
+    await connection.query(Bind(session.statementTimeout(0), spelling).sql);
   } catch (err) {
     connection.destroy();
     throw err;
@@ -447,9 +455,8 @@ export async function ReleaseCapped(connection: PoolConnection): Promise<void> {
   try {
     const cap = GetOptions().statementTimeoutMs;
     if (cap) {
-      await connection.query(
-        Bind(GetDialect().session.statementTimeout(cap)).sql,
-      );
+      const { session, spelling } = GetDialect();
+      await connection.query(Bind(session.statementTimeout(cap), spelling).sql);
     }
   } catch {
     connection.destroy();
@@ -518,7 +525,7 @@ export async function PreparesOn(
   engine: Dialect,
   statement: Sql,
 ): Promise<boolean> {
-  const bound = Bind(statement);
+  const bound = Bind(statement, engine.spelling);
   try {
     await connection.prepare(bound.sql);
     connection.unprepare(bound.sql);
@@ -549,7 +556,7 @@ async function WriteOn(
   connection: PoolConnection,
   statement: Sql,
 ): Promise<number> {
-  const bound = Bind(Uncapped(statement));
+  const bound = Bind(Uncapped(statement), GetDialect().spelling);
   let result: ResultSetHeader;
   try {
     [result] = await connection.execute<ResultSetHeader>(bound.sql, [

@@ -1,7 +1,8 @@
 import { expect } from "chai";
 
 import { DIALECTS } from "../../dialect";
-import { Bind, param, sql } from "../../statement";
+import { param, sql } from "../../statement";
+import { Bind } from "../bind";
 
 const { json, scalar, time } = DIALECTS.mysql.sql;
 

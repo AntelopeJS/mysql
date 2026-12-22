@@ -1,6 +1,5 @@
-import type { SessionSyntax } from "../../dialect";
+import type { Dialect, NamingSyntax } from "../../dialect";
 import type { TableModel } from "./fields";
-import { KeyColumnName } from "./identifier";
 import { IsJsonBacked, KeyTypesOf, type SqlType } from "./types";
 import {
   EXTRA_COLUMN,
@@ -297,48 +296,57 @@ function HasText(draft: Draft): boolean {
 }
 
 /** The name and the signature of a key column, from everything its definition depends on. */
-function Named(source: string, path: JsonPath, signature: string) {
+function Named(
+  names: NamingSyntax,
+  source: string,
+  path: JsonPath,
+  signature: string,
+) {
   const words = source === EXTRA_COLUMN ? path : [source, ...path];
   const definition = `${SIGNATURE_PREFIX}:${signature}:${source}:${JSON.stringify(path)}`;
-  return { name: KeyColumnName(words, definition), definition };
+  return { name: names.keyColumn(words, definition), definition };
 }
 
 function ScalarColumnOf(
+  names: NamingSyntax,
   source: string,
   path: JsonPath,
   read: ScalarRead,
 ): ScalarKeyColumn {
-  return { ...Named(source, path, read), source, path, read };
+  return { ...Named(names, source, path, read), source, path, read };
 }
 
 function TextColumnOf(
+  names: NamingSyntax,
   source: string,
   path: JsonPath,
   read: TextRead,
   fit: KeyFit,
 ): TextKeyColumn {
   const signature = `${read}:${fit.kind}:${fit.width}`;
-  return { ...Named(source, path, signature), source, path, read, fit };
+  return { ...Named(names, source, path, signature), source, path, read, fit };
 }
 
 function KeyColumnOf(
+  names: NamingSyntax,
   draft: Extract<Draft, { kind: "key" }>,
   fit: KeyFit,
 ): KeyColumn {
   const { source, path, read } = draft;
   return IsTextRead(read)
-    ? TextColumnOf(source, path, read, fit)
-    : ScalarColumnOf(source, path, read);
+    ? TextColumnOf(names, source, path, read, fit)
+    : ScalarColumnOf(names, source, path, read);
 }
 
 function ValueKeyOf(
+  names: NamingSyntax,
   draft: Extract<Draft, { kind: "value" }>,
   fit: KeyFit,
 ): ValueKey {
   const { source, path } = draft;
   return {
-    text: TextColumnOf(source, path, "ranked-text", fit),
-    number: ScalarColumnOf(source, path, "ranked-number"),
+    text: TextColumnOf(names, source, path, "ranked-text", fit),
+    number: ScalarColumnOf(names, source, path, "ranked-number"),
   };
 }
 
@@ -375,16 +383,16 @@ export function KeyColumnsOf(part: KeyPart): KeyColumn[] {
 function TextWidth(
   indexId: string,
   drafts: readonly Draft[],
-  session: SessionSyntax,
+  { keyBudgetBytes }: Dialect["session"],
 ): number {
   const fixed = drafts.reduce((sum, draft) => sum + DraftBytes(draft), 0);
   const textParts = drafts.filter(HasText).length;
-  const remaining = session.keyBudgetBytes - INSTANCE_BYTES - fixed;
+  const remaining = keyBudgetBytes - INSTANCE_BYTES - fixed;
   const width =
     textParts === 0 ? 0 : Math.floor(remaining / BYTES_PER_CHAR / textParts);
   if (remaining < 0 || (textParts > 0 && width < 1)) {
     throw new Error(
-      `Index '${indexId}' needs ${INSTANCE_BYTES} bytes for the instance and ${fixed} for its fixed-width fields, which leaves ${remaining} of the ${session.keyBudgetBytes}-byte key for ${textParts} text field(s); drop a field from the index`,
+      `Index '${indexId}' needs ${INSTANCE_BYTES} bytes for the instance and ${fixed} for its fixed-width fields, which leaves ${remaining} of the ${keyBudgetBytes}-byte key for ${textParts} text field(s); drop a field from the index`,
     );
   }
   return width;
@@ -399,7 +407,7 @@ export function KeyParts(
   fields: readonly string[],
   unique: boolean,
   model: TableModel,
-  session: SessionSyntax,
+  { names, session }: Dialect,
 ): KeyPart[] {
   const drafts = fields.map((field) =>
     DraftOf(ResolveIndexField(indexId, field, model)),
@@ -414,9 +422,9 @@ export function KeyParts(
       case "stored":
         return { kind: "stored", field, column: draft.column };
       case "value":
-        return { kind: "value", field, key: ValueKeyOf(draft, fit) };
+        return { kind: "value", field, key: ValueKeyOf(names, draft, fit) };
       case "key":
-        return { kind: "key", field, key: KeyColumnOf(draft, fit) };
+        return { kind: "key", field, key: KeyColumnOf(names, draft, fit) };
     }
   });
 }

@@ -1,8 +1,7 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { ident, param, sql } from "../../statement";
-import { GetSchemaPrefix, Read } from "../../connection";
-import { TableName } from "./identifier";
+import { GetDialect, GetSchemaPrefix, Read } from "../../connection";
 import { OnDedicatedSession } from "./locks";
 import { INSTANCES, SchemaKey } from "./registry";
 import {
@@ -51,11 +50,12 @@ export async function DestroyInstance(
   stage: QueryStage,
 ): Promise<void> {
   const instanceId = param(NormalizeInstanceId("destroyInstance", stage));
+  const { names } = GetDialect();
   const prefix = GetSchemaPrefix();
   await OnDedicatedSession(async (session) => {
     await session.apply(sql`START TRANSACTION`);
     for (const tableId of tableIds) {
-      const table = ident(TableName(prefix, schemaId, tableId));
+      const table = ident(names.table(prefix, schemaId, tableId));
       await session.write(
         sql`DELETE FROM ${table} WHERE ${ident(INSTANCE_COLUMN)} = ${instanceId}`,
       );

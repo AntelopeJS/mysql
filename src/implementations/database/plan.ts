@@ -4,7 +4,7 @@ import type {
   TableDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import type { SessionSyntax } from "../../dialect";
+import type { Dialect, NamingSyntax } from "../../dialect";
 import { IsArray, type SqlType } from "./types";
 import {
   type KeyColumn,
@@ -14,7 +14,6 @@ import {
   type ValueKey,
 } from "./paths";
 import { PhysicalOrder, type SchemaModel, type TableModel } from "./fields";
-import { CrossInstanceIndexName, IndexName, TableName } from "./identifier";
 import {
   EXTRA_COLUMN,
   ID_COLUMN,
@@ -82,10 +81,10 @@ export interface SchemaPlan {
   readonly refusals: readonly IndexRefusal[];
 }
 
-/** What a plan depends on beyond the declaration: the table prefix and the engine's limits. */
+/** What a plan depends on beyond the declaration: the table prefix, and the engine's names and limits. */
 export interface PlanContext {
   readonly prefix: string;
-  readonly session: SessionSyntax;
+  readonly dialect: Dialect;
 }
 
 const SIGNATURE_PREFIX = "antelopejs:1";
@@ -225,13 +224,13 @@ function KeyColumnCount(part: KeyPart): number {
 function TooManyKeyColumns(
   parts: readonly KeyPart[],
   unique: boolean,
-  session: SessionSyntax,
+  { maxKeyColumns }: Dialect["session"],
 ): string | undefined {
   const columns = parts.reduce((sum, part) => sum + KeyColumnCount(part), 0);
-  if (columns <= session.maxKeyColumns) {
+  if (columns <= maxKeyColumns) {
     return undefined;
   }
-  const reason = `it needs ${columns} key columns with the instance, past the ${session.maxKeyColumns} the engine allows in one index, since a field of no declared type takes two; declare the type of some of its fields, or index fewer`;
+  const reason = `it needs ${columns} key columns with the instance, past the ${maxKeyColumns} the engine allows in one index, since a field of no declared type takes two; declare the type of some of its fields, or index fewer`;
   return unique
     ? `${reason}. Until then nothing refuses a duplicate of its key`
     : reason;
@@ -242,8 +241,9 @@ function PlanIndex(
   indexId: string,
   index: IndexDefinition,
   model: TableModel,
-  session: SessionSyntax,
+  dialect: Dialect,
 ): PlannedIndex {
+  const { names, session } = dialect;
   const fields = IndexFields(indexId, index);
   const unique = index.unique === true;
   const elements = ElementPartOf(fields, index, model);
@@ -260,21 +260,21 @@ function PlanIndex(
   }
   const parts = elements
     ? [elements]
-    : KeyParts(indexId, fields, unique, model, session);
+    : KeyParts(indexId, fields, unique, model, dialect);
   const refusal = TooManyKeyColumns([INSTANCE_PART, ...parts], unique, session);
   if (refusal !== undefined) {
     return { indexes: [], refusal };
   }
   const scoped = PhysicalIndex(
     indexId,
-    IndexName(indexId),
+    names.index(indexId),
     [INSTANCE_PART, ...parts],
     unique,
   );
   if (!ServesCrossInstance(index)) {
     return { indexes: [scoped] };
   }
-  const twin = PhysicalIndex(indexId, CrossInstanceIndexName(indexId), parts);
+  const twin = PhysicalIndex(indexId, names.twin(indexId), parts);
   return { indexes: [scoped, twin] };
 }
 
@@ -307,11 +307,14 @@ export function ElementColumns(plan: TablePlan): string[] {
   return [...new Set(columns)];
 }
 
-/** Refuses two names MySQL would read as one: names compare without case. */
-function AssertDistinct(claims: readonly (readonly [string, string])[]): void {
+/** Refuses two names the engine would read as one. */
+function AssertDistinct(
+  names: NamingSyntax,
+  claims: readonly (readonly [string, string])[],
+): void {
   const owners = new Map<string, string>();
   for (const [name, claimant] of claims) {
-    const folded = name.toLowerCase();
+    const folded = names.fold(name);
     const owner = owners.get(folded);
     if (owner !== undefined) {
       throw new Error(
@@ -326,8 +329,8 @@ function AssertDistinct(claims: readonly (readonly [string, string])[]): void {
  * Rejects a table whose columns, or whose indexes, do not all get distinct names: a key column
  * named like a declared column, or two index ids that differ only in case or in their cut tail.
  */
-function AssertDistinctNames(plan: TablePlan): void {
-  AssertDistinct([
+function AssertDistinctNames(names: NamingSyntax, plan: TablePlan): void {
+  AssertDistinct(names, [
     ...plan.columns.map(
       (column) => [column.name, `column '${column.name}'`] as const,
     ),
@@ -336,6 +339,7 @@ function AssertDistinctNames(plan: TablePlan): void {
     ),
   ]);
   AssertDistinct(
+    names,
     plan.indexes.map(
       (index) =>
         [index.name, `index '${index.id}' on table '${plan.tableId}'`] as const,
@@ -352,7 +356,7 @@ export function BuildTablePlan(
   tableId: string,
   definition: TableDefinition,
   model: TableModel,
-  context: PlanContext,
+  { prefix, dialect }: PlanContext,
 ): PlannedTable {
   const declared: ColumnPlan[] = Object.entries(model.fields).map(
     ([field, spec]) => ({
@@ -365,13 +369,7 @@ export function BuildTablePlan(
   const refusals: IndexRefusal[] = [];
   const indexes = Object.entries(definition.indexes ?? {}).flatMap(
     ([indexId, index]) => {
-      const planned = PlanIndex(
-        tableId,
-        indexId,
-        index,
-        model,
-        context.session,
-      );
+      const planned = PlanIndex(tableId, indexId, index, model, dialect);
       if (planned.refusal !== undefined) {
         refusals.push({
           table: tableId,
@@ -385,12 +383,12 @@ export function BuildTablePlan(
   const plan: TablePlan = {
     schemaId,
     tableId,
-    table: TableName(context.prefix, schemaId, tableId),
+    table: dialect.names.table(prefix, schemaId, tableId),
     columns: PhysicalOrder(ID_PLAN, INSTANCE_PLAN, declared, EXTRA_PLAN),
     keyColumns: DistinctKeyColumns(indexes),
     indexes,
   };
-  AssertDistinctNames(plan);
+  AssertDistinctNames(dialect.names, plan);
   return { plan, refusals };
 }
 
@@ -410,6 +408,7 @@ export function BuildSchemaPlan(
   );
   const tables = built.map(({ plan }) => plan);
   AssertDistinct(
+    context.dialect.names,
     tables.map((plan) => [plan.table, `table '${plan.tableId}'`] as const),
   );
   return { tables, refusals: built.flatMap(({ refusals }) => refusals) };

@@ -1,4 +1,5 @@
-import { Bind, type Sql } from "../../../src/statement";
+import type { Sql } from "../../../src/statement";
+import { Bind } from "../../../src/test/bind";
 import type { Row } from "../../../src/connection";
 import { DIALECTS, type ChangeOperation } from "../../../src/dialect";
 import type { ConvergenceSession } from "../../../src/implementations/database/locks";
@@ -30,9 +31,9 @@ const ORIGIN: TableOrigin = {
   schemaId: SCHEMA_ID,
   tableId: TABLE_ID,
   model: { fields: {} },
-  plan: BuildTablePlan(SCHEMA_ID, TABLE_ID, DEFINITION, ParseTable(DEFINITION, `${SCHEMA_ID}.${TABLE_ID}`), {
+  plan: BuildTablePlan(SCHEMA_ID, TABLE_ID, DEFINITION, ParseTable(DEFINITION, `${SCHEMA_ID}.${TABLE_ID}`, DIALECTS.mysql.names), {
     prefix: "",
-    session: DIALECTS.mysql.session,
+    dialect: DIALECTS.mysql,
   }).plan,
   index: (name) => [name],
 };

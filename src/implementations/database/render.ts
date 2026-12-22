@@ -152,7 +152,8 @@ function OrderByClause(relation: Relation): Sql | undefined {
 export function AbsorbOrder(relation: Relation): void {
   const terms = OrderTerms(relation);
   assert(
-    terms === undefined || Bind(terms).args.length === 0,
+    terms === undefined ||
+      Bind(terms, relation.dialect.spelling).args.length === 0,
     "An order term must carry no bound value, since absorbing an aggregate discards it",
   );
   relation.orderBy = [];

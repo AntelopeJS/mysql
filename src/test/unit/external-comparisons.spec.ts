@@ -7,7 +7,7 @@ import {
 
 import { DIALECTS } from "../../dialect";
 import type { CatalogColumn } from "../../dialect/external";
-import { Bind } from "../../statement";
+import { Bind } from "../bind";
 import { Render } from "../../implementations/database/render";
 import { BuildRoot } from "../../implementations/database/selection";
 import { DecodingContext } from "../../implementations/database/context";

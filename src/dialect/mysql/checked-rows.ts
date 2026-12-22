@@ -1,12 +1,5 @@
-import {
-  Bind,
-  MAX_IDENTIFIER_CHARS,
-  type Sql,
-  ident,
-  int,
-  lit,
-  sql,
-} from "../../statement";
+import { Bind, type Sql, ident, int, lit, sql } from "../../statement";
+import { MAX_IDENTIFIER_CHARS, SPELLING } from "./spelling";
 
 /**
  * A call MariaDB can answer with a warning a read fails on: a JSON function, which MariaDB 11.8
@@ -40,7 +33,7 @@ const CHECK = lit("raised a warning".padEnd(MAX_IDENTIFIER_CHARS + 1, "_"));
  * warning more.
  */
 export function CheckedRows(statement: Sql, tolerated: number): Sql {
-  if (!MAY_WARN.test(Bind(statement).sql)) {
+  if (!MAY_WARN.test(Bind(statement, SPELLING).sql)) {
     return statement;
   }
   const twice = sql`(VALUES (1), (2)) AS ${ident("twice")}`;

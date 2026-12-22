@@ -8,7 +8,6 @@ import type {
 } from "../capture";
 import {
   Bind,
-  MAX_IDENTIFIER_CHARS,
   type Sql,
   ident,
   int,
@@ -17,6 +16,7 @@ import {
   param,
   sql,
 } from "../../statement";
+import { MAX_IDENTIFIER_CHARS, SPELLING } from "./spelling";
 import {
   BOOL,
   FLOAT,
@@ -199,7 +199,7 @@ const BOUNDED_TEXT = /^varchar\(\d+\)$/;
 function LoggedTypes(syntax: SqlSyntax): ReadonlyMap<string, SqlType> {
   return new Map(
     [TEXT, FLOAT, BOOL, TIMESTAMP, OPAQUE].map((type) => [
-      Bind(syntax.physical(type)).sql.toLowerCase(),
+      Bind(syntax.physical(type), SPELLING).sql.toLowerCase(),
       type,
     ]),
   );

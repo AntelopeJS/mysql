@@ -2,7 +2,8 @@ import { expect } from "chai";
 import type { TableDefinition } from "@antelopejs/interface-database/schema";
 
 import { DIALECTS } from "../../dialect";
-import { Bind, type Sql, ident } from "../../statement";
+import { type Sql, ident } from "../../statement";
+import { Bind } from "../bind";
 import { ParseTable } from "../../implementations/database/fields";
 import {
   type KeyColumn,
@@ -41,8 +42,8 @@ function Plan(): TablePlan {
     "shop",
     "items",
     DEFINITION,
-    ParseTable(DEFINITION, "shop.items"),
-    { prefix: "", session: MYSQL.session },
+    ParseTable(DEFINITION, "shop.items", MYSQL.names),
+    { prefix: "", dialect: MYSQL },
   ).plan;
 }
 
@@ -67,7 +68,7 @@ function Reads(part: KeyPart): [KeyColumn, string][] {
   const source = new ColumnRowSource(
     MYSQL,
     (column, type) => ({ sql: ident(column), type }),
-    ParseTable(DEFINITION, "shop.items"),
+    ParseTable(DEFINITION, "shop.items", MYSQL.names),
   );
   if (part.kind !== "key" && part.kind !== "value") {
     return [];

@@ -1,5 +1,7 @@
 import type { Dialect, SqlSyntax } from "../types";
 import { type Flavour, MYSQL } from "./flavour";
+import { SPELLING } from "./spelling";
+import { NAMES } from "./names";
 import { SessionOf } from "./session";
 import { SqlCoreOf } from "./sql-core";
 import { JsonOf } from "./sql-json";
@@ -13,6 +15,7 @@ import { ExternalOf } from "./external";
 import { CaptureOf } from "./capture";
 
 export type { EscapedKeys, Flavour, Held, MemberPath } from "./flavour";
+export { SPELLING } from "./spelling";
 
 /** The dialect of an engine of the MySQL family, from what it spells its own way. */
 export function FamilyDialect(flavour: Flavour): Dialect {
@@ -26,6 +29,8 @@ export function FamilyDialect(flavour: Flavour): Dialect {
   return {
     id: flavour.id,
     name: flavour.name,
+    spelling: SPELLING,
+    names: NAMES,
     session: SessionOf(flavour),
     sql,
     errors,

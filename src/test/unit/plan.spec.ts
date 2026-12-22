@@ -17,7 +17,12 @@ import {
 } from "../../implementations/database/plan";
 import type { KeyPart } from "../../implementations/database/paths";
 
-const CONTEXT: PlanContext = { prefix: "", session: DIALECTS.mysql.session };
+const MYSQL = DIALECTS.mysql;
+const CONTEXT: PlanContext = { prefix: "", dialect: MYSQL };
+const NO_ELEMENT_INDEX: PlanContext = {
+  prefix: "",
+  dialect: { ...MYSQL, session: { ...MYSQL.session, multiValuedIndex: false } },
+};
 
 function Plan(
   definition: TableDefinition,
@@ -27,7 +32,7 @@ function Plan(
     "shop",
     "items",
     definition,
-    ParseTable(definition, "shop.items"),
+    ParseTable(definition, "shop.items", MYSQL.names),
     context,
   );
 }
@@ -333,10 +338,7 @@ describe("BuildTablePlan multi and crossInstance indexes", () => {
         fields: { tags: "string[]", price: "number" },
         indexes: { tags: { multi: true }, price: {} },
       },
-      {
-        ...CONTEXT,
-        session: { ...CONTEXT.session, multiValuedIndex: false },
-      },
+      NO_ELEMENT_INDEX,
     );
     expect(plan.indexes.map((index) => index.id)).to.deep.equal(["price"]);
     expect(refusals).to.have.length(1);
@@ -434,7 +436,12 @@ describe("BuildSchemaPlan", () => {
       Items: { fields: {}, indexes: {} },
     };
     expect(() =>
-      BuildSchemaPlan("shop", schema, ParseSchema("shop", schema), CONTEXT),
+      BuildSchemaPlan(
+        "shop",
+        schema,
+        ParseSchema("shop", schema, () => MYSQL.names),
+        CONTEXT,
+      ),
     ).to.throw(/claimed by both table 'items' and table 'Items'/);
   });
 
@@ -449,8 +456,8 @@ describe("BuildSchemaPlan", () => {
     const planned = BuildSchemaPlan(
       "shop",
       schema,
-      ParseSchema("shop", schema),
-      { ...CONTEXT, session: { ...CONTEXT.session, multiValuedIndex: false } },
+      ParseSchema("shop", schema, () => MYSQL.names),
+      NO_ELEMENT_INDEX,
     );
     expect(planned.tables.map((plan) => plan.table)).to.deep.equal([
       "shop__items",

@@ -1,15 +1,7 @@
 import { expect } from "chai";
 
-import {
-  type Sql,
-  Bind,
-  ident,
-  int,
-  join,
-  lit,
-  param,
-  sql,
-} from "../statement";
+import { type Sql, ident, int, join, lit, param, sql } from "../statement";
+import { Bind } from "./bind";
 import {
   AcquireConnection,
   GetDialect,

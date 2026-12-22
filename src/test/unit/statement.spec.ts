@@ -1,6 +1,7 @@
 import { expect } from "chai";
 
-import { Bind, ident, int, join, lit, param, sql } from "../../statement";
+import { ident, int, join, lit, param, sql } from "../../statement";
+import { Bind } from "../bind";
 
 describe("Bind", () => {
   it("turns every value into a `?` and an argument, in textual order", () => {
@@ -37,7 +38,7 @@ describe("ident", () => {
 
   it("accepts 64 characters and refuses 65, counting characters rather than bytes", () => {
     expect(Bind(ident("é".repeat(64))).sql).to.equal(`\`${"é".repeat(64)}\``);
-    expect(() => ident("a".repeat(65))).to.throw(/65 characters/);
+    expect(() => Bind(ident("a".repeat(65)))).to.throw(/65 characters/);
   });
 });
 

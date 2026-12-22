@@ -2,6 +2,7 @@ import { mysql } from "./mysql";
 import { mariadb } from "./mariadb";
 
 export type { Dialect, SessionSyntax } from "./types";
+export type { NamingSyntax } from "./names";
 export type {
   DdlFailure,
   DdlSyntax,

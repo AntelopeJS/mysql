@@ -3,7 +3,7 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { ident, sql } from "../statement";
 import { AcquireConnection, GetSchemaPrefix, Read } from "../connection";
-import { TableName } from "../implementations/database/identifier";
+import { DIALECTS } from "../dialect";
 import { SessionOf } from "../implementations/database/locks";
 import { Schemas } from "../implementations/database/schema";
 
@@ -25,7 +25,7 @@ const DECLARED: SchemaDefinition = {
   },
 };
 
-const TABLE = ident(TableName("", SCHEMA_ID, "items"));
+const TABLE = ident(DIALECTS.mysql.names.table("", SCHEMA_ID, "items"));
 
 /**
  * `typed` holds a value of each declared type; `mistyped` holds values none of the columns can take;

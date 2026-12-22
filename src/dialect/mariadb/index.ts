@@ -1,4 +1,4 @@
-import { type Flavour, type Held, FamilyDialect } from "../mysql";
+import { type Flavour, type Held, FamilyDialect, SPELLING } from "../mysql";
 import type { CollectedRows, HashRow, HeldKeys, HeldTexts } from "../sql-types";
 import { Bind, type Sql, ident, int, join, lit, sql } from "../../statement";
 import { CATALOG } from "./catalog";
@@ -53,7 +53,7 @@ const WRITES =
  * as it is on MySQL, whose `max_execution_time` bounds `SELECT` alone.
  */
 function Uncapped(statement: Sql): Sql {
-  return WRITES.test(Bind(statement).sql)
+  return WRITES.test(Bind(statement, SPELLING).sql)
     ? sql`SET STATEMENT max_statement_time = 0 FOR ${statement}`
     : statement;
 }

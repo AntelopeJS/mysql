@@ -1,6 +1,7 @@
 import { expect } from "chai";
 
-import { Bind, type Sql, type SqlValue } from "../../statement";
+import type { Sql, SqlValue } from "../../statement";
+import { Bind } from "../bind";
 import type { Row } from "../../connection";
 import { DIALECTS } from "../../dialect";
 import type { ConvergenceSession } from "../../implementations/database/locks";

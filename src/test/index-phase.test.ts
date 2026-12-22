@@ -12,7 +12,8 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { Bind, type Sql, ident, param, sql } from "../statement";
+import { type Sql, ident, param, sql } from "../statement";
+import { Bind } from "./bind";
 import { GetOptions, type ResolvedOptions } from "../config";
 import {
   AcquireConnection,

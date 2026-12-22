@@ -3,7 +3,7 @@ import type { Conversion } from "../../dialect/external";
 import type { ConstantJson } from "../../dialect/sql-types";
 import type { KeyColumn, ValueKey } from "./paths";
 import { BOOL, FLOAT, type SqlType, TEXT, TIMESTAMP } from "./types";
-import { Bind, type Sql, ident, join, sql } from "../../statement";
+import { Identity, type Sql, ident, join, sql } from "../../statement";
 
 export type { ConstantJson } from "../../dialect/sql-types";
 
@@ -147,15 +147,15 @@ export function QualifiedColumn(alias: string, column: string): Sql {
 
 /**
  * Whether a compiled fragment reads a column of an aliased relation. Every fragment spells a column
- * through {@link QualifiedColumn}, and a quoted identifier never occurs inside another, so the
- * fragment's text holds that spelling exactly where it reads the column.
+ * through {@link QualifiedColumn}, so the fragment's identity holds the column's exactly where it
+ * reads the column.
  */
 export function ReadsColumn(
   fragment: Sql,
   alias: string,
   column: string,
 ): boolean {
-  return Bind(fragment).sql.includes(Bind(QualifiedColumn(alias, column)).sql);
+  return Identity(fragment).includes(Identity(QualifiedColumn(alias, column)));
 }
 
 /** A bound text. */

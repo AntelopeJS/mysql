@@ -1,10 +1,11 @@
-import type { Sql } from "../statement";
+import type { Spelling, Sql } from "../statement";
 import type { SqlType } from "../implementations/database/types";
 import type { CompilerSyntax } from "./sql-types";
 import type { ErrorSyntax } from "./error-types";
 import type { CatalogSyntax, DdlSyntax } from "./ddl";
 import type { ExternalSyntax } from "./external";
 import type { CaptureSyntax } from "./capture";
+import type { NamingSyntax } from "./names";
 
 /**
  * The only thing the compiler, the planners and the runtimes know about an engine.
@@ -19,6 +20,9 @@ export interface Dialect {
   readonly id: string;
   /** The engine's name as a person reads it, in the module's log. */
   readonly name: string;
+  /** How the engine writes an identifier, a literal and a placeholder. */
+  readonly spelling: Spelling;
+  readonly names: NamingSyntax;
   readonly session: SessionSyntax;
   readonly sql: SqlSyntax;
   readonly errors: ErrorSyntax;

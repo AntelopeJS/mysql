@@ -69,7 +69,7 @@ function Attempted(
   statement: Sql,
   batchSize: number,
 ): Attempt {
-  const bound = Bind(statement);
+  const bound = Bind(statement, GetDialect().spelling);
   const stream = driver
     .execute(bound.sql, [...bound.args])
     .stream({ highWaterMark: batchSize });
@@ -96,7 +96,7 @@ async function RunAll(
   statements: readonly Sql[],
 ): Promise<void> {
   for (const statement of statements) {
-    await connection.query(Bind(statement).sql);
+    await connection.query(Bind(statement, GetDialect().spelling).sql);
   }
 }
 

@@ -82,10 +82,12 @@ function DesiredTriggers(
   table: string,
   captured: readonly CapturedColumn[],
 ): Trigger[] {
-  const { capture } = dialect;
+  const { capture, spelling } = dialect;
   const bodies = capture.triggers(CHANGE_LOG, table, captured);
   const digest = createHash("sha256")
-    .update(JSON.stringify(bodies.map((trigger) => Bind(trigger.body))))
+    .update(
+      JSON.stringify(bodies.map((trigger) => Bind(trigger.body, spelling))),
+    )
     .digest("hex")
     .slice(0, SIGNATURE_CHARS);
   return bodies.map((trigger) => {

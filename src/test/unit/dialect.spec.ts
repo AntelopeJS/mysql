@@ -1,6 +1,6 @@
 import { expect } from "chai";
 
-import { Bind } from "../../statement";
+import { Bind } from "../bind";
 import { DIALECTS, DetectDialect, IsDialectId } from "../../dialect";
 import {
   ArrayOf,

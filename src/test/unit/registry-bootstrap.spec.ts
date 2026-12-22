@@ -1,6 +1,7 @@
 import { expect } from "chai";
 
-import { Bind, sql } from "../../statement";
+import { sql } from "../../statement";
+import { Bind } from "../bind";
 import { DIALECTS } from "../../dialect";
 import { ApplyRegistry } from "../../implementations/database/migrate-tables";
 import type { ConvergenceSession } from "../../implementations/database/locks";

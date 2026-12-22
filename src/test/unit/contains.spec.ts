@@ -1,6 +1,7 @@
 import { expect } from "chai";
 
-import { Bind, ident, sql } from "../../statement";
+import { ident, sql } from "../../statement";
+import { Bind } from "../bind";
 import { DIALECTS } from "../../dialect";
 import { Contains } from "../../implementations/database/json";
 import { ArrayOf, TEXT } from "../../implementations/database/types";

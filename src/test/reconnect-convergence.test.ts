@@ -2,7 +2,8 @@ import { expect } from "chai";
 import { type Connection, createConnection } from "mysql2/promise";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { Bind, ident, sql } from "../statement";
+import { ident, sql } from "../statement";
+import { Bind } from "./bind";
 import { GetOptions } from "../config";
 import { GetDialect, Read } from "../connection";
 import { Schemas } from "../implementations/database/schema";

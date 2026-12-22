@@ -1,7 +1,6 @@
 import type { PoolConnection } from "mysql2/promise";
 
 import { type Sql, ident, int, join, param, sql } from "../statement";
-import { TableName } from "../implementations/database/identifier";
 import { SessionOf } from "../implementations/database/locks";
 import { StartReaper } from "../implementations/database/reaper";
 import { IsExternal, type Options } from "../config";
@@ -18,7 +17,7 @@ const DIGITS = sql`(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION AL
 
 /** The physical name of a schema's table under the configured prefix. */
 export function PhysicalTable(schemaId: string, tableId = "items"): string {
-  return TableName(GetSchemaPrefix(), schemaId, tableId);
+  return GetDialect().names.table(GetSchemaPrefix(), schemaId, tableId);
 }
 
 /** Runs a statement that answers no rows, on `held` or else on a pooled connection of its own. */

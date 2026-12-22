@@ -1,14 +1,6 @@
 import type { DdlFailure, DdlSyntax, InstancesTable, RowKey } from "../ddl";
-import {
-  MAX_IDENTIFIER_CHARS,
-  type Sql,
-  ident,
-  int,
-  join,
-  lit,
-  param,
-  sql,
-} from "../../statement";
+import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
+import { MAX_IDENTIFIER_CHARS } from "./spelling";
 import {
   type KeyColumn,
   KeyColumnsOf,

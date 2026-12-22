@@ -5,7 +5,7 @@ import {
   type QueryValue,
 } from "@antelopejs/interface-database/common";
 
-import { Bind, type Sql, join, sql } from "../../statement";
+import { Identity, type Sql, join, sql } from "../../statement";
 import { IsArray, IsJsonBacked } from "./types";
 import { StoredAs } from "./readings";
 import { DecodeValue } from "./value";
@@ -259,7 +259,7 @@ function TupleEqualities(
 function EqualitySets(bounds: readonly (readonly Equality[])[]): Sql {
   const byColumns = new Map<string, (readonly Equality[])[]>();
   for (const bound of bounds) {
-    const columns = Bind(Row(bound.map((equality) => equality.column))).sql;
+    const columns = Identity(Row(bound.map((equality) => equality.column)));
     byColumns.set(columns, [...(byColumns.get(columns) ?? []), bound]);
   }
   const sets = [...byColumns.values()].map((group) => {

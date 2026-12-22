@@ -157,7 +157,7 @@ async function initialize(
   schema: SchemaDefinition,
   registration: Unconverged,
 ) {
-  const model = ParseSchema(schemaId, schema);
+  const model = ParseSchema(schemaId, schema, () => GetDialect().names);
   if (IsExternal()) {
     await InitializeExternal(schemaId, schema, model);
     Converged(schemaId, registration);
@@ -165,7 +165,7 @@ async function initialize(
   }
   const planned = BuildSchemaPlan(schemaId, schema, model, {
     prefix: GetSchemaPrefix(),
-    session: GetDialect().session,
+    dialect: GetDialect(),
   });
   for (const refusal of planned.refusals) {
     Logger.Warn(RefusedIndexWarning(schemaId, refusal));

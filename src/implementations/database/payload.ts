@@ -13,7 +13,7 @@ import { ID_COLUMN, INSTANCE_COLUMN, RESERVED_COLUMNS } from "./utils";
 /**
  * One column a payload writes, named by its column rather than by its field.
  *
- * The two differ whenever `MysqlIdentifier` cut the field name, and a member is
+ * The two differ whenever the engine's name limit cut the field name, and a member is
  * not always a declared field: `_id` is a member too when the stage is keyed by it, and `_id` is
  * never in `TableModel.fields`.
  */

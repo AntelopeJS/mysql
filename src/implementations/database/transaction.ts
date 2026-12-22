@@ -1,6 +1,5 @@
 import type { PoolConnection } from "mysql2/promise";
 
-import { Bind, sql } from "../../statement";
 import { AcquireConnection, GetDialect } from "../../connection";
 
 /**
@@ -23,9 +22,7 @@ const FIRST_PAUSE_MS = 5;
  * takes no gap locks, which at REPEATABLE READ make two writers of different missing keys wait on
  * each other.
  */
-const READ_COMMITTED = Bind(
-  sql`SET TRANSACTION ISOLATION LEVEL READ COMMITTED`,
-).sql;
+const READ_COMMITTED = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED";
 
 export type TransactionUnit<T> = (connection: PoolConnection) => Promise<T>;
 

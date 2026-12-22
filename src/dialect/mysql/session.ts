@@ -2,14 +2,8 @@ import { createHash } from "node:crypto";
 
 import type { SessionSettings, SessionSyntax } from "../types";
 import type { Flavour } from "./flavour";
-import {
-  MAX_IDENTIFIER_CHARS,
-  type Sql,
-  int,
-  join,
-  lit,
-  sql,
-} from "../../statement";
+import { type Sql, int, join, lit, sql } from "../../statement";
+import { MAX_IDENTIFIER_CHARS } from "./spelling";
 
 /**
  * Strict for every table, so a value a column cannot hold fails its statement; no zero dates. Left

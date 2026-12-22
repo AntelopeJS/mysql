@@ -67,15 +67,18 @@ export function WithMeasures<T>(
   work: (session: MeasureSession) => Promise<T>,
 ): Promise<T> {
   return Serialized(async () => {
-    const measures = GetDialect().external.measures;
+    const { external, spelling } = GetDialect();
+    const { measures } = external;
     const connection = await AcquireConnection();
     try {
       for (const statement of measures.open(statementTimeoutMs)) {
-        await connection.query(Bind(statement).sql);
+        await connection.query(Bind(statement, spelling).sql);
       }
       return await work(SessionOver(connection));
     } finally {
-      await connection.query(Bind(measures.close).sql).catch(() => undefined);
+      await connection
+        .query(Bind(measures.close, spelling).sql)
+        .catch(() => undefined);
       connection.destroy();
     }
   });

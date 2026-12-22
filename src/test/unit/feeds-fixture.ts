@@ -3,7 +3,8 @@ import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
 import type { InstanceId } from "@antelopejs/interface-database/schema";
 
-import { Bind, type Bound, type SqlValue } from "../../statement";
+import type { Bound, SqlValue } from "../../statement";
+import { Bind } from "../bind";
 import type { Row } from "../../connection";
 import { DIALECTS } from "../../dialect";
 import {
@@ -53,8 +54,8 @@ const FIELDLESS: TableOrigin = {
     SCHEMA_ID,
     TABLE_ID,
     DEFINITION,
-    ParseTable(DEFINITION, `${SCHEMA_ID}.${TABLE_ID}`),
-    { prefix: "", session: DIALECTS.mysql.session },
+    ParseTable(DEFINITION, `${SCHEMA_ID}.${TABLE_ID}`, DIALECTS.mysql.names),
+    { prefix: "", dialect: DIALECTS.mysql },
   ).plan,
   index: (name) => [name],
 };

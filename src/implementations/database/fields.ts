@@ -7,7 +7,7 @@ import type {
 
 import { IsObject, IsString } from "./guards";
 import type { ColumnDescriptor } from "./external-types";
-import { MysqlIdentifier } from "./identifier";
+import type { NamingSyntax } from "../../dialect";
 import { ID_COLUMN, INSTANCE_COLUMN, RESERVED_COLUMNS } from "./utils";
 import {
   ArrayOf,
@@ -182,35 +182,53 @@ function AssertKeyRestated(declared: FieldType, path: string): void {
 }
 
 /**
- * Refuses a field whose column would be a reserved one. MySQL column names compare without case,
- * so `_Instance` is refused as `_instance` is, and only `_id` itself restates the key.
+ * Refuses a field whose column would be a reserved one. Where column names compare without case,
+ * `_Instance` is refused as `_instance` is, and only `_id` itself restates the key.
  */
-function AssertDeclarable(name: string, path: string): void {
-  const folded = name.toLowerCase();
-  if (RESERVED_COLUMNS.includes(folded)) {
+function AssertDeclarable(
+  name: string,
+  path: string,
+  names: NamingSyntax,
+): void {
+  if (RESERVED_COLUMNS.includes(names.fold(name))) {
     throw new Error(
       `Field '${name}' on '${path}' uses a reserved column name (${RESERVED_COLUMNS.join(", ")}); column names compare without case`,
     );
   }
 }
 
-/**
- * Parses a table's fields into the columns that store them.
- *
- * Two fields that reach one column are refused: a long name is cut to fit MySQL's identifier
- * limit, and column names compare without case.
- */
-export function ParseTable(table: TableDefinition, path: string): TableModel {
-  const fields: Record<string, FieldSpec> = {};
-  const owners = new Map<string, string>();
+/** A table's declared fields in declaration order, parsed but not yet given columns; a declared `_id` is not one. */
+type ParsedFields = ReadonlyMap<string, ParsedField>;
+
+function ParseFields(table: TableDefinition, path: string): ParsedFields {
+  const parsed = new Map<string, ParsedField>();
   for (const [name, declared] of Object.entries(table.fields ?? {})) {
     if (name === ID_COLUMN) {
       AssertKeyRestated(declared, path);
-      continue;
+    } else {
+      parsed.set(name, ParseFieldType(declared, `${path}.${name}`));
     }
-    AssertDeclarable(name, path);
-    const column = MysqlIdentifier(name);
-    const folded = column.toLowerCase();
+  }
+  return parsed;
+}
+
+/**
+ * Gives each parsed field the column that stores it.
+ *
+ * Two fields that reach one column are refused: a long name is cut to fit the engine's identifier
+ * limit, and column names may compare without case.
+ */
+function AssignColumns(
+  parsed: ParsedFields,
+  path: string,
+  names: NamingSyntax,
+): TableModel {
+  const fields: Record<string, FieldSpec> = {};
+  const owners = new Map<string, string>();
+  for (const [name, { type, codec }] of parsed) {
+    AssertDeclarable(name, path, names);
+    const column = names.fit(name);
+    const folded = names.fold(column);
     const owner = owners.get(folded);
     if (owner !== undefined) {
       throw new Error(
@@ -218,19 +236,36 @@ export function ParseTable(table: TableDefinition, path: string): TableModel {
       );
     }
     owners.set(folded, name);
-    const parsed = ParseFieldType(declared, `${path}.${name}`);
-    fields[name] = { column, type: parsed.type, codec: parsed.codec };
+    fields[name] = { column, type, codec };
   }
   return { fields };
 }
 
+/** Parses a table's fields into the columns that store them. */
+export function ParseTable(
+  table: TableDefinition,
+  path: string,
+  names: NamingSyntax,
+): TableModel {
+  return AssignColumns(ParseFields(table, path), path, names);
+}
+
+/**
+ * Parses every table of a schema. `names` is asked for once every field has parsed, so a
+ * declaration the parser rejects fails with its own message even where no engine has answered.
+ */
 export function ParseSchema(
   schemaId: string,
   schema: SchemaDefinition,
+  names: () => NamingSyntax,
 ): SchemaModel {
+  const parsed = Object.entries(schema).map(([tableId, table]) => {
+    const path = `${schemaId}.${tableId}`;
+    return { tableId, path, fields: ParseFields(table, path) };
+  });
   const tables: SchemaModel = {};
-  for (const [tableId, table] of Object.entries(schema)) {
-    tables[tableId] = ParseTable(table, `${schemaId}.${tableId}`);
+  for (const { tableId, path, fields } of parsed) {
+    tables[tableId] = AssignColumns(fields, path, names());
   }
   return tables;
 }

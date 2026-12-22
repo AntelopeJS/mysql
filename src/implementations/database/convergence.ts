@@ -119,7 +119,8 @@ function DeclaredColumns(plan: TablePlan): DeclaredColumn[] {
 }
 
 function PhysicalType(view: TableView, column: DeclaredColumn): string {
-  return Bind(view.dialect.sql.physical(column.type)).sql.toLowerCase();
+  const { sql, spelling } = view.dialect;
+  return Bind(sql.physical(column.type), spelling).sql.toLowerCase();
 }
 
 /** Declared columns the catalog holds with another type than the declaration's. */
