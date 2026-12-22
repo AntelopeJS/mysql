@@ -245,7 +245,7 @@ function TupleEqualities(
     const value = operand.compared.sql;
     return (
       EqualityKey(dialect, part.value, value) ?? [
-        { column: part.value.sql, value },
+        { column: part.value.stored?.column ?? part.value.sql, value },
       ]
     );
   });
@@ -300,9 +300,9 @@ function Matching(
 }
 
 /**
- * The parts compared against a list of key tuples, and the tuples: through the key columns where a
- * part has them, so the index narrows the rows, and then through the values themselves, which
- * decide them.
+ * The parts compared against a list of key tuples, and the tuples: through the key columns or the
+ * stored column where a part has one, so the index narrows the rows, and then through the values
+ * themselves, which decide them.
  */
 function InList(
   selection: KeySelection,
@@ -310,14 +310,17 @@ function InList(
 ): Sql {
   const parts = selection.parts;
   const plain = Matching(selection, tuples);
-  if (!parts.some((part) => part.value.key || part.ranked)) {
+  if (
+    !parts.some((part) => part.value.key || part.value.stored || part.ranked)
+  ) {
     return plain;
   }
   const bounds = tuples.map((tuple) => TupleEqualities(selection, tuple));
   if (bounds.some((bound) => bound.length === 0)) {
     return plain;
   }
-  return sql`${EqualitySets(bounds)} AND ${plain}`;
+  const present = parts.flatMap((part) => part.value.stored?.present ?? []);
+  return join([...present, EqualitySets(bounds), plain], sql` AND `);
 }
 
 /**

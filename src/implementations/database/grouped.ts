@@ -1,4 +1,5 @@
-import type { HeldKeys, InPlaceSyntax, Walk } from "../../dialect/sql-types";
+import type { HeldKeys, InPlaceSyntax } from "../../dialect/sql-in-place-types";
+import type { Walk } from "../../dialect/sql-types";
 import { type Sql, ident, int, join, sql } from "../../statement";
 import { ArrayOf, FLOAT, OPAQUE, TEXT } from "./types";
 import { Collected } from "./json";
