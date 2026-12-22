@@ -69,6 +69,18 @@ function RowsOf(target: WriteTarget, readAlias: string): TargetedRows {
   };
 }
 
+/** The statement that writes `rows`, and the one it runs as again where the engine has writers take turns. */
+function InTurn(
+  target: WriteTarget,
+  rows: TargetedRows,
+  write: (rows: TargetedRows) => Sql,
+): { readonly statement: Sql; readonly again?: Sql } {
+  const { turns } = target.relation.dialect.sql.writes;
+  return turns === undefined || target.relation.single
+    ? { statement: write(rows) }
+    : { statement: write(turns.first(rows)), again: write(turns.again(rows)) };
+}
+
 /**
  * What one payload sets, in the columns `sets` names, and the predicates it implies: the row
  * identity the payload asserted if it named one, and `modified` — absent for the one payload
@@ -145,7 +157,9 @@ function UpdateStatement(
   const { writes } = target.relation.dialect.sql;
   return {
     kind: "count",
-    statement: writes.update(changed.rows ?? rows, { set: changed.set, where }),
+    ...InTurn(target, changed.rows ?? rows, (inTurn) =>
+      writes.update(inTurn, { set: changed.set, where }),
+    ),
     sets: changed.sets,
   };
 }
@@ -363,9 +377,10 @@ export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
  */
 export const DeleteWrite: WriteCompiler = (target, _stage, context) => {
   const rows = RowsOf(target, context.nextAlias());
+  const { writes } = context.dialect.sql;
   return {
     kind: "count",
-    statement: context.dialect.sql.writes.remove(rows),
+    ...InTurn(target, rows, (inTurn) => writes.remove(inTurn)),
     sets: [],
   };
 };

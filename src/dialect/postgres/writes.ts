@@ -1,6 +1,7 @@
 import type {
   ConflictSyntax,
   RowChange,
+  RowMatch,
   TargetedRows,
   WriteSyntax,
 } from "../write-types";
@@ -19,14 +20,43 @@ function Tuple(items: readonly Sql[]): Sql {
   return sql`(${join(items, COMMA)})`;
 }
 
-function Targeted({ on, read, readAlias }: TargetedRows): Sql {
-  const written = Tuple(on.map((match) => match.written));
-  const selected = join(
-    on.map((match) => match.selected),
+function Keys(on: readonly RowMatch[], side: keyof RowMatch): Sql {
+  return join(
+    on.map((match) => match[side]),
     COMMA,
   );
-  return sql`${written} IN (SELECT ${selected} FROM (${read}) AS ${ident(readAlias)})`;
 }
+
+function Selected({ on, read, readAlias }: TargetedRows): Sql {
+  return sql`SELECT ${Keys(on, "selected")} FROM (${read}) AS ${ident(readAlias)}`;
+}
+
+function Targeted(rows: TargetedRows): Sql {
+  return sql`(${Keys(rows.on, "written")}) IN (${Selected(rows)})`;
+}
+
+/**
+ * How long a write waits for a row before it runs again, locking its rows in order. The server looks
+ * for a deadlock only after `deadlock_timeout`, a second by default, which only a superuser sets.
+ * The setting ends with the statement's transaction, and a subquery of its own runs before the
+ * statement reaches a row.
+ */
+const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
+
+/** Locking each row first costs a bulk write up to half its time, so only a write held up does it. */
+const TURNS: WriteSyntax["turns"] = {
+  first: (rows) => ({
+    ...rows,
+    read: sql`${Selected(rows)} WHERE ${GIVES_UP}`,
+  }),
+  again: (rows) => {
+    const keys = Keys(rows.on, "written");
+    return {
+      ...rows,
+      read: sql`SELECT ${keys} FROM ${rows.table} WHERE ${Targeted(rows)} ORDER BY ${keys} FOR UPDATE`,
+    };
+  },
+};
 
 function Update(rows: TargetedRows, { set, where }: RowChange): Sql {
   return sql`UPDATE ${rows.table} SET ${set} WHERE ${join([Targeted(rows), ...where], AND)}`;
@@ -96,5 +126,6 @@ export const WRITES: WriteSyntax = {
   update: Update,
   remove: (rows) => sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`,
   defaults: sql`DEFAULT VALUES`,
+  turns: TURNS,
   conflict: CONFLICT,
 };

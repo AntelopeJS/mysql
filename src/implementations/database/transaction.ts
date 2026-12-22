@@ -80,16 +80,16 @@ const NEVER: RetryPredicate = () => false;
 /**
  * Runs a write the server rolls back whole when it fails, and again after a deadlock, a lock wait
  * timeout or any failure `retries` accepts. A random pause comes first, and {@link ATTEMPTS} caps
- * the attempts by failure. Each attempt must read what it writes against, so that running it twice
- * converges on the same rows.
+ * the attempts by failure. Each attempt, numbered from 1, must read what it writes against, so that
+ * running it twice converges on the same rows.
  */
 export async function Rerunning<T>(
-  write: () => Promise<T>,
+  write: (attempt: number) => Promise<T>,
   retries: RetryPredicate = NEVER,
   attempt = 1,
 ): Promise<T> {
   try {
-    return await write();
+    return await write(attempt);
   } catch (err) {
     if (err instanceof Error && attempt < Allowed(err, retries)) {
       await Pause(attempt);

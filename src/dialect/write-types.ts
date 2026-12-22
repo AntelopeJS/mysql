@@ -52,6 +52,18 @@ export interface ConflictSyntax {
   answered(inserts: readonly Sql[], column: string): Sql;
 }
 
+/**
+ * How writes of several rows that overlap take turns, on an engine that locks a row as the statement
+ * changes it, in the order its plan reaches the rows, and is slow to find two of them waiting for
+ * each other.
+ */
+interface TurnSyntax {
+  /** The rows, for a statement that fails as a lock wait soon after another writer holds it up. */
+  readonly first: (rows: TargetedRows) => TargetedRows;
+  /** The rows, for a statement that locks them all in the order of their key, then changes them. */
+  readonly again: (rows: TargetedRows) => TargetedRows;
+}
+
 /** How an engine changes the rows a read of the same table selects. */
 export interface WriteSyntax {
   /**
@@ -76,6 +88,8 @@ export interface WriteSyntax {
   remove(rows: TargetedRows): Sql;
   /** What an insert that names no column gives in place of its columns and their values. */
   readonly defaults: Sql;
+  /** Absent where the server ends a deadlock at once, so a rerun costs little. */
+  readonly turns?: TurnSyntax;
   /** Absent where an insert that finds a key taken acts on any unique key, whichever row it collided with. */
   readonly conflict?: ConflictSyntax;
 }

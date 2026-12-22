@@ -170,7 +170,13 @@ async function Execute(
     case "count":
       return dialect.sql.writes.locksRead
         ? InTransaction((connection) => connection.write(statement.statement))
-        : Rerunning(() => Write(statement.statement));
+        : Rerunning((attempt) =>
+            Write(
+              attempt > 1 && statement.again
+                ? statement.again
+                : statement.statement,
+            ),
+          );
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
     case "insert": {
