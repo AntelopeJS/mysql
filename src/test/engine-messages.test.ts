@@ -64,7 +64,7 @@ describe("the connection's warnings and refusals", function () {
 
   it("names the connected engine when a pooled connection is killed", async () => {
     const victim = await AcquireConnection();
-    const [row] = await Read(sql`SELECT CONNECTION_ID() AS id`, victim);
+    const [row] = await victim.read(sql`SELECT CONNECTION_ID() AS id`);
     const stop = CollectWarnings();
     await Run(sql`KILL ${int(Number(row.get("id")))}`);
     await Delay(SETTLE_MS);

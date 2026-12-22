@@ -9,19 +9,21 @@ import type {
   ProbeRefusal,
 } from "@antelopejs/interface-database-catalog";
 
-import { MODULE_POOL_OPTIONS } from "./config";
-import { ParseRow, PreparesOn, ReadRows, type Row } from "./connection";
-import type { Session } from "./session";
-import { DIALECTS, DetectDialect } from "./dialect";
-import { IsString } from "./implementations/database/guards";
+import { ParseRow, type Row } from "../../../driver";
+import type { Session } from "../../../session";
+import { IsString } from "../../../implementations/database/guards";
 import {
   Confirmed,
   Creates,
   Deletes,
   ReadRelationAccess,
-} from "./implementations/database/external-catalog";
-import type { RelationAccess } from "./dialect/external";
-import { Bind, int, type Sql, sql } from "./statement";
+} from "../../../implementations/database/external-catalog";
+import { Bind, int, type Sql, sql } from "../../../statement";
+import { DIALECTS, DetectDialect } from "../..";
+import type { RelationAccess } from "../../external";
+import { PreparesOn, ReadRows } from "../driver/connection";
+import { MODULE_POOL_OPTIONS } from "../options";
+import { SPELLING } from "../spelling";
 
 const ACCESS_DENIED = "ER_ACCESS_DENIED_ERROR";
 
@@ -234,8 +236,7 @@ class Line {
     const client = this.connection.promise();
     return {
       dialect,
-      read: (statement) =>
-        this.answer(ReadRows(client, statement, dialect.spelling)),
+      read: (statement) => this.answer(ReadRows(client, statement)),
       prepares: (statement) =>
         this.answer(PreparesOn(client, dialect, statement)),
     };
@@ -315,7 +316,7 @@ async function Inspect(line: Line): Promise<ProbeAnswer> {
   line.reach("signed-in");
   const started = performance.now();
   const [cells] = await line.answer(
-    client.query<RowDataPacket[]>(Bind(ACCOUNT, DIALECTS.mysql.spelling).sql),
+    client.query<RowDataPacket[]>(Bind(ACCOUNT, SPELLING).sql),
   );
   const account = cells[0] && ParseRow(Object.entries(cells[0]));
   const signedIn: Pick<SignedIn, "outcome" | "latencyMs" | "user"> = {
@@ -335,10 +336,10 @@ async function Inspect(line: Line): Promise<ProbeAnswer> {
   const dialect = DIALECTS[DetectDialect(Text(account, "version") ?? "")];
   try {
     await line.answer(
-      client.query(Bind(dialect.session.pin({}), dialect.spelling).sql),
+      client.query(Bind(dialect.session.pin({}), SPELLING).sql),
     );
     await line.answer(
-      client.query(Bind(LockWait(line.timeoutMs), dialect.spelling).sql),
+      client.query(Bind(LockWait(line.timeoutMs), SPELLING).sql),
     );
     const session = line.session(dialect);
     const rows = await ReadRelationAccess(session, [database]);

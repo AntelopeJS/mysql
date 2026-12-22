@@ -3,7 +3,8 @@ import { expect } from "chai";
 import { type Sql, ident, int, param, sql } from "../statement";
 import { Bind } from "./bind";
 import { AcquireConnection, GetDialect, Read } from "../connection";
-import { OpenRowStream } from "../implementations/database/row-stream";
+import { Native } from "./native";
+import { OpenStream } from "../implementations/database/cursors";
 import { Run } from "./tables";
 
 const BATCH = 10;
@@ -28,7 +29,7 @@ interface Drained {
 
 /** Each row's `seq` a cursor's stream hands over, how many held a NULL `j`, and its failure. */
 async function Drained(statement: Sql): Promise<Drained> {
-  const source = await OpenRowStream(statement, BATCH);
+  const source = await OpenStream(statement, BATCH);
   const seqs: number[] = [];
   let nulls = 0;
   let isEnded = false;
@@ -102,15 +103,16 @@ describe("a cursor's stream over a statement that raises many warnings", functio
     const held = await AcquireConnection();
     try {
       const timeout = Bind(sql`SET SESSION max_statement_time = 1`);
-      await held.execute(timeout.sql, [...timeout.args]);
-      const failure = await Read(
-        sql`SELECT s.seq AS seq, IF(s.seq = 1, JSON_EXTRACT(${param(TOO_DEEP)}, '$'), JSON_ARRAY()) AS j, SLEEP(0.05) AS z FROM seq_1_to_100 AS s ORDER BY s.seq`,
-        held,
-      ).then(
-        () => "answered",
-        (err: unknown) =>
-          err instanceof Error && "errno" in err ? err.errno : "no errno",
-      );
+      await Native(held).execute(timeout.sql, [...timeout.args]);
+      const failure = await held
+        .read(
+          sql`SELECT s.seq AS seq, IF(s.seq = 1, JSON_EXTRACT(${param(TOO_DEEP)}, '$'), JSON_ARRAY()) AS j, SLEEP(0.05) AS z FROM seq_1_to_100 AS s ORDER BY s.seq`,
+        )
+        .then(
+          () => "answered",
+          (err: unknown) =>
+            err instanceof Error && "errno" in err ? err.errno : "no errno",
+        );
       expect(failure).to.equal(STATEMENT_TIMEOUT);
     } finally {
       held.destroy();
@@ -152,7 +154,7 @@ async function Flipping(isDone: () => boolean): Promise<void> {
   );
   try {
     while (!isDone()) {
-      await held.execute(flip.sql, [...flip.args]);
+      await Native(held).execute(flip.sql, [...flip.args]);
     }
   } finally {
     held.release();
@@ -207,7 +209,7 @@ async function Altered(): Promise<string> {
     sql`SET STATEMENT lock_wait_timeout = ${int(LOCK_WAIT_SECONDS)} FOR ALTER TABLE ${ident(DRAINED)} FORCE`,
   );
   try {
-    await held.execute(alter.sql, [...alter.args]);
+    await Native(held).execute(alter.sql, [...alter.args]);
     return "altered";
   } catch (err) {
     return err instanceof Error ? err.message : "no Error";
@@ -249,7 +251,7 @@ describe("a checked cursor's stream read to its end and left open", function () 
 
   for (const [name, statement] of STATEMENTS) {
     it(`lets DDL run where its statement ${name}`, async () => {
-      const source = await OpenRowStream(statement, BATCH);
+      const source = await OpenStream(statement, BATCH);
       try {
         const rows = await source.next(BATCH);
         expect({

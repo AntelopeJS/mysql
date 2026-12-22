@@ -1,6 +1,6 @@
 import net from "node:net";
 
-import { IsString } from "./implementations/database/guards";
+import { IsString } from "../../../implementations/database/guards";
 
 /**
  * What the probe does with an option of a URL's query, which `mysql2` reads over any option the

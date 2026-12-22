@@ -1,7 +1,14 @@
-import type { PoolOptions } from "mysql2/promise";
 import { GetRuntimeInfo } from "@antelopejs/interface-core/runtime";
 
 import { ANY_ENGINE, type DialectId, IsDialectId } from "./dialect";
+import {
+  DEFAULT_FAMILY,
+  type EngineFamily,
+  FamilyOfDialect,
+  FamilyOfUrl,
+  KNOWN_SCHEMES,
+  type PoolSettings,
+} from "./dialect/families";
 
 /**
  * How aggressively schema registration is allowed to alter existing tables.
@@ -35,49 +42,7 @@ export interface CatalogOptions {
   enabled?: boolean;
 }
 
-/**
- * The driver options the module sets itself, because the decoding and the statements depend on
- * them: JSON, dates and big numbers arrive as text, `affectedRows` counts matched rows, one
- * statement per call, prepared statements are bounded per connection, and a released connection
- * keeps its session pin.
- */
-export const MODULE_POOL_OPTIONS = {
-  charset: "UTF8MB4_GENERAL_CI",
-  timezone: "Z",
-  jsonStrings: true,
-  dateStrings: true,
-  supportBigNumbers: true,
-  bigNumberStrings: true,
-  decimalNumbers: false,
-  typeCast: true,
-  namedPlaceholders: false,
-  rowsAsArray: false,
-  nestTables: false,
-  multipleStatements: false,
-  flags: ["FOUND_ROWS"],
-  maxPreparedStatements: 128,
-  resetOnRelease: false,
-} as const satisfies PoolOptions;
-
-/** `pool` options the module owns without listing a value: `url` supplies the URL, the rest stay the driver's. */
-const UNSET_MODULE_POOL_OPTIONS = [
-  "uri",
-  "charsetNumber",
-  "queryFormat",
-] as const;
-
-/** `pool` options the module owns, which a project's `pool` may not set. */
-type ModuleOwnedPoolOption =
-  | keyof typeof MODULE_POOL_OPTIONS
-  | (typeof UNSET_MODULE_POOL_OPTIONS)[number];
-
-/** `mysql2` pool options a project may set: connection limits, timeouts, TLS. */
-export type PoolSettings = Omit<PoolOptions, ModuleOwnedPoolOption>;
-
-const MODULE_OWNED_POOL_OPTIONS: readonly string[] = [
-  ...Object.keys(MODULE_POOL_OPTIONS),
-  ...UNSET_MODULE_POOL_OPTIONS,
-];
+export type { PoolSettings } from "./dialect/families";
 
 /**
  * Module configuration, as accepted by `construct`.
@@ -135,6 +100,8 @@ export interface Options {
 }
 
 export interface ResolvedOptions {
+  /** The engines the URL's scheme, or the named dialect, chose. */
+  family: EngineFamily;
   mode: Mode;
   url: string;
   pool: PoolSettings;
@@ -151,7 +118,6 @@ export interface ResolvedOptions {
   catalog: CatalogOptions;
 }
 
-const DEFAULT_URL = "mysql://root@localhost:3306/antelopejs";
 const DEFAULT_MODE: Mode = "owned";
 const MODES: readonly Mode[] = ["owned", "external"];
 const AUTO_DIALECT = "auto";
@@ -170,12 +136,9 @@ const OWNED_ONLY_OPTIONS: readonly (keyof Options)[] = [
 ];
 const DEFAULT_MIGRATIONS: MigrationMode = "safe";
 const DEFAULT_SCHEMA_PREFIX = "";
-const DEFAULT_CURSOR_BATCH_SIZE = 100;
 const DEFAULT_CURSOR_IDLE_TIMEOUT_MS = 60_000;
-const DRIVER_CONNECTION_LIMIT = 10;
 const DEFAULT_CHANGE_RETENTION_MS = 300_000;
 const DEFAULT_CHANGE_BATCH_SIZE = 256;
-const DEFAULT_CHANGE_POLL_INTERVAL_MS = 100;
 
 const SMALLEST_POSITIVE_INTEGER = 1;
 const SMALLEST_TIMEOUT = 0;
@@ -236,7 +199,8 @@ function ResolveMode(options?: Options): Mode {
   return mode;
 }
 
-function ResolveUrl(mode: Mode, options?: Options): string {
+/** The configured URL, or nothing where the engine's default stands in for it. */
+function ConfiguredUrl(mode: Mode, options?: Options): string | undefined {
   if (options?.url !== undefined && options.url.trim() !== "") {
     return options.url;
   }
@@ -245,13 +209,32 @@ function ResolveUrl(mode: Mode, options?: Options): string {
       `mode "external" needs a non-empty config.url; set it through the project's envOverrides`,
     );
   }
-  return DEFAULT_URL;
+  return undefined;
+}
+
+/** The engines a project speaks to: those of the dialect it names, else those its URL's scheme names. */
+function ResolveFamily(
+  dialect: DialectSetting,
+  url: string | undefined,
+): EngineFamily {
+  if (dialect !== AUTO_DIALECT) {
+    return FamilyOfDialect(dialect);
+  }
+  if (url === undefined) {
+    return DEFAULT_FAMILY;
+  }
+  const family = FamilyOfUrl(url);
+  if (!family) {
+    throw new Error(
+      `config.url must start with one of ${KNOWN_SCHEMES} so the engine can be read from it; set config.dialect to name the engine of any other URL`,
+    );
+  }
+  return family;
 }
 
 /** Half of the pool, so cursors cannot take every connection, and never less than one. */
-function DefaultMaxOpenCursors(pool: PoolSettings): number {
-  const limit = pool.connectionLimit ?? DRIVER_CONNECTION_LIMIT;
-  return Math.max(SMALLEST_POSITIVE_INTEGER, Math.floor(limit / 2));
+function DefaultMaxOpenCursors(poolSize: number): number {
+  return Math.max(SMALLEST_POSITIVE_INTEGER, Math.floor(poolSize / 2));
 }
 
 function ResolveDialect(supplied?: DialectSetting): DialectSetting {
@@ -266,34 +249,27 @@ function ResolveDialect(supplied?: DialectSetting): DialectSetting {
   return supplied;
 }
 
-/** Refuses a `pool` option the module sets itself, naming it, rather than letting it change what decoding expects. */
-function ResolvePool(pool: PoolSettings = {}): PoolSettings {
-  const owned = MODULE_OWNED_POOL_OPTIONS.filter((option) =>
-    Object.hasOwn(pool, option),
-  );
-  if (owned.length > 0) {
-    throw new Error(
-      `pool.${owned.join(", pool.")} cannot be set: the module sets ${owned.length === 1 ? "it" : "them"} itself`,
-    );
-  }
-  return pool;
-}
-
 export function SetOptions(options?: Options): ResolvedOptions {
   const mode = ResolveMode(options);
-  const url = ResolveUrl(mode, options);
-  const pool = ResolvePool(options?.pool);
+  const configuredUrl = ConfiguredUrl(mode, options);
+  const dialect = ResolveDialect(options?.dialect);
+  const family = ResolveFamily(dialect, configuredUrl);
+  const { defaults } = family;
+  const url = configuredUrl ?? defaults.url;
+  const pool = options?.pool ?? {};
+  family.assertSettings(url, pool);
   resolved = {
+    family,
     mode,
     url,
     pool,
-    dialect: ResolveDialect(options?.dialect),
+    dialect,
     schemaPrefix: options?.schemaPrefix ?? DEFAULT_SCHEMA_PREFIX,
     migrations: options?.migrations ?? DEFAULT_MIGRATIONS,
     cursorBatchSize: SafeInteger(
       "cursorBatchSize",
       options?.cursorBatchSize,
-      DEFAULT_CURSOR_BATCH_SIZE,
+      defaults.cursorBatchSize,
     ),
     cursorIdleTimeoutMs: SafeInteger(
       "cursorIdleTimeoutMs",
@@ -303,7 +279,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
     maxOpenCursors: SafeInteger(
       "maxOpenCursors",
       options?.maxOpenCursors,
-      DefaultMaxOpenCursors(pool),
+      DefaultMaxOpenCursors(defaults.poolSize(pool)),
     ),
     statementTimeoutMs:
       options?.statementTimeoutMs === undefined
@@ -328,7 +304,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
     changePollIntervalMs: SafeInteger(
       "changePollIntervalMs",
       options?.changePollIntervalMs,
-      DEFAULT_CHANGE_POLL_INTERVAL_MS,
+      defaults.changePollIntervalMs,
     ),
     catalog: options?.catalog ?? {},
   };

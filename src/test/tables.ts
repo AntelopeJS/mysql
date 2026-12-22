@@ -1,7 +1,4 @@
-import type { PoolConnection } from "mysql2/promise";
-
 import { type Sql, ident, int, join, param, sql } from "../statement";
-import { SessionOf } from "../implementations/database/locks";
 import { StartReaper } from "../implementations/database/reaper";
 import { IsExternal, type Options } from "../config";
 import {
@@ -11,6 +8,7 @@ import {
   GetSchemaPrefix,
   Read,
   type Row,
+  type HeldConnection,
 } from "../connection";
 
 const DIGITS = sql`(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)`;
@@ -20,14 +18,19 @@ export function PhysicalTable(schemaId: string, tableId = "items"): string {
   return GetDialect().names.table(GetSchemaPrefix(), schemaId, tableId);
 }
 
+/** Answers a statement's rows, read on `held` or else on a pooled connection of its own. */
+export function ReadOn(statement: Sql, held?: HeldConnection): Promise<Row[]> {
+  return held ? held.read(statement) : Read(statement);
+}
+
 /** Runs a statement that answers no rows, on `held` or else on a pooled connection of its own. */
 export async function Run(
   statement: Sql,
-  held?: PoolConnection,
+  held?: HeldConnection,
 ): Promise<void> {
   const connection = held ?? (await AcquireConnection());
   try {
-    await SessionOf(connection).apply(statement);
+    await connection.apply(statement);
   } finally {
     if (!held) {
       connection.release();
@@ -75,24 +78,21 @@ export function IndexExpression(): Sql {
 /** The table's columns, indexes and every row, read on `held` when given. */
 export async function Snapshot(
   table: string,
-  held?: PoolConnection,
+  held?: HeldConnection,
 ): Promise<TableSnapshot> {
+  const read = (statement: Sql) => ReadOn(statement, held);
   const where = sql`TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${param(table)}`;
-  const columns = await Read(
+  const columns = await read(
     sql`SELECT COLUMN_NAME, COLUMN_TYPE, EXTRA, COLUMN_COMMENT, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE ${where} ORDER BY ORDINAL_POSITION`,
-    held,
   );
-  const indexes = await Read(
+  const indexes = await read(
     sql`SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, ${IndexExpression()} AS EXPRESSION, INDEX_COMMENT FROM information_schema.STATISTICS WHERE ${where} ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
-    held,
   );
-  const triggers = await Read(
+  const triggers = await read(
     sql`SELECT TRIGGER_NAME, EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ${param(table)} ORDER BY TRIGGER_NAME`,
-    held,
   );
-  const rows = await Read(
+  const rows = await read(
     sql`SELECT * FROM ${ident(table)} ORDER BY _instance, _id`,
-    held,
   );
   return {
     columns: Cells(columns),

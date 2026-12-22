@@ -22,10 +22,7 @@ import { BuildTablePlan } from "../implementations/database/plan";
 import { PENDING } from "../implementations/database/convergence";
 import { ConvergeTable } from "../implementations/database/migrate-tables";
 import { ConvergeIndexes } from "../implementations/database/migrate-indexes";
-import {
-  type ConvergenceSession,
-  SessionOf,
-} from "../implementations/database/locks";
+import type { ConvergenceSession } from "../implementations/database/locks";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import { BEFORE, CONTENDED } from "./contention-schema";
 import { type Exit, RegisterElsewhere } from "./elsewhere";
@@ -122,14 +119,13 @@ describe("a convergence step that meets another session", function () {
     const schemaId = "contention_waited";
     await Prepare(schemaId);
     const holder = await AcquireConnection();
-    await SessionOf(holder).apply(sql`START TRANSACTION`);
-    await Read(
+    await holder.apply(sql`START TRANSACTION`);
+    await holder.read(
       sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`,
-      holder,
     );
     const started = Date.now();
     const released = delay(HELD_MS).then(async () => {
-      await SessionOf(holder).apply(sql`COMMIT`);
+      await holder.apply(sql`COMMIT`);
       holder.release();
     });
     await RegisterHere(schemaId);
@@ -156,11 +152,12 @@ describe("a convergence step that meets another session", function () {
       ParseTable(CONTENDED.items, `${schemaId}.items`, GetDialect().names),
       { prefix: GetSchemaPrefix(), dialect: GetDialect() },
     ).plan;
-    const connection = await AcquireConnection();
-    const session = SessionOf(connection);
+    const session = await AcquireConnection();
     let isRaced = false;
     const raced: ConvergenceSession = {
-      ...session,
+      id: session.id,
+      read: (statement) => session.read(statement),
+      write: (statement) => session.write(statement),
       apply: async (statement) => {
         if (!isRaced) {
           isRaced = true;
@@ -175,7 +172,7 @@ describe("a convergence step that meets another session", function () {
       await ConvergeTable(raced, plan, "safe");
       await ConvergeIndexes(raced, plan, new AbortController().signal);
     } finally {
-      connection.release();
+      session.release();
     }
     expect(isRaced).to.equal(true);
     await Prepare("contention_reference");

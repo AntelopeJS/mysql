@@ -3,6 +3,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, sql } from "../statement";
 import { AcquireConnection, Read } from "../connection";
+import { Native } from "./native";
 import { CHANGE_LOG } from "../implementations/database/registry";
 import { Schemas } from "../implementations/database/schema";
 import { Run } from "./tables";
@@ -28,7 +29,7 @@ async function LogDefinition(): Promise<string> {
 async function RunText(statement: string): Promise<void> {
   const connection = await AcquireConnection();
   try {
-    await connection.query(statement);
+    await Native(connection).query(statement);
   } finally {
     connection.release();
   }

@@ -5,10 +5,8 @@ import {
   UpdatesByFunction,
 } from "@antelopejs/interface-database/common";
 
-import type { PoolConnection } from "mysql2/promise";
-
 import type { Dialect } from "../../dialect";
-import { Read, Write } from "../../connection";
+import type { HeldConnection } from "../../connection";
 import { type Sql, ident, join, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import { FIRST_OPERAND } from "./stage";
@@ -290,21 +288,21 @@ export function CompileExternalWrite(
 /** One document of an insert, or of an upsert that found its row; answers the row's `_id`. */
 async function InsertOne(
   row: ExternalInsertRow,
-  connection: PoolConnection,
+  connection: HeldConnection,
 ): Promise<string> {
   const upsert = row.upsert;
   const found =
-    upsert !== undefined && (await Read(upsert.lock, connection)).length > 0;
+    upsert !== undefined && (await connection.read(upsert.lock)).length > 0;
   if (!found && row.returning) {
-    const [inserted] = await Read(row.returning, connection);
+    const [inserted] = await connection.read(row.returning);
     return String(inserted?.get(ID_COLUMN));
   }
   if (!found) {
-    await Write(row.insert, connection);
+    await connection.write(row.insert);
   } else if (upsert.update) {
-    await Write(upsert.update, connection);
+    await connection.write(upsert.update);
   }
-  const [written] = await Read(row.readId, connection);
+  const [written] = await connection.read(row.readId);
   return String(written?.get(ID_COLUMN));
 }
 
@@ -312,7 +310,7 @@ async function Execute(write: ExternalWrite): Promise<string[] | number> {
   if (write.kind === "count") {
     const { statement } = write;
     return statement
-      ? Atomically((connection) => Write(statement, connection))
+      ? Atomically((connection) => connection.write(statement))
       : 0;
   }
   if (write.rows.length === 0) {

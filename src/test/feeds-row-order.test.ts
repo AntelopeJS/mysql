@@ -1,10 +1,13 @@
 import { expect } from "chai";
-import type { PoolConnection } from "mysql2/promise";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, int, lit, param, sql } from "../statement";
-import { AcquireConnection, GetDialect, Read } from "../connection";
-import { SessionOf } from "../implementations/database/locks";
+import {
+  AcquireConnection,
+  GetDialect,
+  Read,
+  type HeldConnection,
+} from "../connection";
 import { CHANGE_LOG } from "../implementations/database/registry";
 import { SequenceOnce } from "../implementations/database/sequencer";
 import { Numbers, PhysicalTable, Run } from "./tables";
@@ -85,10 +88,10 @@ END`;
 describe("a sequencer pass reading the log while one document is written twice", function () {
   this.timeout(120_000);
 
-  let writer: PoolConnection;
-  let backlog: PoolConnection;
-  let rewriter: PoolConnection;
-  let sequencer: PoolConnection;
+  let writer: HeldConnection;
+  let backlog: HeldConnection;
+  let rewriter: HeldConnection;
+  let sequencer: HeldConnection;
   let feed: Feed;
 
   function Relabel(label: string) {
@@ -129,18 +132,18 @@ describe("a sequencer pass reading the log while one document is written twice",
     let pass: Promise<unknown> = Promise.resolve();
     try {
       await Until(
-        sql`SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = ${param(rewriter.threadId)} AND trx_state = 'LOCK WAIT'`,
+        sql`SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = ${param(rewriter.id)} AND trx_state = 'LOCK WAIT'`,
         "the second write waits on the document's lock",
       );
       const committing = Run(
-        sql`CALL ${COMMIT_ON_SCAN} (${param(sequencer.threadId)})`,
+        sql`CALL ${COMMIT_ON_SCAN} (${param(sequencer.id)})`,
         writer,
       );
       await Until(
-        sql`SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${param(writer.threadId)} AND INFO LIKE 'CALL%'`,
+        sql`SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${param(writer.id)} AND INFO LIKE 'CALL%'`,
         "the procedure watches for the pass before the pass starts",
       );
-      pass = SequenceOnce(SessionOf(sequencer), GetDialect(), "wait");
+      pass = SequenceOnce(sequencer, GetDialect(), "wait");
       await committing;
     } finally {
       await Run(sql`ROLLBACK`, writer);

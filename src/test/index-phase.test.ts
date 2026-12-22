@@ -2,7 +2,6 @@ import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   type Connection,
-  type PoolConnection,
   type RowDataPacket,
   createConnection,
 } from "mysql2/promise";
@@ -20,12 +19,9 @@ import {
   GetDialect,
   Read,
   RegisterBeforeDisconnect,
+  type HeldConnection,
 } from "../connection";
-import {
-  FailureOf,
-  Interrupt,
-  SessionOf,
-} from "../implementations/database/locks";
+import { FailureOf, Interrupt } from "../implementations/database/locks";
 import { ConvergeIndexes } from "../implementations/database/migrate-indexes";
 import { SchemaKey } from "../implementations/database/registry";
 import {
@@ -131,17 +127,16 @@ function Track(promise: Promise<unknown>): Settling {
 }
 
 /** An open transaction that has read the table, which holds off any `ALTER` on it until it ends. */
-async function HoldTable(schemaId: string): Promise<PoolConnection> {
+async function HoldTable(schemaId: string): Promise<HeldConnection> {
   const connection = await AcquireConnection();
   await Run(sql`START TRANSACTION`, connection);
-  await Read(
+  await connection.read(
     sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`,
-    connection,
   );
   return connection;
 }
 
-async function Release(connection: PoolConnection): Promise<void> {
+async function Release(connection: HeldConnection): Promise<void> {
   await Run(sql`COMMIT`, connection);
   connection.release();
 }
@@ -164,10 +159,10 @@ async function TakePhaseLock(
  * A connection holding the schema's index-phase lock, as another process's index phase holds it
  * while it builds.
  */
-async function HoldIndexPhase(schemaId: string): Promise<PoolConnection> {
+async function HoldIndexPhase(schemaId: string): Promise<HeldConnection> {
   const take = await TakePhaseLock(schemaId, "indexes");
   const connection = await AcquireConnection();
-  const [held] = await Read(take, connection);
+  const [held] = await connection.read(take);
   expect(Number(held?.get("acquired")), "the lock is free to take").to.equal(1);
   return connection;
 }
@@ -202,7 +197,7 @@ async function HoldTableElsewhere(
   return elsewhere;
 }
 
-async function ReleaseIndexPhase(connection: PoolConnection): Promise<void> {
+async function ReleaseIndexPhase(connection: HeldConnection): Promise<void> {
   await Run(sql`DO RELEASE_ALL_LOCKS()`, connection);
   connection.release();
 }
@@ -250,7 +245,7 @@ describe("an index build on a large table", function () {
       sql`ALTER TABLE ${ident(PhysicalTable(schemaId))} DROP INDEX color`,
     );
     const connection = await AcquireConnection();
-    const session = SessionOf(connection);
+    const session = connection;
     const stop = new AbortController();
     const plan = GetTablePlan(schemaId, "items");
     const phase = ConvergeIndexes(session, plan, stop.signal).then(

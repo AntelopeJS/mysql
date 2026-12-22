@@ -1,6 +1,6 @@
 import { expect } from "chai";
 
-import { DescribeConnectFailure } from "../../connect-failure";
+import { DescribeConnectFailure } from "../../dialect/mysql/driver/connect-failure";
 
 const URL = "mysql://reader:secret@client-db:6543/erp";
 const URL_WITHOUT_PORT = "mysql://reader:secret@client-db/erp";

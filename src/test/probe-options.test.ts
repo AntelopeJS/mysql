@@ -3,7 +3,7 @@ import type { ProbeAnswer } from "@antelopejs/interface-database-catalog";
 
 import { GetOptions } from "../config";
 import { probe } from "../probe";
-import { URL_OPTIONS } from "../probe-options";
+import { URL_OPTIONS } from "../dialect/mysql/probe/options";
 import {
   type FakeServer,
   Relay,

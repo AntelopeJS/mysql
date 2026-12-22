@@ -1,14 +1,18 @@
 import { expect } from "chai";
-import type { PoolConnection } from "mysql2/promise";
 import { setTimeout as delay } from "node:timers/promises";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { ident, param, sql } from "../statement";
-import { AcquireConnection, GetDialect, Read, Write } from "../connection";
+import {
+  AcquireConnection,
+  GetDialect,
+  Write,
+  type HeldConnection,
+} from "../connection";
 import { GetOptions, type Options } from "../config";
 import { Schemas } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Reconnect, Run } from "./tables";
+import { Numbers, PhysicalTable, Reconnect, Run, ReadOn } from "./tables";
 
 interface Item {
   _id: string;
@@ -43,12 +47,12 @@ async function Seeded(): Promise<Schema<Tables>> {
   return schema;
 }
 
-async function Cap(connection?: PoolConnection) {
+async function Cap(connection?: HeldConnection) {
   const statement =
     GetDialect().id === "mysql"
       ? sql`SELECT @@SESSION.max_execution_time AS cap`
       : sql`SELECT @@SESSION.max_statement_time * 1000 AS cap`;
-  const [row] = await Read(statement, connection);
+  const [row] = await ReadOn(statement, connection);
   return Number(row.get("cap"));
 }
 

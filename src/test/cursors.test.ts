@@ -8,7 +8,6 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 import { ident, int, param, sql } from "../statement";
 import { AcquireConnection, Read } from "../connection";
 import { GetOptions, type Options } from "../config";
-import { SessionOf } from "../implementations/database/locks";
 import { CountOpenCursors } from "../implementations/database/cursors";
 import { Schemas } from "../implementations/database/schema";
 import { Numbers, PhysicalTable, Reconnect, Run } from "./tables";
@@ -240,7 +239,7 @@ describe("a DDL statement on a table with an open cursor", function () {
     const cursor = items[Symbol.asyncIterator]();
     expect((await cursor.next()).done).to.equal(false);
     const connection = await AcquireConnection();
-    const altering = SessionOf(connection).apply(
+    const altering = connection.apply(
       sql`ALTER TABLE ${ident(physical)} ADD COLUMN added INT`,
     );
     await UntilWaitingOnLock(physical);

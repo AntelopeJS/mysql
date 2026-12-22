@@ -1,9 +1,8 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 
-import { DIALECTS, type Dialect } from "./dialect";
-import { Bind, type Sql } from "./statement";
-
-const { spelling } = DIALECTS.mariadb;
+import { Bind, type Sql } from "../../../statement";
+import type { Dialect } from "../../types";
+import { SPELLING } from "../spelling";
 
 /** A warning the server raised, as the error a statement that failed for it would have raised. */
 class ServerWarning extends Error {
@@ -51,7 +50,7 @@ async function Warnings(
   connection: PoolConnection,
   listing: Sql,
 ): Promise<ServerWarning[]> {
-  const bound = Bind(listing, spelling);
+  const bound = Bind(listing, SPELLING);
   const [listed] = await connection.execute<ListedWarning[]>(bound.sql, [
     ...bound.args,
   ]);
@@ -62,7 +61,7 @@ async function Warnings(
 }
 
 async function Clear(connection: PoolConnection, clear: Sql): Promise<void> {
-  const bound = Bind(clear, spelling);
+  const bound = Bind(clear, SPELLING);
   await connection.execute(bound.sql, [...bound.args]);
 }
 
@@ -151,7 +150,7 @@ export async function CheckedBehind(
   if (deep) {
     return deep;
   }
-  const bound = Bind(warnings.count, spelling);
+  const bound = Bind(warnings.count, SPELLING);
   const [counted] = await connection.execute<CountedWarnings[]>(bound.sql, [
     ...bound.args,
   ]);

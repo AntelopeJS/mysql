@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
-import { type PoolConnection, createConnection } from "mysql2/promise";
+import { createConnection } from "mysql2/promise";
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import {
   Schema,
@@ -8,7 +8,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, int, lit, param, sql } from "../statement";
-import { AcquireConnection, Read } from "../connection";
+import { AcquireConnection, Read, type HeldConnection } from "../connection";
 import { GetOptions } from "../config";
 import { Logger } from "../logger";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
@@ -92,17 +92,16 @@ async function BuildingConnection(
 }
 
 /** An open transaction that has read the table, which holds off any `ALTER` on it until it ends. */
-async function HoldTable(schemaId: string): Promise<PoolConnection> {
+async function HoldTable(schemaId: string): Promise<HeldConnection> {
   const connection = await AcquireConnection();
   await Run(sql`START TRANSACTION`, connection);
-  await Read(
+  await connection.read(
     sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`,
-    connection,
   );
   return connection;
 }
 
-async function Release(connection: PoolConnection): Promise<void> {
+async function Release(connection: HeldConnection): Promise<void> {
   await Run(sql`COMMIT`, connection);
   connection.release();
 }
@@ -250,10 +249,10 @@ describe("a registration made while a stopped unique-index build waits to start 
 
 /** Lets the account of `admin` open `perHour` new connections an hour, or any number for 0. */
 async function ConnectionsPerHour(
-  admin: PoolConnection,
+  admin: HeldConnection,
   perHour: number,
 ): Promise<void> {
-  const [row] = await Read(sql`SELECT CURRENT_USER() AS account`, admin);
+  const [row] = await admin.read(sql`SELECT CURRENT_USER() AS account`);
   const account = String(row?.get("account"));
   const at = account.lastIndexOf("@");
   await Run(
@@ -283,9 +282,8 @@ describe("a unique-index build whose next attempt the server turns away", functi
     try {
       await ConnectionsPerHour(admin, 1);
       const allowance = await createConnection(GetOptions().url);
-      const others = await Read(
-        sql`SELECT ID AS id FROM information_schema.PROCESSLIST WHERE USER = SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AND ID NOT IN (CONNECTION_ID(), ${param(held.threadId)}, ${param(allowance.threadId)}) AND COMMAND <> 'Daemon'`,
-        admin,
+      const others = await admin.read(
+        sql`SELECT ID AS id FROM information_schema.PROCESSLIST WHERE USER = SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AND ID NOT IN (CONNECTION_ID(), ${param(held.id)}, ${param(allowance.threadId)}) AND COMMAND <> 'Daemon'`,
       );
       for (const id of others.map((row) => Number(row.get("id")))) {
         await Run(sql`KILL ${int(id)}`, admin).catch(() => undefined);

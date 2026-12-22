@@ -5,7 +5,7 @@ import { DIALECTS } from "../../dialect";
 import { DuplicateKeyFailure } from "../../implementations/database/duplicate-key";
 import { ExecuteAtomicWrite } from "../../implementations/database/writes-atomic";
 import { PlanOf } from "./pipeline-fixture";
-import { BinlogFormatRefusal } from "../../warnings";
+import { BinlogFormatRefusal } from "../../dialect/mysql/driver/warnings";
 import type { TableOrigin } from "../../implementations/database/relation";
 
 function classify(error: Error) {

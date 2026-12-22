@@ -1,19 +1,20 @@
 import { expect } from "chai";
-import type { PoolConnection } from "mysql2/promise";
 import type { TableDefinition } from "@antelopejs/interface-database/schema";
 
 import type { MigrationMode } from "../config";
 import { type Sql, ident, sql } from "../statement";
-import { AcquireConnection, GetDialect, GetSchemaPrefix } from "../connection";
+import {
+  AcquireConnection,
+  GetDialect,
+  GetSchemaPrefix,
+  type HeldConnection,
+} from "../connection";
 import { ParseTable } from "../implementations/database/fields";
 import {
   BuildTablePlan,
   type TablePlan,
 } from "../implementations/database/plan";
-import {
-  type ConvergenceSession,
-  SessionOf,
-} from "../implementations/database/locks";
+import type { ConvergenceSession } from "../implementations/database/locks";
 import { ConvergeTable } from "../implementations/database/migrate-tables";
 import { ConvergeIndexes } from "../implementations/database/migrate-indexes";
 import { RegistryStatements } from "../implementations/database/registry";
@@ -176,7 +177,7 @@ const CASES: readonly CrashCase[] = [
 /** The operations the table's capture triggers log, each once however many triggers log it. */
 async function CapturedEvents(
   table: string,
-  held: PoolConnection,
+  held: HeldConnection,
 ): Promise<string[]> {
   const { triggers } = await Snapshot(table, held);
   const events = triggers.flatMap(([name, event]) =>
@@ -270,12 +271,12 @@ async function Start(
 describe("convergence stopped after any statement", function () {
   this.timeout(120_000);
 
-  let connection: PoolConnection;
+  let connection: HeldConnection;
   let session: ConvergenceSession;
 
   before(async () => {
     connection = await AcquireConnection();
-    session = SessionOf(connection);
+    session = connection;
   });
 
   after(() => {

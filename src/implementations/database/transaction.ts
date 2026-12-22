@@ -1,6 +1,9 @@
-import type { PoolConnection } from "mysql2/promise";
-
-import { AcquireConnection, GetDialect } from "../../connection";
+import {
+  AcquireConnection,
+  GetDialect,
+  type HeldConnection,
+} from "../../connection";
+import type { Isolation } from "../../driver";
 
 /**
  * How many times a unit runs before its last failure is the answer, by why it failed. A deadlock
@@ -17,14 +20,7 @@ const MAX_PAUSE_MS = 400;
 /** The first pause's bound, which doubles with each attempt. */
 const FIRST_PAUSE_MS = 5;
 
-/**
- * Applies to the next transaction only, so the session's own level is untouched. READ COMMITTED
- * takes no gap locks, which at REPEATABLE READ make two writers of different missing keys wait on
- * each other.
- */
-const READ_COMMITTED = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED";
-
-export type TransactionUnit<T> = (connection: PoolConnection) => Promise<T>;
+export type TransactionUnit<T> = (connection: HeldConnection) => Promise<T>;
 
 /** Decides whether a failed attempt is run again, beyond the deadlocks and lock waits always are. */
 export type RetryPredicate = (error: Error) => boolean;
@@ -53,7 +49,7 @@ function Pause(attempt: number): Promise<void> {
  * Ends a failed attempt. A rollback that fails leaves the connection in a state nothing can trust,
  * so it is destroyed rather than returned to the pool.
  */
-async function Abandon(connection: PoolConnection): Promise<void> {
+async function Abandon(connection: HeldConnection): Promise<void> {
   try {
     await connection.rollback();
     connection.release();
@@ -64,14 +60,11 @@ async function Abandon(connection: PoolConnection): Promise<void> {
 
 async function Attempt<T>(
   unit: TransactionUnit<T>,
-  isolation: string | undefined,
+  isolation: Isolation,
 ): Promise<T> {
   const connection = await AcquireConnection();
   try {
-    if (isolation) {
-      await connection.query(isolation);
-    }
-    await connection.beginTransaction();
+    await connection.begin(isolation);
     const result = await unit(connection);
     await connection.commit();
     connection.release();
@@ -98,7 +91,7 @@ export async function InTransaction<T>(
   attempt = 1,
 ): Promise<T> {
   try {
-    return await Attempt(unit, READ_COMMITTED);
+    return await Attempt(unit, "read-committed");
   } catch (err) {
     if (err instanceof Error && attempt < Allowed(err, retries)) {
       await Pause(attempt);
@@ -114,5 +107,5 @@ export async function InTransaction<T>(
  * the statement wrote rolls back what it wrote, on a table whose engine rolls back.
  */
 export function Atomically<T>(unit: TransactionUnit<T>): Promise<T> {
-  return Attempt(unit, undefined);
+  return Attempt(unit, "session");
 }

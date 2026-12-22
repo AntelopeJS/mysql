@@ -8,7 +8,7 @@ import { type Answer, type MariaDb, ModelError, type Out, type Session } from ".
 
 /**
  * The driver the real code connects through: a `mysql2` pool whose connections are sessions of the
- * fake {@link MariaDb}. `connection.ts` builds its pool with `createPool` from `mysql2/promise`, so
+ * fake {@link MariaDb}. `src/dialect/mysql/driver` builds its pool with `createPool` from `mysql2/promise`, so
  * installing this replaces that one export. A cursor's stream, which `row-stream.ts` takes from the
  * callback driver's pooled connection, is a `Readable` the engine fills as the driver does.
  */

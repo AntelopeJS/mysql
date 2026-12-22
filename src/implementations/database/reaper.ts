@@ -1,9 +1,13 @@
 import { Logger } from "../../logger";
 import { GetOptions } from "../../config";
 import type { Dialect } from "../../dialect";
-import { GetDialect, RegisterBeforeDisconnect } from "../../connection";
+import {
+  GetDialect,
+  OnDedicatedConnection,
+  RegisterBeforeDisconnect,
+} from "../../connection";
 import { CHANGE_LOG } from "./registry";
-import { type ConvergenceSession, OnDedicatedSession } from "./locks";
+import type { ConvergenceSession } from "./locks";
 import { InSessionTransaction, Sequence, UnsignedOf } from "./sequencer";
 
 /** How many passes a retention window gets, so the log holds at most about one and a half of them. */
@@ -110,7 +114,7 @@ function ReportReaped(): void {
 async function Reap(retentionMs: number): Promise<void> {
   try {
     const dialect = GetDialect();
-    const reaped = await OnDedicatedSession((session) =>
+    const reaped = await OnDedicatedConnection((session) =>
       ReapOnce(session, dialect, retentionMs),
     );
     if (reaped) {

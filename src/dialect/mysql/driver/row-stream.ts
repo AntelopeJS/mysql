@@ -2,36 +2,21 @@ import type { Readable } from "node:stream";
 import { PoolConnection as CallbackPoolConnection } from "mysql2";
 import type { PoolConnection } from "mysql2/promise";
 
-import {
-  AcquireUncapped,
-  Discard,
-  GetDialect,
-  ParseRow,
-  type Row,
-  ReleaseCapped,
-} from "../../connection";
+import { ParseRow, type Row, type RowStream } from "../../../driver";
+import { IsDocument } from "../../../implementations/database/guards";
+import { Bind, type Sql, sql } from "../../../statement";
+import type { Dialect } from "../../types";
+import { SPELLING } from "../spelling";
+import type { MysqlConnection } from "./connection";
 import {
   ClimbSortBuffer,
   OutOfSortMemory,
   type SortBufferLadder,
-} from "../../sort-buffer";
-import { CheckedBehind, CutBehind, WarnedFailure } from "../../warnings";
-import { Bind, type Sql, sql } from "../../statement";
-import { IsDocument } from "./guards";
+} from "./sort-buffer";
+import { CheckedBehind, CutBehind, WarnedFailure } from "./warnings";
 
 const NOT_A_POOL_CONNECTION =
   "the driver handed out a pooled connection without the callback API's connection behind it, which a cursor's stream needs";
-
-/** What a cursor reads from, and the one thing it must give back: the connection it holds. */
-export interface RowSource {
-  /**
-   * Up to `count` rows, in order, waiting for the driver as long as the stream is short of them.
-   * Fewer than `count` rows means the result is exhausted.
-   */
-  next(count: number): Promise<Row[]>;
-  /** Gives the connection up. Total: a source already closed answers at once. */
-  close(): Promise<void>;
-}
 
 /** The warnings a statement's first run tolerates. */
 const NONE_TOLERATED = 0;
@@ -69,7 +54,7 @@ function Attempted(
   statement: Sql,
   batchSize: number,
 ): Attempt {
-  const bound = Bind(statement, GetDialect().spelling);
+  const bound = Bind(statement, SPELLING);
   const stream = driver
     .execute(bound.sql, [...bound.args])
     .stream({ highWaterMark: batchSize });
@@ -96,7 +81,7 @@ async function RunAll(
   statements: readonly Sql[],
 ): Promise<void> {
   for (const statement of statements) {
-    await connection.query(Bind(statement, GetDialect().spelling).sql);
+    await connection.query(Bind(statement, SPELLING).sql);
   }
 }
 
@@ -167,17 +152,18 @@ async function Restored(ladder: SortBufferLadder | undefined) {
  * aborts the statement, and the pool opens a replacement on demand.
  */
 export async function OpenRowStream(
+  held: MysqlConnection,
+  dialect: Dialect,
   statement: Sql,
   batchSize: number,
-): Promise<RowSource> {
-  const connection = await AcquireUncapped();
+): Promise<RowStream> {
+  const connection = held.native;
   const pooled: unknown = connection.connection;
   if (!(pooled instanceof CallbackPoolConnection)) {
-    await ReleaseCapped(connection);
+    await held.releaseCapped();
     throw new Error(NOT_A_POOL_CONNECTION);
   }
   const driver = pooled;
-  const dialect = GetDialect();
   const checked = (tolerated: number) =>
     dialect.capture.warnings?.checked(statement, tolerated) ?? statement;
   const first = checked(0);
@@ -274,9 +260,9 @@ export async function OpenRowStream(
       isClosed = true;
       driver.off("error", lost);
       if (isClean && !attempt.failure && (await Restored(ladder))) {
-        await ReleaseCapped(connection);
+        await held.releaseCapped();
       } else {
-        Discard(connection);
+        held.destroy();
         attempt.stream.destroy();
       }
     },

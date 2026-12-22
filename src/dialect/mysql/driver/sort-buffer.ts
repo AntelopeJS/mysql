@@ -1,15 +1,13 @@
 import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 
-import { DIALECTS } from "./dialect";
-import { Bind, int, sql } from "./statement";
+import { Bind, int, sql } from "../../../statement";
+import { SPELLING } from "../spelling";
 
 /** `ER_OUT_OF_SORTMEMORY`, which MySQL and MariaDB answer when one sorted row outgrows the sort buffer. */
 const OUT_OF_SORT_MEMORY = 1038;
 
 /** How many times larger each retry's sort buffer is than the one before. */
 const GROWTH = 4;
-
-const { spelling } = DIALECTS.mysql;
 
 const LIMITS = sql`SELECT @@session.sort_buffer_size AS buffer, @@max_allowed_packet AS packet`;
 
@@ -37,7 +35,7 @@ export interface SortBufferLadder {
 
 async function SetSortBuffer(connection: PoolConnection, bytes: number) {
   await connection.query(
-    Bind(sql`SET SESSION sort_buffer_size = ${int(bytes)}`, spelling).sql,
+    Bind(sql`SET SESSION sort_buffer_size = ${int(bytes)}`, SPELLING).sql,
   );
 }
 
@@ -46,7 +44,7 @@ export async function ClimbSortBuffer(
   connection: PoolConnection,
 ): Promise<SortBufferLadder> {
   const [rows] = await connection.query<RowDataPacket[]>(
-    Bind(LIMITS, spelling).sql,
+    Bind(LIMITS, SPELLING).sql,
   );
   const buffered: unknown = rows[0]?.buffer;
   const packeted: unknown = rows[0]?.packet;

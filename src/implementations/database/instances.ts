@@ -1,8 +1,12 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { ident, param, sql } from "../../statement";
-import { GetDialect, GetSchemaPrefix, Read } from "../../connection";
-import { OnDedicatedSession } from "./locks";
+import {
+  GetDialect,
+  GetSchemaPrefix,
+  OnDedicatedConnection,
+  Read,
+} from "../../connection";
 import { INSTANCES, SchemaKey } from "./registry";
 import {
   DEFAULT_INSTANCE_ID,
@@ -26,7 +30,7 @@ export async function CreateInstance(
   stage: QueryStage,
 ): Promise<string> {
   const instanceId = NormalizeInstanceId("createInstance", stage);
-  await OnDedicatedSession((session) =>
+  await OnDedicatedConnection((session) =>
     session.write(
       sql`INSERT INTO ${REGISTRY} (${SCHEMA_KEY}, ${INSTANCE_KEY}) VALUES (${param(SchemaKey(schemaId))}, ${param(instanceId)}) ON DUPLICATE KEY UPDATE ${INSTANCE_KEY} = ${INSTANCE_KEY}`,
     ),
@@ -52,7 +56,7 @@ export async function DestroyInstance(
   const instanceId = param(NormalizeInstanceId("destroyInstance", stage));
   const { names } = GetDialect();
   const prefix = GetSchemaPrefix();
-  await OnDedicatedSession(async (session) => {
+  await OnDedicatedConnection(async (session) => {
     await session.apply(sql`START TRANSACTION`);
     for (const tableId of tableIds) {
       const table = ident(names.table(prefix, schemaId, tableId));

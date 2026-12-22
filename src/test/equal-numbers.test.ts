@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { AcquireConnection, GetDialect, Read } from "../connection";
+import { AcquireConnection, GetDialect } from "../connection";
 import { type Sql, ident, join, param, sql } from "../statement";
 import { Compiled } from "./compiled";
 import { PhysicalTable, Run } from "./tables";
@@ -347,8 +347,8 @@ describe("eq on JSON numbers beyond the doubles", function () {
     const warnings: number[] = [];
     try {
       for (const read of reads) {
-        await Read(Compiled(read), held);
-        const [counted] = await Read(sql`SELECT @@warning_count AS w`, held);
+        await held.read(Compiled(read));
+        const [counted] = await held.read(sql`SELECT @@warning_count AS w`);
         warnings.push(Number(counted?.get("w")));
       }
     } finally {
@@ -394,11 +394,10 @@ describe("eq on JSON numbers whose exponent passes a 64-bit integer", function (
     const wrapped = () => schema.instance().table("wrapped");
     const held = await AcquireConnection();
     try {
-      const [values] = await Read(
+      const [values] = await held.read(
         Compiled(wrapped().distinct("n").count()),
-        held,
       );
-      const [counted] = await Read(sql`SELECT @@warning_count AS w`, held);
+      const [counted] = await held.read(sql`SELECT @@warning_count AS w`);
       const zeros = await wrapped()
         .filter((row) => row.key("n").eq(0))
         .map((row) => row.key("_id"))

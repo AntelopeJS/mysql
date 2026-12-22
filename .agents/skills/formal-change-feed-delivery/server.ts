@@ -68,7 +68,7 @@ export class FakeServer {
     this.schedule = schedule;
   }
 
-  /** A connection of its own, as `OnDedicatedSession` or the pool hands one out. */
+  /** A connection of its own, as `OnDedicatedConnection` or the pool hands one out. */
   session(actor: string): ConvergenceSession {
     const state: SessionState = { id: this.nextSession, txn: undefined };
     this.nextSession += 1;

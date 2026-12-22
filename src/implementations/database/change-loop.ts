@@ -1,9 +1,13 @@
 import { Logger } from "../../logger";
 import { GetOptions } from "../../config";
 import type { Dialect } from "../../dialect";
-import { GetDialect, RegisterBeforeDisconnect } from "../../connection";
+import {
+  GetDialect,
+  OnDedicatedConnection,
+  RegisterBeforeDisconnect,
+} from "../../connection";
 import { CHANGE_LOG } from "./registry";
-import { type ConvergenceSession, OnDedicatedSession } from "./locks";
+import type { ConvergenceSession } from "./locks";
 import { type Frontier, ReadFrontier, Sequence } from "./sequencer";
 
 /** Releases one feed's wait, or remembers the wakeup for a feed that is not waiting. */
@@ -87,7 +91,7 @@ async function Looks(): Promise<void> {
   try {
     do {
       isAgain = false;
-      await OnDedicatedSession(Look);
+      await OnDedicatedConnection(Look);
     } while (isAgain && subscribers.size > 0);
     ReportRecovered();
   } catch (err) {

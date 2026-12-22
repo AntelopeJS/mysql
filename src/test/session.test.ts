@@ -1,14 +1,8 @@
 import { expect } from "chai";
 
 import { type Sql, ident, int, join, lit, param, sql } from "../statement";
-import { Bind } from "./bind";
-import {
-  AcquireConnection,
-  GetDialect,
-  Read,
-  type Row,
-  Write,
-} from "../connection";
+import { AcquireConnection, GetDialect, Read, type Row } from "../connection";
+import { ReadOn } from "./tables";
 
 const SESSION = sql`SELECT @@collation_connection AS collation, @@character_set_connection AS charset, @@time_zone AS zone, @@sql_mode AS mode, @@lc_messages AS messages`;
 
@@ -62,11 +56,10 @@ async function Repin(
   held: Awaited<ReturnType<typeof AcquireConnection>>,
   buffer: number,
 ): Promise<void> {
-  await Write(
+  await held.write(
     sql`SET SESSION sort_buffer_size = ${int(buffer)}, sql_mode = @@global.sql_mode`,
-    held,
   );
-  await held.query(Bind(GetDialect().session.pin({})).sql);
+  await held.apply(GetDialect().session.pin({}));
 }
 
 /** The numbers in each of the two arrays {@link LargeSort} collects, 400 KB of JSON text each. */
@@ -83,7 +76,7 @@ async function Value(
   statement: Sql,
   held?: Awaited<ReturnType<typeof AcquireConnection>>,
 ) {
-  return Only(await Read(statement, held)).get("value");
+  return Only(await ReadOn(statement, held)).get("value");
 }
 
 describe("a pooled connection", () => {
@@ -127,7 +120,7 @@ describe("a held connection", () => {
     for (let checkout = 0; checkout < 2; checkout += 1) {
       const held = await AcquireConnection();
       try {
-        expectPinned(Only(await Read(SESSION, held)));
+        expectPinned(Only(await held.read(SESSION)));
       } finally {
         held.release();
       }
@@ -137,9 +130,9 @@ describe("a held connection", () => {
   it("pins a session that starts in strict mode", async () => {
     const held = await AcquireConnection();
     try {
-      await Write(sql`SET SESSION sql_mode = 'STRICT_ALL_TABLES'`, held);
-      await held.query(Bind(GetDialect().session.pin({})).sql);
-      expectPinned(Only(await Read(SESSION, held)));
+      await held.write(sql`SET SESSION sql_mode = 'STRICT_ALL_TABLES'`);
+      await held.apply(GetDialect().session.pin({}));
+      expectPinned(Only(await held.read(SESSION)));
     } finally {
       held.release();
     }
@@ -149,7 +142,7 @@ describe("a held connection", () => {
     const held = await AcquireConnection();
     try {
       await Repin(held, SMALL_SORT_BUFFER);
-      const rows = await Read(SortedTexts(), held);
+      const rows = await held.read(SortedTexts());
       expect(rows.map((row) => row.get("value"))).to.deep.equal(["a", "b"]);
     } finally {
       held.release();
@@ -160,7 +153,7 @@ describe("a held connection", () => {
     const held = await AcquireConnection();
     try {
       await Repin(held, LARGE_SORT_BUFFER);
-      const buffer = await Read(sql`SELECT @@sort_buffer_size AS value`, held);
+      const buffer = await held.read(sql`SELECT @@sort_buffer_size AS value`);
       expect(Number(Only(buffer).get("value"))).to.equal(LARGE_SORT_BUFFER);
     } finally {
       held.release();
@@ -172,9 +165,8 @@ describe("a held connection", () => {
     }
     const held = await AcquireConnection();
     try {
-      await Write(
+      await held.write(
         sql`SET SESSION sort_buffer_size = ${int(SMALL_SORT_BUFFER)}`,
-        held,
       );
       const collected: unknown = JSON.parse(
         String(await Value(LargeSort(), held)),
@@ -183,7 +175,7 @@ describe("a held connection", () => {
         Array.from({ length: LARGE_ELEMENTS }, () => 1.5),
         Array.from({ length: LARGE_ELEMENTS }, () => 2.5),
       ]);
-      const buffer = await Read(sql`SELECT @@sort_buffer_size AS value`, held);
+      const buffer = await held.read(sql`SELECT @@sort_buffer_size AS value`);
       expect(Number(Only(buffer).get("value"))).to.equal(SMALL_SORT_BUFFER);
     } finally {
       held.release();

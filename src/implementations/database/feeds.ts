@@ -7,6 +7,7 @@ import type { Dialect } from "../../dialect";
 import { GetOptions, IsExternal, type ResolvedOptions } from "../../config";
 import {
   GetDialect,
+  OnDedicatedConnection,
   Read,
   RegisterBeforeDisconnect,
   type Row,
@@ -20,7 +21,6 @@ import { WaitForSchemaReady } from "./schema";
 import { RegisteredOrigin } from "./selection";
 import { EnsureTriggers } from "./change-log";
 import { CHANGE_LOG } from "./registry";
-import { OnDedicatedSession } from "./locks";
 import { SubscribeToChanges } from "./change-loop";
 import { type Frontier, ReadFrontier, Sequence } from "./sequencer";
 import { CompileFeed, type FeedPlan } from "./feed-pipeline";
@@ -89,7 +89,7 @@ const LIVE: FeedEnvironment = {
     await Write(GetDialect().capture.birth(CHANGE_LOG));
   },
   open: () =>
-    OnDedicatedSession(async (session) => {
+    OnDedicatedConnection(async (session) => {
       const dialect = GetDialect();
       await Sequence(session, dialect, "wait");
       return ReadFrontier(session, dialect);

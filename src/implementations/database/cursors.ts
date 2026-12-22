@@ -1,8 +1,12 @@
 import type { Sql } from "../../statement";
 import { GetOptions, type ResolvedOptions } from "../../config";
-import { RegisterBeforeDisconnect, type Row } from "../../connection";
+import {
+  AcquireConnection,
+  RegisterBeforeDisconnect,
+  type Row,
+} from "../../connection";
+import type { RowStream } from "../../driver";
 import type { RowValue } from "./result";
-import { OpenRowStream, type RowSource } from "./row-stream";
 
 /** Nothing left: a registry holding no cursor the sweep still has work for. */
 const EMPTY = 0;
@@ -19,8 +23,17 @@ const REMEMBERED_ENDINGS = 1024;
 /** Turns the driver's rows into what the caller asked for: `query.ts:DecodeRows`, bound to one relation. */
 type RowDecoder = (rows: Row[]) => RowValue[];
 
-/** Opens the stream a cursor reads; production never supplies one and takes {@link OpenRowStream}. */
-type SourceOpener = (statement: Sql, batchSize: number) => Promise<RowSource>;
+/** Opens the stream a cursor reads; production never supplies one and takes {@link OpenStream}. */
+type SourceOpener = (statement: Sql, batchSize: number) => Promise<RowStream>;
+
+/** Opens a statement on a pooled connection of its own, which the stream holds until it is closed. */
+export async function OpenStream(
+  statement: Sql,
+  batchSize: number,
+): Promise<RowStream> {
+  const connection = await AcquireConnection();
+  return connection.stream(statement, batchSize);
+}
 
 /**
  * Everything a cursor needs to open, as the caller that compiled it already holds it.
@@ -56,7 +69,7 @@ const FAILED: EndReason = "failed";
 const FORGOTTEN: EndReason = "forgotten";
 
 interface OpenCursor {
-  readonly source: RowSource;
+  readonly source: RowStream;
   readonly decode: RowDecoder;
   timer?: NodeJS.Timeout;
 }
@@ -336,7 +349,7 @@ async function Opened(
   state.isOpening = true;
   try {
     const request = await open();
-    const source = await (request.open ?? OpenRowStream)(
+    const source = await (request.open ?? OpenStream)(
       request.statement,
       options.cursorBatchSize,
     );

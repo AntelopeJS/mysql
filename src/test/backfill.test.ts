@@ -4,7 +4,6 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 import { ident, sql } from "../statement";
 import { AcquireConnection, GetSchemaPrefix, Read } from "../connection";
 import { DIALECTS } from "../dialect";
-import { SessionOf } from "../implementations/database/locks";
 import { Schemas } from "../implementations/database/schema";
 
 const SCHEMA_ID = "backfill_types";
@@ -71,7 +70,7 @@ describe("a field declared over values already in _extra", function () {
   before(async () => {
     const connection = await AcquireConnection();
     try {
-      const session = SessionOf(connection);
+      const session = connection;
       await session.apply(sql`DROP TABLE IF EXISTS ${TABLE}`);
       expect(GetSchemaPrefix()).to.equal("");
       await Schemas.register(SCHEMA_ID, UNDECLARED);

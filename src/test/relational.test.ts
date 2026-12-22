@@ -7,7 +7,6 @@ import {
   GetTablePlan,
   WaitForIndexes,
 } from "../implementations/database/schema";
-import { SessionOf } from "../implementations/database/locks";
 import { Compiled } from "./compiled";
 import { PhysicalTable, Run } from "./tables";
 
@@ -260,10 +259,10 @@ async function GroupFullMode(): Promise<void> {
   );
   const held = await AcquireConnection();
   try {
-    await SessionOf(held).apply(
+    await held.apply(
       sql`SET SESSION sql_mode = CONCAT(@@sql_mode, ',ONLY_FULL_GROUP_BY')`,
     );
-    const rows = await Read(statement, held);
+    const rows = await held.read(statement);
     expect(rows).to.have.lengthOf(2);
   } finally {
     held.destroy();

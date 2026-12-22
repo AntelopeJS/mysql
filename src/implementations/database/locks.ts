@@ -1,15 +1,11 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { PoolConnection, ResultSetHeader } from "mysql2/promise";
 
 import { Logger } from "../../logger";
-import { Bind, type Sql } from "../../statement";
 import type { DdlFailure } from "../../dialect";
 import {
-  AcquireConnection,
   GetDialect,
-  Read,
-  type Row,
-  Uncapped,
+  type HeldConnection,
+  OnDedicatedConnection,
 } from "../../connection";
 
 /**
@@ -26,16 +22,11 @@ export const LOCK_ATTEMPTS = 6;
 
 const RETRY_BASE_MS = 100;
 
-/** A dedicated connection convergence runs its statements on, one at a time. */
-export interface ConvergenceSession {
-  /** The server's id of the connection, which `KILL QUERY` names. */
-  readonly id: number;
-  read(statement: Sql): Promise<Row[]>;
-  /** Runs a statement through the text protocol, as DDL needs; answers the rows it matched. */
-  apply(statement: Sql): Promise<number>;
-  /** Runs a data change through the prepared protocol; answers the rows it matched. */
-  write(statement: Sql): Promise<number>;
-}
+/** What convergence uses of the dedicated connection it runs its statements on, one at a time. */
+export type ConvergenceSession = Pick<
+  HeldConnection,
+  "id" | "read" | "apply" | "write"
+>;
 
 /** What a failed statement means; anything thrown that is not an `Error` broke the session. */
 export function FailureOf(cause: unknown): DdlFailure {
@@ -45,46 +36,6 @@ export function FailureOf(cause: unknown): DdlFailure {
 /** The pause before attempt `attempt + 1` of a step that timed out on a lock. */
 export function RetryDelayMs(attempt: number): number {
   return RETRY_BASE_MS * 2 ** attempt;
-}
-
-/** Statements on `connection`, which the caller holds. */
-export function SessionOf(connection: PoolConnection): ConvergenceSession {
-  return {
-    id: connection.threadId,
-    read: (statement) => Read(statement, connection),
-    apply: async (statement) => {
-      const bound = Bind(Uncapped(statement), GetDialect().spelling);
-      const [result] = await connection.query<ResultSetHeader>(bound.sql, [
-        ...bound.args,
-      ]);
-      return result.affectedRows;
-    },
-    write: async (statement) => {
-      const bound = Bind(Uncapped(statement), GetDialect().spelling);
-      const [result] = await connection.execute<ResultSetHeader>(bound.sql, [
-        ...bound.args,
-      ]);
-      return result.affectedRows;
-    },
-  };
-}
-
-/**
- * Runs `work` on a connection of its own. A failure destroys the connection rather than returning it
- * to the pool, which ends its session and with it every named lock and setting the work left on it.
- */
-export async function OnDedicatedSession<T>(
-  work: (session: ConvergenceSession) => Promise<T>,
-): Promise<T> {
-  const connection = await AcquireConnection();
-  try {
-    const result = await work(SessionOf(connection));
-    connection.release();
-    return result;
-  } catch (err) {
-    connection.destroy();
-    throw err;
-  }
 }
 
 const queues = new Map<string, Promise<void>>();
@@ -215,7 +166,7 @@ function WithPhaseLock<T>(
       let attempt: Attempt<T>;
       let connected = false;
       try {
-        attempt = await OnDedicatedSession(
+        attempt = await OnDedicatedConnection(
           async (session): Promise<Attempt<T>> => {
             connected = true;
             await hooks.opened?.(session);
@@ -272,7 +223,7 @@ export function WithIndexesLock<T>(
 
 /** Stops whatever statement `session` is running, from a pooled connection. */
 export async function Interrupt(session: ConvergenceSession): Promise<void> {
-  await OnDedicatedSession((pooled) =>
+  await OnDedicatedConnection((pooled) =>
     pooled.apply(GetDialect().ddl.killQuery(session.id)),
   );
 }

@@ -1,6 +1,5 @@
 import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
-import type { PoolConnection } from "mysql2/promise";
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import {
   Schema,
@@ -8,7 +7,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { ident, param, sql } from "../statement";
-import { AcquireConnection, Read } from "../connection";
+import { AcquireConnection, Read, type HeldConnection } from "../connection";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import { PhysicalTable, Run } from "./tables";
 import { SettlesWithin } from "./watch";
@@ -91,17 +90,16 @@ async function Fresh(schemaId: string): Promise<void> {
 }
 
 /** An open transaction that has read `items`, which holds off any `ALTER` on it until it ends. */
-async function HoldTable(schemaId: string): Promise<PoolConnection> {
+async function HoldTable(schemaId: string): Promise<HeldConnection> {
   const connection = await AcquireConnection();
   await Run(sql`START TRANSACTION`, connection);
-  await Read(
+  await connection.read(
     sql`SELECT _id FROM ${ident(PhysicalTable(schemaId))} LIMIT 1`,
-    connection,
   );
   return connection;
 }
 
-async function Release(connection: PoolConnection): Promise<void> {
+async function Release(connection: HeldConnection): Promise<void> {
   await Run(sql`COMMIT`, connection);
   connection.release();
 }

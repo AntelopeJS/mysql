@@ -168,7 +168,7 @@ async function Execute(
   switch (statement.kind) {
     case "count":
       return InTransaction((connection) =>
-        Write(statement.statement, connection),
+        connection.write(statement.statement),
       );
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
@@ -179,7 +179,7 @@ async function Execute(
       } else if (statements.length > 1) {
         await InTransaction(async (connection) => {
           for (const one of statements) {
-            await Write(one, connection);
+            await connection.write(one);
           }
         });
       }
@@ -188,9 +188,9 @@ async function Execute(
     case "upsert":
       await InTransaction(
         async (connection) => {
-          const existing = LockedIds(await Read(statement.lock, connection));
+          const existing = LockedIds(await connection.read(statement.lock));
           for (const one of statement.write(existing)) {
-            await Write(one, connection);
+            await connection.write(one);
           }
         },
         (err) => IsPrimaryKeyDuplicate(err, target.origin, dialect),

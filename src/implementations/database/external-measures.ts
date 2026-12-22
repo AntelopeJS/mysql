@@ -1,13 +1,12 @@
 import type { Measure } from "@antelopejs/interface-database-catalog";
-import type { PoolConnection } from "mysql2/promise";
 
 import {
   AcquireConnection,
   GetDialect,
-  Read,
+  type HeldConnection,
   type Row,
 } from "../../connection";
-import { Bind, type Sql } from "../../statement";
+import type { Sql } from "../../statement";
 
 const DEFAULT_STATEMENT_TIMEOUT_MS = 5000;
 
@@ -30,11 +29,11 @@ export interface MeasureSession {
  * A failed statement leaves a MySQL transaction usable, so a measure needs no savepoint: its
  * failure is answered, and the next measure runs in the same transaction.
  */
-function SessionOver(connection: PoolConnection): MeasureSession {
+function SessionOver(connection: HeldConnection): MeasureSession {
   return {
     async measure(statement) {
       try {
-        return { status: "ok", value: await Read(statement, connection) };
+        return { status: "ok", value: await connection.read(statement) };
       } catch (error) {
         if (!(error instanceof Error)) {
           throw error;
@@ -67,18 +66,15 @@ export function WithMeasures<T>(
   work: (session: MeasureSession) => Promise<T>,
 ): Promise<T> {
   return Serialized(async () => {
-    const { external, spelling } = GetDialect();
-    const { measures } = external;
+    const { measures } = GetDialect().external;
     const connection = await AcquireConnection();
     try {
       for (const statement of measures.open(statementTimeoutMs)) {
-        await connection.query(Bind(statement, spelling).sql);
+        await connection.apply(statement);
       }
       return await work(SessionOver(connection));
     } finally {
-      await connection
-        .query(Bind(measures.close, spelling).sql)
-        .catch(() => undefined);
+      await connection.apply(measures.close).catch(() => undefined);
       connection.destroy();
     }
   });

@@ -1,10 +1,13 @@
 import { expect } from "chai";
-import type { PoolConnection } from "mysql2/promise";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, param, sql } from "../statement";
-import { AcquireConnection, GetDialect } from "../connection";
-import { OnDedicatedSession } from "../implementations/database/locks";
+import {
+  AcquireConnection,
+  GetDialect,
+  type HeldConnection,
+  OnDedicatedConnection,
+} from "../connection";
 import { ReapOnce } from "../implementations/database/reaper";
 import { CHANGE_LOG } from "../implementations/database/registry";
 import { PhysicalTable, Run } from "./tables";
@@ -30,8 +33,8 @@ const sequenced = new Schema<{ rows: Row }>("feeds-sequencer", {
 describe("the order a change feed delivers in", function () {
   this.timeout(30_000);
 
-  let first: PoolConnection;
-  let second: PoolConnection;
+  let first: HeldConnection;
+  let second: HeldConnection;
   let feed: Feed;
   let table: Sql;
 
@@ -174,7 +177,7 @@ async function ChurnPastRetention(count: number): Promise<void> {
   const deadline = Date.now() + REAP_DEADLINE_MS;
   for (;;) {
     await Pause(PAUSE_MS);
-    const left = await OnDedicatedSession(async (session) => {
+    const left = await OnDedicatedConnection(async (session) => {
       await ReapOnce(session, dialect, RETENTION_MS);
       const [row] = await session.read(
         sql`SELECT COUNT(*) AS n FROM ${ident(CHANGE_LOG.log)} WHERE tbl = ${param(logged)}`,

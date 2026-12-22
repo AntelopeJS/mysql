@@ -73,7 +73,7 @@ What the check covers, at the sync commit:
 | `src/implementations/database/schema.ts` | the real code | `Schemas.register`, `Schemas.unregister`, `initialize`, `WaitForSchemaReady`, `WaitForUniqueIndexes`, `GetTablePlan` |
 | `src/implementations/database/migrate-tables.ts` | the real code | `ConvergeTables`, `ConvergeTable`, `ApplyRegistry` |
 | `src/implementations/database/migrate-indexes.ts` | the real code | `BuildIndexes`, `RunIndexPhase`, `RunPass`, `ConvergeIndexes`, `AgainWhenServerStops`, `StopIndexBuilds` |
-| `src/implementations/database/locks.ts` | the real code | `WithTablesLock`, `WithIndexesLock`, `WithPhaseLock`, `Holding`, `OnDedicatedSession`, `Interrupt` |
+| `src/implementations/database/locks.ts` | the real code | `WithTablesLock`, `WithIndexesLock`, `WithPhaseLock`, `Holding`, `OnDedicatedConnection`, `Interrupt` |
 | `src/implementations/database/unbuilt-unique.ts`, `convergence.ts` | the real code | `UnbuiltUnique`, `ReportUnbuilt`, `NextTableStep`, `NextIndexStep`, `HoldsUniqueIndexes` |
 | `src/connection.ts` | the real code | `Connect`, `Disconnect`, `PoolGeneration`, `AcquireConnection` |
 

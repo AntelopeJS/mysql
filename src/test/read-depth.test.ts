@@ -118,8 +118,8 @@ describe("a table-less read after a too-deep read on the same connection", funct
   it("answers its rows on a held connection", async () => {
     const held = await AcquireConnection();
     try {
-      await Read(DEEP, held).catch(() => undefined);
-      expect(Ones(await Read(TABLELESS, held))).to.deep.equal([1]);
+      await held.read(DEEP).catch(() => undefined);
+      expect(Ones(await held.read(TABLELESS))).to.deep.equal([1]);
     } finally {
       held.release();
     }
