@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.2.14
+
+[compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.13...v0.2.14)
+
+### 🔥 Performance
+
+- Read instances by id through the primary key ([#196](https://github.com/AntelopeJS/mysql/pull/196))
+- **lookup:** Look a list key up through the other table's index ([#197](https://github.com/AntelopeJS/mysql/pull/197))
+
+### 📦 Build
+
+- Publish without the compiled tests ([#195](https://github.com/AntelopeJS/mysql/pull/195))
+
+### 🏡 Chore
+
+- **deps:** Update dependency @antelopejs/core to v1.25.5 ([#182](https://github.com/AntelopeJS/mysql/pull/182))
+- **deps:** Update dependency @antelopejs/tooling-configs to ~0.11.0 ([#183](https://github.com/AntelopeJS/mysql/pull/183))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.8 ([#185](https://github.com/AntelopeJS/mysql/pull/185))
+- **deps:** Bump api to ~1.8.0 and interface-database-decorators to ~0.6.0 ([#186](https://github.com/AntelopeJS/mysql/pull/186))
+- **deps:** Update dependency @antelopejs/tooling-configs to v0.11.9 ([#189](https://github.com/AntelopeJS/mysql/pull/189))
+- **deps:** Update dependency @antelopejs/interface-core to v0.5.5 ([#188](https://github.com/AntelopeJS/mysql/pull/188))
+- **deps:** Update antelopejs packages ([#190](https://github.com/AntelopeJS/mysql/pull/190))
+- **deps:** Update dependency @antelopejs/api to v1.8.1 ([#191](https://github.com/AntelopeJS/mysql/pull/191))
+- **deps:** Update dependency @types/node to ^22.20.8 ([#192](https://github.com/AntelopeJS/mysql/pull/192))
+- **deps:** Update antelopejs packages ([#194](https://github.com/AntelopeJS/mysql/pull/194))
+- **deps:** Update non-major dependencies ([#193](https://github.com/AntelopeJS/mysql/pull/193))
+
+### 🤖 CI
+
+- Extract the timezone archive with Expand-Archive on Windows (ANT-4261) ([#187](https://github.com/AntelopeJS/mysql/pull/187))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## v0.2.13
 
 [compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.12...v0.2.13)
