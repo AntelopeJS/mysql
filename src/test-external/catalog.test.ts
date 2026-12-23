@@ -26,7 +26,7 @@ import {
   GetSchema,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
-import { NativeSql, OnPostgres } from "../test/native-sql";
+import { NativeSql, OnSqlite, PerFamily } from "../test/native-sql";
 import { BIG_EVENTS_ROWS } from "./fixture";
 import { Native, NativeCount, WhileLocked } from "./sales";
 
@@ -73,11 +73,14 @@ describe("the catalog of an external instance", function () {
     const info = await Info();
     const { pathname, username } = new URL(GetOptions().url);
     const mysql = /mariadb/i.test(info.version) ? "mariadb" : "mysql";
-    expect(info).to.include({
-      engine: OnPostgres() ? "postgresql" : mysql,
-      database: pathname.slice(1),
-      role: decodeURIComponent(username),
-    });
+    const role = decodeURIComponent(username);
+    expect(info).to.include(
+      PerFamily({
+        mysql: { engine: mysql, database: pathname.slice(1), role },
+        postgres: { engine: "postgresql", database: pathname.slice(1), role },
+        sqlite: { engine: "sqlite", database: pathname, role: "" },
+      }),
+    );
   });
 
   it("lists each relation with the key registration aliases _id to", async () => {
@@ -105,15 +108,27 @@ describe("the catalog of an external instance", function () {
 
   it("lists a partitioned table as partitioned, and a view as a view", async () => {
     const listed = await ListRelations([SALES]);
-    expect(Named(listed, "tags").kind).to.equal("partitioned");
+    expect(Named(listed, "tags").kind).to.equal(
+      PerFamily({
+        mysql: "partitioned",
+        postgres: "partitioned",
+        sqlite: "table",
+      }),
+    );
     expect(Named(listed, "accounts").kind).to.equal("table");
     expect(Named(listed, "big_accounts").kind).to.equal("view");
   });
 
-  it("estimates a table's rows from the server's statistics, and a view's by plan", async () => {
+  it("estimates a table's rows from the server's statistics where it keeps them, and a view's by plan", async () => {
     const listed = await ListRelations([SALES]);
     const accounts = Named(listed, "accounts");
-    expect(accounts.estimate).to.equal("statistics");
+    expect(accounts.estimate).to.equal(
+      PerFamily({
+        mysql: "statistics",
+        postgres: "statistics",
+        sqlite: "plan",
+      }),
+    );
     expect(accounts.estimatedRows).to.be.closeTo(
       20000,
       20000 * ESTIMATE_TOLERANCE,
@@ -123,11 +138,18 @@ describe("the catalog of an external instance", function () {
     expect(view.estimatedRows).to.be.above(0);
   });
 
-  it("lists a relation with column-only grants as unmappable, saying why", async () => {
+  it("lists a relation with column-only grants as unmappable, saying why", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     expect(Named(await ListRelations([SALES]), "people").unmappable).to.match(
       /some of its columns/,
     );
   });
+});
+
+describe("the relations the catalog describes", function () {
+  this.timeout(120_000);
 
   it("describes foreign keys both ways, enum labels and comments", async () => {
     const [accounts, contacts] = await DescribeRelations([
@@ -141,6 +163,9 @@ describe("the catalog of an external instance", function () {
     };
     expect(contacts.references).to.deep.include(reference);
     expect(accounts.referencedBy).to.deep.include(reference);
+    if (OnSqlite()) {
+      return;
+    }
     const status = accounts.columns.find((column) => column.name === "status");
     expect(status?.enumLabels).to.deep.equal(["lead", "active", "churned"]);
     expect(accounts.comment).to.equal("Customer accounts");
@@ -155,11 +180,21 @@ describe("the catalog of an external instance", function () {
       .filter((column) => column.readOnly)
       .map((column) => column.name);
     expect(readOnly).to.have.members(
-      OnPostgres() ? ["id", "upper_code", "tags"] : ["upper_code", "perms"],
+      PerFamily({
+        mysql: ["upper_code", "perms"],
+        postgres: ["id", "upper_code", "tags"],
+        sqlite: ["upper_code"],
+      }),
     );
     expect(
       accounts.columns.find((column) => column.name === "id")?.identity,
-    ).to.equal(OnPostgres() ? "always" : "by default");
+    ).to.equal(
+      PerFamily({
+        mysql: "by default",
+        postgres: "always",
+        sqlite: "by default",
+      }),
+    );
   });
 
   it("refuses to describe a relation the account cannot see, naming it", async () => {
@@ -185,6 +220,12 @@ describe("the catalog of an external instance", function () {
 
 describe("the privileges the catalog reports", function () {
   this.timeout(120_000);
+
+  before(function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
+  });
 
   it("counts a SELECT the account holds only through a role of a role", async () => {
     expect(
@@ -308,8 +349,15 @@ describe("a profile of an external relation", function () {
       );
     }
   });
+});
 
-  it("answers timeout for a measure past its time, and still answers the profile", async () => {
+describe("a measure of an external relation", function () {
+  this.timeout(120_000);
+
+  it("answers timeout for a measure past its time, and still answers the profile", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     SetMeasureTimeoutForTests(1);
     try {
       const big = await WhileLocked("big_events", () =>
@@ -333,7 +381,7 @@ describe("a profile of an external relation", function () {
     );
     expect(outcome).to.deep.equal({
       status: "error",
-      code: OnPostgres() ? "25006" : "1792",
+      code: PerFamily({ mysql: "1792", postgres: "25006", sqlite: "8" }),
     });
     expect(
       await NativeCount(
@@ -403,7 +451,10 @@ describe("a sample of rows", function () {
     expect(sample.rows).to.have.length(5);
   });
 
-  it("refuses a relation the account can read only in part", async () => {
+  it("refuses a relation the account can read only in part", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     let refused: Error | undefined;
     try {
       await SampleRows({ relation: "sales.people", limit: 5 });

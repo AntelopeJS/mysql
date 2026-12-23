@@ -6,7 +6,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../logger";
-import { OnPostgres, Quoted } from "../test/native-sql";
+import { OnPostgres, OnSqlite, Quoted } from "../test/native-sql";
 import {
   GetTableModel,
   WaitForSchemaReady,
@@ -90,7 +90,10 @@ describe("registering an external schema", () => {
       .and.to.contain("no field type reads it");
   });
 
-  it("fails when the account may read only some of the relation's columns", async () => {
+  it("fails when the account may read only some of the relation's columns", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const message = await Refusal({ people: Table({ name: "string" }) });
     expect(message).to.contain("sales.people").and.to.contain("SELECT");
   });
@@ -126,7 +129,10 @@ describe("registering an external schema", () => {
       .and.to.contain("2^53");
   });
 
-  it("warns that microseconds are lost only where the column keeps them", async () => {
+  it("warns that microseconds are lost only where the column keeps them", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const warnings = await Logged("Warn", () =>
       Register({
         accounts: Table({ created_at: "date", last_seen: "date" }),

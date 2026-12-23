@@ -5,14 +5,14 @@ import { expect } from "chai";
 
 import { GetOptions } from "../config";
 import { SCHEMA_VARIABLE, URL_VARIABLE } from "./contention-schema";
-import { OnPostgres } from "./native-sql";
+import { PerFamily } from "./native-sql";
 
 const CHILD = path.join(__dirname, "client-library-child.js");
 
 describe("the client library a project loads", function () {
   this.timeout(30_000);
 
-  it("is the one of the engine its URL names, and never the other", async () => {
+  it("is the one of the engine its URL names, and never another's", async () => {
     const { stdout } = await promisify(execFile)(process.execPath, [CHILD], {
       env: {
         ...process.env,
@@ -20,6 +20,8 @@ describe("the client library a project loads", function () {
         [SCHEMA_VARIABLE]: "client-library",
       },
     });
-    expect(stdout.split("\n").at(-1)).to.equal(OnPostgres() ? "pg" : "mysql2");
+    expect(stdout.split("\n").at(-1)).to.equal(
+      PerFamily({ mysql: "mysql2", postgres: "pg", sqlite: "" }),
+    );
   });
 });

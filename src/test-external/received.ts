@@ -5,9 +5,14 @@ import {
   IsNumber,
   IsString,
 } from "../implementations/database/guards";
+import {
+  type SQLInputValue,
+  type SQLOutputValue,
+  StatementSync,
+} from "node:sqlite";
 import { Client, type QueryResult, type QueryResultRow } from "pg";
 import { Connection, PoolConnection } from "mysql2/promise";
-import { OnPostgres } from "../test/native-sql";
+import { PerFamily } from "../test/native-sql";
 
 /** Whether a parsed JSON value is one `ResultValue` spells, every nested element checked. */
 function IsResultValue(value: unknown): value is ResultValue {
@@ -111,12 +116,48 @@ function TapPostgres(told: Told): () => void {
   };
 }
 
+/** The `all` of a statement of `node:sqlite`, called on the statement. */
+type SqliteQuery = (
+  this: StatementSync,
+  ...values: SQLInputValue[]
+) => Record<string, SQLOutputValue>[];
+
+function IsSqliteQuery(value: unknown): value is SqliteQuery {
+  return typeof value === "function";
+}
+
+/** Taps `node:sqlite`, whose statements all answer through the one `all` of their prototype. */
+function TapSqlite(told: Told): () => void {
+  const tapped = StatementSync.prototype;
+  const original = Object.getOwnPropertyDescriptor(tapped, "all");
+  const run: unknown = original?.value;
+  if (!original || !IsSqliteQuery(run)) {
+    throw new Error("node:sqlite's statement has no all of its own");
+  }
+  Object.defineProperty(tapped, "all", {
+    ...original,
+    value(this: StatementSync, ...values: SQLInputValue[]) {
+      const rows = run.call(this, ...values);
+      told(JSON.stringify(rows));
+      return rows;
+    },
+  });
+  return () => {
+    Object.defineProperty(tapped, "all", original);
+  };
+}
+
 /** Every result set the module's pooled connections receive while `work` runs, as JSON. */
 export async function Received<T>(
   work: () => Promise<T>,
 ): Promise<{ answer: T; results: string; sets: ResultValue[] }> {
   const results: string[] = [];
-  const untap = (OnPostgres() ? TapPostgres : TapMysql)((json) => {
+  const tap = PerFamily({
+    mysql: TapMysql,
+    postgres: TapPostgres,
+    sqlite: TapSqlite,
+  });
+  const untap = tap((json) => {
     results.push(json);
   });
   try {

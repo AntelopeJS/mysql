@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 
-import { OnPostgres } from "./native-sql";
+import { OnPostgres, PerFamily } from "./native-sql";
 import { First, ValueStageTable } from "./value-stage-table";
 
 const table = ValueStageTable("value-stages-container");
@@ -196,7 +196,8 @@ describe("The array stages that read each element", function () {
     );
   });
 
-  it("find in a value that is not a list only that value itself, as MySQL's MEMBER OF does, and nothing on PostgreSQL", async () => {
+  it("find in a value that is not a list only that value itself, as MySQL's MEMBER OF does, and nothing on PostgreSQL and SQLite", async () => {
+    const itself = PerFamily({ mysql: true, postgres: false, sqlite: false });
     assert.deepEqual(
       await First(
         table
@@ -212,7 +213,7 @@ describe("The array stages that read each element", function () {
           }))
           .run(),
       ),
-      { scalar: !OnPostgres(), other: false, object: !OnPostgres() },
+      { scalar: itself, other: false, object: itself },
     );
   });
 

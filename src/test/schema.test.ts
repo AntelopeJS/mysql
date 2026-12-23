@@ -7,7 +7,7 @@ import {
   Schemas,
 } from "../implementations/database/schema";
 
-import { OnPostgres } from "./native-sql";
+import { OnPostgres, OnSqlite } from "./native-sql";
 
 const SCHEMA_ID = "wave1_registration";
 
@@ -45,12 +45,14 @@ describe("a schema registered on a connected instance", () => {
       return;
     }
     expect(plan.table).to.equal(`${SCHEMA_ID}__articles`);
-    expect(plan.indexes.map((index) => index.name)).to.deep.equal([
-      "slug",
-      "slug__g",
-      "titleFr",
-      "owner",
-    ]);
+    const prefix = OnSqlite() ? `${plan.table}__` : "";
+    expect(plan.indexes.map((index) => index.name)).to.deep.equal(
+      ["slug", "slug__g", "titleFr", "owner"].map((name) => prefix + name),
+    );
+    if (OnSqlite()) {
+      expect(plan.keyColumns).to.deep.equal([]);
+      return;
+    }
     expect(
       plan.keyColumns.map((key) => `${key.source}:${key.read}`),
     ).to.deep.equal([

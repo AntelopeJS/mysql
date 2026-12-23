@@ -5,7 +5,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { WaitForIndexes } from "../implementations/database/schema";
-import { OnPostgres } from "./native-sql";
+import { PerFamily } from "./native-sql";
 
 interface Reading {
   _id: string;
@@ -29,8 +29,11 @@ const DEFINITION: SchemaDefinition = {
   },
 };
 
-/** A number JSON cannot hold, on the one engine whose number column stores it. */
-const Largest = () => (OnPostgres() ? Number.POSITIVE_INFINITY : 9);
+/** Whether a number column stores a number JSON cannot hold. */
+const HoldsInfinity = () =>
+  PerFamily({ mysql: false, postgres: true, sqlite: true });
+
+const Largest = () => (HoldsInfinity() ? Number.POSITIVE_INFINITY : 9);
 
 const Seeded = (): Reading[] => [
   { _id: "1", city: "liege", value: 0, meta: null },
@@ -82,7 +85,7 @@ describe("a group after a map that returns a record", function () {
   });
 
   it("leaves a number json cannot hold out of the figures", async function () {
-    if (!OnPostgres()) {
+    if (!HoldsInfinity()) {
       this.skip();
     }
     const figures = await Readings()

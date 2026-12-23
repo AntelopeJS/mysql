@@ -7,7 +7,7 @@ import { ListRelations } from "@antelopejs/interface-database-catalog";
 
 import { GetOptions } from "../config";
 import { probe } from "../probe";
-import { OnPostgres } from "../test/native-sql";
+import { PerFamily } from "../test/native-sql";
 
 const TIMEOUT_MS = 5000;
 
@@ -35,7 +35,7 @@ describe("probe, beside the catalog", function () {
   it("answers the access the catalog lists for the account the instance connects as", async () => {
     const relations = await ListRelations(["sales"]);
     const { url } = GetOptions();
-    const user = decodeURIComponent(new URL(url).username);
+    const name = decodeURIComponent(new URL(url).username);
     const answer = await probe({
       url,
       timeoutMs: TIMEOUT_MS,
@@ -43,7 +43,11 @@ describe("probe, beside the catalog", function () {
     });
     expect(answer).to.deep.include({
       outcome: "signed-in",
-      user: OnPostgres() ? user : `${user}@%`,
+      ...PerFamily<{ user?: string }>({
+        mysql: { user: `${name}@%` },
+        postgres: { user: name },
+        sqlite: {},
+      }),
       canRead:
         relations.length === 0 ||
         relations.some((relation) => relation.unmappable === undefined),
@@ -59,7 +63,7 @@ describe("probe, beside the catalog", function () {
       PLAIN_NODE_SCRIPT,
       path.join(__dirname, "..", "probe.js"),
       GetOptions().url,
-      OnPostgres() ? "mysql2" : "pg",
+      PerFamily({ mysql: "pg", postgres: "mysql2", sqlite: "pg" }),
     ]);
     expect(JSON.parse(stdout)).to.include({
       outcome: "signed-in",

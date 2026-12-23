@@ -4,9 +4,15 @@ import type { StagedObject } from "@antelopejs/interface-database/common";
 
 import { type Sql, sql } from "../statement";
 import { Compiled } from "../test/compiled";
-import { NativeSql } from "../test/native-sql";
+import { NativeSql, OnSqlite } from "../test/native-sql";
 import { IndexesRead } from "../test/plans";
-import { Native, NativeCount, RegisterSales, type SalesTables } from "./sales";
+import {
+  KeyIndex,
+  Native,
+  NativeCount,
+  RegisterSales,
+  type SalesTables,
+} from "./sales";
 
 type IntegerComparison = "gt" | "ge" | "lt" | "le" | "eq";
 
@@ -61,13 +67,13 @@ describe("the indexes that serve reads of an external relation", function () {
 
   it("gets by a bigint _id through the primary key index", async () => {
     expect(await IndexesOf(Table("accounts").get("42"))).to.include(
-      NativeSql().primaryKey("accounts"),
+      KeyIndex("accounts"),
     );
   });
 
   it("gets by a composite _id through the primary key index", async () => {
     expect(await IndexesOf(Table("order_lines").get('["4", "2"]'))).to.include(
-      NativeSql().primaryKey("order_lines"),
+      KeyIndex("order_lines"),
     );
   });
 
@@ -75,12 +81,13 @@ describe("the indexes that serve reads of an external relation", function () {
     const query = Table("contacts")
       .slice(0, 3)
       .lookup(Table("accounts"), "account_id", "_id");
-    expect(await IndexesOf(query)).to.include(
-      NativeSql().primaryKey("accounts"),
-    );
+    expect(await IndexesOf(query)).to.include(KeyIndex("accounts"));
   });
 
-  it("ranges over a naive moment through its own index", async () => {
+  it("ranges over a naive moment through its own index", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const query = Table("contacts").filter((row) =>
       row
         .key("created_at")
@@ -90,7 +97,10 @@ describe("the indexes that serve reads of an external relation", function () {
     expect(await IndexesOf(query)).to.include("contacts_created");
   });
 
-  it("ranges over a DATE through its own index", async () => {
+  it("ranges over a DATE through its own index", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const query = Table("accounts").filter((row) =>
       row.key("signed_on").ge(new Date("2026-10-20T00:00:00Z")),
     );

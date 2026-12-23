@@ -5,15 +5,23 @@ import { setFlagsFromString } from "node:v8";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { int, param, sql } from "../statement";
+import { param, sql } from "../statement";
 import type { TableName } from "../dialect/names";
 import { AcquireConnection, Read } from "../connection";
 import { GetOptions, type Options } from "../config";
 import { CountOpenCursors } from "../implementations/database/cursors";
 import { Schemas } from "../implementations/database/schema";
-import { EndSession, Padded, PoolOf } from "./native-sql";
+import { EndSession, NativeSql, OnSqlite, Padded, PoolOf } from "./native-sql";
+import { IsInMemory } from "./sqlite/file";
 import { StreamingSessions, WaitingAlters } from "./table-sessions";
-import { Numbers, PhysicalName, Reconnect, Run, StoredTable } from "./tables";
+import {
+  NamesOn,
+  Numbers,
+  PhysicalName,
+  Reconnect,
+  Run,
+  StoredTable,
+} from "./tables";
 import { TcpBufferBytes } from "./helpers/tcp-buffers";
 
 interface Item {
@@ -69,7 +77,7 @@ async function Seeded(
   await schema.instance().table("items").get("absent").run();
   const places = String(rows).length;
   await Run(
-    sql`INSERT INTO ${StoredTable(schemaId, "items")} (_id, _instance, n, pad, _extra) SELECT ${Padded(sql`n`, places)}, '', n, REPEAT('x', ${int(padding)}), '{}' FROM ${Numbers(places)} AS numbers WHERE n < ${param(rows)} ORDER BY n`,
+    sql`INSERT INTO ${StoredTable(schemaId, "items")} (_id, _instance, n, pad, _extra) SELECT ${Padded(sql`n`, places)}, '', n, ${NativeSql().repeated("x", padding)}, '{}' FROM ${Numbers(places)} AS numbers WHERE n < ${param(rows)} ORDER BY n`,
   );
   return schema;
 }
@@ -144,14 +152,6 @@ async function Ending(cursor: AsyncIterator<Item>, ms: number) {
   }
 }
 
-async function Columns({ namespace, table }: TableName): Promise<string[]> {
-  const schema = namespace === undefined ? sql`DATABASE()` : param(namespace);
-  const rows = await Read(
-    sql`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ${schema} AND TABLE_NAME = ${param(table)} ORDER BY ORDINAL_POSITION`,
-  );
-  return rows.map((row) => String(row.get("name")));
-}
-
 describe("a cursor over a large result", function () {
   this.timeout(180_000);
   const schemaId = "cursors_memory";
@@ -173,7 +173,10 @@ describe("a cursor over a large result", function () {
     await Reconnect(restore);
   });
 
-  it("holds about one batch of it while 100000 rows are iterated, not the result", async () => {
+  it("holds about one batch of it while 100000 rows are iterated, not the result", async function () {
+    if (OnSqlite() && IsInMemory()) {
+      this.skip();
+    }
     const base = Retained();
     let peak = 0;
     let seen = 0;
@@ -211,7 +214,10 @@ describe("a DDL statement on a table with an open cursor", function () {
   this.timeout(180_000);
   let restore: Options;
 
-  before(async () => {
+  before(async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     restore = await Reconnected({
       cursorBatchSize: BATCH,
       cursorIdleTimeoutMs: IDLE_MS,
@@ -219,7 +225,9 @@ describe("a DDL statement on a table with an open cursor", function () {
   });
 
   after(async () => {
-    await Reconnect(restore);
+    if (!OnSqlite()) {
+      await Reconnect(restore);
+    }
   });
 
   it("waits while the cursor is open, and completes once the cursor is closed", async () => {
@@ -245,7 +253,7 @@ describe("a DDL statement on a table with an open cursor", function () {
     );
     await altering;
     connection.release();
-    expect(await Columns(physical)).to.include("added");
+    expect(await NamesOn(physical, "columns")).to.include("added");
     Schemas.unregister(schemaId);
   });
 
@@ -275,7 +283,7 @@ describe("a DDL statement on a table with an open cursor", function () {
       Date.now() - started,
       "the reclaim waited for cursorIdleTimeoutMs",
     ).to.be.at.least(IDLE_MS - TIMER_ROUNDING_MS);
-    expect(await Columns(physical)).to.include("added");
+    expect(await NamesOn(physical, "columns")).to.include("added");
     expect(await Ending(cursor, COMPLETES_WITHIN_MS)).to.match(
       /^rejected: .*cursorIdleTimeoutMs/,
     );
@@ -299,9 +307,12 @@ describe("a cursor whose statement the server still streams", function () {
   });
 
   describe("the cap on open cursors", () => {
-    let restore: Options;
+    let restore: Options | undefined;
 
-    before(async () => {
+    before(async function () {
+      if (IsInMemory()) {
+        this.skip();
+      }
       restore = await Reconnected({
         maxOpenCursors: 2,
         cursorBatchSize: BATCH,
@@ -309,7 +320,9 @@ describe("a cursor whose statement the server still streams", function () {
     });
 
     after(async () => {
-      await Reconnect(restore);
+      if (restore) {
+        await Reconnect(restore);
+      }
     });
 
     it("refuses the cursor past maxOpenCursors, naming the setting, and serves the others", async () => {
@@ -354,7 +367,10 @@ describe("a cursor whose statement the server still streams", function () {
   describe("a cursor whose connection the server ends", () => {
     let restore: Options;
 
-    before(async () => {
+    before(async function () {
+      if (OnSqlite()) {
+        this.skip();
+      }
       restore = await Reconnected({
         maxOpenCursors: 1,
         cursorBatchSize: BATCH,
@@ -363,7 +379,9 @@ describe("a cursor whose statement the server still streams", function () {
     });
 
     after(async () => {
-      await Reconnect(restore);
+      if (!OnSqlite()) {
+        await Reconnect(restore);
+      }
     });
 
     it("rejects the read that meets the lost connection, and frees its place under the cap", async () => {

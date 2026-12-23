@@ -2,7 +2,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
-images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3 postgres:18-alpine}
+images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3 postgres:18-alpine sqlite:file sqlite:memory}
 parallel=${MYSQL_TEST_PARALLEL:-2}
 servers=${MYSQL_TEST_SERVERS:-4}
 record=${MYSQL_TEST_TIMES:-}
@@ -29,6 +29,7 @@ done
 if [[ ${1:-} == --build ]]; then
   if [[ -z ${MYSQL_TEST_URL:-} ]]; then
     for image in $images; do
+      [[ $image == sqlite:* ]] && continue
       docker pull -q "$image" >/dev/null 2>&1 &
     done
   fi
@@ -37,7 +38,11 @@ if [[ ${1:-} == --build ]]; then
 fi
 
 family_of() {
-  [[ $1 == postgres* ]] && echo postgres || echo mysql
+  case "$1" in
+    postgres*) echo postgres ;;
+    sqlite*) echo sqlite ;;
+    *) echo mysql ;;
+  esac
 }
 
 plan_family() {
@@ -76,7 +81,7 @@ done
 run_unit() {
   local url=$1 unit=$2 args=() file
   case "$unit" in
-    external) MYSQL_TEST_URL=$url pnpm run --silent test:external:run ;;
+    external) [[ $url == sqlite:memory ]] || MYSQL_TEST_URL=$url pnpm run --silent test:external:run ;;
     decorators) MYSQL_TEST_URL=$url scripts/decorators.sh ;;
     chains) MYSQL_TEST_URL=$url node .agents/skills/formal-pipeline-chains/check.mjs --no-build ;;
     *)
@@ -135,10 +140,16 @@ start_postgres() {
 
 start_server() {
   local image=$1 name=$2 tries=0 port client=mysql args=()
-  if [[ $(family_of "$image") == postgres ]]; then
-    start_postgres "$image" "$name"
-    return
-  fi
+  case "$(family_of "$image")" in
+    postgres)
+      start_postgres "$image" "$name"
+      return
+      ;;
+    sqlite)
+      echo "$image"
+      return
+      ;;
+  esac
   [[ $image == *mariadb* ]] && client=mariadb args=(--log-bin=mariadb-bin --server-id=1)
   docker run -d --rm --name "$name" --tmpfs /var/lib/mysql -e MYSQL_ROOT_PASSWORD="$password" -p 127.0.0.1::3306 "$image" "${args[@]}" >/dev/null || return 1
   until docker exec "$name" "$client" -uroot -p"$password" -h127.0.0.1 -e 'SELECT 1' >/dev/null 2>&1; do

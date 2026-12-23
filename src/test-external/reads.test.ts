@@ -5,16 +5,18 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, sql } from "../statement";
-import { NativeSql, OnPostgres, Quoted } from "../test/native-sql";
+import { NativeSql, PerFamily, Quoted } from "../test/native-sql";
 import { Native, NativeCount, RegisterSales, type SalesTables } from "./sales";
 
 const PARIS = "Europe/Paris";
 
 /** The day in Paris, before the end of March, of a naive moment read as UTC: `YYYYMMDD`. */
 function ParisDay(moment: Sql): Sql {
-  return OnPostgres()
-    ? sql`to_char(${moment} + interval '1 hour', 'YYYYMMDD')`
-    : sql`DATE_FORMAT(CONVERT_TZ(${moment}, '+00:00', '+01:00'), '%Y%m%d')`;
+  return PerFamily({
+    mysql: sql`DATE_FORMAT(CONVERT_TZ(${moment}, '+00:00', '+01:00'), '%Y%m%d')`,
+    postgres: sql`to_char(${moment} + interval '1 hour', 'YYYYMMDD')`,
+    sqlite: sql`strftime('%Y%m%d', ${moment}, '+1 hour')`,
+  });
 }
 
 let sales: Schema<SalesTables>;
@@ -114,12 +116,12 @@ describe("listing an external relation as a TableView does", function () {
     });
   }
 
-  it("matches a date column by its ISO rendering on PostgreSQL alone", async () => {
+  it("matches a date column by its ISO rendering on every engine but MySQL and MariaDB", async () => {
     const total = await Accounts()
       .filter((row) => row.key("created_at").match("(?i)2026-01-02T0"))
       .count()
       .run();
-    expect(total).to.equal(OnPostgres() ? 10 : 0);
+    expect(total).to.equal(PerFamily({ mysql: 0, postgres: 10, sqlite: 10 }));
   });
 
   it("searches enum and uuid columns through their text", async () => {

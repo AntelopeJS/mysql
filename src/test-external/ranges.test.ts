@@ -10,7 +10,7 @@ import {
   Profile,
 } from "@antelopejs/interface-database-catalog";
 
-import { OnPostgres } from "../test/native-sql";
+import { OnPostgres, OnSqlite } from "../test/native-sql";
 import { Received } from "./received";
 
 /**
@@ -73,7 +73,10 @@ function AssertNoRare(
 describe("the range of an external column", function () {
   this.timeout(120_000);
 
-  it("ends an enum column at labels seen at least 5 times, so no result set holds a rarer one beside the declared type", async () => {
+  it("ends an enum column at labels seen at least 5 times, so no result set holds a rarer one beside the declared type", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const profiled = await ProfiledColumn("grade");
     expect(profiled.profile?.range).to.deep.equal({
       status: "ok",

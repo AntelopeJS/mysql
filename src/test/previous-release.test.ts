@@ -6,7 +6,7 @@ import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import type { TableName } from "../dialect/names";
 import { Read } from "../connection";
 import { ident, sql } from "../statement";
-import { OnPostgres } from "./native-sql";
+import { OnPostgres, OnSqlite } from "./native-sql";
 import {
   Answers,
   type Book,
@@ -63,7 +63,10 @@ describe("a database the module's published predecessor wrote", function () {
   let stored: Map<string, TableSnapshot>;
   let schema: Schema<Tables>;
 
-  before(async () => {
+  before(async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     restore = GetOptions();
     const published = OnPostgres()
       ? "@antelopejs/postgres"
@@ -78,6 +81,9 @@ describe("a database the module's published predecessor wrote", function () {
   });
 
   after(async () => {
+    if (OnSqlite()) {
+      return;
+    }
     Schemas.unregister(SCHEMA_ID);
     await Reconnect(restore);
     await Run(sql`DROP DATABASE ${ident(DATABASE)}`);

@@ -6,9 +6,11 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import type { Table } from "@antelopejs/interface-database/selection";
 
 import { GetOptions } from "../config";
+import { Read } from "../connection";
 import { IsDocument } from "../implementations/database/guards";
-import { OnPostgres } from "./native-sql";
-import { PhysicalName, PhysicalTable } from "./tables";
+import { param, sql } from "../statement";
+import { OnPostgres, OnSqlite } from "./native-sql";
+import { PhysicalName, PhysicalTable, StoredTable } from "./tables";
 import { QUIET_MS, SettlesWithin } from "./watch";
 
 /**
@@ -86,12 +88,12 @@ function Unsigned<T extends object>(value: T): T {
 }
 
 /**
- * Values as the engine keeps them. PostgreSQL's `jsonb` has no negative zero, so `-0` reads back as
- * `0` there, which JSON text spells it already.
+ * Values as the engine keeps them. PostgreSQL and SQLite are sent JSON text, which spells a negative
+ * zero `0`.
  */
 function Kept<T extends object>(values: T): T {
   const zeroed: T = structuredClone(values);
-  return OnPostgres() ? Unsigned(zeroed) : zeroed;
+  return OnPostgres() || OnSqlite() ? Unsigned(zeroed) : zeroed;
 }
 
 /** {@link Printed} on PostgreSQL. */
@@ -117,6 +119,12 @@ async function PrintedByPostgres(id: string): Promise<string> {
 async function Printed(id: string): Promise<string> {
   if (OnPostgres()) {
     return PrintedByPostgres(id);
+  }
+  if (OnSqlite()) {
+    const [row] = await Read(
+      sql`SELECT json_set(_extra, '$.n', n, '$.nums', json(nums), '$.meta', json(meta)) AS doc FROM ${StoredTable("doubles", "rows")} WHERE _instance = '' AND _id = ${param(id)}`,
+    );
+    return String(row?.get("doc"));
   }
   const connection = await createConnection(GetOptions().url);
   try {

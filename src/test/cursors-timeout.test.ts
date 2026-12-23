@@ -12,7 +12,7 @@ import {
 } from "../connection";
 import { GetOptions, type Options } from "../config";
 import { Schemas } from "../implementations/database/schema";
-import { OnPostgres, Padded, PoolOf } from "./native-sql";
+import { OnPostgres, OnSqlite, Padded, PoolOf } from "./native-sql";
 import { Numbers, ReadOn, Reconnect, Run, StoredTable } from "./tables";
 
 interface Item {
@@ -70,7 +70,10 @@ describe("a cursor under statementTimeoutMs", function () {
   let restore: Options;
   let items: ReturnType<ReturnType<Schema<Tables>["instance"]>["table"]>;
 
-  before(async () => {
+  before(async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     restore = GetOptions();
     await Reconnect({
       ...restore,
@@ -83,6 +86,9 @@ describe("a cursor under statementTimeoutMs", function () {
   });
 
   after(async () => {
+    if (OnSqlite()) {
+      return;
+    }
     Schemas.unregister(SCHEMA_ID);
     await Reconnect(restore);
   });

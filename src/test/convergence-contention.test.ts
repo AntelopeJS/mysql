@@ -7,6 +7,7 @@ import { sql } from "../statement";
 import { Schemas } from "../implementations/database/schema";
 import { Prepare, RegisterHere } from "./contention";
 import { type Exit, RegisterElsewhere } from "./elsewhere";
+import { IsInMemory } from "./sqlite/file";
 import { PhysicalName, Snapshot, StoredTable } from "./tables";
 
 const OTHER_PROCESSES = 2;
@@ -37,7 +38,10 @@ describe("one schema registered by several module instances at once", function (
     Schemas.unregister("contention_together");
   });
 
-  it("converges to what one registration alone builds, every registration succeeding", async () => {
+  it("converges to what one registration alone builds, every registration succeeding", async function () {
+    if (IsInMemory()) {
+      this.skip();
+    }
     await Prepare("contention_alone");
     await RegisterHere("contention_alone");
     const alone = await Snapshot(PhysicalName("contention_alone"));
@@ -83,11 +87,11 @@ describe("a convergence step that meets another session", function () {
     const schemaId = "contention_waited";
     await Prepare(schemaId);
     const holder = await AcquireConnection();
-    await holder.apply(sql`START TRANSACTION`);
+    await holder.begin("session");
     await holder.read(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`);
     const started = Date.now();
     const released = delay(HELD_MS).then(async () => {
-      await holder.apply(sql`COMMIT`);
+      await holder.commit();
       holder.release();
     });
     await RegisterHere(schemaId);
