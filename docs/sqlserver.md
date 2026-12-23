@@ -29,7 +29,7 @@ The database needs compatibility level 130 or higher, because SQL Server reads J
 
 The container images of SQL Server sign their own certificate. A connection to one needs `trustServerCertificate=true`.
 
-`pool` takes `connectionLimit`, 10 by default, and the options of `tedious` that say how a server is reached: `appName`, `authentication`, `cancelTimeout`, `connectTimeout`, `connectionRetryInterval`, `connector`, `cryptoCredentialsDetails`, `encrypt`, `instanceName`, `localAddress`, `maxRetriesOnTransientErrors`, `multiSubnetFailover`, `packetSize`, `readOnlyIntent`, `serverName`, `trustServerCertificate` and `workstationId`. To sign in with Microsoft Entra, set `pool.authentication`. The URL wins over the same setting in `pool`.
+`pool` takes `connectionLimit`, 10 by default, and the options of `tedious` that say how a server is reached: `appName`, `authentication`, `cancelTimeout`, `connectTimeout`, `connectionRetryInterval`, `connector`, `cryptoCredentialsDetails`, `encrypt`, `instanceName`, `localAddress`, `maxRetriesOnTransientErrors`, `multiSubnetFailover`, `packetSize` (16,383 bytes by default), `readOnlyIntent`, `serverName`, `trustServerCertificate` and `workstationId`. To sign in with Microsoft Entra, set `pool.authentication`. The URL wins over the same setting in `pool`.
 
 `construct` refuses these settings:
 

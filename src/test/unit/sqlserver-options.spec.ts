@@ -13,7 +13,7 @@ describe("A SQL Server URL", () => {
         type: "default",
         options: { userName: "app", password: "p@ss" },
       },
-      options: { database: "shop", port: 1444 },
+      options: { packetSize: 16_383, database: "shop", port: 1444 },
     });
   });
 
@@ -25,6 +25,7 @@ describe("A SQL Server URL", () => {
       {},
     );
     expect(named.options).to.deep.equal({
+      packetSize: 16_383,
       instanceName: "REPORTS",
       database: "shop",
       port: undefined,
@@ -38,8 +39,10 @@ describe("A SQL Server URL", () => {
       encrypt: false,
       trustServerCertificate: true,
       connectTimeout: 5000,
+      packetSize: 8192,
     });
     expect(options).to.include({
+      packetSize: 8192,
       encrypt: "strict",
       trustServerCertificate: false,
       connectTimeout: 5000,
