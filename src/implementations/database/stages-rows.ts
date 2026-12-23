@@ -8,12 +8,14 @@ import type { Compiled } from "./sql";
 import { Cast, Widen } from "./coerce";
 import type { SqlType } from "./types";
 import type { DecodingContext } from "./context";
+import { SortTerms } from "./json";
 import { DecodeFunction, DecodeValue, RecordedLambda } from "./value";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import { Holds, Numeric } from "./readings";
 import { FIRST_OPERAND, RequireOperand, SECOND_OPERAND } from "./stage";
 import {
   CurrentValue,
+  type OrderTerm,
   ScanColumns,
   SortedTerms,
   type Relation,
@@ -26,7 +28,7 @@ import { ConcatenatedInPlace, InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";
 import { ClassifyMember, StageOperand } from "./member";
 import { OptionsOf } from "./utils";
-import { SortedPage, TieBreak } from "./paging";
+import { MemberSortedAhead, SortedPage, TieBreak } from "./paging";
 import { ComparesIdWithOneValue } from "./join-key";
 
 /** An `ORDER BY` runs before the row bounds, so those and an aggregate are what block it. */
@@ -182,11 +184,16 @@ function SortName(stage: QueryStage): string {
  * Prepends the {@link SortedTerms}, so a later `orderBy` dominates an earlier one, as stable sorts
  * compose. No null ordering is spelled: naming one turns an index scan into a sort.
  */
-const OrderByStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, ORDER_BLOCKERS, context);
+const OrderByStage: PipelineStage = (relation, stage, context, later) => {
   const descending = OptionsOf(stage)?.direction === DESCENDING;
   const name = SortName(stage);
-  const sorted = SortedTerms(ScanColumns(prepared, name), name, descending);
+  const ahead = MemberSortedAhead(relation, name, context, later);
+  const prepared = ahead
+    ? relation
+    : Prepare(relation, ORDER_BLOCKERS, context);
+  const sorted: OrderTerm[] = ahead
+    ? SortTerms(context.dialect, ahead).map((sql) => ({ sql, descending }))
+    : SortedTerms(ScanColumns(prepared, name), name, descending);
   prepared.orderBy.push(...TieBreak(prepared, sorted));
   prepared.orderBy.unshift(...sorted);
   return prepared;

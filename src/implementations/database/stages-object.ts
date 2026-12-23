@@ -1,6 +1,7 @@
 import { join, sql } from "../../statement";
 import type { WalkKind } from "../../dialect/sql-types";
 import { AsJson } from "./readings";
+import type { Compiled } from "./sql";
 import { Collected } from "./json";
 import { GuardJson } from "./json-guard";
 import {
@@ -27,6 +28,16 @@ interface ObjectWalk {
   elem: SqlType;
 }
 
+/** The members a document literal lays over an object, by name. */
+function LaidOver(
+  { object }: Compiled,
+  { parts }: Compiled,
+): ReadonlyMap<string, Compiled> | undefined {
+  return object && parts?.names
+    ? new Map(parts.names.map((name, index) => [name, parts.values[index]]))
+    : undefined;
+}
+
 const MergeStage = Lift((value, args, stage, context) => {
   const dialect = context.dialect;
   const other = RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND);
@@ -37,6 +48,7 @@ const MergeStage = Lift((value, args, stage, context) => {
       context.nextAlias(),
     ),
     type: MergeKeyTypes(value.type, other.type),
+    laid: LaidOver(value, other),
   };
 });
 

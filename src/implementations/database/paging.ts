@@ -1,14 +1,32 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { SortedPageSyntax } from "../../dialect/sql-row-types";
-import { Identity, type Sql, ident, join, param, sql } from "../../statement";
+import {
+  HoldsSubselect,
+  Identity,
+  type Sql,
+  ident,
+  join,
+  param,
+  sql,
+} from "../../statement";
+import { Cast } from "./coerce";
 import type { DecodingContext } from "./context";
 import { SlicesTableRows } from "./edge";
 import { KeyColumnsOf, TextCapacity } from "./paths";
 import { type IndexPlan, InstanceLookupColumns } from "./plan";
 import { OUTPUT_COLUMN, type OrderTerm, type Relation } from "./relation";
-import { FromItem, JoinOn, Render, RenderColumns, RowKeyOf } from "./render";
-import { QualifiedColumn, ReadsColumn } from "./sql";
+import {
+  FromItem,
+  HasFlag,
+  JoinOn,
+  type RelationFlag,
+  Render,
+  RenderColumns,
+  RowKeyOf,
+} from "./render";
+import { RowsReadBy } from "./row-window";
+import { type Compiled, QualifiedColumn, ReadsColumn } from "./sql";
 import { OPAQUE } from "./types";
 
 const AND = sql` AND `;
@@ -53,6 +71,49 @@ export function TieBreak(
   return rowKey
     .filter((column) => !read.some((term) => Identity(column).includes(term)))
     .map((column) => ({ sql: column, descending, breaksTie: true }));
+}
+
+/** What ends the rows a sort can still be read from, once a projection reshaped them. */
+const SORT_BLOCKERS: readonly RelationFlag[] = [
+  "limit",
+  "offset",
+  "distinct",
+  "aggregated",
+];
+
+/**
+ * The member `name` that a `merge` lays over each row, as the merged document answers it, for a page
+ * that is sorted by it ahead of the merge. Nothing where the engine merges cheaply, where the query
+ * reads every sorted row, or inside another query. Nothing either for a nested query over rows that
+ * are {@link Fenced}, which computes it once per row where a sort computes it once per term.
+ */
+export function MemberSortedAhead(
+  relation: Relation,
+  name: string,
+  context: DecodingContext,
+  later: readonly QueryStage[],
+): Compiled | undefined {
+  const { dialect, projection } = relation;
+  const member = projection?.laid?.get(name);
+  if (
+    !member ||
+    !dialect.sql.rows.mergesPageLast ||
+    context.depth > 0 ||
+    HasFlag(relation, SORT_BLOCKERS) ||
+    (relation.overUnmerged && HoldsSubselect(member.sql)) ||
+    RowsReadBy(later)?.limit === undefined
+  ) {
+    return undefined;
+  }
+  const held = Cast(dialect, member, OPAQUE).sql;
+  return Cast(
+    dialect,
+    {
+      sql: sql`COALESCE(${held}, ${dialect.sql.json.null})`,
+      type: OPAQUE,
+    },
+    member.type,
+  );
 }
 
 function OnlySortedName(relation: Relation): string | undefined {

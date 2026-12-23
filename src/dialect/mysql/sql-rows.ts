@@ -115,6 +115,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
   return nestedLoop
     ? {
         ...rows,
+        mergesPageLast: true,
         fence: { clause: EVERY_ROW, streams: false },
         keyedJoin: {
           unmerged: (select) => sql`${select} ${EVERY_ROW}`,

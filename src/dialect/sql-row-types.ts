@@ -99,6 +99,12 @@ export interface RowSyntax {
   readonly among: AmongSyntax;
   /** Absent where the optimizer reads an index that ends with the row key in the order of both. */
   readonly sortedPage?: SortedPageSyntax;
+  /**
+   * Set where a `merge` costs far more per row than the sort of a page, so that a page sorted by a
+   * member the merge lays over each row is cut first and only its own rows are merged. MariaDB
+   * parses the text of the whole row several times for each of its keys.
+   */
+  readonly mergesPageLast?: true;
   /** An `_id` as a derived table hands it to a sort, in the collation that sort compares it by. */
   tieKey(id: Sql): Sql;
   /**
