@@ -25,10 +25,10 @@ interface Sought extends Equality {
 }
 
 /**
- * The column a list key's elements are looked up in, and one element as that column holds it, cut to
- * the width of `_id` where that is the column. Nothing where the engine needs an index over the
- * column and has none, or where the elements would have to be converted to the type of an external
- * relation's column that no index leads with.
+ * The column a list key's elements are looked up in, and one element as that column holds it or the
+ * engine converts it, cut to the width of `_id` where that is the column. Nothing where the engine
+ * needs an index over the column and has none, or where the elements would have to be converted to
+ * the type of an external relation's column that no index leads with.
  */
 function SoughtIn(
   right: Relation,
@@ -40,11 +40,14 @@ function SoughtIn(
   const { native } = other;
   if (native) {
     const { sql: column, bind, lookup } = native;
-    const value = bind(element, "=");
-    if (lookup && converts) {
-      return { column, value, key: lookup };
+    if (lookup) {
+      return {
+        column,
+        value: converts ? bind(element, "=") : element,
+        key: lookup,
+      };
     }
-    if (needsIndex || value !== element) {
+    if (needsIndex || bind(element, "=") !== element) {
       return undefined;
     }
   }
