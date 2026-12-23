@@ -46,6 +46,7 @@ export const ROWS: RowSyntax = {
   alwaysReading: (value) => sql`(${value} IS NULL OR 1)`,
   concatenated: (left, right) =>
     sql`(SELECT * FROM (${left}) UNION ALL SELECT * FROM (${right}))`,
+  dropsUnreadValue: true,
   limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
   lock: {},
   lookup: (subselect) => ({ value: sql`(${subselect})` }),

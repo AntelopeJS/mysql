@@ -250,6 +250,21 @@ describe("A reshaping stage", () => {
     );
   });
 
+  it("counts a union of one table over a value PostgreSQL and SQLite leave out, and filters it as rows", () => {
+    const both = () => Root().union(Root());
+    const adults = () => both().filter((doc) => doc.key("age").ge(18));
+    const valueOfEach = `AS \`value\` ${FROM_PEOPLE}`;
+    for (const dialect of [DIALECTS.postgres, DIALECTS.sqlite]) {
+      expect(Compile(both().count(), dialect).sql).to.include(valueOfEach);
+      expect(Compile(adults().count(), dialect).sql).not.to.include(
+        valueOfEach,
+      );
+    }
+    expect(Compile(both().count()).sql).to.include(
+      `SELECT ${ROW_COLUMNS} ${FROM_PEOPLE}`,
+    );
+  });
+
   it("collects a nested stream into a JSON array, empty rather than NULL", () => {
     const bound = Compile(
       Root().map((doc) => ({

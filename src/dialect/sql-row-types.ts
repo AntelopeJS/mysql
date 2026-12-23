@@ -130,6 +130,11 @@ export interface RowSyntax {
   /** The rows of two selects of the same columns, every one of both, as a derived table without its alias. */
   concatenated(left: Sql, right: Sql): Sql;
   /**
+   * Set where {@link RowSyntax.concatenated} selects a computed value for nothing once no clause reads
+   * it, but still reads the columns of a row, so that a bare count costs less over the value.
+   */
+  readonly dropsUnreadValue?: true;
+  /**
    * The clauses bounding a result to `count` rows after skipping `offset`, either of them absent;
    * none when both are, but where a sorted select needs one. The counts are bound, so one statement
    * serves every page.

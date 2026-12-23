@@ -25,6 +25,7 @@ export const ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => sql`(${left} IS NOT DISTINCT FROM ${right})`,
   alwaysReading: (value) => sql`(${value} IS NULL OR true)`,
   concatenated: (left, right) => sql`((${left}) UNION ALL (${right}))`,
+  dropsUnreadValue: true,
   limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
   lock: { clause: sql`FOR UPDATE` },
   lookup: (subselect, alias, column) => ({
