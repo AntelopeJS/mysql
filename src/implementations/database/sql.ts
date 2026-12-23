@@ -120,6 +120,10 @@ export interface Compiled {
   native?: NativeOperand;
   /** What `sql` was assembled from, where it is a document or a list literal with a member. */
   parts?: CompiledParts;
+  /** Set on a document that is an object on every row. */
+  object?: true;
+  /** The members a `merge` lays over such a document, by name, where every name is known. */
+  laid?: ReadonlyMap<string, Compiled>;
 }
 
 /** The members of a document or a list literal, each still in its own type. */

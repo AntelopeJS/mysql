@@ -80,6 +80,7 @@ export function BuildDocument(
   return {
     sql: dialect.sql.json.document(parts, overflow),
     type: JsonOf(MemberKeyTypes(members)),
+    object: true,
   };
 }
 

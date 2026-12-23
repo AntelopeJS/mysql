@@ -2,7 +2,8 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetDialect } from "../connection";
+import { AcquireConnection, GetDialect } from "../connection";
+import { type Sql, sql } from "../statement";
 import { GetTablePlan } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
 import { IndexesRead, IndexName } from "./plans";
@@ -146,6 +147,24 @@ function TiedIds(listed: readonly Listed[]): string[][] {
   return [...tied.values()];
 }
 
+/** How many rows MariaDB writes to temporary tables for a statement, one for each key a merge walks among them. */
+async function TemporaryRows(statement: Sql): Promise<number> {
+  const held = await AcquireConnection();
+  try {
+    const written = async () => {
+      const [row] = await held.read(
+        sql`SHOW SESSION STATUS LIKE 'Handler_tmp_write'`,
+      );
+      return Number(row.get("Value"));
+    };
+    const before = await written();
+    await held.read(statement);
+    return (await written()) - before;
+  } finally {
+    held.release();
+  }
+}
+
 describe("a sorted list read page by page, where rows share the sorted value", function () {
   this.timeout(120_000);
 
@@ -195,6 +214,30 @@ describe("a sorted list read page by page, where rows share the sorted value", f
       ]).to.deep.include(tied);
     });
   }
+
+  it("sorts by the value merged over a field the table stores", async () => {
+    const page = await Tickets()
+      .map((row) => row.merge({ state: row.key("rank") }))
+      .orderBy("state", "desc")
+      .slice(PAGE, PAGE)
+      .run();
+
+    const ranks = TICKETS.map(({ rank }) => rank).sort((a, b) => b - a);
+    expect(page.map(({ state }) => state)).to.deep.equal(
+      ranks.slice(PAGE, 2 * PAGE),
+    );
+  });
+
+  it("merges the rows of the page alone on MariaDB, sorted on a merged field", async function () {
+    if (GetDialect().id !== "mariadb") {
+      this.skip();
+    }
+    const merged = Tickets().map(Labelled);
+    const page = merged.orderBy("label").slice(0, PAGE);
+
+    const unsorted = await TemporaryRows(Compiled(merged.slice(0, PAGE)));
+    expect(await TemporaryRows(Compiled(page))).to.be.within(1, 2 * unsorted);
+  });
 
   it("answers the page of a sort whose index is not built", async () => {
     const plan = GetTablePlan(SCHEMA_ID, "tickets");
