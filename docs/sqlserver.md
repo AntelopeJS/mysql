@@ -74,7 +74,7 @@ CREATE TABLE [shop__items] (
 
 - **A table is named `<schemaPrefix><schemaId>__<tableId>`**, in the default schema of the account. A name longer than 128 characters is cut, and ends in a digest of the whole name.
 - **An `_id` holds 322 characters and an instance id 128.** The two fill the 900 bytes that SQL Server gives a clustered key.
-- **JSON is text**, on every version. SQL Server had no JSON type before 2025. The module writes the keys of each object in the order of their UTF-16 units, so two objects with the same members have the same text.
+- **JSON is text**, on every version. The module writes the keys of each object in the order of their UTF-16 units, so two objects with the same members have the same text.
 - **A `date` holds the years 1 to 9999**, to the millisecond, in UTC. A write of a date outside them fails.
 - **The module's own tables start with `__antelope_`.** `__antelope_instances` is the instance registry. `__antelope_changes` and `__antelope_change_reaped` belong to change feeds.
 
@@ -82,11 +82,12 @@ CREATE TABLE [shop__items] (
 
 SQL Server keys an index on columns, and on no text of any length. So each part of an index that is not a declared number, boolean or date, or `_id`, is one or two computed columns named `__k_<field>_<digest>`, as [on MySQL](./indexes.md#key-columns). The extended property `antelopejs` of a column or an index holds its definition, and tells the module that it made it.
 
-- **Declare an index on a nested field that a query sorts, groups or joins by.** JSON is text here, so without an index the server parses the document of every row. A page of 20 rows out of 100,000, sorted by a nested field, takes 3 ms through an index and 250 to 550 ms without one.
+- **Declare an index on a nested field that a query filters, sorts, groups or joins by.** JSON is text here, so without an index the server parses the document of every row. Over a large table, that can take more than twice as long as on PostgreSQL. A page of 20 rows out of 100,000, sorted by a nested field, takes 2 ms through an index and 200 to 390 ms without one.
+- **No index serves a sort after a `map`**, which reads every row. Sort first where you can.
 - An index entry spans at most 1,700 bytes, which is 850 characters. An index over a longer text keys on its first characters, and the query compares the whole text. A `unique` index refuses a value that is too long for it.
 - **A string of more than 4,000 characters under an indexed JSON path fails the write.** SQL Server cannot read a longer one in a computed column, and answers `String value in the specified JSON path would be truncated`. A declared `string` field has no such limit.
 - A `unique` index ends in one more computed column, `__k_<index>_apart_<digest>`. It keeps rows that lack a field of the key apart, because SQL Server takes two NULLs for equal.
-- **Texts that differ only in the spaces at their end are one key**, in a `unique` index and in `_id`. SQL Server ignores those spaces when it compares keys. A query tells such texts apart.
+- **Texts that differ only in the spaces at their end are one key**, in a `unique` index and in `_id`. A query tells such texts apart.
 - **There is no `multi` index.** Registration logs a warning and leaves it out. An `includes` or a `getAll` on a list then reads every row of the instance.
 - **A statement of another program can fail with error 1205 while the module builds an index**, when the server plans the statement as the build ends. Run it again, as the module does with its own.
 - The Enterprise and Developer editions build an index while others write to its table. On the Standard and Express editions, writes to that table wait for the build.
@@ -103,6 +104,7 @@ Under `destructive`, the module adds a column of the new type, copies the values
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A declared field with no value                           | The key is absent, as on MySQL and MariaDB                                                                                                                                                               |
 | NULL in an ascending sort                                | First                                                                                                                                                                                                    |
+| Rows that no `orderBy` sorts                             | In no fixed order. The first page may hold any of them                                                                                                                                                   |
 | Text comparison                                          | By UTF-16 unit, as JavaScript compares strings, and case-sensitive                                                                                                                                       |
 | Values of mixed kinds in one sort                        | Absent, null, numbers, strings, `false`, `true`, arrays, objects                                                                                                                                         |
 | `-0` inside a list or an object, or in an undeclared key | Reads back as `0`                                                                                                                                                                                        |
@@ -118,7 +120,7 @@ Under `destructive`, the module adds a column of the new type, copies the values
 
 SQL Server 2025 has regular expressions, in a database of compatibility level 170. The module translates a literal pattern for them. They have no lookaround and no back reference, so the server refuses a pattern that uses one.
 
-On an older server or a lower level, the module writes a literal pattern as `LIKE` tests. It takes alternatives, groups, character classes, `^`, `$`, counted repetitions, `.*`, and one repeated class in a pattern bound at both ends, such as `^[a-z]+$`. A leading `(?i)` ignores case. The module refuses any other pattern with an error that names what it cannot test, and never answers wrong. A pattern computed from a value needs regular expressions, and only its first 4,000 characters count.
+On an older server or a lower level, the module writes a literal pattern as `LIKE` tests. It takes alternatives, groups, character classes, `^`, `$`, counted repetitions, `.*`, and one repeated class in a pattern bound at both ends, such as `^[a-z]+$`. A leading `(?i)` ignores case. The module refuses any other pattern with an error that names what it cannot test. A pattern computed from a value needs regular expressions, and only its first 4,000 characters count.
 
 ## Writes
 
@@ -132,7 +134,7 @@ The first feed on a table creates three triggers on it, one each for inserts, up
 
 - **A long transaction delays every feed of the database.** SQL Server numbers a logged row as it is written, and tells only the lowest number that an open transaction still holds. A feed reads up to that number, so no event is lost and none arrives twice. A transaction that wrote to a watched table and stays open holds back every event numbered after its first one, until it ends.
 - The changes of one statement arrive in the order of their `_id`, and not in the order the statement named them.
-- A write of this process wakes its feeds at once. For a write of another process, one more connection asks the server for that lowest number every `changePollIntervalMs` while a feed is open. The question reads no table.
+- A write of this process wakes its feeds at once. For a write of another process, one more connection asks the server for that lowest number every `changePollIntervalMs` while a feed is open.
 - The log is a table of the database. A restart of the server keeps it, and [retention](./change-feeds.md#retention) empties it.
 - Any program that writes a watched table fires the triggers, so its changes reach the feeds too. `TRUNCATE TABLE` fires none.
 
@@ -147,7 +149,7 @@ The first feed on a table creates three triggers on it, one each for inserts, up
 }
 ```
 
-The schema id is the SQL Server schema, such as `dbo`, and the table id is a table, a partitioned table, an external table or a view. The module quotes names with brackets, as in `[sales].[accounts]`.
+The schema id is the SQL Server schema, such as `dbo`, and the table id is a table, a partitioned table, an external table or a view.
 
 ### Values
 
