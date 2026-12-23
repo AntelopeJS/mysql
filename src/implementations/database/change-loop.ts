@@ -177,10 +177,10 @@ async function StopChangeLoop(): Promise<void> {
  *
  * On an engine that announces changes, one connection per process listens from the first feed on, and
  * the answer waits for it, so no change after it goes unheard. Elsewhere one clock per process runs
- * while a feed is subscribed. Each `changePollIntervalMs` it
- * reads where the log stands, numbers the rows that committed if any wait, and wakes the feeds of
- * the tables those rows belong to: a few statements per tick however many feeds are open, and the
- * bound on how late a write from another process is seen.
+ * while a feed is subscribed. Each `changePollIntervalMs` it reads where the log stands, numbers the
+ * rows that committed if any wait, and wakes the feeds of the tables those rows belong to: a few
+ * statements per tick however many feeds are open, and the bound on how late a write from another
+ * process is seen.
  */
 export async function SubscribeToChanges(
   table: string,

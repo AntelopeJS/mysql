@@ -79,8 +79,9 @@ export async function AnyRead(
 }
 
 /**
- * The relations of `schemas`, or of every schema when absent, that the account `session` reads on sees, with what it may do as the
- * listing reads it, before {@link Confirmed}: one statement, whatever the number of relations.
+ * The relations of `schemas`, or of every schema when absent, that the account `session` reads on
+ * sees, with what it may do as the listing reads it, before {@link Confirmed}: one statement,
+ * whatever the number of relations.
  */
 export async function ReadRelationAccess(
   session: Session,

@@ -14,8 +14,7 @@ import type { IndexSyntax } from "./index-types";
  * Every member is a pure function from values to {@link Sql} or a constant, with no I/O, so a
  * dialect is tested without a server. Algorithms that are the same on every engine stay in the
  * shared code; a member exists only where the engine's SQL differs, and its name says what it
- * means, not how it is spelled. Later units add the JSON, DDL, catalog, capture and error members
- * beside the code that calls them.
+ * means, not how it is spelled.
  */
 export interface Dialect {
   readonly id: string;

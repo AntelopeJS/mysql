@@ -37,8 +37,8 @@ const RECEIVED_KINDS = [
  * name happens to be empty — the two are indistinguishable by construction.
  * `CROSS_INSTANCE` selects rows across instances and so has no meaning for an
  * operation that creates, destroys or enumerates one; it is rejected by name so
- * the caller sees which stage refused it. An id longer than `limit`, the width
- * of an `_instance` column the engine bounds, is refused with it, rather than failing in the statement.
+ * the caller sees which stage refused it. An id longer than `limit`, the width of an `_instance`
+ * column the engine bounds, is refused by a message that names the limit, before any statement runs.
  */
 export function NormalizeInstanceId(
   operation: InstanceOperation,

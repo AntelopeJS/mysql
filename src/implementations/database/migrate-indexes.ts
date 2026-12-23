@@ -400,11 +400,11 @@ export interface IndexPhase {
  * exists yet. `done` never rejects; a failure is logged and repaired by the next registration, and
  * a phase a disconnect stopped is run again by the registration the next pool makes.
  *
- * A btree index builds with writes flowing, and carries its signature from the statement that
- * builds it, so there is no unsigned window and a failed build leaves no index behind. Processes
- * take turns at the phase through a per-schema lock: one that finds it held waits for the holder,
- * then reads the catalog and builds what is left. It drops nothing then, since the holder may have
- * built the indexes of a newer definition.
+ * A btree index builds with writes flowing. A failed build can leave its index behind, invalid or
+ * unsigned, on an engine that signs an index in a second statement; the next phase replaces it.
+ * Processes take turns at the phase through a per-schema lock: one that finds it held waits for the
+ * holder, then reads the catalog and builds what is left. It drops nothing then, since the holder
+ * may have built the indexes of a newer definition.
  */
 export function BuildIndexes(
   schemaId: string,
