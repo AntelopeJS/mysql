@@ -1,6 +1,6 @@
 # MariaDB 12.3: orderBy, then slice(0, 20)
 
-The statements the module sent, from the server's own log, and their plans. Back to [RESULTS.md](../RESULTS.md).
+The statements the module sent, from the server's own log, and their plans. One sent again with other values is listed once. Back to [RESULTS.md](../RESULTS.md).
 
 <details><summary><code>orderBy:title:path:bare</code>: declared index not used</summary>
 
@@ -11,14 +11,15 @@ SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`category`, `t0`.`title`, `t0`.`_extra
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96444 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96434 | 100 | Using where; Using filesort
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96444 | 20.00 | 100 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96434 | 20.00 | 100 | 100 | Using where; Using filesort
 ```
 
 </details>
+
 <details><summary><code>orderBy:title:path:indexed</code>: declared index titleFr</summary>
 
 ```sql
@@ -36,6 +37,7 @@ id | select_type | table | type | possible_keys | key | key_len | ref | rows | r
 ```
 
 </details>
+
 <details><summary><code>orderBy:title:keys:bare</code>: declared index not used</summary>
 
 ```sql
@@ -45,14 +47,15 @@ SELECT `t1`.`value` AS `value` FROM (SELECT JSON_OBJECT('_id', JSON_EXTRACT(CONV
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96444 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96434 | 100 | Using where; Using filesort
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96444 | 20.00 | 100 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96434 | 20.00 | 100 | 100 | Using where; Using filesort
 ```
 
 </details>
+
 <details><summary><code>orderBy:title:keys:indexed</code>: declared index not used</summary>
 
 ```sql
@@ -70,6 +73,7 @@ id | select_type | table | type | possible_keys | key | key_len | ref | rows | r
 ```
 
 </details>
+
 <details><summary><code>orderBy:heading:path:bare</code>: declared index not used</summary>
 
 ```sql
@@ -79,14 +83,15 @@ SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`category`, `t0`.`title`, `t0`.`_extra
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96444 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96434 | 100 | Using where; Using filesort
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96444 | 20.00 | 100 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96434 | 20.00 | 100 | 100 | Using where; Using filesort
 ```
 
 </details>
+
 <details><summary><code>orderBy:heading:path:indexed</code>: declared index internalTitleFr</summary>
 
 ```sql
@@ -104,6 +109,7 @@ id | select_type | table | type | possible_keys | key | key_len | ref | rows | r
 ```
 
 </details>
+
 <details><summary><code>orderBy:heading:keys:bare</code>: declared index not used</summary>
 
 ```sql
@@ -113,14 +119,15 @@ SELECT `t1`.`value` AS `value` FROM (SELECT JSON_OBJECT('_id', JSON_EXTRACT(CONV
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96444 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96434 | 100 | Using where; Using filesort
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96444 | 20.00 | 100 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96434 | 20.00 | 100 | 100 | Using where; Using filesort
 ```
 
 </details>
+
 <details><summary><code>orderBy:heading:keys:indexed</code>: declared index not used</summary>
 
 ```sql
@@ -138,6 +145,7 @@ id | select_type | table | type | possible_keys | key | key_len | ref | rows | r
 ```
 
 </details>
+
 <details><summary><code>orderBy:heading:decorators:bare</code>: declared index not used</summary>
 
 ```sql
@@ -147,14 +155,15 @@ SELECT `t1`.`value` AS `value` FROM (SELECT JSON_OBJECT('_id', JSON_EXTRACT(CONV
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96444 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 96434 | 100 | Using where; Using filesort
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96444 | 20.00 | 100 | 100 | Using where; Using filesort
+1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | NULL | 96434 | 20.00 | 100 | 100 | Using where; Using filesort
 ```
 
 </details>
+
 <details><summary><code>orderBy:heading:decorators:indexed</code>: declared index not used</summary>
 
 ```sql

@@ -1,6 +1,6 @@
 # 9.7: Filter on equality
 
-The statements the module sent, from the server's own log, and their plans. Back to [RESULTS.md](../RESULTS.md).
+The statements the module sent, from the server's own log, and their plans. One sent again with other values is listed once. Back to [RESULTS.md](../RESULTS.md).
 
 <details><summary><code>filter:title:keys:bare</code>: declared index not used</summary>
 
@@ -11,15 +11,16 @@ SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`category`, `t0`.`title`, `t0`.`_extra
 ```text
 EXPLAIN FORMAT=TRADITIONAL
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48165 | 100 | Using where
+1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using where
 
 EXPLAIN ANALYZE
 -> Filter: ((cast(json_value(t0.title, '$."fr"' returning char(1073741823)) as char charset utf8mb4) = 'titre 067999') and ((case when (json_type(json_extract(t…
-    -> Index lookup on t0 using PRIMARY (_instance = 'bench')  (cost=4826 rows=48165) (actual time=0.00805..28.3 rows=100000 loops=1)
+    -> Index lookup on t0 using PRIMARY (_instance = 'bench')  (cost=4825 rows=48150) (actual time=0.0173..62.2 rows=100000 loops=1)
 
 ```
 
 </details>
+
 <details><summary><code>filter:title:keys:indexed</code>: declared index titleFr</summary>
 
 ```sql
@@ -33,11 +34,12 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 
 EXPLAIN ANALYZE
 -> Filter: ((case when (json_type(json_extract(t0.title,'$."fr"')) = <cache>(('STRING' collate utf8mb4_bin))) then cast(json_unquote(json_extract(t0.title,'$."f…
-    -> Index lookup on t0 using titleFr (_instance = 'bench', __k_title_fr_25b64d40 = left('titre 067999',640))  (cost=0.35 rows=1) (actual time=0.0152..0.0158 …
+    -> Index lookup on t0 using titleFr (_instance = 'bench', __k_title_fr_25b64d40 = left('titre 067999',640))  (cost=0.35 rows=1) (actual time=0.026..0.0274 r…
 
 ```
 
 </details>
+
 <details><summary><code>filter:heading:keys:bare</code>: declared index not used</summary>
 
 ```sql
@@ -47,15 +49,16 @@ SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`category`, `t0`.`title`, `t0`.`_extra
 ```text
 EXPLAIN FORMAT=TRADITIONAL
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48165 | 100 | Using where
+1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using where
 
 EXPLAIN ANALYZE
 -> Filter: ((cast(json_value(t0._extra, '$."_internal"."data"."title"."fr"' returning char(1073741823)) as char charset utf8mb4) = 'intitulé 016147') and ((case…
-    -> Index lookup on t0 using PRIMARY (_instance = 'bench')  (cost=4826 rows=48165) (actual time=0.00324..28.6 rows=100000 loops=1)
+    -> Index lookup on t0 using PRIMARY (_instance = 'bench')  (cost=4825 rows=48150) (actual time=0.0064..49 rows=100000 loops=1)
 
 ```
 
 </details>
+
 <details><summary><code>filter:heading:keys:indexed</code>: declared index internalTitleFr</summary>
 
 ```sql
@@ -74,6 +77,7 @@ EXPLAIN ANALYZE
 ```
 
 </details>
+
 <details><summary><code>filter:heading:decorators:bare</code>: declared index not used</summary>
 
 ```sql
@@ -83,15 +87,16 @@ SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`category`, `t0`.`title`, `t0`.`_extra
 ```text
 EXPLAIN FORMAT=TRADITIONAL
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48165 | 100 | Using where
+1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using where
 
 EXPLAIN ANALYZE
 -> Filter: ((coalesce(cast(json_value(t0._extra, '$."_internal"."data"."title"."fr"' returning char(1073741823)) as char charset utf8mb4),cast(json_value(t0._ex…
-    -> Index lookup on t0 using PRIMARY (_instance = 'bench')  (cost=4826 rows=48165) (actual time=0.00311..29 rows=100000 loops=1)
+    -> Index lookup on t0 using PRIMARY (_instance = 'bench')  (cost=4825 rows=48150) (actual time=0.00873..55.5 rows=100000 loops=1)
 
 ```
 
 </details>
+
 <details><summary><code>filter:heading:decorators:indexed</code>: declared index internalTitleFr</summary>
 
 ```sql

@@ -179,9 +179,23 @@ function Environment(record: BenchRecord): string[] {
   ];
 }
 
+/** The literals of a statement, which are all that differs between two runs of a query. */
+const LITERALS = /'(?:[^'\\]|\\.|'')*'|\b\d+(?:\.\d+)?\b/g;
+
+/** A query's statements, without those that repeat an earlier one with other literals. */
+function Distinct(plan: CasePlan | undefined): CasePlan["statements"] {
+  const seen = new Set<string>();
+  return (plan?.statements ?? []).filter(({ text }) => {
+    const template = text.replace(LITERALS, "?");
+    const isNew = !seen.has(template);
+    seen.add(template);
+    return isNew;
+  });
+}
+
 /** The statements a module sent for one query, each with its plan. */
 function Statements(plan: CasePlan | undefined): string[] {
-  return (plan?.statements ?? []).map((statement) => {
+  return Distinct(plan).map((statement) => {
     const { text } = statement;
     const statementText =
       text.length > SQL_WIDTH
@@ -287,7 +301,7 @@ function WritePlans(record: BenchRecord, files: PlanFiles): string[] {
         : [
             files.write(
               `${engine}-${kind}`,
-              `# ${ENGINE_TITLES[engine]}: ${KIND_TITLES[kind]}\n\nThe statements the module sent, from the server's own log, and their plans.`,
+              `# ${ENGINE_TITLES[engine]}: ${KIND_TITLES[kind]}\n\nThe statements the module sent, from the server's own log, and their plans. One sent again with other values is listed once.`,
               blocks,
             ),
           ];
