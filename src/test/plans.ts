@@ -233,6 +233,26 @@ export async function LookedUpThrough(statement: Sql): Promise<string[]> {
     .map((row) => String(row.get("key")));
 }
 
+async function RowsReadSoFar(held: HeldConnection): Promise<number> {
+  const counters = await ReadOn(
+    sql`SHOW SESSION STATUS LIKE 'Handler_read%'`,
+    held,
+  );
+  return counters.reduce((sum, row) => sum + Number(row.get("Value")), 0);
+}
+
+/** The rows MySQL or MariaDB reads as it runs the statement, from its tables and the ones it builds. */
+export async function RowsRead(statement: Sql): Promise<number> {
+  const held = await AcquireConnection();
+  try {
+    const before = await RowsReadSoFar(held);
+    await ReadOn(statement, held);
+    return (await RowsReadSoFar(held)) - before;
+  } finally {
+    held.release();
+  }
+}
+
 /** The name the live server gives a declared index, or the primary key where the table's `_id` is named. */
 export function IndexName(tableId: string, index: string): string {
   if (index === "_id") {

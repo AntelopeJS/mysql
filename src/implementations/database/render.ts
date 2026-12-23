@@ -8,6 +8,7 @@ import {
   ident,
   join,
   sql,
+  throughIndex,
 } from "../../statement";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
@@ -17,6 +18,7 @@ import { ExternalNames } from "./external-row-source";
 import type { RowsRead } from "./row-window";
 import {
   OUTPUT_COLUMN,
+  type OrderTerm,
   type Relation,
   RequireOrigin,
   TableRelation,
@@ -68,8 +70,7 @@ type ClauseBuilder = (relation: Relation) => Sql | undefined;
 
 function Select(relation: Relation, selected: Sql): Sql {
   const modifier = relation.distinct ? sql`DISTINCT ` : sql``;
-  const hint = relation.readThrough ? sql`${relation.readThrough} ` : sql``;
-  return sql`SELECT ${hint}${modifier}${selected}`;
+  return sql`SELECT ${modifier}${selected}`;
 }
 
 function SelectClause(relation: Relation): Sql {
@@ -82,7 +83,9 @@ export function FromItem(from: Sql, alias: string): Sql {
 }
 
 function FromClause(relation: Relation): Sql {
-  return sql`FROM ${FromItem(relation.from, relation.alias)}`;
+  const { from, alias, readThrough } = relation;
+  const index = readThrough ? throughIndex(sql` ${readThrough}`, sql``) : sql``;
+  return sql`FROM ${FromItem(from, alias)}${index}`;
 }
 
 const JOIN_KEYWORDS = {
@@ -161,18 +164,25 @@ function GroupByClause(relation: Relation): Sql | undefined {
   )}`;
 }
 
+function Terms(orderBy: readonly OrderTerm[]): Sql {
+  const terms = orderBy.map((term) =>
+    term.descending ? sql`${term.sql} DESC` : sql`${term.sql} ASC`,
+  );
+  return join(terms, COMMA);
+}
+
 /** The relation's sort terms as an `ORDER BY` lists them, or nothing for an unordered relation. */
 export function OrderTerms(relation: Relation): Sql | undefined {
   if (relation.orderBy.length === 0) {
     return undefined;
   }
-  const sorted = relation.orderBy.filter(
-    (term) => !(relation.readThrough && term.breaksTie),
-  );
-  const terms = sorted.map((term) =>
-    term.descending ? sql`${term.sql} DESC` : sql`${term.sql} ASC`,
-  );
-  return join(terms, COMMA);
+  const all = Terms(relation.orderBy);
+  return relation.readThrough
+    ? throughIndex(
+        Terms(relation.orderBy.filter((term) => !term.breaksTie)),
+        all,
+      )
+    : all;
 }
 
 function OrderByClause(relation: Relation): Sql | undefined {

@@ -62,12 +62,12 @@ function Unindexed(column: Sql): Sql {
 
 /**
  * MySQL drops the primary key from the end of an index whose key would then pass its longest one, as
- * an index on a text does, and sorts every row for a term on `_id`. MariaDB keeps it. A hint, unlike
- * `FORCE INDEX`, names an index that is not built yet without failing the statement.
+ * an index on a text does, and sorts every row for a term on `_id`. MariaDB keeps it. An optimizer
+ * hint only warns of a missing index, and the rows then tie in any order; `FORCE INDEX` is refused.
  */
 const THROUGH_INDEX: SortedPageSyntax = {
   kind: "apart",
-  through: (alias, index) => sql`/*+ INDEX(${ident(alias)} ${ident(index)}) */`,
+  through: (index) => sql`FORCE INDEX (${ident(index)})`,
 };
 
 export function RowsOf(flavour: Flavour): RowSyntax {

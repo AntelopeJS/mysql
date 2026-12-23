@@ -4,6 +4,7 @@ import type { SortedPageSyntax } from "../../dialect/sql-row-types";
 import { Identity, type Sql, ident, join, param, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import { SlicesTableRows } from "./edge";
+import { KeyColumnsOf, TextCapacity } from "./paths";
 import { type IndexPlan, InstanceLookupColumns } from "./plan";
 import { OUTPUT_COLUMN, type OrderTerm, type Relation } from "./relation";
 import { FromItem, JoinOn, Render, RenderColumns, RowKeyOf } from "./render";
@@ -73,19 +74,40 @@ function ServingIndex(relation: Relation): IndexPlan | undefined {
       );
 }
 
-function IsFoundOtherwise(relation: Relation, serving: IndexPlan): boolean {
+function IsFilteredBy(
+  relation: Relation,
+  indexes: readonly IndexPlan[],
+): boolean {
   const { table, alias, where } = relation;
   if (!table) {
     return false;
   }
-  const { plan } = table;
-  const others = InstanceLookupColumns({
-    ...plan,
-    indexes: plan.indexes.filter((index) => index !== serving),
-  });
+  const columns = InstanceLookupColumns({ ...table.plan, indexes });
   return where.some((condition) =>
-    others.some((column) => ReadsColumn(condition, alias, column)),
+    columns.some((column) => ReadsColumn(condition, alias, column)),
   );
+}
+
+function IsFoundOtherwise(relation: Relation, serving: IndexPlan): boolean {
+  const { indexes = [] } = relation.table?.plan ?? {};
+  return IsFilteredBy(
+    relation,
+    indexes.filter((index) => index !== serving),
+  );
+}
+
+/**
+ * Whether a filtered page of the sort is worth cutting by its matches. MySQL reads an index with no
+ * text in the order of `_id` too, and picks between it and the filter's index itself. Where a filter
+ * fixes the sorted value, it reads the index forward even for a descending sort, so the pages read
+ * through the index would not go on from the ones that are sorted.
+ */
+function IsCutByMatches(relation: Relation, serving: IndexPlan): boolean {
+  const keysText = serving.parts
+    .flatMap(KeyColumnsOf)
+    .some((key) => TextCapacity(key) !== undefined);
+  const isDescending = relation.orderBy.some((term) => term.descending);
+  return keysText && !(isDescending && IsFilteredBy(relation, [serving]));
 }
 
 function ServingColumn(relation: Relation): string | undefined {
@@ -230,6 +252,50 @@ function KeysByValue(
   return sql`SELECT ${join(keys, COMMA)} FROM ${FromItem(sql`(${groups})`, GROUP)} CROSS JOIN LATERAL ${FromItem(sql`(${equal} UNION ALL ${absent})`, ROW)} WHERE ${ahead} + ${held} > ${param(offset)} LIMIT ${param(count)}`;
 }
 
+const FEW_MATCHES = 300;
+const MATCH = "_match";
+
+/**
+ * The keys of the rows a filter keeps are gathered up to a count. Where that is all of them, their
+ * rows are sorted; past it, they are many enough to meet soon through the sort's own index. A read
+ * of `m` of `n` rows through that index passes `n / m` of them for each row up to the page's end,
+ * and a sort reads all `m`, so the count that parts the two grows with the root of the page's end.
+ */
+function KeysByMatches(
+  relation: Relation,
+  key: readonly Sql[],
+  readThrough: Sql,
+  end: number,
+): Sql {
+  const few = Math.ceil(FEW_MATCHES * Math.sqrt(end));
+  const matched = ident(MATCH);
+  const held = sql`(SELECT COUNT(*) FROM ${matched})`;
+  const matches = RenderColumns(
+    { ...relation, orderBy: [], limit: few, offset: undefined },
+    KeysNamed(key),
+  );
+  const isMatch = key.map(
+    (column, part) => sql`${column} = ${QualifiedColumn(MATCH, KeyName(part))}`,
+  );
+  const sorted = RenderColumns(
+    {
+      ...relation,
+      joins: [JoinOn("JOIN", matched, join(isMatch, AND))],
+      where: [sql`(${held} < ${param(few)})`],
+    },
+    KeysNamed(key),
+  );
+  const met = RenderColumns(
+    {
+      ...relation,
+      readThrough,
+      where: [...relation.where, sql`(${held} >= ${param(few)})`],
+    },
+    KeysNamed(key),
+  );
+  return sql`WITH ${matched} AS (${matches}) (${sorted}) UNION ALL (${met})`;
+}
+
 const MOST_ROWS_BY_KEY = 1_000;
 
 function KeysOfPage(
@@ -237,10 +303,14 @@ function KeysOfPage(
   key: readonly Sql[],
   index: IndexPlan | undefined,
   { kind }: SortedPageSyntax,
+  readThrough: Sql | undefined,
 ): Sql | undefined {
   const { limit, offset = 0, locked, origin } = relation;
   if (!limit || limit > MOST_ROWS_BY_KEY || locked) {
     return undefined;
+  }
+  if (readThrough) {
+    return KeysByMatches(relation, key, readThrough, offset + limit);
   }
   const column = ServingColumn(relation);
   if (kind === "value") {
@@ -259,17 +329,22 @@ export function SortedPage(
   relation: Relation,
   context: DecodingContext,
 ): Relation {
-  const { rowKey, alias } = relation;
+  const { rowKey } = relation;
   const { sortedPage } = relation.dialect.sql.rows;
   if (!sortedPage || !rowKey || !SlicesTableRows(relation)) {
     return relation;
   }
   const index = ServingIndex(relation);
-  if (sortedPage.kind === "apart" && sortedPage.through && index) {
-    return IsFoundOtherwise(relation, index)
-      ? relation
-      : { ...relation, readThrough: sortedPage.through(alias, index.name) };
+  const readThrough =
+    sortedPage.kind === "apart" && index
+      ? sortedPage.through?.(index.name)
+      : undefined;
+  if (readThrough && index && !IsFoundOtherwise(relation, index)) {
+    return { ...relation, readThrough };
   }
-  const keys = KeysOfPage(relation, rowKey, index, sortedPage);
+  if (readThrough && index && !IsCutByMatches(relation, index)) {
+    return relation;
+  }
+  const keys = KeysOfPage(relation, rowKey, index, sortedPage, readThrough);
   return keys ? ReadByKeys(relation, rowKey, keys, context) : relation;
 }

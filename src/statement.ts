@@ -77,6 +77,20 @@ class BoundValue extends Sql {
   }
 }
 
+/** Text that reads through an index by name, and the text that stands for it where the index is missing. */
+class ThroughIndex extends Sql {
+  public constructor(
+    private readonly through: Sql,
+    private readonly without: Sql,
+  ) {
+    super();
+  }
+
+  protected writeTo(binder: Binder): void {
+    Sql.Write(binder.isIndexMissing ? this.without : this.through, binder);
+  }
+}
+
 /** Text around other fragments. A query makes hundreds, so one keeps the arrays its call already made. */
 class Template extends Sql {
   /** `texts` holds the text before each fragment, then the text after the last one. */
@@ -169,6 +183,14 @@ export function param(value: SqlValue): Sql {
   return new BoundValue(value);
 }
 
+/**
+ * A fragment that counts on an index the server may not have. {@link Bind} writes `through`, or
+ * `without` for a driver that sends the statement again because the index is missing.
+ */
+export function throughIndex(through: Sql, without: Sql): Sql {
+  return new ThroughIndex(through, without);
+}
+
 /** Joins fragments with a separator that is text alone, as `Array.prototype.join` does for text. */
 export function join(fragments: readonly Sql[], separator: Sql): Sql {
   const between = Template.PlainText(separator);
@@ -189,7 +211,10 @@ class Binder {
   public sql = "";
   private readonly statement = (written += 1);
 
-  public constructor(public readonly spelling: Spelling) {}
+  public constructor(
+    public readonly spelling: Spelling,
+    public readonly isIndexMissing = false,
+  ) {}
 
   public text(text: string): void {
     this.sql += text;
@@ -216,9 +241,16 @@ class Settler extends Binder {
   }
 }
 
-/** Writes a statement as an engine spells it, with its arguments in the order of their placeholders. */
-export function Bind(statement: Sql, spelling: Spelling): Bound {
-  const binder = new Binder(spelling);
+/**
+ * Writes a statement as an engine spells it, with its arguments in the order of their placeholders.
+ * Where `isIndexMissing`, each {@link throughIndex} is written without its index.
+ */
+export function Bind(
+  statement: Sql,
+  spelling: Spelling,
+  isIndexMissing = false,
+): Bound {
+  const binder = new Binder(spelling, isIndexMissing);
   Sql.Write(statement, binder);
   return { sql: binder.sql, args: binder.args };
 }

@@ -8,6 +8,7 @@ import { Bind, type Sql, sql } from "../../../statement";
 import type { Dialect } from "../../types";
 import { SPELLING } from "../spelling";
 import type { MysqlConnection } from "./connection";
+import { IsIndexMissing } from "./missing-index";
 import {
   ClimbSortBuffer,
   OutOfSortMemory,
@@ -53,8 +54,9 @@ function Attempted(
   driver: CallbackPoolConnection,
   statement: Sql,
   batchSize: number,
+  isIndexMissing: boolean,
 ): Attempt {
-  const bound = Bind(statement, SPELLING);
+  const bound = Bind(statement, SPELLING, isIndexMissing);
   const stream = driver
     .execute(bound.sql, [...bound.args])
     .stream({ highWaterMark: batchSize });
@@ -140,6 +142,9 @@ async function Restored(ladder: SortBufferLadder | undefined) {
  * connection up a {@link SortBufferLadder}: the server sorts before it sends a row, so no row is read
  * twice.
  *
+ * A statement the server refuses for a missing index runs again without it, as
+ * `SendWithoutMissingIndex` sends a read.
+ *
  * Two costs the caller must know. The open statement holds a shared metadata lock on every table it
  * reads until the server has sent its last row, so a DDL statement on those tables waits that long:
  * until the cursor is read to its end or closed, unless the rest of the result fits in the socket
@@ -168,7 +173,9 @@ export async function OpenRowStream(
     dialect.capture.warnings?.checked(statement, tolerated) ?? statement;
   const first = checked(0);
   const isChecked = first !== statement;
-  let attempt = Attempted(driver, first, batchSize);
+  let isIndexMissing = false;
+  const run = (one: Sql) => Attempted(driver, one, batchSize, isIndexMissing);
+  let attempt = run(first);
   let tolerated: number | undefined;
   let isSnapshotted = false;
   let ladder: SortBufferLadder | undefined;
@@ -200,10 +207,10 @@ export async function OpenRowStream(
       return;
     } else if (!isSnapshotted) {
       isSnapshotted = await Snapshotted(connection);
-      attempt = isSnapshotted ? Attempted(driver, first, batchSize) : attempt;
+      attempt = isSnapshotted ? run(first) : attempt;
     } else if (tolerated === undefined) {
       tolerated = behind;
-      attempt = Attempted(driver, checked(behind), batchSize);
+      attempt = run(checked(behind));
     } else {
       attempt.failure = new Error(
         `MariaDB raised ${behind} warnings computing the cursor's rows where an earlier run in the same snapshot raised ${tolerated}, none of them one a read fails on; re-run the query`,
@@ -220,6 +227,9 @@ export async function OpenRowStream(
       if (IsDocument(row)) {
         attempt.isRead = true;
         rows.push(new ClientRow(row));
+      } else if (!isIndexMissing && IsIndexMissing(attempt.failure)) {
+        isIndexMissing = true;
+        attempt = run(first);
       } else if (
         !attempt.isRead &&
         !isLadderSpent &&
@@ -227,11 +237,7 @@ export async function OpenRowStream(
       ) {
         ladder ??= await ClimbSortBuffer(connection);
         if (await ladder.grow()) {
-          attempt = Attempted(
-            driver,
-            checked(tolerated ?? NONE_TOLERATED),
-            batchSize,
-          );
+          attempt = run(checked(tolerated ?? NONE_TOLERATED));
         } else {
           isLadderSpent = true;
         }

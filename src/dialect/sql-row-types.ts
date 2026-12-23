@@ -66,14 +66,15 @@ interface FenceSyntax {
  * How the engine cuts a page from the rows an index sorts, where ending the sort with the row key
  * costs it that index.
  *
- * - `apart`: a unique index serves no sort that ends with the row key. `through` spells the hint that
- *   reads an index which holds the row key last, though the optimizer does not count on it.
+ * - `apart`: a unique index serves no sort that ends with the row key. `through` spells what follows a
+ *   table's alias to read it through an index which holds the row key last, though the optimizer does
+ *   not count on it. The server refuses the statement where the index is missing.
  * - `value`: the index does not hold the row key.
  */
 export type SortedPageSyntax =
   | {
       readonly kind: "apart";
-      readonly through?: (alias: string, index: string) => Sql;
+      readonly through?: (index: string) => Sql;
     }
   | { readonly kind: "value" };
 

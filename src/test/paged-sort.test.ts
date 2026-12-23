@@ -12,6 +12,7 @@ const SCHEMA_ID = "paged_sort";
 const INSTANCE = "one";
 const ROWS = 1_400;
 const PAGE = 200;
+const SHORT_PAGE = 30;
 const STRIDE = 499;
 const STATES = ["closed", "open", "pending", null];
 
@@ -203,5 +204,57 @@ describe("a sorted list read page by page, where rows share the sorted value", f
 
     const ranks = TICKETS.map(({ rank }) => rank).sort((a, b) => a - b);
     expect(page.map(({ rank }) => rank)).to.deep.equal(ranks.slice(0, PAGE));
+  });
+
+  describe("once its index is dropped", () => {
+    const ids = TICKETS.map((ticket) => ticket._id);
+
+    function ShortPages(direction: Direction) {
+      return Array.from({ length: Math.ceil(ROWS / SHORT_PAGE) }, (_, number) =>
+        Tickets()
+          .orderBy("state", direction)
+          .slice(number * SHORT_PAGE, SHORT_PAGE),
+      );
+    }
+
+    before(async () => {
+      const plan = GetTablePlan(SCHEMA_ID, "tickets");
+      const index = IndexName("tickets", "state");
+      await Run(GetDialect().ddl.dropIndex(plan, index));
+    });
+
+    for (const direction of ["asc", "desc"] as const) {
+      it(`answers each row once, ${direction}`, async () => {
+        const listed: string[] = [];
+        for (const page of ShortPages(direction)) {
+          listed.push(...(await page.run()).map(({ _id }) => _id));
+        }
+
+        expect(listed).to.have.members(ids);
+      });
+    }
+
+    it("answers each row once through cursors", async () => {
+      const listed: string[] = [];
+      for (const page of ShortPages("asc")) {
+        for await (const { _id } of page) {
+          listed.push(_id);
+        }
+      }
+
+      expect(listed).to.have.members(ids);
+    });
+
+    it("updates each row once", async () => {
+      for (const page of ShortPages("asc")) {
+        await page.update((row) => ({ rank: row.key("rank").add(ROWS) })).run();
+      }
+
+      const updated = await Tickets().orderBy("_id").run();
+      const ranks = new Map(TICKETS.map(({ _id, rank }) => [_id, rank + ROWS]));
+      expect(
+        updated.filter(({ _id, rank }) => rank !== ranks.get(_id)),
+      ).to.deep.equal([]);
+    });
   });
 });
