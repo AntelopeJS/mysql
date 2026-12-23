@@ -1,11 +1,11 @@
 import { expect } from "chai";
 
 import {
-  ClearOptions,
+  GetOptions,
   type InstanceDatabasesOptions,
   type Options,
-  SetOptions,
 } from "../../config";
+import { WithOptions } from "./spec-fixture";
 
 const URL = "postgres://dms:x@db/template";
 const TENANTS: InstanceDatabasesOptions = {
@@ -14,23 +14,22 @@ const TENANTS: InstanceDatabasesOptions = {
 };
 
 function Resolved(instanceDatabases: InstanceDatabasesOptions, url = URL) {
-  return SetOptions({ mode: "external", url, instanceDatabases })
-    .instanceDatabases;
+  return WithOptions(
+    { mode: "external", url, instanceDatabases },
+    () => GetOptions().instanceDatabases,
+  );
 }
 
 /** What the settings are refused with. */
 function Refusal(options: Options): string {
   try {
-    SetOptions(options);
+    return WithOptions(options, () => "accepted");
   } catch (err) {
     return String(err);
   }
-  return "accepted";
 }
 
 describe("instanceDatabases", () => {
-  afterEach(() => ClearOptions());
-
   it("keeps ten pools for a minute where the project says nothing of them", () => {
     expect(Resolved(TENANTS)).to.include({
       maxOpenPools: 10,
