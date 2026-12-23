@@ -53,6 +53,7 @@ import { MAX_NAME_CHARS, SPELLING } from "./spelling";
 import { JSON_SYNTAX } from "./sql-json";
 import { KEY_COLUMNS } from "./sql-key-columns";
 import { SCALAR } from "./sql-scalar";
+import { InUtc } from "./sql-time";
 import { PhysicalType } from "./sql-types";
 import { StoredType } from "./stored-types";
 import { BINARY, TEXT_END } from "./text";
@@ -200,7 +201,7 @@ function FromText(text: Sql, to: SqlType): Sql {
     case "array":
       return sql`CASE WHEN ISJSON(N'[' + ${text} + N']') = 0 THEN CAST(CAST(${lit("a value of the column is no JSON")} AS int) AS nvarchar(1)) ELSE ${text} END`;
     case "timestamp":
-      return sql`CAST(CAST(${text} AS datetimeoffset(3)) AT TIME ZONE 'UTC' AS datetime2(3))`;
+      return InUtc(sql`CAST(${text} AS datetimeoffset(3))`);
     default:
       return SCALAR.cast(text, to.kind);
   }

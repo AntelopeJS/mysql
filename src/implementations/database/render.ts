@@ -350,6 +350,24 @@ export function Fenced(
 }
 
 /**
+ * The relation as a derived table selects it, on an engine that computes the value it yields again
+ * at each place that reads the column. A grouped row's value stays, since its aggregates belong to
+ * the select that groups.
+ */
+export function ComputedOnce(relation: Relation): Relation {
+  const { computedOnce } = relation.dialect.sql.rows;
+  const { projection, aggregated } = relation;
+  if (!computedOnce || !projection || aggregated) {
+    return relation;
+  }
+  const { sql: value, type } = projection;
+  return {
+    ...relation,
+    projection: { sql: computedOnce(value, type), type },
+  };
+}
+
+/**
  * Renders the relation into a subselect and starts a fresh one over it, addressing its output at a
  * new alias.
  *
@@ -462,7 +480,10 @@ export function NestedBeside(
   const selected = beside.map(
     ({ term, name }) => sql`${term} AS ${ident(name)}`,
   );
-  const select = join([SelectClause(relation), ...selected], COMMA);
+  const select = join(
+    [SelectClause(ComputedOnce(relation)), ...selected],
+    COMMA,
+  );
   const rest = RenderClauses(relation, TAIL);
   const wrapped = Wrapped(relation, sql`(${select} ${rest})`, context);
   const columns = beside.map(({ name }) =>
@@ -494,7 +515,7 @@ export function Numbered(
   const column = FreeColumn(relation);
   const terms = OrderTerms(relation) ?? relation.dialect.sql.rows.anyOrder;
   const order = terms === undefined ? sql`` : sql`ORDER BY ${terms}`;
-  const select = sql`${SelectClause(relation)}, ROW_NUMBER() OVER (${order}) AS ${ident(column)}`;
+  const select = sql`${SelectClause(ComputedOnce(relation))}, ROW_NUMBER() OVER (${order}) AS ${ident(column)}`;
   const body = RenderClauses(relation, [...BODY, LockClause]);
   const numbered = Wrapped(relation, sql`(${select} ${body})`, context);
   const rowNumber = QualifiedColumn(numbered.alias, column);

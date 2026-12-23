@@ -2,7 +2,7 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetDialect } from "../connection";
+import { GetDialect, Write } from "../connection";
 import { ListsShallowOnly, OnSqlServer } from "./native-sql";
 import { ident, param, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
@@ -252,7 +252,7 @@ describe("an object that names one key twice", function () {
         .insert(IDS.map((_id) => ({ _id })))
         .run();
       for (const id of IDS) {
-        await Run(
+        await Write(
           sql`UPDATE ${StoredTable(SCHEMA_ID, table)} SET ${ident("_extra")} = ${param(STORED[id])} WHERE ${ident("_id")} = ${param(id)}`,
         );
       }

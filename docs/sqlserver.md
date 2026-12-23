@@ -87,6 +87,7 @@ SQL Server keys an index on columns, and on no text of any length. So each part 
 - A `unique` index ends in one more computed column, `__k_<index>_apart_<digest>`. It keeps rows that lack a field of the key apart, because SQL Server takes two NULLs for equal.
 - **Texts that differ only in the spaces at their end are one key**, in a `unique` index and in `_id`. SQL Server ignores those spaces when it compares keys. A query tells such texts apart.
 - **There is no `multi` index.** Registration logs a warning and leaves it out. An `includes` or a `getAll` on a list then reads every row of the instance.
+- **A statement of another program can fail with error 1205 while the module builds an index**, when the server plans the statement as the build ends. Run it again, as the module does with its own.
 - The Enterprise and Developer editions build an index while others write to its table. On the Standard and Express editions, writes to that table wait for the build.
 
 ## Schema convergence
@@ -104,6 +105,8 @@ Under `destructive`, the module adds a column of the new type, copies the values
 | Text comparison                                          | By UTF-16 unit, as JavaScript compares strings, and case-sensitive                                                                                                                                       |
 | Values of mixed kinds in one sort                        | Absent, null, numbers, strings, `false`, `true`, arrays, objects                                                                                                                                         |
 | `-0` inside a list or an object, or in an undeclared key | Reads back as `0`                                                                                                                                                                                        |
+| A number closer to 0 than 2.2e-308                       | Reads back as it was written inside a list or an object, and counts as `0` in a comparison or a sum                                                                                                      |
+| A text with an offset past 14 hours, such as `+15:00`    | Is no date                                                                                                                                                                                               |
 | A key that another program stored twice in one object    | A read of the key answers the first member, also after a `merge`, which keeps both. A filter on the key reads the first member that the object spells without an escape. The whole object keeps the last |
 | `match`                                                  | [As the next section says](#regular-expressions). A declared number, boolean or date matches its text                                                                                                    |
 | A date part in a named time zone                         | Read from the time zone data of Node.js, since SQL Server knows Windows names only. An unknown zone fails the query. A date before 1900 or after 2100 takes the offset of the nearest known date         |
@@ -114,19 +117,20 @@ Under `destructive`, the module adds a column of the new type, copies the values
 
 SQL Server 2025 has regular expressions, in a database of compatibility level 170. The module translates a literal pattern for them. They have no lookaround and no back reference, so the server refuses a pattern that uses one.
 
-On an older server or a lower level, the module writes a literal pattern as `LIKE` tests. It takes alternatives, groups, character classes, `^`, `$`, counted repetitions, `.*`, and one repeated class in a pattern bound at both ends, such as `^[a-z]+$`. A leading `(?i)` ignores case. The module refuses any other pattern with an error that names what it cannot test, and never answers wrong. A pattern computed from a value needs regular expressions.
+On an older server or a lower level, the module writes a literal pattern as `LIKE` tests. It takes alternatives, groups, character classes, `^`, `$`, counted repetitions, `.*`, and one repeated class in a pattern bound at both ends, such as `^[a-z]+$`. A leading `(?i)` ignores case. The module refuses any other pattern with an error that names what it cannot test, and never answers wrong. A pattern computed from a value needs regular expressions, and only its first 4,000 characters count.
 
 ## Writes
 
-A write runs at READ COMMITTED and locks each row before it computes from it. An `insert` with a conflict mode is one `MERGE` that also locks the keys that do not exist yet, so two writers of one new key leave one row. When SQL Server ends a transaction to break a deadlock, the module runs that write again.
+A write runs at READ COMMITTED and locks each row before it computes from it. An `insert` with a conflict mode is one `MERGE` that also locks the keys that do not exist yet, so two writers of one new key leave one row. A write that waits 250 ms for the rows of another, or that SQL Server ends to break a deadlock, runs again. Such writes of one table go one after the other, whichever process sent them.
 
-An `insert` of many documents binds them as one argument, so it has no limit on their number. Any other statement binds at most 2,100 values.
+An `insert` of many documents binds them as one argument, and so does a `getAll` of many keys, so neither has a limit on their number. Any other statement binds at most 2,100 values.
 
 ## Change feeds
 
 The first feed on a table creates three triggers on it, one each for inserts, updates and deletes. Each adds one row per changed row to `__antelope_changes`, in the transaction of the write. [What every engine guarantees](./change-feeds.md#what-every-engine-guarantees) holds, with one exception:
 
 - **A long transaction delays every feed of the database.** SQL Server numbers a logged row as it is written, and tells only the lowest number that an open transaction still holds. A feed reads up to that number, so no event is lost and none arrives twice. A transaction that wrote to a watched table and stays open holds back every event numbered after its first one, until it ends.
+- The changes of one statement arrive in the order of their `_id`, and not in the order the statement named them.
 - A write of this process wakes its feeds at once. For a write of another process, one more connection asks the server for that lowest number every `changePollIntervalMs` while a feed is open. The question reads no table.
 - The log is a table of the database. A restart of the server keeps it, and [retention](./change-feeds.md#retention) empties it.
 - Any program that writes a watched table fires the triggers, so its changes reach the feeds too. `TRUNCATE TABLE` fires none.
@@ -167,6 +171,8 @@ Registration accepts these pairings with a warning:
 
 - A comparison with a text column uses the collation of the column, so its index serves the comparison. In a collation that ignores case, `eq("vase")` matches `Vase`.
 - A `text`, an `ntext` or an `xml` column has no order and no index. It is never part of a key.
+- A `uniqueidentifier` reads in lower case, and takes either case in a comparison.
+- A write to a JSON column whose value did not change leaves the column as it was, with its spaces and the order of its keys. The module compares the two by value down to 8 levels, and by text below.
 - The database fills computed columns, identity columns and `rowversion` columns. `update` and `replace` ignore a value for any of them, and `insert` refuses it.
 - An `insert` that leaves out a key column answers the key that the database gave it, whether an identity or a `DEFAULT` such as `NEWID()` fills it. That holds on a table with triggers too.
 

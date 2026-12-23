@@ -1,4 +1,5 @@
 import type { Ordering } from "../implementations/database/json";
+import type { SqlType } from "../implementations/database/types";
 import type { Sql } from "../statement";
 
 /**
@@ -197,6 +198,11 @@ export interface RowSyntax {
   readonly nullFields: "null" | "absent";
   /** How a derived table is kept unmerged; absent where the engine is left to choose. */
   readonly fence?: FenceSyntax;
+  /**
+   * A value a derived table selects, so written that a row computes it once however often the
+   * statement reads the column. Present where no clause or bound of the table does that.
+   */
+  readonly computedOnce?: (value: Sql, type: SqlType) => Sql;
   /**
    * Whether a grouped select reads a group term through `MIN`, an aggregate of the group. MySQL
    * reads a bare term inside a subquery of a grouped select off another group's row, once the

@@ -24,7 +24,13 @@ import {
   SetProjection,
   ValueRelation,
 } from "./relation";
-import { Numbered, type RelationFlag, Render, WHERE_BLOCKERS } from "./render";
+import {
+  ComputedOnce,
+  Numbered,
+  type RelationFlag,
+  Render,
+  WHERE_BLOCKERS,
+} from "./render";
 import { ConstantCount, SINGLE_ROW } from "./row-window";
 import { ConcatenatedInPlace, InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";
@@ -247,7 +253,7 @@ function Sided(relation: Relation): UnionSide {
 /** Renders one side of a union as a single-column `SELECT` of the type both sides meet at. */
 function Materialize(side: UnionSide, type: SqlType) {
   const value = Cast(side.relation.dialect, side.value, type);
-  return Render(SetProjection(side.relation, value));
+  return Render(ComputedOnce(SetProjection(side.relation, value)));
 }
 
 /** Compiles the query the union concatenates, from its own `schema`/`instance`/`table` root. */

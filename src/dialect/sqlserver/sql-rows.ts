@@ -2,7 +2,8 @@ import type { BoundClauses, RowBounds, RowSyntax } from "../sql-row-types";
 import type { Ordering } from "../../implementations/database/json";
 import { HeldRow } from "./held-row";
 import { AmongConstants } from "./rows-source";
-import { type Sql, ident, join, param, sql } from "../../statement";
+import type { SqlType } from "../../implementations/database/types";
+import { IsOneTerm, type Sql, ident, join, param, sql } from "../../statement";
 
 const HELD = ident("value");
 const AND = sql` AND `;
@@ -38,6 +39,21 @@ function Hold(value: Sql, alias: string) {
     from: HeldRow({ value }),
     value: sql`${ident(alias)}.${HELD}`,
   };
+}
+
+function HeldValue(value: Sql): Sql {
+  const { from, value: held } = Hold(value, "h");
+  return sql`(SELECT ${held} FROM ${from} AS h)`;
+}
+
+/** No aggregate that holds a value takes a `bit`. */
+function ComputedOnce(value: Sql, { kind }: SqlType): Sql {
+  if (IsOneTerm(value)) {
+    return value;
+  }
+  return kind === "bool"
+    ? sql`CAST(${HeldValue(sql`CAST(${value} AS tinyint)`)} AS bit)`
+    : HeldValue(value);
 }
 
 function Applied(select: Sql, alias: string, column: string) {
@@ -114,6 +130,7 @@ export const ROWS: RowSyntax = {
   nestedLoopJoin: false,
   hold: Hold,
   holdBare: Hold,
+  computedOnce: ComputedOnce,
   nullFields: "absent",
   aggregatesGroupTerms: false,
   countsDistinct: true,

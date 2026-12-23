@@ -1,5 +1,5 @@
 import type { Row } from "../../driver";
-import { type Sql, lit, sql } from "../../statement";
+import { type Sql, lit, param, sql } from "../../statement";
 import type { CatalogSyntax, ObservedIndex, ObservedTable } from "../ddl";
 import type { TableName } from "../names";
 import { SIGNATURE_PROPERTY } from "./names";
@@ -29,9 +29,13 @@ const DIRTY = sql`WITH (NOLOCK)`;
  */
 const SETTLED = sql`WITH (READPAST)`;
 
-/** The object of a name, which `OBJECT_ID` waits for while another session alters it. */
+/**
+ * The object of a name, which `OBJECT_ID` waits for while another session alters it. The name is
+ * bound, since the server takes far longer to plan a read of its catalog than to answer it, and
+ * plans each text once.
+ */
 function Named({ table }: TableName, alias: Sql): Sql {
-  return sql`${alias}.name = ${lit(table)} AND ${alias}.schema_id = SCHEMA_ID()`;
+  return sql`${alias}.name = ${param(table)} AND ${alias}.schema_id = SCHEMA_ID()`;
 }
 
 function ObjectOf(table: TableName): Sql {

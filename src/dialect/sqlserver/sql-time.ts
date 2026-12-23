@@ -37,9 +37,17 @@ export function IsoText(value: Sql): Sql {
   return sql`(CONVERT(nvarchar(23), ${value}, 126) + N'Z')`;
 }
 
+/**
+ * An instant with an offset in UTC. `AT TIME ZONE` answers the same, and has the server read its
+ * table of time zones first, for a second or more after each start.
+ */
+export function InUtc(instant: Sql): Sql {
+  return sql`CAST(SWITCHOFFSET(${instant}, 0) AS datetime2(3))`;
+}
+
 /** Text read as an instant where it spells one, SQL NULL otherwise: the zone it names is taken off, and none is UTC. */
 export function ParseInstant(text: Sql): Sql {
-  return sql`(CASE WHEN ${text} LIKE ${DATE} OR ${text} LIKE ${DATE_TIME} THEN CAST(TRY_CAST(${text} AS datetimeoffset(3)) AT TIME ZONE 'UTC' AS datetime2(3)) END)`;
+  return sql`(CASE WHEN ${text} LIKE ${DATE} OR ${text} LIKE ${DATE_TIME} THEN ${InUtc(sql`TRY_CAST(${text} AS datetimeoffset(3))`)} END)`;
 }
 
 /** The days are added apart from the rest, since `DATEADD` takes an `int`. */

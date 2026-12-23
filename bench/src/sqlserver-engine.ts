@@ -32,6 +32,10 @@ const STATEMENT = /\b(SELECT|INSERT|UPDATE|DELETE|MERGE)\b/i;
 const SESSION = "bench_requests";
 const LOG = "/var/opt/mssql/log/bench_requests";
 const INDENT = "  ";
+/** What the server calls the column of a plan it answers beside a statement's rows. */
+const PLAN_COLUMN = /XML Showplan$/;
+/** A read the module takes a snapshot for, which no transaction may be open around. */
+const READS_SNAPSHOT = "ISOLATION LEVEL SNAPSHOT";
 
 type Cell = string | number | boolean | Date | Buffer | null;
 type Cells = Readonly<Record<string, Cell>>;
@@ -223,7 +227,7 @@ export class SqlServerEngine implements Engine {
     const logged = await this.#logged();
     const connection = await Opened(this.port, DATABASE);
     try {
-      await Answer(connection, "SET SHOWPLAN_XML ON");
+      await Answer(connection, "SET STATISTICS XML ON");
       const plans: CasePlan[] = [];
       for (const window of output.cases) {
         const statements = InWindow(logged, window);
@@ -282,12 +286,24 @@ export class SqlServerEngine implements Engine {
   }
 }
 
+/** Runs the request once more, a write undone after it, since the server plans one by its arguments. */
 async function Explained(
   connection: Connection,
   text: string,
 ): Promise<StatementPlan> {
-  const rows = await Answer(connection, text);
-  const xml = rows.flatMap((row) => Object.values(row)).join("");
+  const rows = await Answer(
+    connection,
+    text.includes(READS_SNAPSHOT)
+      ? text
+      : `BEGIN TRANSACTION; ${text}; ROLLBACK TRANSACTION`,
+  );
+  const xml = rows
+    .flatMap((row) =>
+      Object.entries(row).flatMap(([name, value]) =>
+        PLAN_COLUMN.test(name) ? [String(value)] : [],
+      ),
+    )
+    .join("");
   const operators = Operators(xml);
   const read = operators.filter(({ index }) => index !== undefined);
   const indexes = read.flatMap(({ index = "" }) =>
@@ -295,7 +311,7 @@ async function Explained(
   );
   return {
     text,
-    plan: ["SET SHOWPLAN_XML", ...operators.map(Rendered)].join("\n"),
+    plan: ["SET STATISTICS XML", ...operators.map(Rendered)].join("\n"),
     indexes: [...new Set(indexes)],
     access: read.map(({ name, index }) => `${name} ${index}`),
   };
