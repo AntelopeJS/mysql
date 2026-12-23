@@ -107,7 +107,7 @@ SELECT JSON_SET(JSON_MERGE_PRESERVE(JSON_MERGE_PATCH(JSON_OBJECT(), JSON_OBJECT(
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | 99214 | 100 | Using where
+1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | 96711 | 100 | Using where
 2 | DEPENDENT SUBQUERY | t2 | ALL | NULL | NULL | NULL | 40 | 100 | Table function: json_table; Start temporary
 2 | DEPENDENT SUBQUERY | t1 | eq_ref | PRIMARY | PRIMARY | 2564 | 1 | 2.5 | Using where; End temporary
 8 | DEPENDENT SUBQUERY | ajs_elements | ALL | NULL | NULL | NULL | 40 | 100 | Table function: json_table
@@ -118,7 +118,7 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | const | 99214 | 20.00 | 100 | 100 | Using where
+1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | const | 96711 | 20.00 | 100 | 100 | Using where
 2 | DEPENDENT SUBQUERY | t2 | ALL | NULL | NULL | NULL | NULL | 40 | 6.00 | 100 | 100 | Table function: json_table; Start temporary
 2 | DEPENDENT SUBQUERY | t1 | eq_ref | PRIMARY | PRIMARY | 2564 | const,func | 1 | 1.00 | 2.5 | 100 | Using where; End temporary
 8 | DEPENDENT SUBQUERY | ajs_elements | ALL | NULL | NULL | NULL | NULL | 40 | NULL | 100 | NULL | Table function: json_table

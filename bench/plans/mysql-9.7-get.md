@@ -14,7 +14,7 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | t0 | const | PRIMARY | PRIMARY | 2564 | 1 | 100 | NULL
 
 EXPLAIN ANALYZE
--> Rows fetched before execution  (cost=0..0 rows=1) (actual time=322e-6..414e-6 rows=1 loops=1)
+-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=443e-6..560e-6 rows=1 loops=1)
 
 ```
 

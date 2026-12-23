@@ -5,7 +5,7 @@ The statements the module sent, from the server's own log, and their plans. One 
 <details><summary><code>feed:quiet:changes:bare</code>: declared index not used</summary>
 
 ```sql
-UPDATE /*+ NO_MERGE(`t1`) */ `nested-bench__notes` AS `w0` JOIN (SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`label`, `t0`.`_extra` FROM `nested-bench__notes` AS `t0` WHERE (`t0`.`_instance` = 'small') AND (`t0`.`_id` = 'note-000000') FOR UPDATE) AS `t1` ON `w0`.`_instance` = `t1`.`_instance` AND `w0`.`_id` = `t1`.`_id` SET `w0`.`label` = 'write 1797986664305 5' WHERE (NOT (`w0`.`label` <=> 'write 1797986664305 5'))
+UPDATE /*+ NO_MERGE(`t1`) */ `nested-bench__notes` AS `w0` JOIN (SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`label`, `t0`.`_extra` FROM `nested-bench__notes` AS `t0` WHERE (`t0`.`_instance` = 'small') AND (`t0`.`_id` = 'note-000000') FOR UPDATE) AS `t1` ON `w0`.`_instance` = `t1`.`_instance` AND `w0`.`_id` = `t1`.`_id` SET `w0`.`label` = 'write 1798015957563 5' WHERE (NOT (`w0`.`label` <=> 'write 1798015957563 5'))
 ```
 
 ```text
@@ -34,31 +34,31 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 2 | SUBQUERY | stat | const | PRIMARY | PRIMARY | 388 | 1 | 100 | Using index
 
 EXPLAIN ANALYZE
--> Rows fetched before execution  (cost=0..0 rows=1) (actual time=204e-6..252e-6 rows=1 loops=1)
+-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=161e-6..208e-6 rows=1 loops=1)
 -> Select #2 (subquery in projection; run only once)
-    -> Nested loop left join  (cost=2.43 rows=1) (actual time=0.0249..0.0272 rows=1 loops=1)
-        -> Nested loop left join  (cost=2.08 rows=1) (actual time=0.0217..0.0239 rows=1 loops=1)
-            -> Nested loop left join  (cost=1.73 rows=1) (actual time=0.0208..0.0228 rows=1 loops=1)
-                -> Nested loop inner join  (cost=1.38 rows=1) (actual time=0.0177..0.0195 rows=1 loops=1)
-                    -> Nested loop inner join  (cost=0.7 rows=1) (actual time=0.0074..0.00877 rows=1 loops=1)
-                        -> Covering index scan on cat using name  (cost=0.35 rows=1) (actual time=0.00267..0.0038 rows=1 loops=1)
-                        -> Single-row covering index lookup on sch using catalog_id (catalog_id=cat.id, name=database())  (cost=0.35 rows=1) (actual time=0.0040…
+    -> Nested loop left join  (cost=2.43 rows=1) (actual time=0.0236..0.0258 rows=1 loops=1)
+        -> Nested loop left join  (cost=2.08 rows=1) (actual time=0.0203..0.0224 rows=1 loops=1)
+            -> Nested loop left join  (cost=1.73 rows=1) (actual time=0.0194..0.0214 rows=1 loops=1)
+                -> Nested loop inner join  (cost=1.38 rows=1) (actual time=0.0164..0.0181 rows=1 loops=1)
+                    -> Nested loop inner join  (cost=0.7 rows=1) (actual time=0.00675..0.00806 rows=1 loops=1)
+                        -> Covering index scan on cat using name  (cost=0.35 rows=1) (actual time=0.00242..0.00347 rows=1 loops=1)
+                        -> Single-row covering index lookup on sch using catalog_id (catalog_id=cat.id, name=database())  (cost=0.35 rows=1) (actual time=0.0036…
                     -> Filter: ((0 <> can_access_table(sch.`name`,tbl.`name`)) and (0 <> is_visible_dd_object(tbl.hidden)))  (cost=0.676 rows=1) (actual time=0.…
-                        -> Single-row index lookup on tbl using schema_id (schema_id=sch.id, name='__antelope_changes')  (cost=0.676 rows=1) (actual time=0.0078…
-                -> Single-row covering index lookup on col using PRIMARY (id=tbl.collation_id)  (cost=0.35 rows=1) (actual time=0.00274..0.00282 rows=1 loops=1)
-            -> Single-row covering index lookup on ts using PRIMARY (id=tbl.tablespace_id)  (cost=0.35 rows=1) (actual time=580e-6..580e-6 rows=0 loops=1)
-        -> Constant row from stat  (cost=0.35..0.35 rows=1) (actual time=0.00237..0.00237 rows=0 loops=1)
+                        -> Single-row index lookup on tbl using schema_id (schema_id=sch.id, name='__antelope_changes')  (cost=0.676 rows=1) (actual time=0.0074…
+                -> Single-row covering index lookup on col using PRIMARY (id=tbl.collation_id)  (cost=0.35 rows=1) (actual time=0.00271..0.00279 rows=1 loops=1)
+            -> Single-row covering index lookup on ts using PRIMARY (id=tbl.tablespace_id)  (cost=0.35 rows=1) (actual time=512e-6..512e-6 rows=0 loops=1)
+        -> Constant row from stat  (cost=0.35..0.35 rows=1) (actual time=0.0024..0.0024 rows=0 loops=1)
 -> Select #3 (subquery in projection; run only once)
-    -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=92e-6..154e-6 rows=1 loops=1)
+    -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=100e-6..162e-6 rows=1 loops=1)
 -> Select #4 (subquery in projection; run only once)
-    -> Limit: 1 row(s)  (cost=0.35 rows=1) (actual time=0.0031..0.0031 rows=0 loops=1)
-        -> Filter: (__antelope_changes.seq is null)  (cost=0.35 rows=1) (actual time=0.00286..0.00286 rows=0 loops=1)
-            -> Covering index lookup on __antelope_changes using seq (seq=NULL)  (cost=0.35 rows=1) (actual time=0.0026..0.0026 rows=0 loops=1)
+    -> Limit: 1 row(s)  (cost=0.35 rows=1) (actual time=0.00278..0.00278 rows=0 loops=1)
+        -> Filter: (__antelope_changes.seq is null)  (cost=0.35 rows=1) (actual time=0.00252..0.00252 rows=0 loops=1)
+            -> Covering index lookup on __antelope_changes using seq (seq=NULL)  (cost=0.35 rows=1) (actual time=0.00221..0.00221 rows=0 loops=1)
 
 ```
 
 ```sql
-SELECT c.epoch AS epoch, c.frontier AS frontier, c.high_water AS high_water, e.seq AS seq, e.op AS op, e.old_side AS old_side, e.new_side AS new_side FROM (SELECT CONCAT_WS(':', k.`epoch`, (SELECT LEFT(SHA2(CONCAT_WS(':', TABLE_COMMENT, UNIX_TIMESTAMP(CREATE_TIME)), 256), 36) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '__antelope_changes'), (SELECT b.`inst` FROM `__antelope_changes` AS b WHERE b.`seq` = 0)) AS epoch, k.`next_seq` - 1 AS frontier, (SELECT r.`high_water` FROM `__antelope_change_reaped` AS r WHERE r.`tbl` = 'nested-bench__notes') AS high_water FROM `__antelope_change_clock` AS k WHERE k.`id` = 1) AS c LEFT JOIN LATERAL (SELECT `ev`.`seq` AS seq, `ev`.`op` AS op, CASE WHEN (COALESCE(CASE WHEN `ev`.`old_row` IS NOT NULL THEN (SELECT TRUE AS `value` FROM (SELECT `ev`.`old_row` AS `value`) AS `s`) END, FALSE) OR COALESCE(CASE WHEN `ev`.`new_row` IS NOT NULL THEN (SELECT TRUE AS `value` FROM (SELECT `ev`.`new_row` AS `value`) AS `s`) END, FALSE)) THEN CASE WHEN `ev`.`old_row` IS NOT NULL THEN (SELECT CONCAT('{', '"doc":', COALESCE(CAST(JSON_MERGE_PRESERVE(JSON_MERGE_PATCH(JSON_OBJECT(), JSON_OBJECT('_id', CAST(JSON_QUOTE((CASE WHEN (JSON_TYPE(JSON_EXTRACT(`s`.`value`, '$."_id"')) IN ('STRING' COLLATE utf8mb4_bin)) THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`s`.`value`, '$."_id"')) AS CHAR) END)) AS JSON), '_instance', CAST(JSON_QUOTE(NULLIF((CASE WHEN (JSON_TYPE(JSON_EXTRACT(`s`.`value`, '$."_instance"')) IN ('STRING' COLLATE utf8mb4_bin …(6284 chars)
+SELECT c.epoch AS epoch, c.frontier AS frontier, c.high_water AS high_water, e.seq AS seq, e.op AS op, e.old_side AS old_side, e.new_side AS new_side FROM (SELECT CONCAT_WS(':', k.`epoch`, (SELECT LEFT(SHA2(CONCAT_WS(':', TABLE_COMMENT, UNIX_TIMESTAMP(CREATE_TIME)), 256), 36) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '__antelope_changes'), (SELECT b.`inst` FROM `__antelope_changes` AS b WHERE b.`seq` = 0)) AS epoch, k.`next_seq` - 1 AS frontier, (SELECT r.`high_water` FROM `__antelope_change_reaped` AS r WHERE r.`tbl` = 'nested-bench__notes') AS high_water FROM `__antelope_change_clock` AS k WHERE k.`id` = 1) AS c LEFT JOIN LATERAL (SELECT `ev`.`seq` AS seq, `ev`.`op` AS op, CASE WHEN `ev`.`old_row` IS NOT NULL THEN (SELECT CONCAT('{', '"doc":', COALESCE(CAST(JSON_MERGE_PRESERVE(JSON_MERGE_PATCH(JSON_OBJECT(), JSON_OBJECT('_id', CAST(JSON_QUOTE((CASE WHEN (JSON_TYPE(JSON_EXTRACT(`s`.`value`, '$."_id"')) IN ('STRING' COLLATE utf8mb4_bin)) THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`s`.`value`, '$."_id"')) AS CHAR) END)) AS JSON), '_instance', CAST(JSON_QUOTE(NULLIF((CASE WHEN (JSON_TYPE(JSON_EXTRACT(`s`.`value`, '$."_instance"')) IN ('STRING' COLLATE utf8mb4_bin)) THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(`s`.`value`, '$."_instance"')) AS CHAR) END), '')) AS JSON), 'label', CAST(JSON_QUOTE((CASE WHEN JSON_CONTAINS_PATH(`s`.`value`, 'one', '$."label"') THEN (CASE WHEN (JSON_TYPE(JSON_EXTRACT(`s`.`value`, '$."label"')) IN ('STRING' COLLATE utf8mb4_bin))  …(5528 chars)
 ```
 
 ```text
@@ -67,18 +67,6 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | PRIMARY | <derived2> | system | NULL | NULL | NULL | 1 | 100 | Using temporary; Using filesort; Rematerialize (<derived6>)
 1 | PRIMARY | <derived6> | ALL | NULL | NULL | NULL | 2 | 100 | Using where
 6 | DEPENDENT DERIVED | ev | range | seq,tbl_seq | seq | 9 | 5 | 5 | Using index condition; Using where
-19 | DEPENDENT SUBQUERY | <derived22> | ALL | NULL | NULL | NULL | 2 | 100 | NULL
-22 | DEPENDENT DERIVED | NULL | NULL | NULL | NULL | NULL | NULL | NULL | No tables used
-20 | DEPENDENT SUBQUERY | <derived21> | ALL | NULL | NULL | NULL | 2 | 100 | NULL
-21 | DEPENDENT DERIVED | NULL | NULL | NULL | NULL | NULL | NULL | NULL | No tables used
-17 | DEPENDENT SUBQUERY | <derived18> | ALL | NULL | NULL | NULL | 2 | 100 | NULL
-18 | DEPENDENT DERIVED | NULL | NULL | NULL | NULL | NULL | NULL | NULL | No tables used
-15 | DEPENDENT SUBQUERY | <derived16> | ALL | NULL | NULL | NULL | 2 | 100 | NULL
-16 | DEPENDENT DERIVED | NULL | NULL | NULL | NULL | NULL | NULL | NULL | No tables used
-11 | DEPENDENT SUBQUERY | <derived14> | ALL | NULL | NULL | NULL | 2 | 100 | NULL
-14 | DEPENDENT DERIVED | NULL | NULL | NULL | NULL | NULL | NULL | NULL | No tables used
-12 | DEPENDENT SUBQUERY | <derived13> | ALL | NULL | NULL | NULL | 2 | 100 | NULL
-13 | DEPENDENT DERIVED | NULL | NULL | NULL | NULL | NULL | NULL | NULL | No tables used
 9 | DEPENDENT SUBQUERY | <derived10> | ALL | NULL | NULL | NULL | 2 | 100 | NULL
 10 | DEPENDENT DERIVED | NULL | NULL | NULL | NULL | NULL | NULL | NULL | No tables used
 7 | DEPENDENT SUBQUERY | <derived8> | ALL | NULL | NULL | NULL | 2 | 100 | NULL
@@ -94,40 +82,24 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 3 | SUBQUERY | stat | const | PRIMARY | PRIMARY | 388 | 1 | 100 | Impossible ON condition
 
 EXPLAIN ANALYZE
--> Sort row IDs: e.seq  (actual time=0.217..0.218 rows=5 loops=1)
-    -> Table scan on <temporary>  (cost=4.19..5.45 rows=2) (actual time=0.212..0.213 rows=5 loops=1)
-        -> Temporary table  (cost=2.93..2.93 rows=2) (actual time=0.211..0.211 rows=5 loops=1)
-            -> Nested loop left join  (cost=2.73 rows=2) (actual time=0.204..0.206 rows=5 loops=1)
-                -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=116e-6..175e-6 rows=1 loops=1)
-                -> Table scan on e  (cost=2.73..2.73 rows=0.25) (actual time=0.203..0.204 rows=5 loops=1)
-                    -> Materialize  (cost=2.71..2.71 rows=2) (actual time=0.203..0.203 rows=5 loops=1)
-                        -> Limit: 256 row(s)  (cost=2.51 rows=0.25) (actual time=0.00969..0.0208 rows=5 loops=1)
-                            -> Filter: ((ev.inst = 'small') and (ev.tbl = 'nested-bench__notes'))  (cost=2.51 rows=0.25) (actual time=0.00938..0.0198 rows=5 loo…
-                                -> Index range scan on ev using seq over (12017 < seq), with index condition: ((ev.seq > 12017) and (ev.seq <= '12022'))  (cost=…
+-> Sort row IDs: e.seq  (actual time=0.139..0.14 rows=5 loops=1)
+    -> Table scan on <temporary>  (cost=4.19..5.45 rows=2) (actual time=0.133..0.134 rows=5 loops=1)
+        -> Temporary table  (cost=2.93..2.93 rows=2) (actual time=0.132..0.132 rows=5 loops=1)
+            -> Nested loop left join  (cost=2.73 rows=2) (actual time=0.126..0.127 rows=5 loops=1)
+                -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=127e-6..175e-6 rows=1 loops=1)
+                -> Table scan on e  (cost=2.73..2.73 rows=0.25) (actual time=0.125..0.125 rows=5 loops=1)
+                    -> Materialize  (cost=2.71..2.71 rows=2) (actual time=0.124..0.124 rows=5 loops=1)
+                        -> Limit: 256 row(s)  (cost=2.51 rows=0.25) (actual time=0.00908..0.0187 rows=5 loops=1)
+                            -> Filter: ((ev.inst = 'small') and (ev.tbl = 'nested-bench__notes'))  (cost=2.51 rows=0.25) (actual time=0.00874..0.0178 rows=5 loo…
+                                -> Index range scan on ev using seq over (12018 < seq), with index condition: ((ev.seq > 12018) and (ev.seq <= '12023'))  (cost=…
                         -> Select #7 (subquery in projection; dependent)
-                            -> Table scan on s  (cost=2.61..2.61 rows=1) (actual time=0.00128..0.00142 rows=1 loops=5)
-                                -> Materialize  (cost=0.1..0.1 rows=1) (actual time=959e-6..959e-6 rows=1 loops=5)
-                                    -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=75e-6..115e-6 rows=1 loops=5)
+                            -> Table scan on s  (cost=2.61..2.61 rows=1) (actual time=0.00132..0.0015 rows=1 loops=5)
+                                -> Materialize  (cost=0.1..0.1 rows=1) (actual time=962e-6..962e-6 rows=1 loops=5)
+                                    -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=82.6e-6..145e-6 rows=1 loops=5)
                         -> Select #9 (subquery in projection; dependent)
-                            -> Table scan on s  (cost=2.61..2.61 rows=1) (never executed)
-                                -> Materialize  (cost=0.1..0.1 rows=1) (never executed)
-                                    -> Rows fetched before execution  (cost=0..0 rows=1) (never executed)
-                        -> Select #11 (subquery in projection; dependent)
-                            -> Table scan on s  (cost=2.61..2.61 rows=1) (actual time=0.00105..0.0012 rows=1 loops=5)
-                                -> Materialize  (cost=0.1..0.1 rows=1) (actual time=787e-6..787e-6 rows=1 loops=5)
-                                    -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=69e-6..103e-6 rows=1 loops=5)
-                        -> Select #15 (subquery in projection; dependent)
-                            -> Table scan on s  (cost=2.61..2.61 rows=1) (actual time=815e-6..921e-6 rows=1 loops=5)
-                                -> Materialize  (cost=0.1..0.1 rows=1) (actual time=577e-6..577e-6 rows=1 loops=5)
-                                    -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=67.4e-6..103e-6 rows=1 loops=5)
-                        -> Select #17 (subquery in projection; dependent)
-                            -> Table scan on s  (cost=2.61..2.61 rows=1) (never executed)
-                                -> Materialize  (cost=0.1..0.1 rows=1) (never executed)
-                                    -> Rows fetched before execution  (cost=0..0 rows=1) (never executed)
-                        -> Select #19 (subquery in projection; dependent)
-                            -> Table scan on s  (cost=2.61..2.61 rows=1) (actual time=793e-6..948e-6 rows=1 loops=5)
-                                -> Materialize  (cost=0.1..0.1 rows=1) (actual time=548e-6..548e-6 rows=1 loops=5)
-                                    -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=68e-6..99.8e-6 rows=1 loops=5)
+                            -> Table scan on s  (cost=2.61..2.61 rows=1) (actual time=948e-6..0.00111 rows=1 loops=5)
+                                -> Materialize  (cost=0.1..0.1 rows=1) (actual time=668e-6..668e-6 rows=1 loops=5)
+                                    -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=73.4e-6..139e-6 rows=1 loops=5)
 
 ```
 
@@ -141,7 +113,7 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | __antelope_change_clock | const | PRIMARY | PRIMARY | 1 | 1 | 100 | NULL
 
 EXPLAIN ANALYZE
--> Rows fetched before execution  (cost=0..0 rows=1) (actual time=194e-6..247e-6 rows=1 loops=1)
+-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=149e-6..213e-6 rows=1 loops=1)
 
 ```
 
@@ -155,14 +127,14 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | __antelope_changes | ref | seq,tbl_seq | seq | 9 | 1 | 100 | Using where; Using index
 
 EXPLAIN ANALYZE
--> Limit: 10000 row(s)  (cost=0.35 rows=1) (actual time=0.00463..0.00463 rows=0 loops=1)
-    -> Filter: (__antelope_changes.seq is null)  (cost=0.35 rows=1) (actual time=0.00419..0.00419 rows=0 loops=1)
-        -> Covering index lookup on __antelope_changes using seq (seq=NULL)  (cost=0.35 rows=1) (actual time=0.00384..0.00384 rows=0 loops=1)
+-> Limit: 10000 row(s)  (cost=0.35 rows=1) (actual time=0.00484..0.00484 rows=0 loops=1)
+    -> Filter: (__antelope_changes.seq is null)  (cost=0.35 rows=1) (actual time=0.0043..0.0043 rows=0 loops=1)
+        -> Covering index lookup on __antelope_changes using seq (seq=NULL)  (cost=0.35 rows=1) (actual time=0.00392..0.00392 rows=0 loops=1)
 
 ```
 
 ```sql
-UPDATE `__antelope_changes` AS c JOIN JSON_TABLE('[\"12024\"]', '$[*]' COLUMNS (n FOR ORDINALITY, id BIGINT UNSIGNED PATH '$')) AS v ON c.`id` = v.id SET c.`seq` = CAST('12018' AS UNSIGNED) + v.n - 1, c.`sequenced_at` = UTC_TIMESTAMP(6) WHERE c.`id` IN (CAST('12024' AS UNSIGNED))
+UPDATE `__antelope_changes` AS c JOIN JSON_TABLE('[\"12025\"]', '$[*]' COLUMNS (n FOR ORDINALITY, id BIGINT UNSIGNED PATH '$')) AS v ON c.`id` = v.id SET c.`seq` = CAST('12019' AS UNSIGNED) + v.n - 1, c.`sequenced_at` = UTC_TIMESTAMP(6) WHERE c.`id` IN (CAST('12025' AS UNSIGNED))
 ```
 
 ```text
@@ -183,7 +155,7 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 ```
 
 ```sql
-SELECT DISTINCT `tbl` AS tbl FROM `__antelope_changes` WHERE `seq` > CAST('12017' AS UNSIGNED)
+SELECT DISTINCT `tbl` AS tbl FROM `__antelope_changes` WHERE `seq` > CAST('12018' AS UNSIGNED)
 ```
 
 ```text
@@ -192,9 +164,9 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | __antelope_changes | range | seq,tbl_seq | seq | 9 | 5 | 100 | Using index condition; Using temporary
 
 EXPLAIN ANALYZE
--> Table scan on <temporary>  (cost=3.52..5.57 rows=5) (actual time=0.0355..0.0358 rows=1 loops=1)
-    -> Temporary table with deduplication  (cost=3.01..3.01 rows=5) (actual time=0.0341..0.0341 rows=1 loops=1)
-        -> Index range scan on __antelope_changes using seq over (12017 < seq), with index condition: (__antelope_changes.seq > 12017)  (cost=2.51 rows=5) (actu…
+-> Table scan on <temporary>  (cost=3.52..5.57 rows=5) (actual time=0.0266..0.0269 rows=1 loops=1)
+    -> Temporary table with deduplication  (cost=3.01..3.01 rows=5) (actual time=0.0255..0.0255 rows=1 loops=1)
+        -> Index range scan on __antelope_changes using seq over (12018 < seq), with index condition: (__antelope_changes.seq > 12018)  (cost=2.51 rows=5) (actu…
 
 ```
 

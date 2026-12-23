@@ -92,7 +92,7 @@ SELECT "t0"."_id", "t0"."_instance", "t0"."category", "t0"."title", "t0"."_extra
 EXPLAIN (ANALYZE, TIMING OFF) through auto_explain
 Limit (actual rows=20 loops=1)
   -> Gather Merge (actual rows=20 loops=1)
-    -> Sort (actual rows=16.67 loops=3)
+    -> Sort (actual rows=17.67 loops=3)
       Sort Key: (((((_extra -> '_internal'::text) -> 'data'::text) -> 'title'::text) -> 'fr'::text))
       Sort Method: top-N heapsort
       -> Seq Scan on books_bare (actual rows=33333.33 loops=3)

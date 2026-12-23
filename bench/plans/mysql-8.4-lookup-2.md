@@ -16,13 +16,13 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 2 | DEPENDENT DERIVED | t1 | ref | PRIMARY,titleFr,internalTitleFr | internalTitleFr | 3069 | 1 | 100 | Using where
 
 EXPLAIN ANALYZE
--> Limit: 20 row(s)  (cost=140630 rows=20) (actual time=0.0685..0.432 rows=20 loops=1)
-    -> Nested loop left join  (cost=140630 rows=99550) (actual time=0.068..0.429 rows=20 loops=1)
-        -> Invalidate materialized tables (row from t0)  (cost=4992 rows=49775) (actual time=0.00819..0.0235 rows=20 loops=1)
-            -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00785..0.0216 rows=20 loops=1)
-        -> Table scan on t2  (cost=2.53..2.53 rows=1) (actual time=0.0197..0.0198 rows=1 loops=20)
-            -> Materialize (invalidate on row from t0)  (cost=0.55..0.55 rows=2) (actual time=0.0194..0.0194 rows=1 loops=20)
-                -> Limit: 1 row(s)  (cost=0.35 rows=1) (actual time=0.012..0.0121 rows=1 loops=20)
+-> Limit: 20 row(s)  (cost=140630 rows=20) (actual time=0.0599..0.359 rows=20 loops=1)
+    -> Nested loop left join  (cost=140630 rows=99550) (actual time=0.0594..0.356 rows=20 loops=1)
+        -> Invalidate materialized tables (row from t0)  (cost=4992 rows=49775) (actual time=0.00763..0.0223 rows=20 loops=1)
+            -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.0073..0.0206 rows=20 loops=1)
+        -> Table scan on t2  (cost=2.53..2.53 rows=1) (actual time=0.0162..0.0163 rows=1 loops=20)
+            -> Materialize (invalidate on row from t0)  (cost=0.55..0.55 rows=2) (actual time=0.016..0.016 rows=1 loops=20)
+                -> Limit: 1 row(s)  (cost=0.35 rows=1) (actual time=0.00981..0.00986 rows=1 loops=20)
                     -> Filter: ((t1.__k__internal_data_title_fr_eccf6ec9 = left(concat('2',t0.bookHeading),638)) and ((case when (json_type(json_extract(t1._ext…
                         -> Index lookup on t1 using internalTitleFr (_instance='bench', __k__internal_data_title_fr_eccf6ec9=left(concat('2',t0.bookHeading),638…
 
@@ -46,13 +46,13 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 EXPLAIN ANALYZE
 -> Filter: ((case when (json_type(json_extract(t2._extra,'$."_internal"."data"."title"."fr"')) = <cache>(('STRING' collate utf8mb4_bin))) then cast(json_unquote…
     -> Inner hash join (<hash>((case when (json_type(json_extract(t2._extra,'$."_internal"."data"."title"."fr"')) = <cache>(('STRING' collate utf8mb4_bin))) the…
-        -> Filter: ((t2._instance >= 'bench') and (t2._instance <= 'bench'))  (cost=5066 rows=48150) (actual time=0.0178..65.1 rows=100000 loops=1)
-            -> Index range scan on t2 using PRIMARY over (_instance = 'bench')  (cost=5066 rows=48150) (actual time=0.0163..53.6 rows=100000 loops=1)
+        -> Filter: ((t2._instance >= 'bench') and (t2._instance <= 'bench'))  (cost=5066 rows=48150) (actual time=0.00737..62.2 rows=100000 loops=1)
+            -> Index range scan on t2 using PRIMARY over (_instance = 'bench')  (cost=5066 rows=48150) (actual time=0.006..51.2 rows=100000 loops=1)
         -> Hash
-            -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0646..0.0676 rows=20 loops=1)
-                -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0632..0.0632 rows=20 loops=1)
-                    -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00674..0.045 rows=20 loops=1)
-                        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00627..0.0165 rows=20 loops=1)
+            -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0424..0.0452 rows=20 loops=1)
+                -> Materialize  (cost=4994..4994 rows=20) (actual time=0.041..0.041 rows=20 loops=1)
+                    -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00708..0.0246 rows=20 loops=1)
+                        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00664..0.0225 rows=20 loops=1)
 
 ```
 
@@ -72,11 +72,11 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 2 | DERIVED | t0 | ref | PRIMARY | PRIMARY | 514 | 49775 | 100 | NULL
 
 EXPLAIN ANALYZE
--> Nested loop inner join  (cost=5004 rows=20) (actual time=0.0653..0.253 rows=20 loops=1)
-    -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0401..0.0439 rows=20 loops=1)
-        -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0385..0.0385 rows=20 loops=1)
-            -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00869..0.0197 rows=20 loops=1)
-                -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00804..0.017 rows=20 loops=1)
+-> Nested loop inner join  (cost=5004 rows=20) (actual time=0.0577..0.29 rows=20 loops=1)
+    -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0348..0.0393 rows=20 loops=1)
+        -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0335..0.0335 rows=20 loops=1)
+            -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00768..0.0181 rows=20 loops=1)
+                -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.0072..0.0159 rows=20 loops=1)
     -> Filter: ((t2.__k__internal_data_title_fr_eccf6ec9 = left(concat('2',t1.bookHeading),638)) and ((case when (json_type(json_extract(t2._extra,'$."_internal…
         -> Index lookup on t2 using internalTitleFr (_instance='bench', __k__internal_data_title_fr_eccf6ec9=left(concat('2',t1.bookHeading),638))  (cost=0.255 …
 
@@ -100,13 +100,13 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 EXPLAIN ANALYZE
 -> Filter: ((case when (json_type(coalesce(nullif(json_extract(t2._extra,'$."_internal"."data"."title"."fr"'),<cache>(cast('null' as json))),json_extract(t2._ex…
     -> Inner hash join (<hash>((case when (json_type(coalesce(nullif(json_extract(t2._extra,'$."_internal"."data"."title"."fr"'),<cache>(cast('null' as json))),…
-        -> Filter: ((t2._instance >= 'bench') and (t2._instance <= 'bench'))  (cost=5066 rows=48150) (actual time=0.00638..68.2 rows=100000 loops=1)
-            -> Index range scan on t2 using PRIMARY over (_instance = 'bench')  (cost=5066 rows=48150) (actual time=0.00524..54.8 rows=100000 loops=1)
+        -> Filter: ((t2._instance >= 'bench') and (t2._instance <= 'bench'))  (cost=5066 rows=48150) (actual time=0.0066..65.3 rows=100000 loops=1)
+            -> Index range scan on t2 using PRIMARY over (_instance = 'bench')  (cost=5066 rows=48150) (actual time=0.00521..53.6 rows=100000 loops=1)
         -> Hash
-            -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.032..0.0348 rows=20 loops=1)
-                -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0308..0.0308 rows=20 loops=1)
-                    -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00631..0.0164 rows=20 loops=1)
-                        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00588..0.0144 rows=20 loops=1)
+            -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0332..0.0361 rows=20 loops=1)
+                -> Materialize  (cost=4994..4994 rows=20) (actual time=0.032..0.032 rows=20 loops=1)
+                    -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00658..0.0172 rows=20 loops=1)
+                        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00618..0.0155 rows=20 loops=1)
 
 ```
 
@@ -126,11 +126,11 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 2 | DERIVED | t0 | ref | PRIMARY | PRIMARY | 514 | 49775 | 100 | NULL
 
 EXPLAIN ANALYZE
--> Nested loop inner join  (cost=5011 rows=40) (actual time=0.0769..0.315 rows=20 loops=1)
-    -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0428..0.0471 rows=20 loops=1)
-        -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0411..0.0411 rows=20 loops=1)
-            -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00989..0.0213 rows=20 loops=1)
-                -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00901..0.0185 rows=20 loops=1)
+-> Nested loop inner join  (cost=5011 rows=40) (actual time=0.0762..0.298 rows=20 loops=1)
+    -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0413..0.0455 rows=20 loops=1)
+        -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0398..0.0398 rows=20 loops=1)
+            -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00907..0.02 rows=20 loops=1)
+                -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00821..0.0178 rows=20 loops=1)
     -> Filter: ((t2._instance = 'bench') and ((t2.__k__internal_data_title_fr_eccf6ec9 = left(concat('2',t1.bookHeading),638)) or (t2.__k__internal_data_title_f…
         -> Index lookup on t2 using internalTitleFr (_instance='bench', __k__internal_data_title_fr_eccf6ec9=left(concat('2',t1.bookHeading),638) or NULL)  (cos…
 

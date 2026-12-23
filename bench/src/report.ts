@@ -225,23 +225,18 @@ function Collapsed(title: string, lines: readonly string[]): string {
   ].join("\n");
 }
 
-/** The two modules' statements and plans of a query they plan differently. */
-function DifferingBlock(record: BenchRecord, pair: Pair): string {
+/** The two modules' statements and plans of a query they plan differently, one block for each module. */
+function DifferingBlocks(record: BenchRecord, pair: Pair): string[] {
   const server = record.engines.find(({ id }) => id === pair.engine);
-  const planned = (plans: readonly CasePlan[] | undefined) =>
-    Statements(plans?.find(({ id }) => id === pair.query.id));
-  return Collapsed(
-    `${ENGINE_TITLES[pair.engine]}, <code>${pair.query.id}</code>`,
-    [
-      `Before, ${server?.base}:`,
-      "",
-      ...planned(server?.basePlans),
-      "",
-      "After:",
-      "",
-      ...planned(server?.plans),
-    ],
-  );
+  const block = (when: string, plans: readonly CasePlan[] | undefined) =>
+    Collapsed(
+      `${ENGINE_TITLES[pair.engine]}, <code>${pair.query.id}</code>, ${when}`,
+      Statements(plans?.find(({ id }) => id === pair.query.id)),
+    );
+  return [
+    block(`before: ${server?.base}`, server?.basePlans),
+    block("after", server?.plans),
+  ];
 }
 
 /** The files of a report's folder besides `RESULTS.md`, each under the size ceiling. */
@@ -282,10 +277,10 @@ class PlanFiles {
   }
 }
 
-/** Writes the plans of the code under test, by server and kind, and answers the links to them. */
-function WritePlans(record: BenchRecord, files: PlanFiles): string[] {
-  return record.engines.flatMap(({ id: engine, plans }) =>
-    KINDS.flatMap((kind) => {
+/** Writes the plans of the code under test, by server and kind, and a page that links them, and answers the link to it. */
+function WritePlans(record: BenchRecord, files: PlanFiles): string {
+  const servers = record.engines.map(({ id: engine, plans }) => {
+    const links = KINDS.flatMap((kind) => {
       const blocks = plans
         .filter(
           (plan) =>
@@ -307,7 +302,14 @@ function WritePlans(record: BenchRecord, files: PlanFiles): string[] {
               blocks,
             ),
           ];
-    }),
+    });
+    return `- ${ENGINE_TITLES[engine]}: ${links.join(", ")}.`;
+  });
+  const beside = servers.join("\n").replaceAll(`](${PLANS_FOLDER}/`, "](");
+  return files.write(
+    "statements",
+    "# Statements and plans of the code under test\n\nOne page for each server and kind of query.",
+    [beside],
   );
 }
 
@@ -337,6 +339,7 @@ export function WriteReport(record: BenchRecord, root: string): void {
     );
   const differing = pairs.filter((pair) => pair.otherAccess);
   const links = [
+    `- What each query asks, and how it is measured: ${files.write("method", "# Method\n\nThe data, the queries and what each figure is.", [METHOD.join("\n")])}.`,
     `- Every server side by side, and each against PostgreSQL: ${files.write(
       "engines",
       "# The servers side by side\n\nMedian (p95) client ms of the code under test on each server, and its ratio to the fastest correct answer PostgreSQL gives to the same question.",
@@ -355,11 +358,11 @@ export function WriteReport(record: BenchRecord, root: string): void {
           `- The plans that differ from the base's: ${files.write(
             "differing",
             "# Plans that differ\n\nThe statements of both modules where one reaches a table through another scan or index than the other.",
-            differing.map((pair) => DifferingBlock(record, pair)),
+            differing.flatMap((pair) => DifferingBlocks(record, pair)),
           )}.`,
         ]
       : []),
-    `- The statements and plans of the code under test: ${WritePlans(record, files).join(", ")}.`,
+    `- The statements and plans of the code under test: ${WritePlans(record, files)}.`,
   ];
   writeFileSync(
     path.join(root, RESULTS),
@@ -371,10 +374,6 @@ export function WriteReport(record: BenchRecord, root: string): void {
       "## Environment",
       "",
       ...Environment(record),
-      "",
-      "## Method",
-      "",
-      ...METHOD,
       "",
       "## Against the published modules",
       "",
