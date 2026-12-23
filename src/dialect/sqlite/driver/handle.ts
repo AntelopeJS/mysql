@@ -112,12 +112,9 @@ class SteppedRows implements Iterator<Row> {
   }
 }
 
-/** Refuses the name of a file that external mode cannot give a schema. */
-function AssertSchema(schema: string): void {
-  const isKept = [OPENED_SCHEMA, TEMPORARY_SCHEMA].includes(
-    schema.toLowerCase(),
-  );
-  if (isKept && schema !== OPENED_SCHEMA) {
+/** Refuses to attach a file under a name SQLite keeps for itself, which it compares without case. */
+function AssertAttachable(schema: string): void {
+  if ([OPENED_SCHEMA, TEMPORARY_SCHEMA].includes(schema.toLowerCase())) {
     throw new Error(
       `SQLite keeps the name '${schema}' for itself, and external mode names the schema after the file: rename the file, or name a link to it in the url`,
     );
@@ -142,7 +139,7 @@ export class Handle {
     this.#schema = schema;
     const isAttached = schema !== undefined && schema !== OPENED_SCHEMA;
     if (isAttached) {
-      AssertSchema(schema);
+      AssertAttachable(schema);
     }
     this.#database = new DatabaseSync(isAttached ? MEMORY : file);
     try {
