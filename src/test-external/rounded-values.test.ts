@@ -4,7 +4,7 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { sql } from "../statement";
+import { sql, stored } from "../statement";
 import { Compiled } from "../test/compiled";
 import { OnPostgres, OnSqlite } from "../test/native-sql";
 import { IndexesRead } from "../test/plans";
@@ -128,6 +128,11 @@ describe("a bigint beyond 2^53 declared string, looked up in a table read throug
     await Reset();
     await NativeWrite(
       sql`INSERT INTO sales.w_big VALUES (9007199254740995, 'odd'), (9007199254740996, 'even')`,
+    );
+    await NativeWrite(
+      stored(
+        `INSERT INTO sales.w_big VALUES ${Array.from({ length: 200 }, (_, n) => `(${n + 1}, 'filler')`).join(", ")}`,
+      ),
     );
   });
 
