@@ -16,6 +16,7 @@ import {
 } from "./utils";
 import {
   type Compiled,
+  type LaidMembers,
   QualifiedColumn,
   type ValuePath,
   type ValueReference,
@@ -448,5 +449,46 @@ export class JsonRowSource implements RowSource {
 
   public keyTypes(): KeyTypes | undefined {
     return KeyTypesOf(this.value.type);
+  }
+}
+
+/** A member laid over an object by a `merge`, as the merged document answers it. */
+export function MergedMember(dialect: Dialect, member: Compiled): Compiled {
+  const held = Cast(dialect, member, OPAQUE).sql;
+  return Cast(
+    dialect,
+    { sql: sql`COALESCE(${held}, ${dialect.sql.json.null})`, type: OPAQUE },
+    member.type,
+  );
+}
+
+/** A merged row whose members are read from what it was merged from, so that a read merges nothing. */
+export class MergedRowSource extends JsonRowSource {
+  public constructor(
+    dialect: Dialect,
+    merged: Compiled,
+    private readonly laid: LaidMembers,
+  ) {
+    super(dialect, merged);
+  }
+
+  public override field(
+    name: string,
+    def?: Compiled,
+    nextAlias?: () => string,
+  ): Compiled {
+    const member = this.laid.members.get(name);
+    return member
+      ? WithDefault(
+          this.dialect,
+          MergedMember(this.dialect, member),
+          def,
+          nextAlias,
+        )
+      : new JsonRowSource(this.dialect, this.laid.over).field(
+          name,
+          def,
+          nextAlias,
+        );
   }
 }

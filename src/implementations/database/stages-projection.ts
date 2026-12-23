@@ -26,6 +26,7 @@ import {
   SetPlainProjection,
   SetProjection,
 } from "./relation";
+import { MergedAhead } from "./paging";
 import { HasFlag, type RelationFlag } from "./render";
 import type { Compiled } from "./sql";
 import { RowsReadBy } from "./row-window";
@@ -86,7 +87,10 @@ function MappedRows(
  * answers.
  */
 const MapStage: PipelineStage = (relation, stage, context, later) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
+  const merged = MergedAhead(relation, context, later);
+  const prepared = merged
+    ? relation
+    : Prepare(relation, PROJECTION_BLOCKERS, context, later);
   const rows = MappedRows(prepared, later, context.readsOuterRow);
   const windowed =
     prepared.orderBy.length > 0 ||
@@ -98,7 +102,7 @@ const MapStage: PipelineStage = (relation, stage, context, later) => {
       DecodeFunction(
         RecordedLambda(stage, FIRST_OPERAND),
         context,
-        [prepared.source],
+        [merged ?? prepared.source],
         rows,
       ),
     ),

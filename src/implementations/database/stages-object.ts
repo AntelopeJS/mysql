@@ -1,7 +1,7 @@
 import { join, sql } from "../../statement";
 import type { WalkKind } from "../../dialect/sql-types";
 import { AsJson } from "./readings";
-import { type Compiled, Truth } from "./sql";
+import { type Compiled, type LaidMembers, Truth } from "./sql";
 import { Collecting } from "./json";
 import { GuardJson } from "./json-guard";
 import { ArrayOf, MergeKeyTypes, OPAQUE, type SqlType, TEXT } from "./types";
@@ -21,19 +21,25 @@ interface ObjectWalk {
   elem: SqlType;
 }
 
-/** The members a document literal lays over an object, by name. */
+/** The members a document literal lays over an object, beside those the object was merged from. */
 function LaidOver(
-  { object }: Compiled,
+  value: Compiled,
   { parts }: Compiled,
-): ReadonlyMap<string, Compiled> | undefined {
-  return object && parts?.names
-    ? new Map(parts.names.map((name, index) => [name, parts.values[index]]))
-    : undefined;
+): LaidMembers | undefined {
+  if (!value.object || !parts?.names) {
+    return undefined;
+  }
+  const { over, members } = value.laid ?? { over: value, members: [] };
+  const literal = parts.names.map(
+    (name, index) => [name, parts.values[index]] as const,
+  );
+  return { over, members: new Map([...members, ...literal]) };
 }
 
 const MergeStage = Lift((value, args, stage, context) => {
   const dialect = context.dialect;
   const other = RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND);
+  const laid = LaidOver(value, other);
   return {
     sql: dialect.sql.json.shallowMerge(
       AsJson(dialect, value).sql,
@@ -41,7 +47,8 @@ const MergeStage = Lift((value, args, stage, context) => {
       context.nextAlias(),
     ),
     type: MergeKeyTypes(value.type, other.type),
-    laid: LaidOver(value, other),
+    laid,
+    object: laid && true,
   };
 });
 
