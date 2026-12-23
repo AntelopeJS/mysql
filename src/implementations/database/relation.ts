@@ -129,6 +129,8 @@ export interface Relation {
   table?: TableOrigin;
   /** The source a plain projection renamed — see {@link SetPlainProjection}. */
   projectedFrom?: RowSource;
+  /** The members of `projectedFrom` that the plain projection takes away, by name. */
+  takenAway?: readonly string[];
   /** The projection, where a `map` built it as a document whose members are known. */
   mappedRecord?: Compiled;
   /** Whether the block is kept apart from the statement that reads it, as {@link Fenced} decides. */
@@ -372,21 +374,24 @@ export function SetProjection(relation: Relation, value: Compiled): Relation {
   relation.source = new JsonRowSource(relation.dialect, value);
   relation.origin = undefined;
   relation.projectedFrom = undefined;
+  relation.takenAway = undefined;
   relation.mappedRecord = undefined;
   return relation;
 }
 
 /**
  * Projects, and keeps the source addressable: only for a projection that *renames* its members, so
- * that the columns underneath still answer for them.
+ * that the columns underneath still answer for them, all but the ones it takes away.
  */
 export function SetPlainProjection(
   relation: Relation,
   value: Compiled,
   source: RowSource,
+  takenAway?: readonly string[],
 ): Relation {
   const projected = SetProjection(relation, value);
   projected.projectedFrom = source;
+  projected.takenAway = takenAway;
   return projected;
 }
 

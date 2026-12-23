@@ -525,10 +525,18 @@ function Correlate(
 
 /**
  * The source {@link Correlate} may push onto below a plain projection, so the other key stays a
- * column of the table; nothing where it has to sit above it.
+ * column of the table; nothing where it has to sit above it, or where the projection takes it away.
  */
-function Correlatable(right: Relation): RowSource | undefined {
-  return HasFlag(right, PUSHDOWN_BLOCKERS) ? undefined : right.projectedFrom;
+function Correlatable(
+  right: Relation,
+  otherKey: string,
+): RowSource | undefined {
+  const isTakenAway = right.takenAway?.some(
+    (name) => otherKey === name || otherKey.startsWith(`${name}.`),
+  );
+  return isTakenAway || HasFlag(right, PUSHDOWN_BLOCKERS)
+    ? undefined
+    : right.projectedFrom;
 }
 
 /** The left document with one key set to what the lookup found, SQL NULL setting a JSON null. */
@@ -556,7 +564,7 @@ const LookupStage: PipelineStage = (relation, stage, context, later) => {
   const local = prepared.source.field(keys.localKey);
   const form = FormOf(local, keys.localKey);
   const other = LookedUp(stage, context);
-  const under = Correlatable(other);
+  const under = Correlatable(other, keys.otherKey);
   if (under) {
     const key = NamedField(context.dialect, under, keys.otherKey);
     Correlate(other, key, local, form, context);
