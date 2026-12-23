@@ -129,10 +129,8 @@ export interface Relation {
    * root, and kept by every stage that keeps `from`, whatever it projects.
    */
   table?: TableOrigin;
-  /** The source a plain projection renamed — see {@link SetPlainProjection}. */
-  projectedFrom?: RowSource;
-  /** The members of `projectedFrom` that the plain projection takes away, by name. */
-  takenAway?: readonly string[];
+  /** The plain projection the relation yields — see {@link SetPlainProjection}. */
+  plain?: PlainProjection;
   /** The projection, where a `map` built it as a document whose members are known. */
   mappedRecord?: Compiled;
   /** The columns that tell each of the rows from every other, set where the query pages sorted rows. */
@@ -382,25 +380,31 @@ export function SetProjection(relation: Relation, value: Compiled): Relation {
   relation.projection = value;
   relation.source = new JsonRowSource(relation.dialect, value);
   relation.origin = undefined;
-  relation.projectedFrom = undefined;
-  relation.takenAway = undefined;
+  relation.plain = undefined;
   relation.mappedRecord = undefined;
   return relation;
 }
 
+/** A projection that selects members of its source as they are stored. */
+export interface PlainProjection {
+  readonly source: RowSource;
+  /** The members a `pluck` selects, by name; absent where every member is kept. */
+  readonly picked?: readonly string[];
+  /** The members each `without` takes away, by name. */
+  readonly removed: readonly string[];
+}
+
 /**
  * Projects, and keeps the source addressable: only for a projection that *renames* its members, so
- * that the columns underneath still answer for them, all but the ones it takes away.
+ * that the columns underneath still answer for them.
  */
 export function SetPlainProjection(
   relation: Relation,
   value: Compiled,
-  source: RowSource,
-  takenAway?: readonly string[],
+  plain: PlainProjection,
 ): Relation {
   const projected = SetProjection(relation, value);
-  projected.projectedFrom = source;
-  projected.takenAway = takenAway;
+  projected.plain = plain;
   return projected;
 }
 

@@ -27,6 +27,7 @@ import {
 import {
   CurrentValue,
   OUTPUT_COLUMN,
+  type PlainProjection,
   type Relation,
   RequireOrigin,
   SetProjection,
@@ -378,6 +379,22 @@ function Correlate(
 }
 
 /**
+ * Whether a `without` leaves no `key` to match, one behind a `pluck` also where the two keep none.
+ * A `pluck` alone leaves the stored column to match on.
+ */
+function IsTakenAway(
+  { picked, removed }: PlainProjection,
+  key: string,
+): boolean {
+  const holds = (names: readonly string[]) =>
+    names.some((name) => key === name || key.startsWith(`${name}.`));
+  return (
+    holds(removed) ||
+    (removed.length > 0 && picked !== undefined && !holds(picked))
+  );
+}
+
+/**
  * The source {@link Correlate} may push onto below a plain projection, so the other key stays a
  * column of the table; nothing where it has to sit above it, or where the projection takes it away.
  */
@@ -385,12 +402,12 @@ function Correlatable(
   right: Relation,
   otherKey: string,
 ): RowSource | undefined {
-  const isTakenAway = right.takenAway?.some(
-    (name) => otherKey === name || otherKey.startsWith(`${name}.`),
-  );
-  return isTakenAway || HasFlag(right, PUSHDOWN_BLOCKERS)
-    ? undefined
-    : right.projectedFrom;
+  const { plain } = right;
+  return plain &&
+    !HasFlag(right, PUSHDOWN_BLOCKERS) &&
+    !IsTakenAway(plain, otherKey)
+    ? plain.source
+    : undefined;
 }
 
 /** The left document with one key set to what the lookup found, SQL NULL setting a JSON null. */
