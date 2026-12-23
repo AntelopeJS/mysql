@@ -22,6 +22,7 @@ import {
   SetProjection,
 } from "./relation";
 import type { RelationFlag } from "./render";
+import type { Compiled } from "./sql";
 import { RowsReadBy } from "./row-window";
 import { Prepare } from "./wrap";
 
@@ -138,16 +139,18 @@ function RemainingType(type: SqlType, removed: readonly string[]): SqlType {
 const WithoutStage: PipelineStage = (relation, stage, context, later) => {
   const { dialect } = context;
   const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
+  const { source } = prepared;
   const value = CurrentValue(prepared);
   const removed = FieldNames(stage);
-  return SetProjection(prepared, {
+  const kept: Compiled = {
     sql: dialect.sql.json.without(
       AsJson(dialect, value).sql,
       removed,
       context.nextAlias(),
     ),
     type: RemainingType(value.type, removed),
-  });
+  };
+  return SetPlainProjection(prepared, kept, source, removed);
 };
 
 /** The stages that reshape what each row yields, moving the relation into value mode. */
