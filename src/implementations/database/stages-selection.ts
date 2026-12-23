@@ -19,6 +19,7 @@ import {
 } from "./sql";
 import {
   Compare,
+  DecidingKey,
   Compared,
   Contains,
   EqualityKey,
@@ -338,6 +339,19 @@ function Matching(
   );
 }
 
+/** A part's value, or the key column that holds it where every tuple's key is one the column decides alone. */
+function Deciding(
+  { context: { dialect } }: KeySelection,
+  { value }: SelectedPart,
+  tuples: readonly (readonly KeyOperand[])[],
+  position: number,
+): Compiled {
+  const [first, ...rest] = tuples.map((tuple) =>
+    DecidingKey(dialect, value, tuple[position].compared.sql),
+  );
+  return first && rest.every((one) => one !== undefined) ? first : value;
+}
+
 /**
  * The parts compared against a list of key tuples, and the tuples: through the key columns or the
  * stored column where a part has one, so the index narrows the rows, and then through the values
@@ -347,8 +361,11 @@ function InList(
   selection: KeySelection,
   tuples: readonly (readonly KeyOperand[])[],
 ): Sql {
-  const parts = selection.parts;
-  const plain = Matching(selection, tuples);
+  const parts = selection.parts.map((part, position) => ({
+    ...part,
+    value: Deciding(selection, part, tuples, position),
+  }));
+  const plain = Matching({ ...selection, parts }, tuples);
   if (
     !parts.some((part) => part.value.key || part.value.stored || part.ranked)
   ) {

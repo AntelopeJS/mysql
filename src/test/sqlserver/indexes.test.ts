@@ -51,6 +51,14 @@ async function ComputedColumns(): Promise<number> {
   return Number(row.get("n"));
 }
 
+/** How many characters of a text the one column computed for an index keeps. */
+async function KeptCharacters(): Promise<number> {
+  const [row] = await Read(
+    sql`SELECT MAX(max_length) / 2 AS n FROM sys.computed_columns WHERE object_id = OBJECT_ID(${param(PhysicalTable(SCHEMA_ID))})`,
+  );
+  return Number(row.get("n"));
+}
+
 /** What a write was refused with, or nothing where it was taken. */
 async function Refusal<T>(work: PromiseLike<T>): Promise<Error | undefined> {
   try {
@@ -168,5 +176,41 @@ describe("indexes on SQL Server", function () {
     expect(await IndexesRead(Compiled(query))).to.include(
       IndexName("items", "code"),
     );
+  });
+});
+
+describe("the width an index of SQL Server cuts a text to", function () {
+  this.timeout(60_000);
+
+  before(() => Run(sql`DROP TABLE IF EXISTS ${StoredTable(SCHEMA_ID)}`));
+  after(() => {
+    Schemas.unregister(SCHEMA_ID);
+  });
+
+  it("tells apart texts that agree on every character the index keeps, or on all but the last", async () => {
+    const schema = await Register({
+      items: { fields: FIELDS, indexes: { sku: {} } },
+    });
+    const items = schema.instance().table("items");
+    const kept = await KeptCharacters();
+    const short = "s".repeat(kept - 1);
+    const rows = {
+      short,
+      spaced: `${short} `,
+      whole: `${short}s`,
+      longer: `${short}ss`,
+      other: `${short}st`,
+    };
+    await items
+      .insert(Object.entries(rows).map(([_id, sku]) => ({ _id, sku })))
+      .run();
+    for (const [_id, sku] of Object.entries(rows)) {
+      const filtered = items.filter((item) => item.key("sku").eq(sku));
+      const named = items.getAll(sku, "sku");
+      expect((await filtered.run()).map((row) => row._id)).to.deep.equal([_id]);
+      expect((await named.run()).map((row) => row._id)).to.deep.equal([_id]);
+    }
+    const two = await items.getAll([short, rows.longer], "sku").run();
+    expect(two.map((row) => row._id)).to.have.members(["longer", "short"]);
   });
 });

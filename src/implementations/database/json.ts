@@ -4,7 +4,7 @@ import type { Dialect } from "../../dialect";
 import type { Walk } from "../../dialect/sql-types";
 import { type Sql, join, sql } from "../../statement";
 import type { KeyColumn } from "./paths";
-import { IsJsonBacked, type SqlType } from "./types";
+import { IsJsonBacked, type SqlType, TEXT } from "./types";
 import { KeyColumnsIn, ValueKeyAt, ValueKeyRead } from "./value-key";
 import {
   type Compiled,
@@ -299,12 +299,35 @@ export function SameOrAbsent(
   return sizes ? sql`(${same} AND ${rows.nullSafeEqual(...sizes)})` : same;
 }
 
+/**
+ * The key column of a value as the value itself, for an equality with `other` that the column
+ * decides alone: a text shorter than what the column is cut to equals only a value held whole.
+ */
+export function DecidingKey(
+  { sql: { scalar } }: Dialect,
+  { key }: Compiled,
+  other: Sql,
+): Compiled | undefined {
+  const fit = key && "fit" in key.key ? key.key.fit : undefined;
+  return key?.rows === "every" &&
+    key.tag === undefined &&
+    fit &&
+    scalar.isShorter?.(other, fit.width)
+    ? { sql: key.column, type: TEXT }
+    : undefined;
+}
+
 export function Compare(
   dialect: Dialect,
   left: Compiled,
   right: Compiled,
   operator: Ordering,
 ): Sql {
+  const deciding =
+    operator === "=" ? DecidingKey(dialect, left, right.sql) : undefined;
+  if (deciding) {
+    return sql`(${Compared(dialect, deciding, right, operator)})`;
+  }
   const plain = Compared(dialect, left, right, operator);
   if (left.key) {
     return sql`(${KeyedBound(dialect, left.key, right, operator)} AND ${plain})`;

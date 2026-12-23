@@ -357,6 +357,11 @@ export interface ScalarSyntax {
    */
   readonly textSize?: (text: Sql) => Sql;
   /**
+   * Whether a text is a constant of fewer than `width` characters, which a column cut to `width`
+   * holds whole wherever it holds it. Absent where testing the value beside its key costs nothing.
+   */
+  readonly isShorter?: (text: Sql, width: number) => boolean;
+  /**
    * A value, or `other` where it is SQL NULL, with the value evaluated once. Absent where `COALESCE`
    * does so; SQL Server's reads its first operand twice, and nests no more than ten deep.
    */

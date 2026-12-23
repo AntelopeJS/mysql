@@ -139,6 +139,11 @@ function Left(text: Sql, width: number): Sql {
   return IsString(carried) ? TextConstant(cut, carried.slice(0, width)) : cut;
 }
 
+function IsShorter(text: Sql, width: number): boolean {
+  const carried = ConstantOf(text)?.carried;
+  return IsString(carried) && carried.length < width;
+}
+
 export const SCALAR: ScalarSyntax = {
   cast: (value, kind, from) => CASTS[kind](value, from),
   bind: BIND,
@@ -150,6 +155,7 @@ export const SCALAR: ScalarSyntax = {
   documentFloat: (value) => value,
   exactText: (value) => InCollation(value, BINARY),
   textSize: TextSize,
+  isShorter: IsShorter,
   orElse: (value, other, kind) => {
     if (kind === "json") {
       return OrElse(value, other);
