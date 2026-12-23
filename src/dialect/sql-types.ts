@@ -177,13 +177,14 @@ export interface JsonSyntax {
    * any null inside it, and `overflow`'s keys are merged in beside the members, which win.
    */
   document(members: readonly DocumentMember[], overflow?: Sql): Sql;
-  /**
-   * The document with the keys removed; a key it does not hold is ignored. An array, where
-   * {@link JsonSyntax.removesFrom} names it, loses the strings equal to one of the keys.
-   */
+  /** The document with the keys removed; a key it does not hold is ignored. */
   removeKeys(document: Sql, keys: readonly string[]): Sql;
-  /** The kinds a `without` removes from. A value of another kind reads as SQL NULL. */
-  readonly removesFrom: readonly JsonKind[];
+  /**
+   * {@link JsonSyntax.removeKeys} of a value of any kind: SQL NULL where it is neither an object nor,
+   * on an engine that removes the strings equal to a key from an array, an array. `alias` names the
+   * derived table that holds the value, where the engine would compute it once per read otherwise.
+   */
+  without(value: Sql, keys: readonly string[], alias: string): Sql;
   /** The document with each key set to its JSON value, added where absent. */
   setKeys(document: Sql, entries: readonly (readonly [string, Sql])[]): Sql;
   /** Whether a document holds the key, whatever its value. */

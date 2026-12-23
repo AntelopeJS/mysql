@@ -1,8 +1,5 @@
-import { sql } from "../../statement";
-import type { Dialect } from "../../dialect";
 import { AsJson } from "./readings";
 import { WithDefault } from "./coerce";
-import type { Compiled } from "./sql";
 import { JsonOf, OPAQUE, KeyTypesOf, type SqlType } from "./types";
 import { DecodeFunction, NullJson, RecordedLambda } from "./value";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
@@ -138,26 +135,19 @@ function RemainingType(type: SqlType, removed: readonly string[]): SqlType {
   return JsonOf(Object.fromEntries(kept));
 }
 
-/** Removes the named keys from a value of a kind the engine removes from; any other reads as NULL. */
-function Remaining(
-  dialect: Dialect,
-  value: Compiled,
-  removed: readonly string[],
-): Compiled {
-  const json = dialect.sql.json;
-  const document = AsJson(dialect, value).sql;
-  return {
-    sql: sql`(CASE WHEN ${json.is(document, json.removesFrom)} THEN ${json.removeKeys(document, removed)} END)`,
-    type: RemainingType(value.type, removed),
-  };
-}
-
 const WithoutStage: PipelineStage = (relation, stage, context, later) => {
+  const { dialect } = context;
   const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
-  return SetProjection(
-    prepared,
-    Remaining(context.dialect, CurrentValue(prepared), FieldNames(stage)),
-  );
+  const value = CurrentValue(prepared);
+  const removed = FieldNames(stage);
+  return SetProjection(prepared, {
+    sql: dialect.sql.json.without(
+      AsJson(dialect, value).sql,
+      removed,
+      context.nextAlias(),
+    ),
+    type: RemainingType(value.type, removed),
+  });
 };
 
 /** The stages that reshape what each row yields, moving the relation into value mode. */

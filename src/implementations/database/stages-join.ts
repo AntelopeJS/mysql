@@ -363,11 +363,8 @@ function NarrowToElements(
   if (IsJsonBacked(other.type)) {
     return;
   }
-  const walk = dialect.sql.json.walk(
-    "elements",
-    ElementList(dialect, local.sql),
-    context.nextAlias(),
-  );
+  const list = ElementList(dialect, local.sql);
+  const walk = dialect.sql.json.walk("elements", list, context.nextAlias());
   const element = Cast(dialect, { sql: walk.value, type: OPAQUE }, other.type);
   if (other.native && other.native.bind(element.sql, "=") !== element.sql) {
     return;
@@ -390,7 +387,8 @@ function NarrowToElements(
     lookedUp === ID_COLUMN && limits
       ? dialect.sql.scalar.left(value, limits.id)
       : value;
-  right.where.push(among.test(column, walk.aggregate(sought)));
+  const texts = other.type.kind === "text" ? among.texts?.(list) : undefined;
+  right.where.push(among.test(column, texts ?? walk.aggregate(sought)));
   if (among.ordersById) {
     right.orderBy.push({
       sql: QualifiedColumn(alias, ID_COLUMN),

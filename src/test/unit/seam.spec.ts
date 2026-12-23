@@ -70,7 +70,7 @@ const MASKED_JSON: JsonSyntax = {
   document: (members, overflow) =>
     Marked(...members.map((member) => member.value), ...Present(overflow)),
   removeKeys: (document) => Marked(document),
-  removesFrom: ["object"],
+  without: (value) => Marked(value),
   setKeys: (document, entries) =>
     Marked(document, ...entries.map(([, value]) => value)),
   hasKey: (document) => Marked(document),
@@ -150,7 +150,7 @@ const MASKED_ROWS: RowSyntax = {
   nestedLoopJoin: false,
   hold: (value) => ({ from: Marked(value), value: Marked() }),
   holdBare: (value) => ({ from: Marked(value), value: Marked() }),
-  among: { test: Marked, needsIndex: false, ordersById: false },
+  among: { test: Marked, texts: Marked, needsIndex: false, ordersById: false },
   nullFields: "absent",
   returning: false,
   aggregatesGroupTerms: false,

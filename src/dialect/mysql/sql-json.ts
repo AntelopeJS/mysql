@@ -424,7 +424,8 @@ export function JsonOf(flavour: Flavour): FamilyJson {
     array: (items) => sql`JSON_ARRAY(${join(items, COMMA)})`,
     document: Document,
     removeKeys: RemoveKeys,
-    removesFrom: ["object"],
+    without: (value, keys) =>
+      sql`(CASE WHEN ${Is(value, ["object"])} THEN ${RemoveKeys(value, keys)} END)`,
     setKeys: SetKeys,
     hasKey: HasKey(flavour),
     includes: (array, element) => flavour.includes(array, element),

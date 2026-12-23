@@ -29,6 +29,11 @@ export interface KeyedJoinSyntax {
 interface AmongSyntax {
   /** Whether a value equals one of the rows, in the form an index over the value serves. */
   test(value: Sql, rows: Sql): Sql;
+  /**
+   * The elements of a JSON array as the rows of a subselect of texts, a string as its own text.
+   * Absent where the engine reads them no faster than a walk of the array.
+   */
+  texts?(array: Sql): Sql;
   /** Whether a test no index serves costs far more than reading the value, so it is asked only where one does. */
   readonly needsIndex: boolean;
   /**

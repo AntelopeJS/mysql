@@ -100,6 +100,16 @@ function TextArray(texts: readonly string[]): Sql {
   return sql`array[${join(texts.map(lit), COMMA)}]::text[]`;
 }
 
+function RemoveKeys(document: Sql, keys: readonly string[]): Sql {
+  return keys.length === 0 ? document : sql`(${document} - ${TextArray(keys)})`;
+}
+
+/** `OFFSET 0` keeps the planner from writing the value out in both places that read it. */
+function Without(value: Sql, keys: readonly string[], alias: string): Sql {
+  const kept = sql`${ident(alias)}.${ident("kept")}`;
+  return sql`(SELECT ${RemoveKeys(kept, keys)} FROM (SELECT ${value} AS ${ident("kept")} OFFSET 0) AS ${ident(alias)} WHERE ${Is(kept, ["object", "array"])})`;
+}
+
 /** `?&` finds a list's elements too, so the document is tested for an object first; a GIN index serves both. */
 function HasKey(document: Sql, key: string): Sql {
   return sql`(${document} @> ${EMPTY_OBJECT} AND ${document} ?& ${TextArray([key])})`;
@@ -201,9 +211,8 @@ export const JSON_SYNTAX: JsonSyntax = {
   objectText: (entries) => sql`(${BuiltObject(entries)})::text`,
   array: (items) => sql`jsonb_build_array(${join(items, COMMA)})`,
   document: Document,
-  removeKeys: (document, keys) =>
-    keys.length === 0 ? document : sql`(${document} - ${TextArray(keys)})`,
-  removesFrom: ["object", "array"],
+  removeKeys: RemoveKeys,
+  without: Without,
   setKeys: (document, entries) =>
     entries.length === 0
       ? document

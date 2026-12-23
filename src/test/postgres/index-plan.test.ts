@@ -122,4 +122,17 @@ describe("an aggregate over a mapped column", () => {
       "people_name__g",
     );
   });
+
+  it("reads the elements of a list key without storing them for each row", async () => {
+    const nodes = await NodeTypes(
+      People().slice(0, 3).lookup(People(), "friends", "name"),
+    );
+    expect(nodes).to.include("ProjectSet");
+    expect(nodes).to.not.include("Function Scan");
+  });
+
+  it("holds the document a without tests and cuts, not building it for each", async () => {
+    const nodes = await NodeTypes(People().slice(0, 3).without("city"));
+    expect(nodes).to.include("Subquery Scan");
+  });
 });

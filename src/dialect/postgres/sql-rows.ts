@@ -31,6 +31,7 @@ export const ROWS: RowSyntax = {
   }),
   among: {
     test: (value, rows) => sql`(${value} = ANY (ARRAY${rows}))`,
+    texts: (array) => sql`(SELECT jsonb_array_elements_text(${array}))`,
     needsIndex: false,
     ordersById: false,
   },
