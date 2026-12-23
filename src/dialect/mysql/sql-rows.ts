@@ -70,6 +70,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     among: {
       test: (value, rows) => sql`(${value} IN ${rows})`,
       needsIndex: true,
+      converts: true,
       ordersById: true,
       ...(flavour.lateral && { inKeyOrder: InKeyOrder }),
     },

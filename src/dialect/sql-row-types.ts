@@ -36,6 +36,8 @@ interface AmongSyntax {
   texts?(array: Sql): Sql;
   /** Whether a test no index serves costs far more than reading the value, so it is asked only where one does. */
   readonly needsIndex: boolean;
+  /** Whether an index of an external relation finds the elements, each converted to its column's own type. */
+  readonly converts: boolean;
   /**
    * Whether the rows a list key finds end in `_id` order. An index finds them in the order of the
    * key's elements, and MySQL and MariaDB promise the order they had without it. PostgreSQL

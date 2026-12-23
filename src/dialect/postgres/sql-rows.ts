@@ -34,6 +34,7 @@ export const ROWS: RowSyntax = {
     test: (value, rows) => sql`(${value} = ANY (ARRAY${rows}))`,
     texts: (array) => sql`(SELECT jsonb_array_elements_text(${array}))`,
     needsIndex: false,
+    converts: true,
     ordersById: false,
   },
   joinScope: (column, value) => sql`(${column} = ${value})`,
