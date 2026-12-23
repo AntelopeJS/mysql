@@ -1,3 +1,4 @@
+import type { ScalarKind } from "../sql-types";
 import { type Sql, int, sql } from "../../statement";
 import { BINARY } from "./text";
 
@@ -24,6 +25,20 @@ function Recorded(value: Sql, constant: Constant): Sql {
   constants.set(value, constant);
   return value;
 }
+
+/** SQL NULL as a value of each kind, which a `CASE` takes where it refuses a bare one. */
+export const NULL_OF: Record<ScalarKind, Sql> = {
+  text: Recorded(sql`CAST(NULL AS nvarchar(1))`, {
+    type: SHORT_TEXT,
+    carried: null,
+  }),
+  float: Recorded(sql`CAST(NULL AS float)`, { type: FLOAT, carried: null }),
+  bool: Recorded(sql`CAST(NULL AS bit)`, { type: BOOLEAN, carried: null }),
+  timestamp: Recorded(sql`CAST(NULL AS datetime2(3))`, {
+    type: INSTANT,
+    carried: null,
+  }),
+};
 
 /** The constant a fragment binds, where the fragment is one and nothing else. */
 export function ConstantOf(value: Sql): Constant | undefined {

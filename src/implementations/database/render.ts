@@ -102,12 +102,12 @@ export function LockedRows(
   return clause ? sql`${read} ${clause}` : read;
 }
 
-/** The first `count` rows of a select written as its list and its clauses from `FROM` on. */
+/** The rows that `bounds` leave of a select written as its list and its clauses from `FROM` on. */
 export function FirstRows(
   dialect: Dialect,
   selected: Sql,
   clauses: Sql,
-  bounds: Pick<RowBounds, "count" | "ordered">,
+  bounds: Omit<RowBounds, "distinct">,
 ): Sql {
   const { head, tail } = dialect.sql.rows.limit({ ...bounds, distinct: false });
   const list = head ? sql`${head} ${selected}` : selected;
@@ -317,47 +317,8 @@ export function IsLookupColumn(
   );
 }
 
-/** What a page of ids is held as, beside the table whose rows it chose. */
-const PAGE = "page";
-
-/**
- * The relation with its page chosen by a select of ids alone, where the engine asks for it and no
- * index answers the rows in their order. The rows are then read by those ids and sorted among
- * themselves, so what the statement selects is computed for them only.
- */
-function PagedByIds(relation: Relation): Relation {
-  const { dialect, table, limit, orderBy, joins, locked } = relation;
-  const { pageOfIds } = dialect.sql.rows;
-  if (
-    pageOfIds === undefined ||
-    limit === undefined ||
-    limit > pageOfIds ||
-    orderBy.length === 0 ||
-    joins.length > 0 ||
-    locked ||
-    !table ||
-    table.model.external ||
-    IsLookupColumn(relation, orderBy[0].sql) ||
-    HasFlag(relation, ["distinct", "aggregated"])
-  ) {
-    return relation;
-  }
-  const ids = sql`(${RenderColumns(relation, IdentityColumns(relation))})`;
-  const chosen = [INSTANCE_COLUMN, ID_COLUMN].map(
-    (name) =>
-      sql`${QualifiedColumn(relation.alias, name)} = ${QualifiedColumn(PAGE, name)}`,
-  );
-  return {
-    ...relation,
-    joins: [JoinOn("JOIN", FromItem(ids, PAGE), join(chosen, AND))],
-    where: [],
-    limit: undefined,
-    offset: undefined,
-  };
-}
-
 export function Render(relation: Relation): Sql {
-  return RenderClauses(PagedByIds(relation), CLAUSES);
+  return RenderClauses(relation, CLAUSES);
 }
 
 /** The relation's rows, each answered as `columns` rather than as the relation's own output. */

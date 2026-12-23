@@ -213,6 +213,7 @@ const OrderByStage: PipelineStage = (relation, stage, context, later) => {
   const name = SortName(stage);
   const mapped = SortedRecord(relation, name, descending);
   if (mapped) {
+    mapped.orderBy.push(...TieBreak(relation, mapped.orderBy));
     return mapped;
   }
   const ahead = MemberSortedAhead(relation, name, context, later);

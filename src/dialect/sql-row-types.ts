@@ -102,13 +102,16 @@ interface FenceSyntax {
  *
  * - `apart`: a unique index serves no sort that ends with the row key. `through` spells what follows a
  *   table's alias to read it through an index which holds the row key last, though the optimizer does
- *   not count on it. The server refuses the statement where the index is missing.
+ *   not count on it. The server refuses the statement where the index is missing. `choosesKeys` is set
+ *   where the engine's sort carries every column the statement selects, so that a page is chosen by
+ *   its row keys and its rows are read once chosen.
  * - `value`: the index does not hold the row key.
  */
 export type SortedPageSyntax =
   | {
       readonly kind: "apart";
       readonly through?: (index: string) => Sql;
+      readonly choosesKeys?: true;
     }
   | { readonly kind: "value" };
 
@@ -132,11 +135,6 @@ export interface RowSyntax {
    * serves every page.
    */
   limit(bounds: RowBounds): BoundClauses;
-  /**
-   * The most rows of a sorted page that are chosen as ids and read once chosen, on an engine whose
-   * sort carries every column the statement selects. Absent where the rows are sorted whole.
-   */
-  readonly pageOfIds?: number;
   /** Set where an `ORDER BY` takes no term twice; the second settles nothing on any engine. */
   readonly sortsOnce?: true;
   /** What a window sorts by where the rows have no order, on an engine whose `ROW_NUMBER` needs one. */

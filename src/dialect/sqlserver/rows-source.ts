@@ -42,9 +42,7 @@ export function ConstantRows(
   rows: readonly (readonly Sql[])[],
 ): Sql | undefined {
   const carried = rows.map((row) =>
-    row.map((value) =>
-      IsNull(value) ? null : (ConstantOf(value)?.carried ?? undefined),
-    ),
+    row.map((value) => (IsNull(value) ? null : ConstantOf(value)?.carried)),
   );
   if (carried.some((row) => row.includes(undefined))) {
     return undefined;

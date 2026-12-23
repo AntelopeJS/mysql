@@ -6,6 +6,7 @@ import { AcquireConnection, GetDialect } from "../connection";
 import { type Sql, sql } from "../statement";
 import { GetTablePlan } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
+import { OnSqlServer } from "./native-sql";
 import { IndexesRead, IndexName } from "./plans";
 import { Analyze, Run } from "./tables";
 
@@ -14,6 +15,8 @@ const INSTANCE = "one";
 const ROWS = 1_400;
 const PAGE = 200;
 const SHORT_PAGE = 30;
+/** Few enough of the rows that SQL Server finds them through an index for less than it scans them all. */
+const SMALL_PAGE = 20;
 const STRIDE = 499;
 const STATES = ["closed", "open", "pending", null];
 
@@ -181,7 +184,10 @@ describe("a sorted list read page by page, where rows share the sorted value", f
   for (const name of ["state", "slug"] as const) {
     for (const offset of [0, ROWS - PAGE]) {
       it(`reads the page at ${offset} of a sort on '${name}' through its index`, async () => {
-        const page = Tickets().orderBy(name).slice(offset, PAGE);
+        const isScannedForLess = OnSqlServer() && offset === 0;
+        const page = Tickets()
+          .orderBy(name)
+          .slice(offset, isScannedForLess ? SMALL_PAGE : PAGE);
         expect(await IndexesRead(Compiled(page))).to.include(
           IndexName("tickets", name),
         );

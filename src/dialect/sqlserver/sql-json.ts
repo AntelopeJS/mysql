@@ -79,7 +79,7 @@ function ConstantTexts(values: readonly Sql[]): string[] | undefined {
   return texts.every(IsString) ? texts : undefined;
 }
 
-/** A document of constants is one itself, so the rows of an insert are still one argument. */
+/** A document or a list of constants is one itself, so the rows of an insert are still one argument. */
 function BuiltObject(entries: readonly (readonly [string, Sql])[]): Sql {
   const ordered = InOrder(entries, ([name]) => name);
   const constant = ConstantTexts(ordered.map(([, value]) => value));
@@ -102,6 +102,11 @@ function BuiltObject(entries: readonly (readonly [string, Sql])[]): Sql {
 function BuiltArray(items: readonly Sql[]): Sql {
   if (items.length === 0) {
     return EMPTY_ARRAY;
+  }
+  const constant = ConstantTexts(items);
+  if (constant) {
+    const text = `[${constant.join(",")}]`;
+    return TextConstant(param(text), text);
   }
   const parts = items.flatMap((item, position) => [
     position === 0 ? sql`N'['` : sql`N','`,

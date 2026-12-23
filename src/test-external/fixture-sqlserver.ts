@@ -52,7 +52,7 @@ const STATEMENTS: readonly string[] = [
     created_at datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET(),
     signed_on date,
     last_seen datetime2(3),
-    external_ref uniqueidentifier UNIQUE,
+    external_ref uniqueidentifier CONSTRAINT accounts_external_ref UNIQUE,
     tags nvarchar(max) CHECK (ISJSON(tags) = 1),
     meta nvarchar(max) CHECK (ISJSON(meta) = 1),
     active bit,

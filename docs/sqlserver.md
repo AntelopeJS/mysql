@@ -188,6 +188,8 @@ GRANT INSERT, UPDATE, DELETE ON sales.orders TO dms_client;
 
 SQL Server shows an account the checks and the defaults of a table only with `VIEW DEFINITION`. Without it, the module cannot tell a JSON column from a text one. The module reads the other rights with `HAS_PERMS_BY_NAME`, which counts a right that reaches the account through a role.
 
+A sorted page ends its sort with the primary key. An index holds that key only where the key is clustered, as it is by default. On a table with another clustered index, or with none, a page of a sort reads every row.
+
 ### The catalog
 
 - `Info` answers the engine `sqlserver`, `DB_NAME()` as the database and `USER_NAME()` as the role.

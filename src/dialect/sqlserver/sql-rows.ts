@@ -9,9 +9,6 @@ import { IsOneTerm, type Sql, ident, join, param, sql } from "../../statement";
 const HELD = ident("value");
 const AND = sql` AND `;
 
-/** Twenty of 100,000 rows are found in 0.3 to 0.85 of the time their documents sort in, and 20,000 in 1.05. */
-const PAGE_OF_IDS = 1000;
-
 /** An argument arrives as a `float`, and a row count is a whole number. */
 function Count(count: number): Sql {
   return sql`CAST(${param(count)} AS bigint)`;
@@ -107,7 +104,8 @@ export const ROWS: RowSyntax = {
   concatenated: (left, right) =>
     sql`(SELECT * FROM (${left}) AS l UNION ALL SELECT * FROM (${right}) AS r)`,
   limit: Limit,
-  pageOfIds: PAGE_OF_IDS,
+  sortedPage: { kind: "apart", choosesKeys: true },
+  tieKey: (id) => id,
   sortsOnce: true,
   anyOrder: sql`(SELECT NULL)`,
   lock: { hint: sql`WITH (UPDLOCK, ROWLOCK)` },

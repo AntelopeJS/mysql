@@ -14,7 +14,7 @@ import {
   param,
   sql,
 } from "../../statement";
-import { TextConstant } from "./constants";
+import { NULL_OF, TextConstant } from "./constants";
 import { HeldRow } from "./held-row";
 import { MayBeEscaped } from "./spelled-keys";
 import { NumberText } from "./sql-numbers";
@@ -327,8 +327,9 @@ const READS: Record<ScalarKind, (value: Sql) => Sql> = {
     Read(value, (read) => ParseInstant(read.value), "string"),
 };
 
+/** A document's member as a value of `kind`; SQL NULL where it is of another kind, as a null is. */
 export function As(value: Sql, kind: ScalarKind): Sql {
-  return READS[kind](value);
+  return value === JSON_NULL ? NULL_OF[kind] : READS[kind](value);
 }
 
 const HEX = 16;
