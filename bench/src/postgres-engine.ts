@@ -226,11 +226,14 @@ export class PostgresEngine implements Engine {
     private readonly container: string,
   ) {}
 
+  /** Over TCP, which the server that the image starts to set itself up does not listen on. */
   private psql(statement: string, database = DATABASE): string {
     return Exec("docker", [
       "exec",
       this.container,
       "psql",
+      "-h",
+      "127.0.0.1",
       "-U",
       "postgres",
       "-d",
