@@ -16,6 +16,13 @@ import { BINARY, TextSize } from "./text";
 
 const OR = sql` OR `;
 
+/** What starts an escape that spells any character, one of a key included. */
+const ESCAPE = sql`N'\\u'`;
+
+function Holds(document: Sql, text: Sql): Sql {
+  return sql`CHARINDEX(${text}, ${document} ${BINARY}) > 0`;
+}
+
 /** The longest text `JSON_VALUE` answers and `CHARINDEX` looks for, in UTF-16 units. */
 const SIZED_TEXT = 4000;
 const SIZED_BYTES = SIZED_TEXT * 2;
@@ -39,7 +46,7 @@ function Text(value: Sql, ...keys: readonly string[]): Sql | undefined {
   const isAbsent = sql`${text} IS NULL`;
   const isMissed = whole.some(MayBeEscaped)
     ? isAbsent
-    : sql`(${TextSize(document)} > ${int(SIZED_BYTES)} AND ${isAbsent})`;
+    : sql`((${TextSize(document)} > ${int(SIZED_BYTES)} OR ${Holds(document, ESCAPE)}) AND ${isAbsent})`;
   sources.set(text, { document, isMissed });
   return text;
 }
@@ -55,7 +62,7 @@ function Spellings(text: string): Sql[] | undefined {
     return undefined;
   }
   const slash = text.includes("/") ? [sql`N'\\/'`] : [];
-  return [param(spelled), sql`N'\\u'`, ...slash];
+  return [param(spelled), ESCAPE, ...slash];
 }
 
 /** The search of the documents `texts` are read from, each once, for the constant they are compared with. */
@@ -72,9 +79,7 @@ function Searched(texts: readonly Sql[], equal: Sql): Sql | undefined {
     spellings &&
     sql`(${join(
       [...documents].flatMap((document) =>
-        spellings.map(
-          (spelling) => sql`CHARINDEX(${spelling}, ${document} ${BINARY}) > 0`,
-        ),
+        spellings.map((spelling) => Holds(document, spelling)),
       ),
       OR,
     )})`

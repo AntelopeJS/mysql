@@ -422,7 +422,7 @@ describe("a join against a table read whole", function () {
         mysql: "ref_or_null titleFr",
         postgres: "Hash Join",
         sqlite: "automatic index",
-        sqlserver: "read once",
+        sqlserver: "titleFr",
       }),
     );
     expect(await Pairs("indexed", CONDITIONS.fallback)).to.deep.equal(

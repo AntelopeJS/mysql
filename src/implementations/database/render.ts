@@ -17,6 +17,7 @@ import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
+import { InstanceLookupColumns } from "./plan";
 import { ExternalNames } from "./external-row-source";
 import type { RowsRead } from "./row-window";
 import {
@@ -302,13 +303,27 @@ function RenderClauses(relation: Relation, builders: ClauseBuilder[]): Sql {
   return join(clauses, sql` `);
 }
 
+/** Whether an index looks a row up by a column, within its instance. */
+export function IsLookupColumn(
+  { alias, table }: Relation,
+  column: Sql,
+): boolean {
+  const text = Identity(column);
+  return (
+    table !== undefined &&
+    InstanceLookupColumns(table.plan).some(
+      (name) => Identity(QualifiedColumn(alias, name)) === text,
+    )
+  );
+}
+
 /** What a page of ids is held as, beside the table whose rows it chose. */
 const PAGE = "page";
 
 /**
- * The relation with its page chosen by a select of ids alone, where the engine asks for it. The
- * rows are then read by those ids and sorted among themselves, so what the statement selects is
- * computed for them only.
+ * The relation with its page chosen by a select of ids alone, where the engine asks for it and no
+ * index answers the rows in their order. The rows are then read by those ids and sorted among
+ * themselves, so what the statement selects is computed for them only.
  */
 function PagedByIds(relation: Relation): Relation {
   const { dialect, table, limit, orderBy, joins, locked } = relation;
@@ -322,6 +337,7 @@ function PagedByIds(relation: Relation): Relation {
     locked ||
     !table ||
     table.model.external ||
+    IsLookupColumn(relation, orderBy[0].sql) ||
     HasFlag(relation, ["distinct", "aggregated"])
   ) {
     return relation;
