@@ -88,8 +88,8 @@ None.
 
 ## Findings
 
-**No query is slower than on the package it replaces in every round of the bench**: 37 queries on PostgreSQL 18 against `@antelopejs/postgres` 0.4.12, and on MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3 against `@antelopejs/mysql` 0.2.14. The packages refuse a 38th, a `filter` on the rows of a group. A group of a mapped record takes 0.03× to 0.09× of its time before, and PostgreSQL's reads by `_instance` 0.09× to 0.11×. Every answer was right in every round.
+**No query passes the bench's threshold for slower: every round here slower than every round of the package it replaces.** The run compares 37 queries on PostgreSQL 18 against `@antelopejs/postgres` 0.4.12, and on MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3 against `@antelopejs/mysql` 0.2.14. The packages refuse a 38th, a `filter` on the rows of a group. A group of a mapped record takes 0.03× to 0.09× of its time before, and PostgreSQL's reads by `_instance` 0.09× to 0.11×. Every answer was right in every round.
 
-**One gap is not closed for certain.** PostgreSQL's quiet feed took 1.12× here, and was the slower one in each of the five pairs of runs. A fix came after this run. With it, separate runs measured medians of 1.09× just after the pause and 1.04× from then on, which is less than two runs of one module differ. Section 1 has the numbers.
+**PostgreSQL's quiet feed is the exception.** Its rounds overlap, so the threshold does not count it, but it took 1.12× in this run and was the slower one in each of the five pairs of runs. Two changes came after the run, and the feed now takes 0.97× to 1.00× in runs of its own (section 1). Three queries on MariaDB were slower in each pair too, by 1% to 3%. Over 185 comparisons, chance alone gives about six such queries, and 25 were faster in each pair.
 
 A declared index serves every read it can: 0.9 to 1.8 ms on PostgreSQL and MySQL, 1.0 to 3.3 ms on MariaDB. Without one, MySQL takes 2.1× to 12× PostgreSQL's time on 17 of 24 queries, and MariaDB 2.1× to 70× on 19 or 20 of them. Sections 2 to 6 say why.

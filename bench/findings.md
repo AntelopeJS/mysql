@@ -1,28 +1,25 @@
 ## Findings
 
-**No query is slower than on the package it replaces in every round of the bench**: 37 queries on PostgreSQL 18 against `@antelopejs/postgres` 0.4.12, and on MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3 against `@antelopejs/mysql` 0.2.14. The packages refuse a 38th, a `filter` on the rows of a group. A group of a mapped record takes 0.03× to 0.09× of its time before, and PostgreSQL's reads by `_instance` 0.09× to 0.11×. Every answer was right in every round.
+**No query passes the bench's threshold for slower: every round here slower than every round of the package it replaces.** The run compares 37 queries on PostgreSQL 18 against `@antelopejs/postgres` 0.4.12, and on MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3 against `@antelopejs/mysql` 0.2.14. The packages refuse a 38th, a `filter` on the rows of a group. A group of a mapped record takes 0.03× to 0.09× of its time before, and PostgreSQL's reads by `_instance` 0.09× to 0.11×. Every answer was right in every round.
 
-**One gap is not closed for certain.** PostgreSQL's quiet feed took 1.12× here, and was the slower one in each of the five pairs of runs. A fix came after this run. With it, separate runs measured medians of 1.09× just after the pause and 1.04× from then on, which is less than two runs of one module differ. Section 1 has the numbers.
+**PostgreSQL's quiet feed is the exception.** Its rounds overlap, so the threshold does not count it, but it took 1.12× in this run and was the slower one in each of the five pairs of runs. Two changes came after the run, and the feed now takes 0.97× to 1.00× in runs of its own (section 1). Three queries on MariaDB were slower in each pair too, by 1% to 3%. Over 185 comparisons, chance alone gives about six such queries, and 25 were faster in each pair.
 
 A declared index serves every read it can: 0.9 to 1.8 ms on PostgreSQL and MySQL, 1.0 to 3.3 ms on MariaDB. Without one, MySQL takes 2.1× to 12× PostgreSQL's time on 17 of 24 queries, and MariaDB 2.1× to 70× on 19 or 20 of them. Sections 2 to 6 say why.
 
-### 1. PostgreSQL's quiet feed: 98 page faults an event
+### 1. PostgreSQL's quiet feed had two causes
 
-A feed that waited 12 seconds took longer for each event than on 0.4.12. PostgreSQL's process took 98 page faults an event, against 0.1 on 0.4.12. glibc gives the memory above 128 KB back to the kernel after each statement, until the process has once freed a larger block. `pg` closes a connection after 10 idle seconds, and the process behind the new one had never freed such a block.
+**The poll held a test it did not need.** A feed with no filter delivers every event, but its poll still tested both rows of each one, six times in the statement. PostgreSQL parses and plans that statement again for every poll. Replayed in turn on one server, the poll takes 1.39 to 1.48 ms without the test and 1.69 to 1.72 with it, and that of 0.4.12 takes 1.60 to 1.79.
 
-Each connection now allocates and frees 1 MB as it opens. The table gives the median time from a write to its event, on 0.4.12 and here. Each run had a process of its own, and began with 6,000 writes of another instance and a pause of 12 seconds:
+**A new connection gave its memory back after each statement.** On the Debian image of PostgreSQL, a feed that had waited 12 seconds cost 98 page faults an event, against 0.1 on 0.4.12. glibc gives the memory above 128 KB back to the kernel after each statement, until the process has once freed a larger block. `pg` closes a connection after 10 idle seconds, and the process behind the new one had never freed such a block. Each connection now allocates and frees 1 MB as it opens, and an event costs 0.1 page faults. The Alpine image, which the bench uses, is built on musl. There this change has no effect, and both modules cost 172 to 200 page faults an event.
 
-| PostgreSQL 18 on Debian      |         before the fix |                with it |
-| ---------------------------- | ---------------------: | ---------------------: |
-| the 20 events after a pause  | 2.91 → 3.28 ms (1.12×) | 2.99 → 3.26 ms (1.09×) |
-| the 1,500 events after those | 2.35 → 2.56 ms (1.09×) | 2.56 → 2.65 ms (1.04×) |
-| runs of each module          |              13 and 14 |              24 and 24 |
-| page faults an event here    |                     98 |                    0.1 |
+The table gives the median time from a write to its event, on 0.4.12 and here. Each run had a process of its own, and began with 6,000 writes of another instance and a pause of 12 seconds:
 
-The page faults are gone. The time that is left could be a gap of a few percent or none: with the fix, the means are 1.04× and 1.01×, and runs of one module range from 2.7 to 5.9 ms after the pause. Two limits apply:
+| Image, and 12 runs of each module | the 20 events after the pause | the 1,500 events after those |
+| --------------------------------- | ----------------------------: | ---------------------------: |
+| `postgres:18-alpine`              |        3.61 → 3.54 ms (0.98×) |       3.00 → 2.96 ms (0.99×) |
+| `postgres:18`, on Debian          |        2.87 → 2.87 ms (1.00×) |       2.36 → 2.28 ms (0.97×) |
 
-- These runs used the `postgres:18` image, which is built on glibc. The bench uses `postgres:18-alpine`, built on musl, whose allocator works in another way. Its 1.12× has not been measured again since the fix.
-- Some of the 24 runs overlapped another batch. Without those, 16 runs of each module give 1.06× and 1.04×.
+PostgreSQL spends 3% to 8% less CPU on an event than with 0.4.12. The Node.js process spends 5% to 8% more, which is 32 to 53 µs.
 
 ### 2. Reads by `_instance` and the plans that differ
 
