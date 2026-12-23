@@ -160,7 +160,7 @@ export const DDL: DdlSyntax = {
   owns: (_comment, observed) =>
     observed.kind === "table" &&
     observed.columns.some((column) => column.name === ID_COLUMN),
-  createTable: CreateTable,
+  createTable: (plan) => [CreateTable(plan)],
   addColumn: (table, column) => [
     sql`ALTER TABLE ${TableReference(table)} ADD COLUMN IF NOT EXISTS ${ColumnDefinition(column)}`,
     ...(column.role === "declared" ? [Backfill(table, column)] : []),

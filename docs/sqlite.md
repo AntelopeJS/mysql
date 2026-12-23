@@ -84,6 +84,7 @@ An index keys on the column, or on the expression that a read of the field compi
 - `unique: true` makes the first one `UNIQUE`. Rows that lack a field of the key never conflict. A JSON null under an undeclared field is a value, so the index refuses a second one in the same instance.
 - An index over a field of no declared type tells numbers, texts, booleans and nulls apart. It keys every list alike, and every object, so a `getAll` by a list tests each list of the instance. A `unique` index compares two lists, or two objects, by their stored text. Two objects that hold the same keys in another order do not conflict.
 - `getAll`, `between` and `orderBy` reach an index over such a field. A `filter` that compares the field with a string does not, unless the schema declares the field.
+- **The choice of an index does not depend on the rows.** The module writes [fixed statistics](https://sqlite.org/lang_analyze.html#fixed_results_of_analyze) into `sqlite_stat1` for each table and index it makes. Do not run `ANALYZE` or `PRAGMA optimize` on an owned file. They replace the statistics by averages, and SQLite can then read a whole table for one small instance.
 - **There is no `multi` index.** Registration logs a warning and leaves it out. An `includes` or a `getAll` on a list then reads every row of the instance.
 
 SQLite joins by nested loops alone. Where no index serves a `joinInner` or a `lookup`, it builds an index for the statement, over the rows it would otherwise read again for each row on the left.

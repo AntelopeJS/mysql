@@ -1,7 +1,7 @@
 import type { IndexSyntax } from "../index-types";
 import type { KeyPart } from "../../implementations/database/paths";
 import { IsArray, IsJsonBacked } from "../../implementations/database/types";
-import { Bind, type Sql, ident, sql } from "../../statement";
+import { Bind, type Sql, ident } from "../../statement";
 import { SPELLING } from "./spelling";
 import { SortKey, StoredContainer } from "./sql-json";
 
@@ -9,7 +9,7 @@ import { SortKey, StoredContainer } from "./sql-json";
 const MAX_KEY_COLUMNS = 2000;
 
 /** A part of an index's key: a stored column, or the expression a read of the field compiles to. */
-export function KeyOf(part: KeyPart): Sql {
+function KeyOf(part: KeyPart): Sql {
   switch (part.kind) {
     case "instance":
     case "stored":
@@ -28,11 +28,14 @@ export function KeyOf(part: KeyPart): Sql {
   }
 }
 
-/** {@link KeyOf} in a unique index, with the text of a list or an object after the key all of them share. */
-export function UniqueKeyOf(part: KeyPart): Sql {
-  return part.kind === "expression" && part.isJson
-    ? sql`${KeyOf(part)}, ${StoredContainer(part.sql)}`
-    : KeyOf(part);
+/**
+ * The columns a part takes in an index: {@link KeyOf} alone, but in a unique one the text of a list or
+ * an object after the key all of them share.
+ */
+export function KeysOf(part: KeyPart, isUnique: boolean): readonly Sql[] {
+  return isUnique && part.kind === "expression" && part.isJson
+    ? [KeyOf(part), StoredContainer(part.sql)]
+    : [KeyOf(part)];
 }
 
 export const INDEXES: IndexSyntax = {

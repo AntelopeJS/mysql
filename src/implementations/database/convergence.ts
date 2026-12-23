@@ -553,9 +553,9 @@ export function NextTableStep(
   observed: ObservedTable | undefined,
 ): TableAdvice {
   if (!observed) {
-    const create = dialect.ddl.createTable(plan, OwnershipComment(plan));
+    const statements = dialect.ddl.createTable(plan, OwnershipComment(plan));
     return {
-      step: { kind: "createTable", target: plan.table, statements: [create] },
+      step: { kind: "createTable", target: plan.table, statements },
       warnings: [],
     };
   }

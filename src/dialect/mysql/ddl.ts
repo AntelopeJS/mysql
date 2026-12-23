@@ -314,7 +314,7 @@ export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
   return {
     owns: (comment, observed) =>
       observed.kind === "table" && observed.comment === comment,
-    createTable: (plan, comment) => CreateTable(engine, plan, comment),
+    createTable: (plan, comment) => [CreateTable(engine, plan, comment)],
     addColumn: (table, column, comment) => [
       sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${ColumnDefinition(engine, column, comment)}`,
     ],

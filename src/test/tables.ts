@@ -11,7 +11,6 @@ import {
   Read,
   type Row,
   type HeldConnection,
-  Write,
 } from "../connection";
 import { OnPostgres, OnSqlite, Quoted } from "./native-sql";
 
@@ -73,19 +72,18 @@ export function ReadOn(statement: Sql, held?: HeldConnection): Promise<Row[]> {
 }
 
 /**
- * Has the engine read a table's statistics again, so its plans follow the rows just written. A SQLite
- * connection plans by the statistics it last loaded itself, so there the one that reads runs it.
+ * Has the server read a table's statistics again, so its plans follow the rows just written. On SQLite
+ * the module states them itself, whatever the rows.
  */
 export async function Analyze(
   schemaId: string,
   tableId = "items",
 ): Promise<void> {
-  const table = StoredTable(schemaId, tableId);
   if (OnSqlite()) {
-    await Write(sql`ANALYZE ${table}`);
     return;
   }
-  await Run(sql`${OnPostgres() ? sql`ANALYZE` : sql`ANALYZE TABLE`} ${table}`);
+  const verb = OnPostgres() ? sql`ANALYZE` : sql`ANALYZE TABLE`;
+  await Run(sql`${verb} ${StoredTable(schemaId, tableId)}`);
 }
 
 /** Runs a statement that answers no rows, on `held` or else on a pooled connection of its own. */

@@ -123,7 +123,7 @@ export interface DdlSyntax {
   /** Whether the module created the table, as far as the catalog tells. */
   owns(comment: string, observed: ObservedTable): boolean;
   /** The table with every column of the plan, marked with `comment` where the engine tells it by one. */
-  createTable(plan: TablePlan, comment: string): Sql;
+  createTable(plan: TablePlan, comment: string): readonly Sql[];
   /**
    * Adds a column, a declared one nullable. An engine with a {@link BackfillSyntax} comments it
    * `comment`, which says its values still have to move; any other moves them here.

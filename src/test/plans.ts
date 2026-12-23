@@ -126,6 +126,9 @@ async function SqliteSteps(statement: Sql): Promise<string[]> {
   return steps.map((row) => String(row.get("detail")));
 }
 
+/** The terms of a read that takes every row of an instance, as the one of a join's outer rows does. */
+const ONE_INSTANCE = "_instance=?";
+
 /** How SQLite's plan looks the inner rows of a join up: through an index it builds, or the stored ones. */
 async function SqliteJoin(statement: Sql): Promise<string> {
   const steps = await SqliteSteps(statement);
@@ -134,7 +137,9 @@ async function SqliteJoin(statement: Sql): Promise<string> {
   }
   const reads = await SqliteReads(statement);
   return reads
-    .flatMap(({ index, terms }) => (index && terms ? [index] : []))
+    .flatMap(({ index, terms }) =>
+      index && !["", ONE_INSTANCE].includes(terms) ? [index] : [],
+    )
     .join(" ");
 }
 
@@ -219,7 +224,7 @@ export async function LookedUpThrough(statement: Sql): Promise<string[]> {
   }
   if (OnSqlite()) {
     return (await SqliteReads(statement))
-      .filter(({ terms }) => terms.startsWith("_instance=? AND "))
+      .filter(({ terms }) => terms.startsWith(`${ONE_INSTANCE} AND `))
       .map(({ index }) => String(index));
   }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);

@@ -73,7 +73,7 @@ export class SqliteEngine implements Engine {
     return `SQLite ${process.versions.sqlite}`;
   }
 
-  /** SQLite gathers statistics only when it is asked to, which the module never does. */
+  /** The module states the statistics itself, whatever the rows, so there is nothing to gather. */
   public async analyze(): Promise<void> {}
 
   public async indexedTableDdl(): Promise<string> {

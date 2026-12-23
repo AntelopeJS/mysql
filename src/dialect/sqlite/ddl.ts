@@ -15,9 +15,14 @@ import {
 } from "../../implementations/database/utils";
 import { Unlogged } from "./capture";
 import { CodeOf, IsBusy } from "./errors";
-import { KeyOf, UniqueKeyOf } from "./indexes";
+import { KeysOf } from "./indexes";
 import { JSON_SYNTAX } from "./sql-json";
 import { PhysicalType } from "./sql-types";
+import {
+  IndexStatistic,
+  PrimaryKeyStatistic,
+  WithStatistics,
+} from "./statistics";
 
 const COMMA = sql`, `;
 const NOTHING = sql`SELECT 1`;
@@ -40,12 +45,13 @@ function ColumnDefinition(column: ColumnPlan): Sql {
   }
 }
 
-function CreateTable(plan: TablePlan): Sql {
+function CreateTable(plan: TablePlan): readonly Sql[] {
   const definitions = [
     ...plan.columns.map(ColumnDefinition),
     sql`PRIMARY KEY (${ident(INSTANCE_COLUMN)}, ${ident(ID_COLUMN)})`,
   ];
-  return sql`CREATE TABLE IF NOT EXISTS ${TableReference(plan)} (${join(definitions, COMMA)})`;
+  const create = sql`CREATE TABLE IF NOT EXISTS ${TableReference(plan)} (${join(definitions, COMMA)})`;
+  return WithStatistics(plan, PrimaryKeyStatistic(plan), create);
 }
 
 /**
@@ -63,11 +69,12 @@ function Backfill(table: TableName, column: DeclaredColumn): Sql {
 }
 
 /** SQLite keeps the statement that made an index, so the statement carries the signature as a comment. */
-function CreateIndex(table: TableName, index: IndexPlan): Sql {
+function CreateIndex(table: TableName, index: IndexPlan): readonly Sql[] {
   const kind = index.unique ? sql`UNIQUE INDEX` : sql`INDEX`;
   const signature = sql`/* ${lit(encodeURIComponent(index.signature))} */`;
-  const keys = index.parts.map(index.unique ? UniqueKeyOf : KeyOf);
-  return sql`CREATE ${kind} ${ident(index.name)} ON ${TableReference(table)} (${signature} ${join(keys, COMMA)})`;
+  const keys = index.parts.flatMap((part) => KeysOf(part, index.unique));
+  const create = sql`CREATE ${kind} ${ident(index.name)} ON ${TableReference(table)} (${signature} ${join(keys, COMMA)})`;
+  return WithStatistics(table, IndexStatistic(index), create);
 }
 
 function DropIndex(_table: TableName, name: string): Sql {
@@ -144,10 +151,10 @@ export const DDL: DdlSyntax = {
         sql`ALTER TABLE ${TableReference(table)} DROP COLUMN ${ident(name)}`,
     ),
   ],
-  addIndex: (table, index) => [CreateIndex(table, index)],
+  addIndex: CreateIndex,
   swapIndex: (table, index) => [
     DropIndex(table, index.name),
-    CreateIndex(table, index),
+    ...CreateIndex(table, index),
   ],
   dropIndex: DropIndex,
   lockWait: () => NOTHING,
