@@ -89,4 +89,4 @@ None.
 
 **Three queries were the slower one in each of the five pairs of runs**, though their rounds overlap: PostgreSQL's `getAll` by indexed titles (1.05 → 1.15 ms), and on MariaDB 11.8 the unindexed `title.fr` filter (1.10×) and join (1.03×). Over 185 comparisons, chance alone gives about six such queries, and 21 were faster in each pair.
 
-A declared index serves every read it can: 0.9 to 1.9 ms on PostgreSQL and MySQL, 1.1 to 2.9 ms on MariaDB, 0.1 to 0.8 ms on SQLite. Without one, MySQL takes 2.2× to 12× PostgreSQL's time on 16 or 17 of 24 queries, and MariaDB 2.4× to 65× on 18 of them. Sections 2 to 6 say why, and section 7 compares SQLite with PostgreSQL.
+A declared index serves every read it can: 0.9 to 1.9 ms on PostgreSQL and MySQL, 1.1 to 2.9 ms on MariaDB, 0.1 to 0.8 ms on SQLite. Without one, MySQL takes 2.2× to 12× PostgreSQL's time on 16 or 17 of 24 queries, and MariaDB 2.4× to 65× on 18 of them. Sections 2 to 6 say why. Section 7 compares SQLite with PostgreSQL, and section 8 SQL Server.

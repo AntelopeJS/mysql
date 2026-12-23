@@ -4,7 +4,7 @@
 
 **Three queries were the slower one in each of the five pairs of runs**, though their rounds overlap: PostgreSQL's `getAll` by indexed titles (1.05 → 1.15 ms), and on MariaDB 11.8 the unindexed `title.fr` filter (1.10×) and join (1.03×). Over 185 comparisons, chance alone gives about six such queries, and 21 were faster in each pair.
 
-A declared index serves every read it can: 0.9 to 1.9 ms on PostgreSQL and MySQL, 1.1 to 2.9 ms on MariaDB, 0.1 to 0.8 ms on SQLite. Without one, MySQL takes 2.2× to 12× PostgreSQL's time on 16 or 17 of 24 queries, and MariaDB 2.4× to 65× on 18 of them. Sections 2 to 6 say why, and section 7 compares SQLite with PostgreSQL.
+A declared index serves every read it can: 0.9 to 1.9 ms on PostgreSQL and MySQL, 1.1 to 2.9 ms on MariaDB, 0.1 to 0.8 ms on SQLite. Without one, MySQL takes 2.2× to 12× PostgreSQL's time on 16 or 17 of 24 queries, and MariaDB 2.4× to 65× on 18 of them. Sections 2 to 6 say why. Section 7 compares SQLite with PostgreSQL, and section 8 SQL Server.
 
 ### 1. Why a PostgreSQL connection allocates 1 MB as it opens
 
@@ -66,3 +66,25 @@ SQLite uses an index wherever PostgreSQL does. It reads a whole instance through
 PostgreSQL shares each of these scans among three processes. SQLite runs a statement on one thread, and parses the JSON text of each row. Against PostgreSQL without workers, the two take 1.11× and 0.92×.
 
 Three more queries stand just under 2×, with rounds on both sides of it: the same filter on the table that declares the indexes (1.97×), and the counts by category (1.98×) and by category over half the rows (1.94×).
+
+### 8. SQL Server beside PostgreSQL
+
+The tables of this report do not hold SQL Server. The figures below come from a later run of SQL Server 2022 and PostgreSQL 18 alone, for pull request #202, on 100,000 rows in five rounds. Every answer was right in every round.
+
+SQL Server finds rows through an index wherever PostgreSQL does. **Twelve of 38 queries take more than twice PostgreSQL's time, and all twelve read every row:**
+
+| Query                                                            |    PostgreSQL |    SQL Server | SQL Server ÷ PostgreSQL | rounds        |
+| ---------------------------------------------------------------- | ------------: | ------------: | ----------------------: | ------------- |
+| `orderBy("_internal.data.title.fr")`                             |       42.6 ms |        386 ms |                    9.1× | 8.0× to 13.6× |
+| `orderBy("title.fr")`                                            |       47.4 ms |        200 ms |                    4.2× | 4.0× to 5.1×  |
+| `joinInner(books, key("_internal")…key("fr").eq(review.key))`    |       92.2 ms |        357 ms |                    3.9× | 3.2× to 5.1×  |
+| `joinInner(books, unlockrequest(…, "title", fr).eq(review.key))` |        109 ms |        339 ms |                    3.1× | 2.8× to 4.1×  |
+| `group("category", rows.filter(key("_id").lt(v)).count())`       |       19.5 ms |       45.6 ms |                    2.3× | 1.9× to 4.2×  |
+| `group("category", count)`                                       |       18.0 ms |       41.0 ms |                    2.3× | 1.9× to 3.2×  |
+| `filter(key("_internal")…key("fr").eq(v))`                       |       40.6 ms |       91.6 ms |                    2.3× | 2.0× to 2.9×  |
+| `joinInner(books, key("title").key("fr").eq(review.key))`        |       64.4 ms |        137 ms |                    2.1× | 1.9× to 2.5×  |
+| Four sorts after a `map`, which no index serves                  | 186 to 203 ms | 388 to 419 ms |            2.0× to 2.1× | 1.8× to 3.7×  |
+
+PostgreSQL finds a key of `jsonb` by its offset. SQL Server parses the JSON text of each row with `OPENJSON`, on up to four threads. A group's key is an `nvarchar(max)` there: over a text of at most 4,000 characters, the same count takes 30.5 ms instead of 45.0.
+
+Four small queries come near 2×: an indexed `joinInner` (2.00 against 3.88 ms), the `getAll` of a small instance (1.56 against 3.01), an update of one row (1.34 against 2.29), and an insert of 100 rows with their delete (6.34 against 9.64). An empty statement already takes 0.70 ms on SQL Server and 0.27 on PostgreSQL.
