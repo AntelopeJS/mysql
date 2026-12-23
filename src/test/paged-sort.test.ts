@@ -89,6 +89,26 @@ function Labelled(row: ValueProxy<Ticket>) {
   return row.merge({ label: row.key("state") });
 }
 
+/** A computed field and its default, which replaces the null of half the rows and sorts after the rest. */
+function LabelledOrUnnamed() {
+  return Tickets()
+    .map((row) => row.merge({ label: row.key("slug") }))
+    .map((row) => row.merge({ label: row.key("label").default("unnamed") }));
+}
+
+const LABELS = TICKETS.map(({ slug }) => slug ?? "unnamed").sort();
+
+async function LabelsFrom(offset: number): Promise<unknown[]> {
+  const sorted = LabelledOrUnnamed().orderBy("label");
+  const page = await sorted.slice(offset, PAGE).run();
+  return page.map(({ label }) => label);
+}
+
+const MERGED = {
+  "a merged field": () => Tickets().map(Labelled),
+  "a merged field with a default": LabelledOrUnnamed,
+};
+
 function WithoutId(row: ValueProxy<Ticket>) {
   return { ticket: row.key("_id"), label: row.key("queue") };
 }
@@ -234,16 +254,25 @@ describe("a sorted list read page by page, where rows share the sorted value", f
     );
   });
 
-  it("merges the rows of the page alone on MariaDB, sorted on a merged field", async function () {
-    if (GetDialect().id !== "mariadb") {
-      this.skip();
-    }
-    const merged = Tickets().map(Labelled);
-    const page = merged.orderBy("label").slice(0, PAGE);
+  it("sorts by the default a second merge lays over a merged field", async () => {
+    const lastNamed = ROWS / 2 - 1;
 
-    const unsorted = await TemporaryRows(Compiled(merged.slice(0, PAGE)));
-    expect(await TemporaryRows(Compiled(page))).to.be.within(1, 2 * unsorted);
+    expect(await LabelsFrom(lastNamed)).to.deep.equal(
+      LABELS.slice(lastNamed, lastNamed + PAGE),
+    );
   });
+
+  for (const [field, merged] of Object.entries(MERGED)) {
+    it(`merges the rows of the page alone on MariaDB, sorted on ${field}`, async function () {
+      if (GetDialect().id !== "mariadb") {
+        this.skip();
+      }
+      const page = merged().orderBy("label").slice(0, PAGE);
+
+      const unsorted = await TemporaryRows(Compiled(merged().slice(0, PAGE)));
+      expect(await TemporaryRows(Compiled(page))).to.be.within(1, 2 * unsorted);
+    });
+  }
 
   it("answers the page of a sort whose index is not built", async () => {
     const plan = GetTablePlan(SCHEMA_ID, "tickets");
