@@ -6,13 +6,13 @@
 
 <a href="https://www.npmjs.com/package/@antelopejs/sql"><img data-illustration alt="npm" src="https://img.shields.io/npm/v/@antelopejs/sql?style=for-the-badge&labelColor=000000&color=000000"></a> <a href="./LICENSE"><img data-illustration alt="License" src="https://img.shields.io/npm/l/@antelopejs/sql?style=for-the-badge&labelColor=000000&color=000000"></a> <a href="https://discord.gg/g4pFt6eXqu"><img data-illustration alt="Discord" src="https://img.shields.io/badge/Discord-18181B?logo=discord&style=for-the-badge&color=000000"></a> <a href="https://interfaces.antelopejs.com/docs/database"><img data-illustration alt="Documentation" src="https://img.shields.io/badge/Docs-18181B?style=for-the-badge&color=000000"></a> <a href="https://github.com/AntelopeJS/antelopejs"><img data-illustration alt="Star AntelopeJS" src="https://img.shields.io/github/stars/AntelopeJS/antelopejs?label=Star%20AntelopeJS&style=for-the-badge&labelColor=000000&color=000000&logo=github"></a>
 
-**The PostgreSQL, MySQL and MariaDB backend of AntelopeJS. It runs the database interface's queries on any of the three with native column types and indexes, and serves existing tables.**
+**The PostgreSQL, MySQL, MariaDB and SQLite backend of AntelopeJS. It runs the database interface's queries on any of the four with native column types and indexes, and serves existing tables.**
 
 [Documentation](https://interfaces.antelopejs.com/docs/database) · [Interfaces](#interfaces) · [All interfaces and providers](https://github.com/AntelopeJS/antelopejs#ecosystem)
 
 </div>
 
-The SQL backend of AntelopeJS. It runs the queries of the database interface on PostgreSQL with the [`pg`](https://github.com/brianc/node-postgres) driver, and on MySQL or MariaDB with the [`mysql2`](https://github.com/sidorares/node-mysql2) driver. It maps schema definitions onto relational tables with native column types and indexes. It can also serve tables that already exist in a database it does not own.
+The SQL backend of AntelopeJS. It runs the queries of the database interface on PostgreSQL with the [`pg`](https://github.com/brianc/node-postgres) driver, on MySQL or MariaDB with the [`mysql2`](https://github.com/sidorares/node-mysql2) driver, and on SQLite with the client that Node.js carries. It maps schema definitions onto relational tables with native column types and indexes. It can also serve tables that already exist in a database it does not own.
 
 ## Interfaces
 
@@ -32,13 +32,16 @@ This package requires Node.js `>=24`.
 
 The module runs on the servers that `images` names in [`scripts/test.sh`](scripts/test.sh), and `pnpm test` runs every suite on each of them:
 
-| Engine     | Tested images                  | Client library                                       |
-| ---------- | ------------------------------ | ---------------------------------------------------- |
-| PostgreSQL | `postgres:18-alpine`           | [`pg`](https://node-postgres.com)                    |
-| MySQL      | `mysql:8.4`, `mysql:9.7`       | [`mysql2`](https://github.com/sidorares/node-mysql2) |
-| MariaDB    | `mariadb:11.8`, `mariadb:12.3` | `mysql2`                                             |
+| Engine     | Tested images                  | Client library                                                                         |
+| ---------- | ------------------------------ | -------------------------------------------------------------------------------------- |
+| PostgreSQL | `postgres:18-alpine`           | [`pg`](https://node-postgres.com)                                                      |
+| MySQL      | `mysql:8.4`, `mysql:9.7`       | [`mysql2`](https://github.com/sidorares/node-mysql2)                                   |
+| MariaDB    | `mariadb:11.8`, `mariadb:12.3` | `mysql2`                                                                               |
+| SQLite     | a file, and memory             | [`node:sqlite`](https://nodejs.org/docs/latest-v24.x/api/sqlite.html), part of Node.js |
 
 Both client libraries are dependencies of the package. The module loads only the one that your engine needs.
+
+SQLite needs no server and no package. A project that starts with `sqlite:./data/app.db` can move to a server later, with the same schemas and the same queries. [SQLite](./docs/sqlite.md) lists what it does differently, and [its limits](./docs/sqlite.md#limits).
 
 ### What PostgreSQL needs
 
@@ -56,13 +59,13 @@ A date part read in a named time zone, such as `hours("Europe/Paris")`, needs th
 ajs project modules add @antelopejs/sql
 ```
 
-The command writes the module's default configuration, the URL `mysql://root@localhost:3306/antelopejs` with `migrations: "safe"`. For PostgreSQL, replace that URL with your own, as [Configuration](#configuration) shows.
+The command writes the module's default configuration, the URL `mysql://root@localhost:3306/antelopejs` with `migrations: "safe"`. For PostgreSQL or SQLite, replace that URL with your own, as [Configuration](#configuration) shows.
 
 To replace `@antelopejs/postgres` or `@antelopejs/mysql`, follow [the migration page](./docs/migration.md). It takes no data migration.
 
 ### What the account needs
 
-The database that the URL names must exist, because the module never creates one. The account in the URL needs these rights on it:
+The database that the URL names must exist, because the module never creates one. SQLite is the exception: it has no account, and the module creates the file. On the other engines, the account in the URL needs these rights on it:
 
 - **PostgreSQL:** `CREATE` on the database. The module creates one PostgreSQL schema per schema id, and one named `__antelope` for its own tables. It must also own those schemas and what they hold, which it does when it created them. So connect every process of a project with the same role.
 - **MySQL and MariaDB:** `CREATE`, `ALTER`, `INDEX`, `TRIGGER`, `LOCK TABLES`, `SELECT`, `INSERT`, `UPDATE` and `DELETE`.
@@ -110,14 +113,23 @@ config: {
 },
 ```
 
-| Key            | Description                                                                                                                                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mode`         | `"owned"` (default) creates and converges the tables. `"external"` serves existing tables without changing them.                                                                                                                 |
-| `url`          | Connection string. `postgres://`, `postgresql://` and `socket://` name PostgreSQL. `mysql://` and `mariadb://` name MySQL or MariaDB, and the server's version says which.                                                       |
-| `dialect`      | `"postgres"`, `"mysql"` or `"mariadb"`, for a URL with another scheme. `"auto"` (default) reads the scheme.                                                                                                                      |
-| `migrations`   | `"safe"` (default) adds columns and indexes, and also drops or swaps the indexes that the module owns. `"destructive"` also retypes and drops columns. See [Schema convergence](./docs/storage.md#schema-convergence).           |
-| `schemaPrefix` | Prefix for the names of the PostgreSQL schemas, or of the MySQL and MariaDB tables, for several applications that share one database.                                                                                            |
-| `pool`         | Options of the client library: [`pg.Pool`](https://node-postgres.com/apis/pool) or the [`mysql2` pool](https://sidorares.github.io/node-mysql2/docs#using-connection-pools). The URL wins over a connection setting it also has. |
+For SQLite, the URL names a file, and the module creates it:
+
+```typescript fragment
+config: {
+  url: "sqlite:./data/app.db",
+  migrations: "safe",
+},
+```
+
+| Key            | Description                                                                                                                                                                                                                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mode`         | `"owned"` (default) creates and converges the tables. `"external"` serves existing tables without changing them.                                                                                                                                                                                          |
+| `url`          | Connection string. `postgres://`, `postgresql://` and `socket://` name PostgreSQL. `mysql://` and `mariadb://` name MySQL or MariaDB, and the server's version says which. `sqlite:` and `file:` name SQLite.                                                                                             |
+| `dialect`      | `"postgres"`, `"mysql"`, `"mariadb"` or `"sqlite"`, for a URL with another scheme. `"auto"` (default) reads the scheme.                                                                                                                                                                                   |
+| `migrations`   | `"safe"` (default) adds columns and indexes, and also drops or swaps the indexes that the module owns. `"destructive"` also retypes and drops columns. See [Schema convergence](./docs/storage.md#schema-convergence).                                                                                    |
+| `schemaPrefix` | Prefix for the names of the PostgreSQL schemas, or of the tables on the other engines, for several applications that share one database.                                                                                                                                                                  |
+| `pool`         | Options of the client library: [`pg.Pool`](https://node-postgres.com/apis/pool) or the [`mysql2` pool](https://sidorares.github.io/node-mysql2/docs#using-connection-pools). The URL wins over a connection setting it also has. SQLite takes [two of its own](./docs/sqlite.md#the-url-and-the-options). |
 
 [docs/configuration.md](./docs/configuration.md) lists every key, with its default on each engine, and the `pool` options that the module refuses.
 
@@ -139,7 +151,7 @@ In the module that stores data, add the database interface:
 pnpm add @antelopejs/interface-database
 ```
 
-Then follow the [database interface guide](https://framework.antelopejs.com/docs/guides/database) to declare a schema and query it. The same code runs on the three SQL engines, on [`@antelopejs/mongodb`](https://github.com/AntelopeJS/mongodb) and on [`@antelopejs/rethinkdb`](https://github.com/AntelopeJS/rethinkdb). [Behaviour worth knowing](./docs/behaviour.md) records where their answers differ.
+Then follow the [database interface guide](https://framework.antelopejs.com/docs/guides/database) to declare a schema and query it. The same code runs on the four SQL engines, on [`@antelopejs/mongodb`](https://github.com/AntelopeJS/mongodb) and on [`@antelopejs/rethinkdb`](https://github.com/AntelopeJS/rethinkdb). [Behaviour worth knowing](./docs/behaviour.md) records where their answers differ.
 
 ## Storage layout
 
@@ -155,42 +167,43 @@ These hold on every engine:
 
 The engines differ here:
 
-|                             | PostgreSQL                                             | MySQL and MariaDB                                                               |
-| --------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| A table's name              | `<tableId>`, in the schema `<schemaPrefix><schemaId>`  | `<schemaPrefix><schemaId>__<tableId>`, in the database the URL names            |
-| JSON columns                | `jsonb`                                                | `JSON`                                                                          |
-| Text comparison             | The database's collation                               | By code point, in `utf8mb4_0900_bin`, or `utf8mb4_nopad_bin` on MariaDB         |
-| An index on text            | Keys on the column                                     | Keys on a generated `VIRTUAL` column                                            |
-| An index on a JSON path     | Keys on the expression that a read of the path uses    | Keys on a generated `VIRTUAL` column                                            |
-| Tables and columns converge | In one transaction                                     | One statement per step, so a stop part way is finished by the next registration |
-| Index builds                | `CREATE INDEX CONCURRENTLY`                            | Online, except a `multi` index, which blocks writes to its table                |
-| Change feed triggers        | Per statement, with a notification that wakes the feed | Per row. The feed looks for writes of other processes every 100 ms by default   |
+|                             | PostgreSQL                                             | MySQL and MariaDB                                                               | SQLite                                                                        |
+| --------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A table's name              | `<tableId>`, in the schema `<schemaPrefix><schemaId>`  | `<schemaPrefix><schemaId>__<tableId>`, in the database the URL names            | `<schemaPrefix><schemaId>__<tableId>`, in the file                            |
+| JSON columns                | `jsonb`                                                | `JSON`                                                                          | Text                                                                          |
+| Text comparison             | The database's collation                               | By code point, in `utf8mb4_0900_bin`, or `utf8mb4_nopad_bin` on MariaDB         | By code point                                                                 |
+| An index on text            | Keys on the column                                     | Keys on a generated `VIRTUAL` column                                            | Keys on the column                                                            |
+| An index on a JSON path     | Keys on the expression that a read of the path uses    | Keys on a generated `VIRTUAL` column                                            | Keys on the expression that a read of the path uses                           |
+| Tables and columns converge | In one transaction                                     | One statement per step, so a stop part way is finished by the next registration | In one transaction                                                            |
+| Index builds                | `CREATE INDEX CONCURRENTLY`                            | Online, except a `multi` index, which blocks writes to its table                | In one statement, which every other writer waits for                          |
+| Change feed triggers        | Per statement, with a notification that wakes the feed | Per row. The feed looks for writes of other processes every 100 ms by default   | Per row. The feed looks for writes of other processes every 100 ms by default |
 
 ## Documentation
 
 - [Database](https://interfaces.antelopejs.com/docs/database) is the `@antelopejs/interface-database` contract that this module implements.
 - [Configuration](https://framework.antelopejs.com/docs/concepts/configuration) covers module sources, `config` blocks and config variables in `antelope.config.ts`.
 
-This repository documents what is specific to the SQL backend. A page whose title ends in "on PostgreSQL" holds what only that engine does:
+This repository documents what is specific to the SQL backend. A page that names an engine in its title holds what only that engine does:
 
-|                                                                 |                                                                                                          |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| [Migration](./docs/migration.md)                                | Replacing `@antelopejs/postgres` or `@antelopejs/mysql`, and every behaviour that differs afterwards     |
-| [Configuration](./docs/configuration.md)                        | Every option `construct` accepts, with its default on each engine                                        |
-| [Storage and schema](./docs/storage.md)                         | What a registered schema becomes in the database, the field-type table, and how registration converges   |
-| [Storage on PostgreSQL](./docs/storage-postgres.md)             | The tables, the indexes and the convergence of that engine                                               |
-| [Indexes](./docs/indexes.md)                                    | How a declared index becomes an index of the database, and which queries reach it                        |
-| [Change feeds](./docs/change-feeds.md)                          | `changes()`, its ordering guarantee, its retention contract and its blind spots                          |
-| [Change feeds on PostgreSQL](./docs/change-feeds-postgres.md)   | The order events arrive in, the log, and what a crash of the server does to a feed                       |
-| [Behaviour worth knowing](./docs/behaviour.md)                  | Things that answer rather than throw, where the answer may surprise you, and a comparison of the engines |
-| [Behaviour on PostgreSQL](./docs/behaviour-postgres.md)         | Null fields, sorting, writes that contend and regular expressions on that engine                         |
-| [Errors and refusals](./docs/errors.md)                         | Everything the module refuses, with the message it refuses by                                            |
-| [External mode](./docs/external-mode.md)                        | Reading tables the module did not create, in a database it does not own                                  |
-| [External mode on PostgreSQL](./docs/external-mode-postgres.md) | The value types, the keys, the grants and the catalog of that engine                                     |
-| [The connection probe](./docs/probe.md)                         | Checking a URL and what its account may do, outside the AntelopeJS runtime                               |
-| [MariaDB](./docs/mariadb.md)                                    | Every place MariaDB behaves differently from MySQL                                                       |
-| [Repeated keys on MariaDB](./docs/mariadb-repeated-keys.md)     | What each read takes from an object that names one key twice                                             |
-| [MariaDB performance](./docs/mariadb-performance.md)            | How fast MariaDB reads nested fields beside MySQL and PostgreSQL, and why                                |
+|                                                                 |                                                                                                                      |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| [Migration](./docs/migration.md)                                | Replacing `@antelopejs/postgres` or `@antelopejs/mysql`, and every behaviour that differs afterwards                 |
+| [Configuration](./docs/configuration.md)                        | Every option `construct` accepts, with its default on each engine                                                    |
+| [Storage and schema](./docs/storage.md)                         | What a registered schema becomes in the database, the field-type table, and how registration converges               |
+| [Storage on PostgreSQL](./docs/storage-postgres.md)             | The tables, the indexes and the convergence of that engine                                                           |
+| [Indexes](./docs/indexes.md)                                    | How a declared index becomes an index of the database, and which queries reach it                                    |
+| [Change feeds](./docs/change-feeds.md)                          | `changes()`, its ordering guarantee, its retention contract and its blind spots                                      |
+| [Change feeds on PostgreSQL](./docs/change-feeds-postgres.md)   | The order events arrive in, the log, and what a crash of the server does to a feed                                   |
+| [Behaviour worth knowing](./docs/behaviour.md)                  | Things that answer rather than throw, where the answer may surprise you, and a comparison of the engines             |
+| [Behaviour on PostgreSQL](./docs/behaviour-postgres.md)         | Null fields, sorting, writes that contend and regular expressions on that engine                                     |
+| [Errors and refusals](./docs/errors.md)                         | Everything the module refuses, with the message it refuses by                                                        |
+| [External mode](./docs/external-mode.md)                        | Reading tables the module did not create, in a database it does not own                                              |
+| [External mode on PostgreSQL](./docs/external-mode-postgres.md) | The value types, the keys, the grants and the catalog of that engine                                                 |
+| [The connection probe](./docs/probe.md)                         | Checking a URL and what its account may do, outside the AntelopeJS runtime                                           |
+| [SQLite](./docs/sqlite.md)                                      | Running with no server: the file, the storage, writers in several processes, change feeds, external files and limits |
+| [MariaDB](./docs/mariadb.md)                                    | Every place MariaDB behaves differently from MySQL                                                                   |
+| [Repeated keys on MariaDB](./docs/mariadb-repeated-keys.md)     | What each read takes from an object that names one key twice                                                         |
+| [MariaDB performance](./docs/mariadb-performance.md)            | How fast MariaDB reads nested fields beside MySQL and PostgreSQL, and why                                            |
 
 ## Compatibility
 
@@ -216,27 +229,28 @@ pnpm lint
 pnpm format:check
 pnpm knip
 pnpm test:unit      # fast loop: this repository's unit specs, no Docker
-pnpm test           # everything, on PostgreSQL 18, MySQL 8.4 and 9.7, and MariaDB 11.8 and 12.3
+pnpm test           # everything, on PostgreSQL 18, MySQL 8.4 and 9.7, MariaDB 11.8 and 12.3, and SQLite
 ```
 
 `pnpm test` starts server containers with Docker, so it needs a Docker daemon. On each image it runs this repository's own tests, the external-mode tests, the shared conformance suites of the interfaces listed in `antelopeJs.implements`, the `@antelopejs/interface-database-decorators` suite through [`scripts/decorators.sh`](scripts/decorators.sh), and the generated query chains of the [`formal-pipeline-chains`](.agents/skills/formal-pipeline-chains/SKILL.md) check.
 
-These variables change a run. The `MYSQL_TEST_` ones apply to PostgreSQL and MariaDB too:
+These variables change a run. The `MYSQL_TEST_` ones apply to every engine:
 
 | Variable              | What it sets                                                                                                                                                    |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MYSQL_TEST_IMAGES`   | A space-separated list of images to test instead of the five                                                                                                    |
+| `MYSQL_TEST_IMAGES`   | A space-separated list of images to test instead of the seven. `sqlite:file` and `sqlite:memory` start no container                                             |
 | `MYSQL_TEST_PARALLEL` | How many images run at a time, `2` by default, because the change-feed tests measure how long a server takes                                                    |
 | `MYSQL_TEST_SERVERS`  | How many servers each image gets, `4` by default. The test files go to them slowest first, by the seconds in [`scripts/test-times.tsv`](scripts/test-times.tsv) |
 | `MYSQL_TEST_TIMES`    | A file. Every test file then runs alone, and its slowest time is written there, which is how to refresh that table                                              |
 | `MYSQL_TEST_URL`      | An existing server to test instead of a container                                                                                                               |
 | `ANTELOPEJS_CI_SHARD` | A part of the images, as each CI `Test` leg runs. `2/4` runs every fourth image starting at the second. Only the first shard runs the unit specs on their own   |
 
-`MYSQL_TEST_URL` must point to a disposable server, because the suites create and drop databases and accounts. Its scheme names the engine:
+`MYSQL_TEST_URL` must point to a disposable server, because the suites create and drop databases and accounts. Its scheme names the engine. `sqlite:file` tests a new file, and `sqlite:memory` a database in memory:
 
 ```bash
 MYSQL_TEST_URL=postgres://postgres:secret@localhost:5432/postgres pnpm test
 MYSQL_TEST_URL=mysql://root:secret@localhost:3306/mysql pnpm test
+MYSQL_TEST_URL=sqlite:file pnpm test
 ```
 
 Read the [contribution guidelines](CONTRIBUTING.md) before opening a pull request.

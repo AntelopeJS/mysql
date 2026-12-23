@@ -19,6 +19,8 @@ These rules hold on every engine:
 
 A PostgreSQL index keys on the columns themselves, or on the expression a read of the field compiles to. It has no key columns, no width per part and no multi-valued form, and `multi: true` is a GIN index. [Storage on PostgreSQL](./storage-postgres.md#indexes) lists its rules, and [how its builds run](./storage-postgres.md#schema-convergence).
 
+[SQLite](./sqlite.md#indexes) keys its indexes the same way, and has no `multi` index.
+
 The rest of this page is about MySQL and MariaDB, up to [What reaches an index](#what-reaches-an-index). A declared index there becomes an InnoDB index named after its index id. Index names are per table, so no table name is added. An id that reads as `PRIMARY` gets a digest suffix.
 
 ## Key columns

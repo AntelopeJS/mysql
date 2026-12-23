@@ -1,10 +1,10 @@
 ---
 title: Change feeds
-description: How change feeds work, triggers that fill one log and a pull-based reader, what order and retention they guarantee on PostgreSQL, MySQL and MariaDB, and what a feed cannot see.
+description: How change feeds work, triggers that fill one log and a pull-based reader, what order and retention they guarantee on every engine, and what a feed cannot see.
 mode: explanation
 ---
 
-A change feed is triggers that fill one log, and a pull-based reader. This page covers the ordering guarantee, the retention contract, and what a feed cannot see by design. The interface is the same on every engine, and the log is not. The sections on capture, numbering, delivery and the log describe MySQL and MariaDB. [Change feeds on PostgreSQL](./change-feeds-postgres.md) describes the same parts there.
+A change feed is triggers that fill one log, and a pull-based reader. This page covers the ordering guarantee, the retention contract, and what a feed cannot see by design. The interface is the same on every engine, and the log is not. The sections on capture, numbering, delivery and the log describe MySQL and MariaDB. [Change feeds on PostgreSQL](./change-feeds-postgres.md) and [SQLite](./sqlite.md#change-feeds) describe the same parts there.
 
 `table.changes()` returns an async iterable of `{ changeType, oldValue?, newValue? }`. You must iterate it, and it must be the last stage of a query.
 
