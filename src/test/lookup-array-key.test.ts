@@ -83,8 +83,29 @@ function MakeOwner(name: string, rank: number): Owner {
   return { _id: name, name, rank, title: { fr: name } };
 }
 
+/** An owner as a `without` of its rank answers it. */
+function Unranked(name: string) {
+  return { _id: name, _instance: INSTANCE, name, title: { fr: name } };
+}
+
 function Table<K extends keyof Tables>(table: K, instance = INSTANCE) {
   return schema.instance(instance).table(table);
+}
+
+/** The keys an index of the owners serves, and that index. */
+const INDEXED_KEYS = [
+  ["_id", "_id"],
+  ["name", "name"],
+  ["title.fr", "titleFr"],
+] as const;
+
+/** The owners each owner's name and each list name, of a table read through a `without`. */
+function OwnersWithout(otherKey: (typeof INDEXED_KEYS)[number][0]) {
+  const ranked = Table("owners").without("rank");
+  return {
+    named: Table("owners").lookup(ranked, "name", otherKey),
+    listed: Table("lists").lookup(ranked, "owners", otherKey),
+  };
 }
 
 function OwnersBy(otherKey: "_id" | "name" | "rank" | "title.fr") {
@@ -139,11 +160,7 @@ describe("a lookup on an array local key", function () {
     await schema.destroyInstance(OTHER_INSTANCE).run();
   });
 
-  for (const [otherKey, index] of [
-    ["_id", "_id"],
-    ["name", "name"],
-    ["title.fr", "titleFr"],
-  ] as const) {
+  for (const [otherKey, index] of INDEXED_KEYS) {
     it(`matches '${otherKey}' against the strings the key holds, and nothing else`, async () => {
       const matches = await MatchesById(OwnersBy(otherKey));
       for (const { holds, matches: expected } of STORED_LISTS) {
@@ -157,6 +174,35 @@ describe("a lookup on an array local key", function () {
       );
     });
   }
+
+  for (const [otherKey, index] of INDEXED_KEYS) {
+    it(`finds the rows of a 'without' through the index over '${otherKey}'`, async () => {
+      const { named, listed } = OwnersWithout(otherKey);
+      for (const owner of await named.run()) {
+        expect(owner.name).to.deep.equal(Unranked(owner._id));
+      }
+      for (const { _id, owners } of await listed.run()) {
+        const expected = STORED_LISTS.find((list) => list.holds === _id);
+        const matches = (expected?.matches ?? []).map(Unranked);
+        expect(owners, _id).to.have.deep.members(matches);
+      }
+      for (const lookedUp of [named, listed]) {
+        expect(await LookedUpThrough(Compiled(lookedUp))).to.deep.equal([
+          IndexName("owners", index),
+        ]);
+      }
+    });
+  }
+
+  it("matches nothing by a key a 'without' takes away", async () => {
+    const untitled = Table("owners").without("title");
+    const owners = await Table("owners")
+      .lookup(untitled, "name", "title.fr")
+      .run();
+    expect(owners.map((owner) => owner.name)).to.deep.equal(
+      owners.map(() => null),
+    );
+  });
 
   it("matches a number column against the numbers the key holds", async () => {
     const matches = await MatchesById(OwnersBy("rank"));
