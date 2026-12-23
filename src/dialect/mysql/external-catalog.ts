@@ -1,10 +1,11 @@
+import type { RelationKind } from "@antelopejs/interface-database-catalog";
+
 import type { Row } from "../../connection";
 import { type Sql, ident, join, param, sql } from "../../statement";
 import type {
   CatalogColumn,
   CatalogIndex,
   ExternalCatalogSyntax,
-  ExternalRelationKind,
   ReferenceRow,
   RelationAccess,
   RelationRow,
@@ -96,7 +97,7 @@ function Flag(row: Row, column: string): boolean {
   return Number(row.get(column)) === 1;
 }
 
-function KindOf(row: Row): ExternalRelationKind {
+function KindOf(row: Row): RelationKind {
   if (Text(row, "rel_type") !== BASE_TABLE) {
     return "view";
   }
@@ -105,7 +106,7 @@ function KindOf(row: Row): ExternalRelationKind {
     : "table";
 }
 
-function CommentOf(row: Row, kind: ExternalRelationKind): string | null {
+function CommentOf(row: Row, kind: RelationKind): string | null {
   const comment = Text(row, "rel_comment");
   return comment === "" || (kind === "view" && comment === VIEW_COMMENT)
     ? null
@@ -129,10 +130,10 @@ function ParseRelation(row: Row): RelationRow {
   return {
     ...ParseAccess(row),
     kind,
-    statistics:
+    counted:
       kind === "view" || rows === null || rows === undefined
-        ? null
-        : Number(rows),
+        ? undefined
+        : { rows: Number(rows), source: "statistics" },
     comment: CommentOf(row, kind),
   };
 }
@@ -162,11 +163,14 @@ function ParseColumn(row: Row): CatalogColumn {
     name: Text(row, "name"),
     native,
     dataType,
+    typeSchema: null,
+    compared: native,
+    element: null,
     notNull: Text(row, "nullable") !== NULLABLE,
     hasDefault: fallback !== null,
     defaultExpression: expression ? fallback : null,
     generated: GENERATED.test(extra),
-    autoIncrement: AUTO_INCREMENT.test(extra),
+    identity: AUTO_INCREMENT.test(extra) ? "by default" : null,
     comment: comment === "" ? null : comment,
     enumLabels: EnumLabels(native, dataType),
     charset: OptionalText(row, "charset"),
@@ -210,6 +214,7 @@ function ParseIndexes(rows: readonly Row[]): CatalogIndex[] {
     unique: index.unique,
     total: index.total,
     notNull: index.notNull,
+    serves: index.columns.every((column) => column !== null),
     columns: index.columns.every((column) => column !== null)
       ? index.columns.filter((column) => column !== null)
       : [],
@@ -304,12 +309,14 @@ export function ExternalCatalogOf(flavour: Flavour): ExternalCatalogSyntax {
       database: Text(row, "current_database"),
       role: UserOf(Text(row, "account")),
     }),
-    selection: (schema, table) =>
-      sql`SELECT * FROM ${ident(schema)}.${ident(table)}`,
-    deletion: (schema, table) =>
-      sql`DELETE FROM ${ident(schema)}.${ident(table)}`,
-    creation: (schema) =>
-      sql`CREATE TABLE ${ident(schema)}.${ident(PROBED_TABLE)} (id INT)`,
+    prepared: {
+      selection: (schema, table) =>
+        sql`SELECT * FROM ${ident(schema)}.${ident(table)}`,
+      deletion: (schema, table) =>
+        sql`DELETE FROM ${ident(schema)}.${ident(table)}`,
+      creation: (schema) =>
+        sql`CREATE TABLE ${ident(schema)}.${ident(PROBED_TABLE)} (id INT)`,
+    },
     plannedRows: (schema, table) =>
       sql`EXPLAIN FORMAT=TRADITIONAL SELECT * FROM ${ident(schema)}.${ident(table)}`,
     parsePlannedRows: ParsePlannedRows,

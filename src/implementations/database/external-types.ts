@@ -12,10 +12,14 @@ export interface ColumnDescriptor extends ColumnReading {
   readonly column: string;
   readonly kind: SqlType;
   readonly native: string;
+  /** The type a comparison with another column needs both to have, as {@link CatalogColumn} says. */
+  readonly compared: string;
+  /** The column as a message names it, quoted as the engine quotes it. */
+  readonly label: string;
   readonly notNull: boolean;
   readonly hasDefault: boolean;
   readonly defaultExpression: string | null;
-  readonly autoIncrement: boolean;
+  readonly identity: CatalogColumn["identity"];
 }
 
 const DECLARED_NAMES: Record<SqlType["kind"], string> = {
@@ -47,6 +51,7 @@ function AcceptedNames(dialect: Dialect, column: CatalogColumn): string {
 }
 
 function Descriptor(
+  dialect: Dialect,
   field: string,
   kind: SqlType,
   column: CatalogColumn,
@@ -58,10 +63,12 @@ function Descriptor(
     column: column.name,
     kind,
     native: column.native,
+    compared: column.compared,
+    label: dialect.spelling.identifier(column.name),
     notNull: column.notNull,
     hasDefault: column.hasDefault,
     defaultExpression: column.defaultExpression,
-    autoIncrement: column.autoIncrement,
+    identity: column.identity,
   };
 }
 
@@ -80,10 +87,10 @@ export function Describe(
   const reading = dialect.external.types.reading(kind, column);
   if (!reading) {
     throw new Error(
-      `Field '${path}' is declared ${DECLARED_NAMES[kind.kind]}, but column \`${column.name}\` is ${column.native}: ${AcceptedNames(dialect, column)}`,
+      `Field '${path}' is declared ${DECLARED_NAMES[kind.kind]}, but column ${dialect.spelling.identifier(column.name)} is ${column.native}: ${AcceptedNames(dialect, column)}`,
     );
   }
-  return Descriptor(field, kind, column, reading);
+  return Descriptor(dialect, field, kind, column, reading);
 }
 
 /** A key column read as text for `_id`, or nothing when its type cannot serve as an identity. */
@@ -92,7 +99,7 @@ export function DescribeKey(
   column: CatalogColumn,
 ): ColumnDescriptor | undefined {
   const reading = dialect.external.types.keyReading(column);
-  return reading && Descriptor(column.name, TEXT, column, reading);
+  return reading && Descriptor(dialect, column.name, TEXT, column, reading);
 }
 
 /**

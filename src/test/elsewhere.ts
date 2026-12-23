@@ -2,6 +2,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 import { GetOptions } from "../config";
+import type { Driver } from "../driver";
 import {
   type DefinitionName,
   DEFINITION_VARIABLE,
@@ -14,6 +15,13 @@ export interface Exit {
   readonly code: number | null;
   readonly stderr: string;
   readonly logged: readonly string[];
+}
+
+/** A pool of its own on the database under test, whose sessions act as another process's do. */
+export async function OpenElsewhere(): Promise<Driver> {
+  const options = GetOptions();
+  const client = await options.family.load();
+  return client.Open(options, options.family.name);
 }
 
 const REGISTERING_PROCESS = path.join(__dirname, "register-process.js");

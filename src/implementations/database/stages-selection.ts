@@ -5,7 +5,7 @@ import {
   type QueryValue,
 } from "@antelopejs/interface-database/common";
 
-import { Bind, type Sql, join, sql } from "../../statement";
+import { Identity, type Sql, join, sql } from "../../statement";
 import { IsArray, IsJsonBacked } from "./types";
 import { StoredAs } from "./readings";
 import { DecodeValue } from "./value";
@@ -39,9 +39,10 @@ import {
   ScanColumns,
   type TableOrigin,
 } from "./relation";
-import { SINGLE_ROW, WHERE_BLOCKERS } from "./render";
+import { WHERE_BLOCKERS } from "./render";
+import { SINGLE_ROW } from "./row-window";
 import { Prepare } from "./wrap";
-import { IsString } from "./guards";
+import { Assert, IsString } from "./guards";
 import { ClassifyMember, IsList, StageOperand } from "./member";
 
 const NO_KEYS = sql`FALSE`;
@@ -119,9 +120,9 @@ function IndexOption(stage: QueryStage): string | undefined {
   if (name === undefined || name === null) {
     return undefined;
   }
-  assert(
+  Assert(
     IsString(name),
-    `The '${stage.stage}' stage names its index with a string`,
+    () => `The '${stage.stage}' stage names its index with a string`,
   );
   return name;
 }
@@ -183,14 +184,16 @@ function KeyTuple(selection: KeySelection, key: QueryValue): KeyOperand[] {
   if (parts.length === SINGLE_FIELD) {
     return [KeyValue(selection, key, parts[0], FIRST_OPERAND)];
   }
-  assert(
+  Assert(
     IsList(key) && key.length === parts.length,
-    `The '${selection.indexId}' index takes a key of ${parts.length} values, received ${IsList(key) ? `${key.length} values` : ClassifyMember(key).kind}`,
+    () =>
+      `The '${selection.indexId}' index takes a key of ${parts.length} values, received ${IsList(key) ? `${key.length} values` : ClassifyMember(key).kind}`,
   );
   return key.map((value, position) => {
-    assert(
+    Assert(
       value !== undefined,
-      `The '${selection.indexId}' index takes a value for every field, and has none at position ${position}`,
+      () =>
+        `The '${selection.indexId}' index takes a value for every field, and has none at position ${position}`,
     );
     return KeyValue(selection, value, parts[position], FIRST_OPERAND);
   });
@@ -215,9 +218,10 @@ function Contained(selection: KeySelection, keys: readonly QueryValue[]): Sql {
 
 /** Refuses an index that keys on an array field beside others, naming the index. */
 function RequireAddressable(selection: KeySelection): void {
-  assert(
+  Assert(
     !selection.parts.some((part) => IsArray(part.value.type)),
-    `The '${selection.indexId}' index keys on an array field beside others, which no key addresses`,
+    () =>
+      `The '${selection.indexId}' index keys on an array field beside others, which no key addresses`,
   );
 }
 
@@ -259,7 +263,7 @@ function TupleEqualities(
 function EqualitySets(bounds: readonly (readonly Equality[])[]): Sql {
   const byColumns = new Map<string, (readonly Equality[])[]>();
   for (const bound of bounds) {
-    const columns = Bind(Row(bound.map((equality) => equality.column))).sql;
+    const columns = Identity(Row(bound.map((equality) => equality.column)));
     byColumns.set(columns, [...(byColumns.get(columns) ?? []), bound]);
   }
   const sets = [...byColumns.values()].map((group) => {
@@ -406,14 +410,16 @@ const BetweenStage: PipelineStage = (relation, stage, context) => {
   assert(name !== undefined, "The 'between' stage is missing its field name");
   const selection = Selected(relation, stage, context, name);
   const parts = selection.parts;
-  assert(
+  Assert(
     parts.length === SINGLE_FIELD,
-    `The 'between' stage ranges over one field, but '${name}' names ${parts.length}`,
+    () =>
+      `The 'between' stage ranges over one field, but '${name}' names ${parts.length}`,
   );
   const part = parts[0];
-  assert(
+  Assert(
     !IsArray(part.value.type),
-    `The 'between' stage ranges over one value, but '${name}' holds a list`,
+    () =>
+      `The 'between' stage ranges over one value, but '${name}' holds a list`,
   );
   const low = KeyValue(
     selection,

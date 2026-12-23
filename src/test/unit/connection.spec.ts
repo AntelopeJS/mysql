@@ -3,11 +3,11 @@ import { expect } from "chai";
 
 import {
   type BeforeDisconnect,
-  GuardConnection,
   type PoolTeardown,
   RegisterBeforeDisconnect,
   SettleBeforeDisconnect,
 } from "../../connection";
+import { GuardConnection } from "../../dialect/mysql/driver/connection";
 
 const POOL_END = "pool.end";
 
@@ -141,7 +141,7 @@ describe("a pooled connection", () => {
   });
 
   it("swallows every error once guarded", () => {
-    const connection = GuardConnection(DriverConnection());
+    const connection = GuardConnection(DriverConnection(), () => "MySQL");
     expect(() =>
       connection.emit(CONNECTION_ERROR, new Error(DROPPED)),
     ).to.not.throw();
@@ -153,6 +153,6 @@ describe("a pooled connection", () => {
 
   it("answers the connection it guarded, so it composes as the pool's listener", () => {
     const connection = new EventEmitter();
-    expect(GuardConnection(connection)).to.equal(connection);
+    expect(GuardConnection(connection, () => "MySQL")).to.equal(connection);
   });
 });

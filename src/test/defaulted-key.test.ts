@@ -3,10 +3,11 @@ import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { Read, type Row } from "../connection";
-import { ident, sql } from "../statement";
+import { sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { OnPostgres } from "./native-sql";
+import { Analyze } from "./tables";
 
 const SCHEMA_ID = "defaulted_key";
 const INSTANCE = "one";
@@ -82,11 +83,10 @@ function Text(row: Row, column: string): string {
   return String(row.get(column));
 }
 
-/** The access type and index the server's plan reads the books with. */
+/** How the server's plan looks the books up: the access type and the index. */
 async function Access(reading: Reading): Promise<string> {
-  const [plan] = await Read(
-    sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(Matching(reading, "titre 7"))}`,
-  );
+  const statement = Compiled(Matching(reading, "titre 7"));
+  const [plan] = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
   return `${Text(plan, "type")} ${Text(plan, "key")}`;
 }
 
@@ -102,11 +102,14 @@ describe("an equality on a read that falls back to a default", function () {
     await schema.createInstance(INSTANCE).run();
     await Books().insert(BOOKS).run();
     await WaitForIndexes(SCHEMA_ID);
-    await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, "books"))}`);
+    await Analyze(SCHEMA_ID, "books");
   });
 
   for (const [index, reading] of Object.entries(READINGS)) {
-    it(`is served by the index over the read it falls back from (${index})`, async () => {
+    it(`is served by the index over the read it falls back from (${index})`, async function () {
+      if (OnPostgres()) {
+        this.skip();
+      }
       expect(await Access(reading)).to.equal(`ref_or_null ${index}`);
     });
 

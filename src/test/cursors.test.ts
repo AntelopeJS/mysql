@@ -5,13 +5,15 @@ import { setFlagsFromString } from "node:v8";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { ident, int, param, sql } from "../statement";
+import { int, param, sql } from "../statement";
+import type { TableName } from "../dialect/names";
 import { AcquireConnection, Read } from "../connection";
 import { GetOptions, type Options } from "../config";
-import { SessionOf } from "../implementations/database/locks";
 import { CountOpenCursors } from "../implementations/database/cursors";
 import { Schemas } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Reconnect, Run } from "./tables";
+import { EndSession, Padded, PoolOf } from "./native-sql";
+import { StreamingSessions, WaitingAlters } from "./table-sessions";
+import { Numbers, PhysicalName, Reconnect, Run, StoredTable } from "./tables";
 import { TcpBufferBytes } from "./helpers/tcp-buffers";
 
 interface Item {
@@ -67,7 +69,7 @@ async function Seeded(
   await schema.instance().table("items").get("absent").run();
   const places = String(rows).length;
   await Run(
-    sql`INSERT INTO ${ident(PhysicalTable(schemaId, "items"))} (_id, _instance, n, pad, _extra) SELECT LPAD(n, ${param(places)}, '0'), '', n, REPEAT('x', ${param(padding)}), JSON_OBJECT() FROM ${Numbers(places)} AS numbers WHERE n < ${param(rows)}`,
+    sql`INSERT INTO ${StoredTable(schemaId, "items")} (_id, _instance, n, pad, _extra) SELECT ${Padded(sql`n`, places)}, '', n, REPEAT('x', ${int(padding)}), '{}' FROM ${Numbers(places)} AS numbers WHERE n < ${param(rows)} ORDER BY n`,
   );
   return schema;
 }
@@ -94,32 +96,23 @@ async function Reconnected(overrides: Options): Promise<Options> {
   return saved;
 }
 
-async function UntilWaitingOnLock(table: string): Promise<void> {
-  const pattern = `ALTER TABLE \`${table}\`%`;
+async function UntilWaitingOnLock(table: TableName): Promise<void> {
   for (let attempt = 0; attempt < COMPLETES_WITHIN_MS / POLL_MS; attempt += 1) {
-    const rows = await Read(
-      sql`SELECT STATE AS state FROM information_schema.PROCESSLIST WHERE INFO LIKE ${param(pattern)}`,
-    );
-    if (
-      rows.some((row) => row.get("state") === "Waiting for table metadata lock")
-    ) {
+    if ((await WaitingAlters(table)).length > 0) {
       return;
     }
     await delay(POLL_MS);
   }
-  expect.fail("the ALTER never waited on the metadata lock");
+  expect.fail("the ALTER never waited on the table's lock");
 }
 
-async function StreamingStatements(table: string): Promise<number> {
-  const pattern = `SELECT %${table}%`;
-  const rows = await Read(
-    sql`SELECT ID FROM information_schema.PROCESSLIST WHERE INFO LIKE ${param(pattern)} AND INFO NOT LIKE '%PROCESSLIST%'`,
-  );
-  return rows.length;
+async function StreamingStatements(table: TableName): Promise<number> {
+  const sessions = await StreamingSessions(table);
+  return sessions.length;
 }
 
 /** The server aborts a statement when its socket closes, a moment after the client destroyed it. */
-async function UntilNoneStreaming(table: string): Promise<void> {
+async function UntilNoneStreaming(table: TableName): Promise<void> {
   for (let attempt = 0; attempt < COMPLETES_WITHIN_MS / POLL_MS; attempt += 1) {
     if ((await StreamingStatements(table)) === 0) {
       return;
@@ -130,13 +123,10 @@ async function UntilNoneStreaming(table: string): Promise<void> {
 }
 
 /** Ends, server-side, the connection that streams the table's rows to a cursor. */
-async function KillStreaming(table: string): Promise<void> {
-  const pattern = `SELECT %${table}%`;
-  const rows = await Read(
-    sql`SELECT ID AS id FROM information_schema.PROCESSLIST WHERE INFO LIKE ${param(pattern)} AND INFO NOT LIKE '%PROCESSLIST%'`,
-  );
-  expect(rows, "one connection streams the table").to.have.length(1);
-  await Run(sql`KILL ${int(Number(rows[0].get("id")))}`);
+async function KillStreaming(table: TableName): Promise<void> {
+  const sessions = await StreamingSessions(table);
+  expect(sessions, "one connection streams the table").to.have.length(1);
+  await Run(EndSession(sessions[0]));
 }
 
 /** Reads on until a read answers no row, and says how that read ended, or `pending` after `ms`. */
@@ -154,9 +144,10 @@ async function Ending(cursor: AsyncIterator<Item>, ms: number) {
   }
 }
 
-async function Columns(table: string): Promise<string[]> {
+async function Columns({ namespace, table }: TableName): Promise<string[]> {
+  const schema = namespace === undefined ? sql`DATABASE()` : param(namespace);
   const rows = await Read(
-    sql`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${param(table)} ORDER BY ORDINAL_POSITION`,
+    sql`SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ${schema} AND TABLE_NAME = ${param(table)} ORDER BY ORDINAL_POSITION`,
   );
   return rows.map((row) => String(row.get("name")));
 }
@@ -233,15 +224,15 @@ describe("a DDL statement on a table with an open cursor", function () {
 
   it("waits while the cursor is open, and completes once the cursor is closed", async () => {
     const schemaId = "cursors_ddl_closed";
-    const physical = PhysicalTable(schemaId, "items");
+    const physical = PhysicalName(schemaId, "items");
     const items = (await SeededPastHostSocketBuffers(schemaId))
       .instance()
       .table("items");
     const cursor = items[Symbol.asyncIterator]();
     expect((await cursor.next()).done).to.equal(false);
     const connection = await AcquireConnection();
-    const altering = SessionOf(connection).apply(
-      sql`ALTER TABLE ${ident(physical)} ADD COLUMN added INT`,
+    const altering = connection.apply(
+      sql`ALTER TABLE ${StoredTable(schemaId, "items")} ADD COLUMN added INT`,
     );
     await UntilWaitingOnLock(physical);
     expect(
@@ -260,7 +251,7 @@ describe("a DDL statement on a table with an open cursor", function () {
 
   it("waits while the cursor is open, and completes once the idle reclaim ends it", async () => {
     const schemaId = "cursors_ddl_reclaimed";
-    const physical = PhysicalTable(schemaId, "items");
+    const physical = PhysicalName(schemaId, "items");
     const items = (await SeededPastHostSocketBuffers(schemaId))
       .instance()
       .table("items");
@@ -336,7 +327,7 @@ describe("a cursor whose statement the server still streams", function () {
       expect(refusal).to.contain("maxOpenCursors");
       expect(CountOpenCursors()).to.equal(2);
       expect(
-        await StreamingStatements(PhysicalTable(schemaId, "items")),
+        await StreamingStatements(PhysicalName(schemaId, "items")),
       ).to.equal(2);
       expect((await first.next()).done).to.equal(false);
       await first.return?.();
@@ -368,7 +359,7 @@ describe("a cursor whose statement the server still streams", function () {
         maxOpenCursors: 1,
         cursorBatchSize: BATCH,
       });
-      await UntilNoneStreaming(PhysicalTable(schemaId, "items"));
+      await UntilNoneStreaming(PhysicalName(schemaId, "items"));
     });
 
     after(async () => {
@@ -380,7 +371,7 @@ describe("a cursor whose statement the server still streams", function () {
       for (let row = 0; row < 10; row += 1) {
         expect((await cursor.next()).done).to.equal(false);
       }
-      await KillStreaming(PhysicalTable(schemaId, "items"));
+      await KillStreaming(PhysicalName(schemaId, "items"));
       expect(await Ending(cursor, COMPLETES_WITHIN_MS)).to.match(/^rejected: /);
       await cursor.return?.();
       expect(CountOpenCursors()).to.equal(0);
@@ -401,7 +392,7 @@ describe("leaving a for-await early", function () {
   before(async () => {
     restore = await Reconnected({
       maxOpenCursors: 1,
-      pool: { connectionLimit: 2 },
+      pool: PoolOf(2),
     });
     items = (await SeededPastHostSocketBuffers(schemaId))
       .instance()
@@ -414,7 +405,7 @@ describe("leaving a for-await early", function () {
   });
 
   it("releases the connection, so the next cursor opens and the statement is gone from the server", async () => {
-    const physical = PhysicalTable(schemaId, "items");
+    const physical = PhysicalName(schemaId, "items");
     for (let round = 0; round < 5; round += 1) {
       for await (const row of items) {
         expect(row.n).to.equal(0);

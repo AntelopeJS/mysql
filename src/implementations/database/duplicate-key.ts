@@ -7,9 +7,7 @@ import { KeyColumnsOf, type KeyPart, TextCapacity } from "./paths";
 import type { TableOrigin } from "./relation";
 import type { UnbuiltCause, UnbuiltUniqueIndex } from "./unbuilt-unique";
 
-const PRIMARY_KEY = "primary";
 const PRIMARY_KEY_FIELDS = [ID_COLUMN];
-const TABLE_SEPARATOR = ".";
 
 /** The fields an index keys on, `_instance` aside. */
 function IndexedFields(index: IndexPlan): string[] {
@@ -19,23 +17,25 @@ function IndexedFields(index: IndexPlan): string[] {
 }
 
 /**
- * The index a duplicate names. The server reports it as `<table>.<index>`, and both names may hold
- * the separator, so the table's own name is what is taken off the front.
+ * The key a duplicate names: a declared unique index, by its own name or by the one its replacement
+ * is built under, which is unique and checks writes meanwhile, or else the primary key.
  */
-function ReportedIndex(key: string, table: string): string {
-  const prefix = `${table}${TABLE_SEPARATOR}`;
-  return key.startsWith(prefix) ? key.slice(prefix.length) : key;
-}
-
-function DuplicateOf(origin: TableOrigin, key: string): Error | undefined {
-  const name = ReportedIndex(key, origin.plan.table);
-  if (name.toLowerCase() === PRIMARY_KEY) {
-    return new DuplicateKeyError(ID_COLUMN, [...PRIMARY_KEY_FIELDS]);
-  }
+function DuplicateOf(
+  origin: TableOrigin,
+  { errors, names }: Dialect,
+  err: Error,
+): Error | undefined {
+  const duplicated = errors.duplicated(err, origin.plan.table);
   const index = origin.plan.indexes.find(
-    (planned) => planned.unique && planned.name === name,
+    ({ unique, name }) =>
+      unique && [name, names.replacement?.(name)].includes(duplicated.index),
   );
-  return index && new DuplicateKeyError(index.id, IndexedFields(index));
+  if (index) {
+    return new DuplicateKeyError(index.id, IndexedFields(index));
+  }
+  return duplicated.isPrimary
+    ? new DuplicateKeyError(ID_COLUMN, [...PRIMARY_KEY_FIELDS])
+    : undefined;
 }
 
 /**
@@ -74,7 +74,7 @@ export function DuplicateKeyFailure(
 ): Error {
   const failure = dialect.errors.classify(err);
   if (failure.kind === "duplicate") {
-    return DuplicateOf(origin, failure.key) ?? err;
+    return DuplicateOf(origin, dialect, err) ?? err;
   }
   if (failure.kind === "tooLong") {
     return TooLongFor(origin, failure.column) ?? err;
@@ -89,6 +89,8 @@ function PartSources(part: KeyPart): string[] {
       return [part.key.source];
     case "value":
       return [part.key.text.source, part.key.number.source];
+    case "expression":
+      return [part.source];
     default:
       return [part.column];
   }
@@ -140,9 +142,9 @@ export function IsPrimaryKeyDuplicate(
   origin: TableOrigin,
   dialect: Dialect,
 ): boolean {
-  const failure = dialect.errors.classify(err);
+  const { errors } = dialect;
   return (
-    failure.kind === "duplicate" &&
-    ReportedIndex(failure.key, origin.plan.table).toLowerCase() === PRIMARY_KEY
+    errors.classify(err).kind === "duplicate" &&
+    errors.duplicated(err, origin.plan.table).isPrimary
   );
 }

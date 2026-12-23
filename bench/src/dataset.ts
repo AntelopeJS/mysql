@@ -21,6 +21,8 @@ export interface InternalRecord {
 /** A book as stored: a `{ fr, en }` record of its own, and the decorators' `_internal`. */
 export interface StoredBook {
   _id: string;
+  /** Read where a query spans the instances. */
+  _instance?: string;
   category: string;
   title: LocaleTexts;
   _internal: InternalRecord;
@@ -32,6 +34,18 @@ export interface StoredReview {
   rating: number;
   bookTitle: string;
   bookHeading: string;
+}
+
+/** A shelf, which names its books by a list of ids. */
+export interface StoredShelf {
+  _id: string;
+  books: string[];
+}
+
+/** A note, which only the feeds watch and write. */
+export interface StoredNote {
+  _id: string;
+  label: string;
 }
 
 /** The table class the decorators read `title` and `summary` of, through `localize`. */
@@ -46,11 +60,17 @@ export class LocalizedBook extends Table.with(LocalizationModifier) {
 export const SCHEMA_ID = "nested-bench";
 export const INSTANCE_ID = "bench";
 
-/** The physical tables: the same books with and without the declared indexes, and the reviews. */
+/** An instance of {@link SMALL_ROWS} rows a table, in the same tables as the full one. */
+export const SMALL_INSTANCE_ID = "small";
+export const SMALL_ROWS = 100;
+
+/** The physical tables: the same books with and without the declared indexes, the reviews, the shelves and the notes. */
 export const TABLES = {
   bare: "books_bare",
   indexed: "books_indexed",
   reviews: "reviews",
+  shelves: "shelves",
+  notes: "notes",
 } as const;
 
 /** The index names, as `orderBy` takes them on the indexed table. */
@@ -83,15 +103,22 @@ export const SCHEMA: SchemaDefinition = {
     fields: { rating: "number", bookTitle: "string", bookHeading: "string" },
     indexes: {},
   },
+  [TABLES.shelves]: {
+    fields: { books: "string[]" },
+    indexes: {},
+  },
+  [TABLES.notes]: { fields: { label: "string" }, indexes: {} },
 };
 
 const DIGITS = 6;
-const CATEGORIES = 40;
+export const CATEGORIES = 40;
 const RATINGS = 5;
 const TITLE_STRIDE = 7919;
 const HEADING_STRIDE = 7907;
 const REVIEW_TITLE_STRIDE = 4999;
 const REVIEW_HEADING_STRIDE = 4993;
+const SHELF_STRIDE = 4987;
+const SHELF_BOOKS = 6;
 const SUMMARY_FR =
   "Un récit qui suit ses personnages sur plusieurs générations, entre la ville et la campagne, et qui revient sur ce que chacun a laissé derrière lui.";
 const SUMMARY_EN =
@@ -112,6 +139,18 @@ export function BookId(index: number): string {
 
 export function ReviewId(index: number): string {
   return `review-${Padded(index)}`;
+}
+
+export function ShelfId(index: number): string {
+  return `shelf-${Padded(index)}`;
+}
+
+export function NoteId(index: number): string {
+  return `note-${Padded(index)}`;
+}
+
+export function Category(index: number): string {
+  return `category-${index % CATEGORIES}`;
 }
 
 /** The top-level `title.fr` of a book. */
@@ -157,7 +196,7 @@ export function Book(index: number, rows: number): StoredBook {
   const title = Permuted(index, TITLE_STRIDE, rows);
   return {
     _id: BookId(index),
-    category: `category-${index % CATEGORIES}`,
+    category: Category(index),
     title: { fr: TitleFr(index, rows), en: `title ${Padded(title)}` },
     _internal: {
       meta: {},
@@ -190,4 +229,22 @@ export function Review(index: number, rows: number): StoredReview {
     bookTitle: TitleFr(books.byTitle, rows),
     bookHeading: HeadingFr(books.byHeading, rows),
   };
+}
+
+/** The books a shelf holds, far apart by id. */
+export function ShelvedBooks(shelf: number, rows: number): string[] {
+  return Array.from({ length: SHELF_BOOKS }, (_, place) =>
+    BookId(Permuted(shelf * SHELF_BOOKS + place, SHELF_STRIDE, rows)),
+  );
+}
+
+export function Shelf(index: number, rows: number): StoredShelf {
+  return {
+    _id: ShelfId(index),
+    books: ShelvedBooks(index, rows),
+  };
+}
+
+export function Note(index: number): StoredNote {
+  return { _id: NoteId(index), label: "as seeded" };
 }

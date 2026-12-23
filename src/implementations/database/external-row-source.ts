@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type { Dialect } from "../../dialect";
 import type { Conversion } from "../../dialect/external";
 import { type Sql, join, sql } from "../../statement";
@@ -16,6 +15,7 @@ import {
   type RowSource,
 } from "./row-source";
 import { type KeyTypes, OPAQUE, TEXT } from "./types";
+import { Assert } from "./guards";
 
 /**
  * The names a row of an external relation answers with, `_id` first when it has a key.
@@ -54,7 +54,7 @@ function CompositeOperand(
       return sql`ROW(${join(converted, sql`, `)})`;
     },
     numeric: false,
-    type: `row(${key.map((part) => part.native).join(", ")})`,
+    type: `row(${key.map((part) => part.compared).join(", ")})`,
   };
 }
 
@@ -125,7 +125,7 @@ export class ExternalRowSource implements RowSource {
       order: [column],
       bind: descriptor.conversion,
       numeric: descriptor.numeric,
-      type: descriptor.native,
+      type: descriptor.compared,
       present: descriptor.present?.(column),
     };
     return { ...value, native };
@@ -135,7 +135,7 @@ export class ExternalRowSource implements RowSource {
     const spec = Object.hasOwn(this.table.fields, name)
       ? this.table.fields[name]
       : undefined;
-    assert(spec, `No declared field ${name}`);
+    Assert(spec, () => `No declared field ${name}`);
     if (this.reads === "output" || !spec.native) {
       return { sql: this.column(name), type: spec.type };
     }
@@ -157,7 +157,7 @@ export class ExternalRowSource implements RowSource {
     const absent: Compiled =
       name === INSTANCE_COLUMN
         ? this.absentText()
-        : { sql: sql`NULL`, type: OPAQUE };
+        : { sql: this.dialect.sql.json.parse(sql`NULL`), type: OPAQUE };
     return WithDefault(this.dialect, absent, def);
   }
 

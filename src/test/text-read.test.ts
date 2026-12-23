@@ -3,7 +3,7 @@ import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { ident, param, sql } from "../statement";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "text_read";
 const INSTANCE = "one";
@@ -121,11 +121,11 @@ describe("a comparison of a JSON read with a string, unindexed", function () {
     await schema.createInstance(INSTANCE).run();
     await Docs().insert(DOCS).run();
     await Run(
-      sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "docs"))} SET ${ident("_extra")} = ${ESCAPED_KEY_EXTRA} WHERE ${ident("_id")} = 'k-escaped'`,
+      sql`UPDATE ${StoredTable(SCHEMA_ID, "docs")} SET ${ident("_extra")} = ${ESCAPED_KEY_EXTRA} WHERE ${ident("_id")} = 'k-escaped'`,
     );
     await Books().insert(BOOKS).run();
     await Run(
-      sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "books"))} SET ${ident("title")} = ${NUMBER_TITLE} WHERE ${ident("_id")} = 'b-number'`,
+      sql`UPDATE ${StoredTable(SCHEMA_ID, "books")} SET ${ident("title")} = ${NUMBER_TITLE} WHERE ${ident("_id")} = 'b-number'`,
     );
   });
 

@@ -4,7 +4,7 @@ import type { Dialect } from "../../dialect";
 import { type Sql, join, sql } from "../../statement";
 import type { KeyColumn } from "./paths";
 import { IsJsonBacked, type SqlType } from "./types";
-import { ValueKeyAt, ValueKeyRead } from "./value-key";
+import { KeyColumnsIn, ValueKeyAt, ValueKeyRead } from "./value-key";
 import {
   type Compiled,
   Equal,
@@ -176,7 +176,9 @@ const MIRRORED: Record<Ordering, Ordering> = {
 /** The operand as a key column holds it: tagged as the column tags its kind, and cut to a prefix's width. */
 function Held(dialect: Dialect, key: KeyReference, other: Sql): Sql {
   const tagged =
-    key.tag === undefined ? other : dialect.sql.json.tagged(key.tag, other);
+    key.tag === undefined
+      ? other
+      : KeyColumnsIn(dialect).tagged(key.tag, other);
   const fit = "fit" in key.key ? key.key.fit : undefined;
   return fit?.kind === "prefix"
     ? dialect.sql.scalar.left(tagged, fit.width)
@@ -195,10 +197,10 @@ function TagRegion(
   if (key.tag === undefined || operator === "=") {
     return undefined;
   }
-  const json = dialect.sql.json;
+  const { tagged } = KeyColumnsIn(dialect);
   return operator === "<" || operator === "<="
-    ? sql`${key.column} >= ${json.tagged(key.tag)}`
-    : sql`${key.column} < ${json.tagged(key.tag + 1)}`;
+    ? sql`${key.column} >= ${tagged(key.tag)}`
+    : sql`${key.column} < ${tagged(key.tag + 1)}`;
 }
 
 function KeyedBound(
@@ -283,17 +285,19 @@ export function EqualityKey(
  * Where the order matters it is named by `ordinal`, a distinct positive integer per row, such as a
  * walk's position or a row number, and `distinct` dedups the elements. The two are exclusive:
  * nothing asks for both. Where the dialect's aggregate takes no dedup, a caller passes the number
- * of each element's value as `ordinal` instead, and one element is kept per number.
+ * of each element's value as `ordinal` instead, and one element is kept per number. `kept` is the
+ * condition a row must meet to be collected.
  */
 export function Collected(
   dialect: Dialect,
   ordinal: Sql | undefined,
   target: Sql,
   distinct = false,
+  kept?: Sql,
 ): Sql {
   assert(
     !distinct || ordinal === undefined,
     "A collected aggregate orders its elements or dedups them, never both",
   );
-  return dialect.sql.json.collect(target, ordinal, distinct);
+  return dialect.sql.json.collect(target, ordinal, distinct, kept);
 }

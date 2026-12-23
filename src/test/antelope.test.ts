@@ -1,19 +1,20 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { Client } from "pg";
 import { type RowDataPacket, createConnection } from "mysql2/promise";
 import { defineConfig } from "@antelopejs/interface-core/config";
 import {
   MySqlContainer,
   type StartedMySqlContainer,
 } from "@testcontainers/mysql";
-
 import {
-  CLIENT_DATABASE,
-  CLIENT_USER,
-  ClientAccount,
-  Fixture,
-  READER_PASSWORD,
-} from "../test-external/fixture";
+  PostgreSqlContainer,
+  type StartedPostgreSqlContainer,
+} from "@testcontainers/postgresql";
+
+import { READER_PASSWORD } from "../test-external/fixture";
+import { MysqlClient } from "../test-external/fixture-mysql";
+import { POSTGRES_CLIENT } from "../test-external/fixture-postgres";
 import { DetectDialect } from "../dialect";
 
 const DEFAULT_IMAGE = "mysql:8.4";
@@ -65,7 +66,7 @@ function ApiModule(): string {
 const SUITE_DATABASE_PREFIX = "ajs_";
 const SUITE_DATABASE_ENTROPY_BYTES = 6;
 
-let container: StartedMySqlContainer | undefined;
+let container: StartedMySqlContainer | StartedPostgreSqlContainer | undefined;
 let adminUrl: string | undefined;
 let suiteDatabase: string | undefined;
 
@@ -96,10 +97,20 @@ async function ServerUrl(): Promise<string> {
   if (process.env.MYSQL_TEST_URL) {
     return process.env.MYSQL_TEST_URL;
   }
-  container = await new MySqlContainer(
-    process.env.MYSQL_TEST_IMAGE ?? DEFAULT_IMAGE,
-  ).start();
-  return container.getConnectionUri(true);
+  const image = process.env.MYSQL_TEST_IMAGE ?? DEFAULT_IMAGE;
+  if (image.startsWith("postgres")) {
+    const postgres = await new PostgreSqlContainer(image).start();
+    container = postgres;
+    return postgres.getConnectionUri();
+  }
+  const mysql = await new MySqlContainer(image).start();
+  container = mysql;
+  return mysql.getConnectionUri(true);
+}
+
+/** Whether a URL names a PostgreSQL server. */
+function IsPostgres(url: string): boolean {
+  return /^postgres(ql)?:/.test(url);
 }
 
 /**
@@ -108,7 +119,10 @@ async function ServerUrl(): Promise<string> {
  */
 async function AdminUrl(): Promise<string> {
   const url = new URL(await ServerUrl());
-  if (!PUBLIC_KEY_OPTIONS.some((option) => url.searchParams.has(option))) {
+  if (
+    !IsPostgres(url.toString()) &&
+    !PUBLIC_KEY_OPTIONS.some((option) => url.searchParams.has(option))
+  ) {
     url.searchParams.set("allowPublicKeyRetrieval", "true");
   }
   return url.toString();
@@ -140,7 +154,22 @@ async function CaseSensitiveNames(url: string): Promise<boolean> {
   }
 }
 
+async function RunOnPostgres(url: string, statements: readonly string[]) {
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  try {
+    for (const statement of statements) {
+      await client.query(statement);
+    }
+  } finally {
+    await client.end();
+  }
+}
+
 async function Run(url: string, statements: readonly string[]) {
+  if (IsPostgres(url)) {
+    return RunOnPostgres(url, statements);
+  }
   const connection = await createConnection(url);
   try {
     for (const statement of statements) {
@@ -164,24 +193,24 @@ function WithDatabase(url: string, database: string, user?: string): string {
 /** A database of the suite's own, so suites sharing one server never share state. */
 async function SuiteDatabase(url: string): Promise<string> {
   suiteDatabase = `${SUITE_DATABASE_PREFIX}${randomBytes(SUITE_DATABASE_ENTROPY_BYTES).toString("hex")}`;
-  await Run(url, [`CREATE DATABASE \`${suiteDatabase}\``]);
+  await Run(url, [`CREATE DATABASE ${suiteDatabase}`]);
   return WithDatabase(url, suiteDatabase);
 }
 
 /**
  * Builds the client database as its owner would, and answers the URL of the account the module is
- * given: the database the external suite reads is one the adapter did not create.
+ * given: the database the external suite reads is one the adapter did not create. The owner's own
+ * URL goes to `SQL_TEST_OWNER_URL`, for a test that acts as the client does.
  */
 async function ClientDatabase(url: string): Promise<string> {
-  const engine = await EngineOf(url);
-  const caseSensitiveNames = await CaseSensitiveNames(url);
-  await Run(url, [
-    `DROP DATABASE IF EXISTS ${CLIENT_DATABASE}`,
-    `CREATE DATABASE ${CLIENT_DATABASE}`,
-    ...Fixture(engine, caseSensitiveNames),
-    ...ClientAccount(engine, caseSensitiveNames),
-  ]);
-  return WithDatabase(url, CLIENT_DATABASE, CLIENT_USER);
+  const client = IsPostgres(url)
+    ? POSTGRES_CLIENT
+    : MysqlClient(await EngineOf(url), await CaseSensitiveNames(url));
+  const ownerUrl = WithDatabase(url, client.database);
+  await Run(url, client.create);
+  await Run(ownerUrl, client.fill);
+  process.env.SQL_TEST_OWNER_URL = ownerUrl;
+  return WithDatabase(url, client.database, client.user);
 }
 
 export default defineConfig({
@@ -210,7 +239,10 @@ export default defineConfig({
     },
     async cleanup() {
       if (adminUrl && suiteDatabase) {
-        await Run(adminUrl, [`DROP DATABASE IF EXISTS \`${suiteDatabase}\``]);
+        const force = IsPostgres(adminUrl) ? " WITH (FORCE)" : "";
+        await Run(adminUrl, [
+          `DROP DATABASE IF EXISTS ${suiteDatabase}${force}`,
+        ]);
       }
       await container?.stop();
     },

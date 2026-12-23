@@ -1,7 +1,7 @@
 import { expect } from "chai";
 
 import type { Row } from "../../connection";
-import { DecodeCell, DecodeRow } from "../../implementations/database/result";
+import { DecodeCell, RowDecoder } from "../../implementations/database/result";
 import {
   ArrayOf,
   BOOL,
@@ -27,30 +27,30 @@ function RowOf(cells: Record<string, string | number | null>): Row {
   return new Map(Object.entries(cells));
 }
 
+const DecodePerson = RowDecoder(PEOPLE, "absent");
+
 describe("A stored row", () => {
   it("reads the instant a DATETIME holds in UTC, not in the process's zone", () => {
-    const decoded = DecodeRow(
+    const decoded = DecodePerson(
       RowOf({
         _id: "a",
         _instance: "",
         joined: "2023-01-15 10:20:30.123456",
         _extra: "{}",
       }),
-      PEOPLE,
     );
     expect(decoded.joined).to.deep.equal(new Date("2023-01-15T10:20:30.123Z"));
   });
 
   it("revives a boolean from the integer the server stores it as", () => {
-    const decoded = DecodeRow(
+    const decoded = DecodePerson(
       RowOf({ _id: "a", _instance: "", isActive: 0, _extra: "{}" }),
-      PEOPLE,
     );
     expect(decoded.isActive).to.equal(false);
   });
 
   it("parses a JSON column and leaves a SQL NULL column absent", () => {
-    const decoded = DecodeRow(
+    const decoded = DecodePerson(
       RowOf({
         _id: "a",
         _instance: "",
@@ -58,34 +58,32 @@ describe("A stored row", () => {
         meta: '{"n": null}',
         _extra: "{}",
       }),
-      PEOPLE,
     );
     expect(decoded).to.deep.equal({ _id: "a", meta: { n: null } });
   });
 
   it("carries a named instance and drops the default one", () => {
     expect(
-      DecodeRow(RowOf({ _id: "a", _instance: "x", _extra: "{}" }), PEOPLE),
+      DecodePerson(RowOf({ _id: "a", _instance: "x", _extra: "{}" })),
     ).to.deep.equal({
       _id: "a",
       _instance: "x",
     });
     expect(
-      DecodeRow(RowOf({ _id: "a", _instance: "", _extra: "{}" }), PEOPLE),
+      DecodePerson(RowOf({ _id: "a", _instance: "", _extra: "{}" })),
     ).to.deep.equal({
       _id: "a",
     });
   });
 
   it("spreads the overflow document beside the fields, the field winning a name both hold", () => {
-    const decoded = DecodeRow(
+    const decoded = DecodePerson(
       RowOf({
         _id: "a",
         _instance: "",
         name: "Ann",
         _extra: '{"name": "old", "_id": "z", "k": [1]}',
       }),
-      PEOPLE,
     );
     expect(decoded).to.deep.equal({ _id: "a", name: "Ann", k: [1] });
   });

@@ -5,7 +5,7 @@ import { ValueProxy } from "@antelopejs/interface-database";
 import { GetDialect } from "../connection";
 import { ident, param, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "escaped_key";
 const INSTANCE = "one";
@@ -179,7 +179,7 @@ describe("a member whose key is stored escaped", function () {
     for (const table of TABLES) {
       await Table(table).insert(DOCS).run();
       await Run(
-        sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, table))} SET ${ident("_extra")} = ${ESCAPED} WHERE ${ident("_id")} = 'escaped'`,
+        sql`UPDATE ${StoredTable(SCHEMA_ID, table)} SET ${ident("_extra")} = ${ESCAPED} WHERE ${ident("_id")} = 'escaped'`,
       );
     }
     await WaitForIndexes(SCHEMA_ID);

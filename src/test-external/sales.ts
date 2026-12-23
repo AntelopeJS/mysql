@@ -1,3 +1,4 @@
+import { Client } from "pg";
 import {
   Schema,
   type SchemaDefinition,
@@ -5,6 +6,7 @@ import {
 
 import { Read, Write } from "../connection";
 import type { Sql } from "../statement";
+import { OnPostgres } from "../test/native-sql";
 import { WaitForSchemaReady } from "../implementations/database/schema";
 
 const SALES = "sales";
@@ -13,7 +15,7 @@ const SALES = "sales";
  * The fixture declared as a generator writes it from the catalog: native names, every key column a
  * field of its own, and `_id` on each relation that has a key.
  */
-const SALES_DEFINITION: SchemaDefinition = {
+const SHARED_DEFINITION: SchemaDefinition = {
   accounts: {
     fields: {
       _id: "string",
@@ -82,7 +84,6 @@ const SALES_DEFINITION: SchemaDefinition = {
       at: "date",
       raw: "object",
       tags: "string[]",
-      perms: "string",
       upper_code: "string",
     },
     indexes: {},
@@ -119,6 +120,15 @@ const SALES_DEFINITION: SchemaDefinition = {
   },
   w_pairs: {
     fields: { _id: "string", a: "string", b: "number", v: "number" },
+    indexes: {},
+  },
+};
+
+/** The declaration of the client's database on MySQL and MariaDB, with the types only they have. */
+const MYSQL_DEFINITION: SchemaDefinition = {
+  ...SHARED_DEFINITION,
+  w_accounts: {
+    fields: { ...SHARED_DEFINITION.w_accounts.fields, perms: "string" },
     indexes: {},
   },
   w_bin_pairs: {
@@ -161,7 +171,10 @@ export type SalesTables = Record<string, SalesRow>;
 
 /** Registers the declaration and waits for it, as a generated module's startup does. */
 export async function RegisterSales(): Promise<Schema<SalesTables>> {
-  const schema = new Schema<SalesTables>(SALES, SALES_DEFINITION);
+  const schema = new Schema<SalesTables>(
+    SALES,
+    OnPostgres() ? SHARED_DEFINITION : MYSQL_DEFINITION,
+  );
   await WaitForSchemaReady(SALES);
   return schema;
 }
@@ -176,7 +189,7 @@ export async function Native(
   const rows = await Read(statement);
   return rows.map((row) =>
     Object.fromEntries(
-      [...row].map(([column, cell]) => [
+      [...row.entries()].map(([column, cell]) => [
         column,
         Buffer.isBuffer(cell) ? cell.toString("utf8") : cell,
       ]),
@@ -184,10 +197,41 @@ export async function Native(
   );
 }
 
+/** How long the owner waits for its lock, which nothing else holds. */
+const OWNER_LOCK_TIMEOUT_MS = 1000;
+
+/**
+ * Runs `body` while PostgreSQL's fixture owner holds `table` in `ACCESS EXCLUSIVE` mode, so every
+ * read of it made inside `body` waits. MySQL's `LOCK TABLES` would block the catalog's statements
+ * too, and its scan of the table outlasts the timeout the body sets by itself.
+ */
+export async function WhileLocked<T>(
+  table: string,
+  body: () => Promise<T>,
+): Promise<T> {
+  if (!OnPostgres()) {
+    return body();
+  }
+  const owner = new Client({
+    connectionString: process.env.SQL_TEST_OWNER_URL,
+  });
+  await owner.connect();
+  try {
+    await owner.query("BEGIN");
+    await owner.query(`SET LOCAL lock_timeout = ${OWNER_LOCK_TIMEOUT_MS}`);
+    await owner.query(`LOCK TABLE sales.${table} IN ACCESS EXCLUSIVE MODE`);
+    return await body();
+  } finally {
+    await owner.query("ROLLBACK");
+    await owner.end();
+  }
+}
+
 /** The first column of the first row of a native query, as a number: a count. */
 export async function NativeCount(statement: Sql): Promise<number> {
   const [row] = await Read(statement);
-  return Number([...row.values()][0]);
+  const [[, count]] = row.entries();
+  return Number(count);
 }
 
 /** A native statement that writes, answering the rows it matched. */

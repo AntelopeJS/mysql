@@ -1,6 +1,6 @@
 ---
 name: formal-merge-repeated-keys
-description: Generated-input check that merge(), key reads and update() of @antelopejs/mysql keep the last member of a key a stored object names twice, spelled with escapes, control characters and Unicode, nested 1 to 40 levels deep, on MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3, or fail as too deep and change no row. Use when a change touches merge(), the member lookup of a key, how a key is escaped or an object's members are listed (src/dialect/mysql/sql-last-members.ts, src/dialect/mariadb/escaped-keys.ts, containers.ts, json-text.ts, src/implementations/database/member.ts), or needs proof that a merge never loses a value or keeps the wrong one.
+description: Generated-input check that merge(), key reads and update() of @antelopejs/sql keep the last member of a key a stored object names twice, spelled with escapes, control characters and Unicode, nested 1 to 40 levels deep, on MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3, or fail as too deep and change no row. Use when a change touches merge(), the member lookup of a key, how a key is escaped or an object's members are listed (src/dialect/mysql/sql-last-members.ts, src/dialect/mariadb/escaped-keys.ts, containers.ts, json-text.ts, src/implementations/database/member.ts), or needs proof that a merge never loses a value or keeps the wrong one.
 ---
 
 # Formal check: merge and key reads on repeated keys

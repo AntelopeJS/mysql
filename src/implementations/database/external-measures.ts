@@ -1,13 +1,12 @@
 import type { Measure } from "@antelopejs/interface-database-catalog";
-import type { PoolConnection } from "mysql2/promise";
 
 import {
   AcquireConnection,
   GetDialect,
-  Read,
+  type HeldConnection,
   type Row,
 } from "../../connection";
-import { Bind, type Sql } from "../../statement";
+import type { Sql } from "../../statement";
 
 const DEFAULT_STATEMENT_TIMEOUT_MS = 5000;
 
@@ -27,15 +26,26 @@ export interface MeasureSession {
 }
 
 /**
- * A failed statement leaves a MySQL transaction usable, so a measure needs no savepoint: its
- * failure is answered, and the next measure runs in the same transaction.
+ * A measure's failure is answered, and the next measure runs in the same transaction: behind a
+ * savepoint where a failed statement would end it.
  */
-function SessionOver(connection: PoolConnection): MeasureSession {
+function SessionOver(connection: HeldConnection): MeasureSession {
+  const { savepoint } = GetDialect().external.measures;
   return {
     async measure(statement) {
+      if (savepoint) {
+        await connection.apply(savepoint.open);
+      }
       try {
-        return { status: "ok", value: await Read(statement, connection) };
+        const value = await connection.read(statement);
+        if (savepoint) {
+          await connection.apply(savepoint.release);
+        }
+        return { status: "ok", value };
       } catch (error) {
+        if (savepoint) {
+          await connection.apply(savepoint.rollback);
+        }
         if (!(error instanceof Error)) {
           throw error;
         }
@@ -60,23 +70,31 @@ function Serialized<T>(work: () => Promise<T>): Promise<T> {
 /**
  * Runs `work` in a `READ ONLY` transaction whose reads stop after the statement timeout and wait
  * at most a second for a lock, and rolls it back: nothing it does can write, whatever the connected
- * account may, and nothing waits on the client's locks for long. The session's timeouts were
- * changed for the work, so its connection is closed rather than returned to the pool.
+ * account may, and nothing waits on the client's locks for long. A connection whose session keeps
+ * the timeouts set for the work is closed rather than returned to the pool, and so is one that
+ * could not roll back.
  */
 export function WithMeasures<T>(
   work: (session: MeasureSession) => Promise<T>,
 ): Promise<T> {
   return Serialized(async () => {
-    const measures = GetDialect().external.measures;
+    const { measures } = GetDialect().external;
     const connection = await AcquireConnection();
     try {
       for (const statement of measures.open(statementTimeoutMs)) {
-        await connection.query(Bind(statement).sql);
+        await connection.apply(statement);
       }
       return await work(SessionOver(connection));
     } finally {
-      await connection.query(Bind(measures.close).sql).catch(() => undefined);
-      connection.destroy();
+      const closed = await connection.apply(measures.close).then(
+        () => true,
+        () => false,
+      );
+      if (closed && measures.restores) {
+        connection.release();
+      } else {
+        connection.destroy();
+      }
     }
   });
 }

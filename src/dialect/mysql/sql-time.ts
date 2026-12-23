@@ -56,8 +56,10 @@ const PARTS: Record<TimePart, (moment: Sql) => Sql> = {
 
 export function TimeOf(flavour: Flavour): TimeSyntax {
   return {
-    part: (moment, part) => PARTS[part](moment),
-    inZone: (moment, zone) => sql`CONVERT_TZ(${moment}, '+00:00', ${zone})`,
+    part: (moment, part, zone) =>
+      PARTS[part](
+        zone ? sql`CONVERT_TZ(${moment}, '+00:00', ${zone})` : moment,
+      ),
     isoText: IsoText,
     toEpochMs: ToEpochMs,
     fromEpochMs: FromEpochMs,

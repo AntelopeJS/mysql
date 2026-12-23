@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type {
   QueryStage,
   QueryValue,
@@ -34,7 +33,7 @@ import {
   StageOperand,
 } from "./member";
 import type { Dialect } from "../../dialect";
-import { IsBoolean, IsNumber, IsString } from "./guards";
+import { Assert, IsBoolean, IsNumber, IsString } from "./guards";
 
 /** The JSON null every `null` in a query decodes to: the dialect's one fragment for it. */
 export function NullJson(dialect: Dialect): Compiled {
@@ -136,12 +135,50 @@ function DecodeArray(list: ListMember, context: DecodingContext): Compiled {
     const type = ArrayOf(UnifyAll(constant.map(ConstantType)));
     return JsonParam(context.dialect, constant, type);
   }
-  const items = list
-    .items()
-    .map((item) => DecodeValue(item, context) ?? NullJson(context.dialect));
-  const elem = UnifyAll(items.map((item) => item.type));
-  const parts = items.map((item) => Cast(context.dialect, item, OPAQUE).sql);
-  return { sql: context.dialect.sql.json.array(parts), type: ArrayOf(elem) };
+  return ListOf(
+    context.dialect,
+    list
+      .items()
+      .map((item) => DecodeValue(item, context) ?? NullJson(context.dialect)),
+  );
+}
+
+function ListOf(dialect: Dialect, values: readonly Compiled[]): Compiled {
+  const items = values.map((value) => Cast(dialect, value, OPAQUE).sql);
+  return {
+    sql: dialect.sql.json.array(items),
+    type: ArrayOf(UnifyAll(values.map((value) => value.type))),
+    parts: { values, rebuild: (others) => ListOf(dialect, others) },
+  };
+}
+
+function RecordOf(
+  dialect: Dialect,
+  names: readonly string[],
+  values: readonly Compiled[],
+): Compiled {
+  const members = values.map((value, index): [string, Compiled["sql"]] => [
+    names[index],
+    Cast(dialect, value, OPAQUE).sql,
+  ]);
+  const record: Compiled = {
+    sql: dialect.sql.json.object(members),
+    type: JsonOf(
+      Object.fromEntries(
+        values.map((value, index) => [names[index], value.type]),
+      ),
+    ),
+  };
+  return names.length === 0
+    ? record
+    : {
+        ...record,
+        parts: {
+          names,
+          values,
+          rebuild: (others) => RecordOf(dialect, names, others),
+        },
+      };
 }
 
 /** A document built from named members, each read as JSON; an absent member is left out. */
@@ -149,20 +186,16 @@ function DecodeEntries(
   entries: [string, Member][],
   context: DecodingContext,
 ): Compiled {
-  const parts: [string, Compiled["sql"]][] = [];
-  const keyTypes: Record<string, SqlType> = {};
+  const names: string[] = [];
+  const values: Compiled[] = [];
   for (const [name, item] of entries) {
-    const compiled = DecodeValue(item, context);
-    if (!compiled) {
-      continue;
+    const compiled = DecodeValue(item, context) ?? context.undefinedMember;
+    if (compiled) {
+      names.push(name);
+      values.push(compiled);
     }
-    parts.push([name, Cast(context.dialect, compiled, OPAQUE).sql]);
-    keyTypes[name] = compiled.type;
   }
-  return {
-    sql: context.dialect.sql.json.object(parts),
-    type: JsonOf(keyTypes),
-  };
+  return RecordOf(context.dialect, names, values);
 }
 
 const FUNCTION_STAGE = "func";
@@ -202,7 +235,10 @@ export function RecordedLambda(
   index: number,
 ): RecordedFunction {
   const lambda = StageOperand(stage, index);
-  assert(IsLambdaStage(lambda), `Stage '${stage.stage}' requires a callback`);
+  Assert(
+    IsLambdaStage(lambda),
+    () => `Stage '${stage.stage}' requires a callback`,
+  );
   return lambda;
 }
 

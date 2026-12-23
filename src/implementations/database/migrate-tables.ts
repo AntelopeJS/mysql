@@ -1,12 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Logger } from "../../logger";
-import { GetDialect, type Row } from "../../connection";
+import { GetDialect, PoolGeneration, type Row } from "../../connection";
+import { TableLabel } from "../../dialect/names";
 import type { MigrationMode } from "../../config";
 import type { Sql } from "../../statement";
-import type { DdlSyntax, Dialect, RowKey } from "../../dialect";
+import type { Dialect, ObservedTable, RowKey } from "../../dialect";
 import { Observe } from "./observe";
-import type { DeclaredColumn, TablePlan } from "./plan";
+import type { TablePlan } from "./plan";
 import { RegistryStatements, SchemaKey } from "./registry";
 import { NextTableStep, type TableStep } from "./convergence";
 import { ApplyTriggerSwap } from "./change-log";
@@ -27,8 +28,16 @@ export interface TableConvergence {
   readonly warnings: readonly string[];
 }
 
+type BackfillStep = Extract<TableStep, { kind: "backfill" }>;
+
 /** How a step ended: applied, found already done, or blocked by a lock it may get later. */
 type Outcome = "applied" | "done" | "lockTimeout";
+
+/** A table's plan and what the catalog held of it when the phase began. */
+export interface PlannedAndFound {
+  readonly plan: TablePlan;
+  readonly observed: ObservedTable | undefined;
+}
 
 const warned = new Set<string>();
 
@@ -38,7 +47,7 @@ function Describe(cause: unknown): string {
 
 function StepError(plan: TablePlan, step: TableStep, cause: unknown): Error {
   return new Error(
-    `Converging table '${plan.table}' of '${plan.schemaId}.${plan.tableId}' failed at ${step.kind} '${step.target}': ${Describe(cause)}`,
+    `Converging table '${TableLabel(plan)}' of '${plan.schemaId}.${plan.tableId}' failed at ${step.kind} '${step.target}': ${Describe(cause)}`,
     { cause },
   );
 }
@@ -58,31 +67,29 @@ function RowKeyOf(row: Row): RowKey {
  */
 async function Backfill(
   session: ConvergenceSession,
-  dialect: Dialect,
-  table: string,
-  column: DeclaredColumn,
+  plan: TablePlan,
+  step: BackfillStep,
 ): Promise<void> {
-  await session.apply(dialect.capture.markMoves);
+  await session.apply(step.moves.begin);
   try {
-    await BackfillChunks(session, dialect.ddl, table, column);
+    await BackfillChunks(session, plan, step);
   } finally {
-    await session.apply(dialect.capture.unmarkMoves);
+    await session.apply(step.moves.end);
   }
 }
 
 async function BackfillChunks(
   session: ConvergenceSession,
-  ddl: DdlSyntax,
-  table: string,
-  column: DeclaredColumn,
+  plan: TablePlan,
+  { moves, column }: BackfillStep,
 ): Promise<void> {
   let after: RowKey | undefined;
   for (;;) {
     const [bound] = await session.read(
-      ddl.backfillBound(table, after, BACKFILL_CHUNK_ROWS),
+      moves.bound(plan, after, BACKFILL_CHUNK_ROWS),
     );
     const through = bound ? RowKeyOf(bound) : undefined;
-    await session.write(ddl.backfillChunk(table, column, after, through));
+    await session.write(moves.chunk(plan, column, after, through));
     if (!through) {
       return;
     }
@@ -97,14 +104,16 @@ async function Run(
 ): Promise<void> {
   switch (step.kind) {
     case "backfill":
-      await Backfill(session, GetDialect(), plan.table, step.column);
+      await Backfill(session, plan, step);
       await session.apply(step.settle);
       return;
     case "swapTriggers":
       await ApplyTriggerSwap(session, step.swap);
       return;
     default:
-      await session.apply(step.sql);
+      for (const statement of step.statements) {
+        await session.apply(statement);
+      }
   }
 }
 
@@ -117,6 +126,9 @@ async function Attempt(
     await Run(session, plan, step);
     return "applied";
   } catch (err) {
+    if (GetDialect().ddl.transactional) {
+      throw StepError(plan, step, err);
+    }
     const failure = FailureOf(err);
     if (failure === "lockTimeout") {
       return "lockTimeout";
@@ -132,18 +144,18 @@ async function Attempt(
  * Brings one table in line with its plan, one step at a time, reading the catalog again before
  * each: whatever a crash or another process left, the next step is planned from what is there. A
  * step that timed out on a lock is tried again after a pause, up to {@link LOCK_ATTEMPTS} times; a
- * step whose object already exists, or is already gone, counts as done.
+ * step whose object already exists, or is already gone, counts as done. Inside one transaction no
+ * statement can follow a failed one, so there every failure ends the transaction.
  */
 export async function ConvergeTable(
   session: ConvergenceSession,
-  plan: TablePlan,
+  { plan, observed: found }: PlannedAndFound,
   mode: MigrationMode,
 ): Promise<TableConvergence> {
   let steps = 0;
   let attempts = 0;
   let previous: string | undefined;
-  for (;;) {
-    const observed = await Observe(session, plan.table);
+  for (let observed = found; ; observed = await Observe(session, plan)) {
     const { step, warnings } = NextTableStep(
       GetDialect(),
       mode,
@@ -201,6 +213,51 @@ export async function ApplyRegistry(
   }
 }
 
+/** The bootstrap of the registry on one pool, which every later registration on that pool shares. */
+interface Bootstrap {
+  readonly generation: number | undefined;
+  readonly done: Promise<void>;
+}
+
+let bootstrap: Bootstrap | undefined;
+
+/**
+ * Creates the registry once per pool, in a transaction of its own, on an engine whose DDL is
+ * transactional: one process at a time, since two that replace a function at once fail. A bootstrap
+ * that failed is forgotten, so the next registration tries again.
+ */
+function EnsureRegistry(dialect: Dialect): Promise<void> {
+  const generation = PoolGeneration();
+  if (bootstrap && bootstrap.generation === generation) {
+    return bootstrap.done;
+  }
+  const { namespace, table } = dialect.names.instances;
+  const done = WithTablesLock(namespace ?? table, async (session) => {
+    for (const statement of RegistryStatements(dialect)) {
+      await session.apply(statement);
+    }
+  });
+  const started: Bootstrap = { generation, done };
+  bootstrap = started;
+  done.catch(() => {
+    if (bootstrap === started) {
+      bootstrap = undefined;
+    }
+  });
+  return done;
+}
+
+/** The tables the phase alters rather than creates, as their plans and the catalog say before it starts. */
+function Altered(
+  dialect: Dialect,
+  mode: MigrationMode,
+  tables: readonly PlannedAndFound[],
+): TablePlan[] {
+  return tables.flatMap(({ plan, observed }) =>
+    observed && NextTableStep(dialect, mode, plan, observed).step ? [plan] : [],
+  );
+}
+
 function WarnOnce(warnings: readonly string[]): void {
   for (const warning of warnings) {
     if (!warned.has(warning)) {
@@ -214,19 +271,42 @@ function WarnOnce(warnings: readonly string[]): void {
  * Brings a registered schema's tables and columns in line with their plans, backfills included;
  * the readiness gate opens when this resolves. The module's registry objects are created first.
  * Processes take turns per schema through its tables lock.
+ *
+ * Definitions of one schema may follow each other faster than they converge. `isCurrent` is asked
+ * once the lock is held, and a definition replaced by then changes nothing: under `destructive` it
+ * would drop the columns its replacement still declares.
  */
 export async function ConvergeTables(
   schemaId: string,
   plans: readonly TablePlan[],
   mode: MigrationMode,
+  isCurrent: () => boolean,
 ): Promise<void> {
-  const report = await WithTablesLock(SchemaKey(schemaId), async (session) => {
-    const dialect = GetDialect();
-    await ApplyRegistry(dialect, session, RegistryStatements(dialect));
+  const dialect = GetDialect();
+  const { transactional, createNamespace } = dialect.ddl;
+  const schemaKey = SchemaKey(schemaId);
+  if (transactional) {
+    await EnsureRegistry(dialect);
+  }
+  const report = await WithTablesLock(schemaKey, async (session, claim) => {
     let steps = 0;
     const warnings: string[] = [];
+    if (!isCurrent()) {
+      return { steps, warnings };
+    }
+    if (!transactional) {
+      await ApplyRegistry(dialect, session, RegistryStatements(dialect));
+    }
+    const tables: PlannedAndFound[] = [];
     for (const plan of plans) {
-      const table = await ConvergeTable(session, plan, mode);
+      tables.push({ plan, observed: await Observe(session, plan) });
+    }
+    await claim(Altered(dialect, mode, tables));
+    if (createNamespace) {
+      await session.apply(createNamespace(schemaKey));
+    }
+    for (const found of tables) {
+      const table = await ConvergeTable(session, found, mode);
       steps += table.steps;
       warnings.push(...table.warnings);
     }

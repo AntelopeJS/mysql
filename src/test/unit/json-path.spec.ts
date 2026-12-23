@@ -1,6 +1,7 @@
 import { expect } from "chai";
 
-import { Bind, ident } from "../../statement";
+import { ident } from "../../statement";
+import { Bind } from "../bind";
 import { DIALECTS } from "../../dialect";
 import { Compile, Root } from "./pipeline-fixture";
 import { Occurrences } from "./expression-fixture";

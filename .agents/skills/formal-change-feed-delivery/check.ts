@@ -179,11 +179,12 @@ async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run 
   })();
   startWriters(server, scenario, changes, start);
   const dialect = DIALECTS.mysql;
+  const { numbering } = dialect.capture;
   for (let n = 1; n <= scenario.ticks; n += 1) {
     start(`tick ${n}`, async () => {
       const session = server.session(`tick ${n}`);
-      if ((await ReadFrontier(session, dialect)).pending) {
-        await Sequence(session, dialect, "skip");
+      if ((await ReadFrontier(session, numbering)).pending) {
+        await Sequence(session, numbering, "skip");
       }
     });
   }
@@ -195,7 +196,7 @@ async function runScenario(schedule: Schedule, scenario: Scenario): Promise<Run 
   const wake = () => server.wakeStep(probe);
   let drained = await schedule.drain(wake);
   if (drained === "settled") {
-    start("final sequencer", () => Sequence(server.session("final sequencer"), dialect, "wait"));
+    start("final sequencer", () => Sequence(server.session("final sequencer"), numbering, "wait"));
     drained = await schedule.drain(wake);
   }
   await CloseOneFeed(reqId);

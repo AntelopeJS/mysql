@@ -1,9 +1,9 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { ident, param, sql } from "../statement";
+import { param, sql } from "../statement";
 import { GetDialect, Read } from "../connection";
-import { PhysicalTable, Run } from "./tables";
+import { LogsWholeRows, Run, StoredTable } from "./tables";
 import {
   Delivered,
   DeliveredRow,
@@ -23,7 +23,7 @@ function Nested(levels: number): Nest {
   return value;
 }
 
-/** The most levels this suite nests a value to: MySQL refuses a 101st. */
+/** The most levels this suite nests a value to: MySQL refuses a 101st, PostgreSQL holds it. */
 const MOST_LEVELS = 100;
 
 /**
@@ -42,7 +42,10 @@ async function Depths() {
 
 async function Nests(levels: number): Promise<boolean> {
   const text = `${"[".repeat(levels)}${"]".repeat(levels)}`;
-  const [row] = await Read(sql`SELECT JSON_VALID(${param(text)}) AS valid`);
+  const isBuilt = LogsWholeRows()
+    ? sql`(${GetDialect().sql.json.parse(param(text))} IS NOT NULL)::int`
+    : sql`JSON_VALID(${param(text)})`;
+  const [row] = await Read(sql`SELECT ${isBuilt} AS valid`);
   return Number(row.get("valid")) === 1;
 }
 
@@ -134,7 +137,7 @@ describe("a watched table holding JSON as deep as the server stores it", functio
     await rows.insert({ _id: "hollow" }).run();
     const feed = await Opened(rows, "hollow-probe");
     await feed.return?.();
-    const table = ident(PhysicalTable("feeds-depth", "stored"));
+    const table = StoredTable("feeds-depth", "stored");
     const limit = depths.inColumn;
     for (const levels of [limit - 2, limit - 1, limit]) {
       const hollow = `${"[".repeat(levels)}${"]".repeat(levels)}`;
@@ -287,7 +290,7 @@ describe("a change feed reaching a document deeper than the server builds", func
         "newValue.w.x.n",
         "🦌 deep",
       );
-      if (!GetDialect().capture.warnings) {
+      if (!GetDialect().capture.warnings && !(await Builds(MOST_LEVELS + 1))) {
         expect(await Settled(feed.next())).to.match(ENDED);
       }
     } finally {

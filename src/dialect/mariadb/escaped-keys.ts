@@ -1,5 +1,13 @@
-import type { EscapedKeys, MemberPath } from "../mysql";
-import { Bind, type Sql, ident, join, lit, sql } from "../../statement";
+import { type EscapedKeys, type MemberPath, SPELLING } from "../mysql";
+import {
+  Bind,
+  Identity,
+  type Sql,
+  ident,
+  join,
+  lit,
+  sql,
+} from "../../statement";
 import { BINARY_COLLATION, Json } from "./json-text";
 
 /** A backslash, which every escaped key is spelled with. */
@@ -84,7 +92,7 @@ function OnDocument(
   read: (held: Sql) => Sql,
   wrap: (held: Sql) => Sql = (held) => held,
 ): Sql {
-  if (COLUMN_REFERENCE.test(Bind(document).sql)) {
+  if (COLUMN_REFERENCE.test(Bind(document, SPELLING).sql)) {
     return read(document);
   }
   const held = sql`JSON_TABLE(${document}, '$' COLUMNS (${HELD_COLUMN} JSON PATH '$')) AS ${HELD_DOCUMENT}`;
@@ -136,7 +144,7 @@ export const ESCAPED_KEYS: EscapedKeys = {
     const tables = [
       sql`JSON_TABLE(JSON_QUOTE(${key}), '$' COLUMNS (${KEY_COLUMN} LONGTEXT COLLATE ${ident(BINARY_COLLATION)} PATH '$')) AS ${HELD_KEY}`,
     ];
-    const chained = Bind(document).sql.includes(Bind(HELD_KEY).sql);
+    const chained = Identity(document).includes(Identity(HELD_KEY));
     if (chained) {
       tables.push(
         sql`JSON_TABLE(${document}, '$' COLUMNS (${HELD_COLUMN} JSON PATH '$')) AS ${HELD_DOCUMENT}`,

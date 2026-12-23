@@ -1,11 +1,14 @@
 import { expect } from "chai";
 import { type RowDataPacket, createConnection } from "mysql2/promise";
+import { Client } from "pg";
 import type { AtomicUpdate } from "@antelopejs/interface-database/atomic";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { Table } from "@antelopejs/interface-database/selection";
 
 import { GetOptions } from "../config";
-import { PhysicalTable } from "./tables";
+import { IsDocument } from "../implementations/database/guards";
+import { OnPostgres } from "./native-sql";
+import { PhysicalName, PhysicalTable } from "./tables";
 import { QUIET_MS, SettlesWithin } from "./watch";
 
 /**
@@ -69,11 +72,52 @@ function Rows(): Table<Doc> {
   return schema.instance().table("rows");
 }
 
+/** Reads every `-0` in a value as `0`, in place. */
+function Unsigned<T extends object>(value: T): T {
+  const entries: [string, unknown][] = Object.entries(value);
+  for (const [key, held] of entries) {
+    if (held === 0) {
+      Object.assign(value, { [key]: 0 });
+    } else if (Array.isArray(held) || IsDocument(held)) {
+      Unsigned(held);
+    }
+  }
+  return value;
+}
+
+/**
+ * Values as the engine keeps them. PostgreSQL's `jsonb` has no negative zero, so `-0` reads back as
+ * `0` there, which JSON text spells it already.
+ */
+function Kept<T extends object>(values: T): T {
+  const zeroed: T = structuredClone(values);
+  return OnPostgres() ? Unsigned(zeroed) : zeroed;
+}
+
+/** {@link Printed} on PostgreSQL. */
+async function PrintedByPostgres(id: string): Promise<string> {
+  const { namespace, table } = PhysicalName("doubles", "rows");
+  const client = new Client({ connectionString: GetOptions().url });
+  await client.connect();
+  try {
+    const { rows } = await client.query<{ doc: string }>(
+      `SELECT (_extra || jsonb_build_object('n', n, 'nums', nums, 'meta', meta))::text AS doc FROM "${namespace}"."${table}" WHERE _instance = '' AND _id = $1`,
+      [id],
+    );
+    return String(rows[0]?.doc);
+  } finally {
+    await client.end();
+  }
+}
+
 /**
  * The row as the server prints it, its declared columns beside its undeclared keys, read by the
  * plain driver rather than by the adapter. The server prints each double it holds exactly.
  */
 async function Printed(id: string): Promise<string> {
+  if (OnPostgres()) {
+    return PrintedByPostgres(id);
+  }
   const connection = await createConnection(GetOptions().url);
   try {
     const [rows] = await connection.query<RowDataPacket[]>(
@@ -97,22 +141,26 @@ describe("a double written into JSON", function () {
     await Rows()
       .insert({ _id: "inserted", ...WRITTEN })
       .run();
-    expect(await Rows().get("inserted").run()).to.deep.include(WRITTEN);
-    expect(JSON.parse(await Printed("inserted"))).to.deep.include(WRITTEN);
+    expect(await Rows().get("inserted").run()).to.deep.include(Kept(WRITTEN));
+    expect(JSON.parse(await Printed("inserted"))).to.deep.include(
+      Kept(WRITTEN),
+    );
   });
 
   it("is stored exactly by an update", async () => {
     await Rows().insert({ _id: "updated" }).run();
     expect(await Rows().get("updated").update(WRITTEN).run()).to.equal(1);
-    expect(await Rows().get("updated").run()).to.deep.include(WRITTEN);
-    expect(JSON.parse(await Printed("updated"))).to.deep.include(WRITTEN);
+    expect(await Rows().get("updated").run()).to.deep.include(Kept(WRITTEN));
+    expect(JSON.parse(await Printed("updated"))).to.deep.include(Kept(WRITTEN));
   });
 
   it("is stored exactly by a replace", async () => {
     await Rows().insert({ _id: "replaced", label: "before" }).run();
     expect(await Rows().get("replaced").replace(WRITTEN).run()).to.equal(1);
-    expect(await Rows().get("replaced").run()).to.deep.include(WRITTEN);
-    expect(JSON.parse(await Printed("replaced"))).to.deep.include(WRITTEN);
+    expect(await Rows().get("replaced").run()).to.deep.include(Kept(WRITTEN));
+    expect(JSON.parse(await Printed("replaced"))).to.deep.include(
+      Kept(WRITTEN),
+    );
   });
 
   for (const conflict of ["update", "replace"] as const) {
@@ -121,8 +169,10 @@ describe("a double written into JSON", function () {
       await Rows()
         .insert({ _id: conflict, ...WRITTEN }, { conflict })
         .run();
-      expect(await Rows().get(conflict).run()).to.deep.include(WRITTEN);
-      expect(JSON.parse(await Printed(conflict))).to.deep.include(WRITTEN);
+      expect(await Rows().get(conflict).run()).to.deep.include(Kept(WRITTEN));
+      expect(JSON.parse(await Printed(conflict))).to.deep.include(
+        Kept(WRITTEN),
+      );
     });
   }
 
@@ -137,7 +187,7 @@ describe("a double written into JSON", function () {
       }))
       .run();
     expect(updated).to.equal(1);
-    const computed = { ...WRITTEN, copied: DOUBLES, mapped: DOUBLES };
+    const computed = Kept({ ...WRITTEN, copied: DOUBLES, mapped: DOUBLES });
     expect(await Rows().get("mapped").run()).to.deep.include(computed);
     expect(JSON.parse(await Printed("mapped"))).to.deep.include(computed);
   });
@@ -154,8 +204,8 @@ describe("a double written into JSON", function () {
     expect(await Rows().atomicMutation("atomic", update).run()).to.equal(
       "applied",
     );
-    expect(await Rows().get("atomic").run()).to.deep.include(WRITTEN);
-    expect(JSON.parse(await Printed("atomic"))).to.deep.include(WRITTEN);
+    expect(await Rows().get("atomic").run()).to.deep.include(Kept(WRITTEN));
+    expect(JSON.parse(await Printed("atomic"))).to.deep.include(Kept(WRITTEN));
   });
 });
 
@@ -196,10 +246,10 @@ describe("a double read back from JSON", function () {
           .map((row) => row.key("one")),
       }))
       .run();
-    expect(walked).to.deep.equal(DOUBLES);
-    expect(group?.all).to.have.deep.members(DOUBLES);
+    expect(walked).to.deep.equal(Kept(DOUBLES));
+    expect(group?.all).to.have.deep.members(Kept(DOUBLES));
     expect(group?.distinct).to.have.deep.members(DEDUPED);
-    expect(nested?.ones).to.deep.equal(DOUBLES);
+    expect(nested?.ones).to.deep.equal(Kept(DOUBLES));
   });
 
   it("is delivered exactly by a change feed", async () => {
@@ -221,7 +271,7 @@ describe("a double read back from JSON", function () {
           ? expect.fail("the feed ended")
           : step.value.newValue;
       }
-      expect(delivered).to.deep.include(WRITTEN);
+      expect(delivered).to.deep.include(Kept(WRITTEN));
     } finally {
       await feed.return?.();
     }

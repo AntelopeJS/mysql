@@ -1,4 +1,4 @@
-import type { RowSyntax } from "../sql-types";
+import type { RowSyntax } from "../sql-row-types";
 import { type Sql, ident, param, sql } from "../../statement";
 import { type Flavour, type Held, HeldRead } from "./flavour";
 
@@ -48,9 +48,7 @@ function Lookup(flavour: Flavour): RowSyntax["lookup"] {
  * MariaDB merges a derived table that holds no row bound, and 11.8 ignores the `NO_MERGE` hint, so
  * a bound that keeps every row keeps it unmerged.
  */
-function Unmerged(select: Sql): Sql {
-  return sql`${select} LIMIT ${NO_LIMIT}`;
-}
+const EVERY_ROW = sql`LIMIT ${NO_LIMIT}`;
 
 /** MariaDB keys a derived table on an equality that reads its column bare, and on nothing else. */
 function Unindexed(column: Sql): Sql {
@@ -60,13 +58,24 @@ function Unindexed(column: Sql): Sql {
 export function RowsOf(flavour: Flavour): RowSyntax {
   const rows: RowSyntax = {
     nullSafeEqual: (left, right) => sql`(${left} <=> ${right})`,
+    alwaysReading: (value) => sql`(${value} <=> ${value})`,
     limit: Limit,
-    materialize: (alias) => sql`/*+ NO_MERGE(${ident(alias)}) */`,
     lookup: Lookup(flavour),
+    among: {
+      test: (value, rows) => sql`(${value} IN ${rows})`,
+      needsIndex: true,
+      ordersById: true,
+    },
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
+    nullFields: "absent",
     returning: flavour.returning,
     aggregatesGroupTerms: flavour.aggregatesGroupTerms,
+    countsDistinct: true,
+    termOfGroup: (term) => sql`MIN(${term})`,
+    anyRow: (condition) => sql`(MAX(${condition}) = 1)`,
+    aggregateOf: (call, operand, kept) =>
+      call(sql`CASE WHEN ${kept} THEN ${operand} END`),
     hold: (value, alias) => {
       const held: Held = { name: "value", value, kind: "json" };
       return {
@@ -86,8 +95,9 @@ export function RowsOf(flavour: Flavour): RowSyntax {
   return nestedLoop
     ? {
         ...rows,
+        fence: { clause: EVERY_ROW, streams: false },
         keyedJoin: {
-          unmerged: Unmerged,
+          unmerged: (select) => sql`${select} ${EVERY_ROW}`,
           unindexed: Unindexed,
           jsonHash: nestedLoop.jsonHash,
         },

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 
+import { OnPostgres } from "./native-sql";
 import { First, ValueStageTable } from "./value-stage-table";
 
 const table = ValueStageTable("value-stages-container");
@@ -82,6 +83,32 @@ describe("The array stages", function () {
           .run(),
       ),
       { count: 3, empty: true, notEmpty: false, scalar: null, object: null },
+    );
+  });
+
+  it("drop the named keys of an object, and answer NULL for a scalar", async () => {
+    assert.deepEqual(await First(table.rows().key("meta").without("b").run()), {
+      a: 1,
+      empty: null,
+    });
+    assert.equal(
+      await First(
+        table
+          .rows()
+          .key("name")
+          .cast<Record<string, string>>()
+          .without("a")
+          .run(),
+      ),
+      null,
+    );
+  });
+
+  it("drop the elements equal to a name from an array on PostgreSQL, and answer NULL on the other engines", async () => {
+    const tags = table.rows().key("tags").cast<Record<string, string>>();
+    assert.deepEqual(
+      await First(tags.without("a", "z").run()),
+      OnPostgres() ? ["b", "c"] : null,
     );
   });
 
@@ -169,7 +196,7 @@ describe("The array stages that read each element", function () {
     );
   });
 
-  it("find in a value that is not a list only that value itself, as MySQL's MEMBER OF does", async () => {
+  it("find in a value that is not a list only that value itself, as MySQL's MEMBER OF does, and nothing on PostgreSQL", async () => {
     assert.deepEqual(
       await First(
         table
@@ -185,7 +212,7 @@ describe("The array stages that read each element", function () {
           }))
           .run(),
       ),
-      { scalar: true, other: false, object: true },
+      { scalar: !OnPostgres(), other: false, object: !OnPostgres() },
     );
   });
 

@@ -5,7 +5,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { GetDialect, Read } from "../connection";
 import { ident, param, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 import { HandedOver, InBatchesOfOne } from "./batches";
 import type { Nest } from "./watch";
 
@@ -149,7 +149,7 @@ async function KeysAfterMerges(): Promise<string[] | undefined> {
 async function MergedEscaped(): Promise<(string[] | undefined)[]> {
   await Table("bare").insert({ _id: "single" }).run();
   await Run(
-    sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "bare"))} SET ${ident("_extra")} = ${param('{"o": {"\\u00e9": "g"}, "p": {"é": "x"}}')} WHERE ${ident("_id")} = 'single'`,
+    sql`UPDATE ${StoredTable(SCHEMA_ID, "bare")} SET ${ident("_extra")} = ${param('{"o": {"\\u00e9": "g"}, "p": {"é": "x"}}')} WHERE ${ident("_id")} = 'single'`,
   );
   await Table("bare")
     .get("single")
@@ -218,7 +218,7 @@ function Levels(value: Nest | undefined): number {
 /** Stores `rows` in `deep`. */
 async function StoreDeep(rows: readonly DeepRow[]): Promise<void> {
   const deep = schema.instance(DEEP_INSTANCE).table("deep");
-  const table = ident(PhysicalTable(SCHEMA_ID, "deep"));
+  const table = StoredTable(SCHEMA_ID, "deep");
   await deep.insert(rows.map(({ _id }) => ({ _id }))).run();
   for (const { _id, levels, extra } of rows) {
     await Run(
@@ -365,7 +365,7 @@ describe("an object that names one key twice", function () {
         .run();
       for (const id of IDS) {
         await Run(
-          sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, table))} SET ${ident("_extra")} = ${param(STORED[id])} WHERE ${ident("_id")} = ${param(id)}`,
+          sql`UPDATE ${StoredTable(SCHEMA_ID, table)} SET ${ident("_extra")} = ${param(STORED[id])} WHERE ${ident("_id")} = ${param(id)}`,
         );
       }
     }

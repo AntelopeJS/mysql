@@ -1,4 +1,4 @@
-import { type Flavour, type Held, FamilyDialect } from "../mysql";
+import { type Flavour, type Held, FamilyDialect, SPELLING } from "../mysql";
 import type {
   CollectedRows,
   HashRow,
@@ -58,7 +58,7 @@ const WRITES =
  * as it is on MySQL, whose `max_execution_time` bounds `SELECT` alone.
  */
 function Uncapped(statement: Sql): Sql {
-  return WRITES.test(Bind(statement).sql)
+  return WRITES.test(Bind(statement, SPELLING).sql)
     ? sql`SET STATEMENT max_statement_time = 0 FOR ${statement}`
     : statement;
 }
@@ -102,6 +102,19 @@ function Includes(array: Sql, element: Sql): Sql {
 }
 
 /**
+ * The elements of the rows a condition keeps. `JSON_ARRAYAGG` keeps an element per row, where
+ * `GROUP_CONCAT` leaves a SQL NULL out. An absent element is spelled with a space, so a dedup tells
+ * it from a JSON null.
+ */
+function CollectKept(element: Sql, distinct: boolean, kept: Sql): Sql {
+  const text = sql`CASE WHEN ${kept} THEN COALESCE(${DedupText(element)}, ' null') END`;
+  const elements = distinct ? sql`DISTINCT ${text}` : text;
+  return Json(
+    sql`CONCAT('[', COALESCE(GROUP_CONCAT(${elements} SEPARATOR ','), ''), ']')`,
+  );
+}
+
+/**
  * `JSON_ARRAYAGG` takes an order on MariaDB. A dedup keeps one element per text and one absent
  * element, apart from a JSON null, as MySQL's does; MariaDB keeps an object's keys in the order they
  * were written, so two objects that differ only in that order are both kept.
@@ -110,7 +123,11 @@ function Collect(
   element: Sql,
   ordinal: Sql | undefined,
   distinct: boolean,
+  kept?: Sql,
 ): Sql {
+  if (kept) {
+    return CollectKept(element, distinct, kept);
+  }
   if (distinct) {
     return sql`COALESCE(JSON_ARRAYAGG(DISTINCT ${element}), JSON_ARRAY())`;
   }

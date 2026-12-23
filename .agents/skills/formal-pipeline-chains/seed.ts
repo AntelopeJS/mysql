@@ -2,6 +2,7 @@ import "@antelopejs/interface-database/query";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { Table } from "@antelopejs/interface-database/selection";
 
+import { ON_POSTGRES } from "./engine";
 import type { Doc, Tables } from "./model";
 
 export interface Item {
@@ -95,6 +96,14 @@ export const OWNERS: readonly Owner[] = [
   { _id: "o5", take: 9, label: "L9" },
 ];
 
+/**
+ * An item as the module answers a row of the table itself, where PostgreSQL reads a declared field
+ * that holds no value as `null`. A row read into a document lacks the field on every engine.
+ */
+export function AsRow(item: Doc): Doc {
+  return ON_POSTGRES ? { kind: null, ownerId: null, refs: null, ...item } : item;
+}
+
 function Plain(rows: readonly (Item | Owner)[]): Doc[] {
   return rows.map((row) => ({ ...row }));
 }
@@ -103,6 +112,7 @@ export const TABLES: Tables = {
   items: Plain(ITEMS),
   extras: Plain(EXTRAS),
   owners: Plain(OWNERS),
+  absentLast: ON_POSTGRES,
 };
 
 /** A schema of its own with the three tables, so two suites never read each other's rows. */

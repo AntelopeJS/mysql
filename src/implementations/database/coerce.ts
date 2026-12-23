@@ -258,7 +258,8 @@ function TextsOf(
     return value.texts;
   }
   const path = value.path;
-  return path && [dialect.sql.json.memberText(path.document, ...path.path)];
+  const texts = dialect.sql.json.texts;
+  return path && texts && [texts.member(path.document, ...path.path)];
 }
 
 /** A JSON value's default, with the value held at `alias` so the statement evaluates it once. */
@@ -277,7 +278,7 @@ function DefaultedTexts(
   }
   const value = TextsOf(dialect, pair.left);
   const def = TextsOf(dialect, pair.right);
-  return value && def && dialect.sql.json.defaultTexts(value, def);
+  return value && def && dialect.sql.json.texts?.orDefault(value, def);
 }
 
 /**

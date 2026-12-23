@@ -24,6 +24,7 @@ import {
   ServesCrossInstance,
   type TablePlan,
 } from "./plan";
+import { Assert } from "./guards";
 
 /** Told the name a `CROSS_INSTANCE` read scans a table by. */
 export type CrossInstanceScanNotice = (indexId: string) => void;
@@ -63,9 +64,15 @@ function RefusedIndexWarning(schemaId: string, refusal: IndexRefusal): string {
 }
 
 /** The declared indexes of a table no unprefixed physical index backs. */
-function UnservedIndexes(table: TableDefinition): Set<string> {
+function UnservedIndexes(
+  table: TableDefinition,
+  model: TableModel,
+): Set<string> {
+  const dialect = GetDialect();
   const indexes = Object.entries(table.indexes ?? {});
-  const unserved = indexes.filter(([, index]) => !ServesCrossInstance(index));
+  const unserved = indexes.filter(
+    ([indexId, index]) => !ServesCrossInstance(indexId, index, model, dialect),
+  );
   return new Set(unserved.map(([indexId]) => indexId));
 }
 
@@ -86,10 +93,18 @@ function ScanNotice(
   };
 }
 
-function SchemaScanNotices(schemaId: string, schema: SchemaDefinition) {
+function SchemaScanNotices(
+  schemaId: string,
+  schema: SchemaDefinition,
+  model: SchemaModel,
+) {
   const notices: TableScanNotices = {};
   for (const [tableId, table] of Object.entries(schema)) {
-    notices[tableId] = ScanNotice(schemaId, tableId, UnservedIndexes(table));
+    notices[tableId] = ScanNotice(
+      schemaId,
+      tableId,
+      UnservedIndexes(table, model[tableId]),
+    );
   }
   return notices;
 }
@@ -108,6 +123,8 @@ function ExternalPlan(schemaId: string, tableId: string): TablePlan {
     table: tableId,
     columns: [],
     keyColumns: [],
+    valueKeys: [],
+    elementColumns: [],
     indexes: [],
   };
 }
@@ -151,13 +168,16 @@ function Converged(schemaId: string, registration: Unconverged): void {
  * index the engine cannot build is reported once and left out; every other refusal fails the
  * registration with its reason. The registration has converged once its index phase has ended
  * without a disconnect stopping it.
+ *
+ * A registration that a later one replaced meanwhile converges nothing, and settles as the later one
+ * does: the queries waiting for it read the current shape, and may find none of its tables before then.
  */
 async function initialize(
   schemaId: string,
   schema: SchemaDefinition,
   registration: Unconverged,
 ) {
-  const model = ParseSchema(schemaId, schema);
+  const model = ParseSchema(schemaId, schema, () => GetDialect().names);
   if (IsExternal()) {
     await InitializeExternal(schemaId, schema, model);
     Converged(schemaId, registration);
@@ -165,7 +185,7 @@ async function initialize(
   }
   const planned = BuildSchemaPlan(schemaId, schema, model, {
     prefix: GetSchemaPrefix(),
-    session: GetDialect().session,
+    dialect: GetDialect(),
   });
   for (const refusal of planned.refusals) {
     Logger.Warn(RefusedIndexWarning(schemaId, refusal));
@@ -175,10 +195,12 @@ async function initialize(
     schemaId,
     new Map(planned.tables.map((plan) => [plan.tableId, plan])),
   );
-  scanNotices.set(schemaId, SchemaScanNotices(schemaId, schema));
-  await ConvergeTables(schemaId, planned.tables, GetOptions().migrations);
-  if (unconverged.get(schemaId) !== registration) {
-    return;
+  scanNotices.set(schemaId, SchemaScanNotices(schemaId, schema, model));
+  const isCurrent = () => unconverged.get(schemaId) === registration;
+  const { migrations } = GetOptions();
+  await ConvergeTables(schemaId, planned.tables, migrations, isCurrent);
+  if (!isCurrent()) {
+    return WaitForSchemaReady(schemaId);
   }
   SupersedeIndexBuilds(schemaId);
   const phase = BuildIndexes(schemaId, planned.tables);
@@ -288,29 +310,33 @@ export async function SettleRegistrations(): Promise<void> {
 
 export function GetSchema(schemaId: string): SchemaDefinition {
   const schema = definitions.get(schemaId);
-  assert(schema, MissingSchema(schemaId));
+  Assert(schema, () => MissingSchema(schemaId));
   return schema;
 }
 
 export function GetTable(schemaId: string, tableId: string): TableDefinition {
   const schema = GetSchema(schemaId);
-  assert(Object.hasOwn(schema, tableId), MissingTable(schemaId, tableId));
-  return schema[tableId];
+  if (Object.hasOwn(schema, tableId)) {
+    return schema[tableId];
+  }
+  return assert.fail(MissingTable(schemaId, tableId));
 }
 
 export function GetTableModel(schemaId: string, tableId: string): TableModel {
   const model = schemaModels.get(schemaId);
-  assert(model, MissingSchema(schemaId));
-  assert(Object.hasOwn(model, tableId), MissingTable(schemaId, tableId));
-  return model[tableId];
+  Assert(model, () => MissingSchema(schemaId));
+  if (Object.hasOwn(model, tableId)) {
+    return model[tableId];
+  }
+  return assert.fail(MissingTable(schemaId, tableId));
 }
 
 /** The physical plan of a registered table: its name, columns, key columns and indexes. */
 export function GetTablePlan(schemaId: string, tableId: string): TablePlan {
   const plans = schemaPlans.get(schemaId);
-  assert(plans, MissingSchema(schemaId));
+  Assert(plans, () => MissingSchema(schemaId));
   const plan = plans.get(tableId);
-  assert(plan, MissingTable(schemaId, tableId));
+  Assert(plan, () => MissingTable(schemaId, tableId));
   return plan;
 }
 
@@ -335,7 +361,10 @@ export function GetIndex(
   if (Object.hasOwn(indexes, indexId)) {
     return indexes[indexId];
   }
-  assert(!onlyIndex, `Unknown index '${indexId}' on '${schemaId}.${tableId}'`);
+  Assert(
+    !onlyIndex,
+    () => `Unknown index '${indexId}' on '${schemaId}.${tableId}'`,
+  );
   return { fields: [indexId] };
 }
 
@@ -345,9 +374,11 @@ export function GetCrossInstanceScanNotice(
   tableId: string,
 ): CrossInstanceScanNotice {
   const notices = scanNotices.get(schemaId);
-  assert(notices, MissingSchema(schemaId));
-  assert(Object.hasOwn(notices, tableId), MissingTable(schemaId, tableId));
-  return notices[tableId];
+  Assert(notices, () => MissingSchema(schemaId));
+  if (Object.hasOwn(notices, tableId)) {
+    return notices[tableId];
+  }
+  return assert.fail(MissingTable(schemaId, tableId));
 }
 
 /**
@@ -380,15 +411,19 @@ export async function WaitForUniqueIndexes(
   schemaId: string,
 ): Promise<readonly UnbuiltUniqueIndex[]> {
   for (;;) {
-    await WaitForSchemaReady(schemaId);
-    const gate = uniqueGates.get(schemaId);
+    const settled = WaitForSchemaReady(schemaId);
+    const registration = ready.get(schemaId);
+    await settled;
     try {
-      return (await gate)?.unbuilt ?? [];
+      const gate = await uniqueGates.get(schemaId);
+      if (ready.get(schemaId) === registration) {
+        return gate?.unbuilt ?? [];
+      }
     } catch (err) {
-      if (uniqueGates.get(schemaId) === gate) {
+      if (ready.get(schemaId) === registration) {
         throw err;
       }
-      assert(definitions.has(schemaId), UnregisteredWhileWaiting(schemaId));
     }
+    Assert(definitions.has(schemaId), () => UnregisteredWhileWaiting(schemaId));
   }
 }

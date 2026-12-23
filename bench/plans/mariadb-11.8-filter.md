@@ -1,6 +1,6 @@
 # MariaDB 11.8: Filter on equality
 
-The statements the module sent, from the server's own log, and their plans. Back to [RESULTS.md](../RESULTS.md).
+The statements the module sent, from the server's own log, and their plans. One sent again with other values is listed once. Back to [RESULTS.md](../RESULTS.md).
 
 <details><summary><code>filter:title:keys:bare</code>: declared index not used</summary>
 
@@ -11,14 +11,15 @@ SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`category`, `t0`.`title`, `t0`.`_extra
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | 96444 | 100 | Using where
+1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | 96434 | 100 | Using where
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | NULL | 96444 | 100000.00 | 100 | 0 | Using where
+1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | NULL | 96434 | 100100.00 | 100 | 0 | Using where
 ```
 
 </details>
+
 <details><summary><code>filter:title:keys:indexed</code>: declared index titleFr</summary>
 
 ```sql
@@ -36,6 +37,7 @@ id | select_type | table | type | possible_keys | key | key_len | ref | rows | r
 ```
 
 </details>
+
 <details><summary><code>filter:heading:keys:bare</code>: declared index not used</summary>
 
 ```sql
@@ -45,14 +47,15 @@ SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`category`, `t0`.`title`, `t0`.`_extra
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | 96444 | 100 | Using where
+1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | 96434 | 100 | Using where
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | NULL | 96444 | 100000.00 | 100 | 0 | Using where
+1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | NULL | 96434 | 100100.00 | 100 | 0 | Using where
 ```
 
 </details>
+
 <details><summary><code>filter:heading:keys:indexed</code>: declared index internalTitleFr</summary>
 
 ```sql
@@ -70,6 +73,7 @@ id | select_type | table | type | possible_keys | key | key_len | ref | rows | r
 ```
 
 </details>
+
 <details><summary><code>filter:heading:decorators:bare</code>: declared index not used</summary>
 
 ```sql
@@ -79,14 +83,15 @@ SELECT `t0`.`_id`, `t0`.`_instance`, `t0`.`category`, `t0`.`title`, `t0`.`_extra
 ```text
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
-1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | 96444 | 100 | Using where
+1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | 96434 | 100 | Using where
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
-1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | NULL | 96444 | 100000.00 | 100 | 0 | Using where
+1 | SIMPLE | t0 | ALL | PRIMARY | NULL | NULL | NULL | 96434 | 100100.00 | 100 | 0 | Using where
 ```
 
 </details>
+
 <details><summary><code>filter:heading:decorators:indexed</code>: declared index internalTitleFr</summary>
 
 ```sql

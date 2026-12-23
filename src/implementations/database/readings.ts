@@ -57,7 +57,7 @@ export const ORDERED_KINDS: Partial<Record<SqlType["kind"], SqlType>> = {
 };
 
 const NUMERATION: Partial<Record<SqlType["kind"], Rendering>> = {
-  bool: (dialect, value) => dialect.sql.scalar.cast(value, "float"),
+  bool: (dialect, value) => dialect.sql.scalar.boolNumber(value),
   timestamp: (dialect, value) => dialect.sql.time.toEpochMs(value),
   text: (dialect, value) => dialect.sql.scalar.parseNumber(value),
 };

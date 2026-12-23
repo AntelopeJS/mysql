@@ -10,7 +10,7 @@ import {
   type CursorOpener,
   ReadCursorBatch,
 } from "../../implementations/database/cursors";
-import type { RowSource } from "../../implementations/database/row-stream";
+import type { RowStream } from "../../driver";
 
 export const STATEMENT: Sql = sql`SELECT n FROM t WHERE n > ${param(7)}`;
 export const BOUND_ARGS: readonly number[] = [7];
@@ -118,7 +118,7 @@ export function StubSource(
   log: Recording,
   batches: Row[][],
   failing?: string,
-): RowSource {
+): RowStream {
   let isClosed = false;
   return {
     next: (count: number) => {

@@ -26,7 +26,7 @@ const PASSWORD = "antelopejs-bench";
 const DATABASE = "bench";
 const SHARED_BUFFERS = "1GB";
 const DECLARED: readonly string[] = Object.values(INDEXES);
-const STATEMENT = /^\s*(SELECT|WITH|\()/i;
+const STATEMENT = /^\s*(SELECT|WITH|INSERT|UPDATE|DELETE|\()/i;
 const PLAN_HEADER =
   /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}) UTC \[\d+\] LOG: {2}duration: ([\d.]+) ms {2}plan:$/;
 const SCANS = new Set([
@@ -163,6 +163,17 @@ function DeclaredIndexes(plan: PlanNode): string[] {
       : [];
   });
   return [...new Set(names)];
+}
+
+/** Each scan of a plan, by the index it reads or else the table. */
+function Access(plan: PlanNode): string[] {
+  return Nodes(plan).flatMap((node) => {
+    const type = TextOf(node, "Node Type") ?? "";
+    const target = TextOf(node, "Index Name") ?? TextOf(node, "Relation Name");
+    return target && type.endsWith("Scan") && type !== "Bitmap Heap Scan"
+      ? [`${type} ${target}`]
+      : [];
+  });
 }
 
 interface ExplainedStatement extends LoggedStatement {
@@ -318,6 +329,7 @@ export class PostgresEngine implements Engine {
               ...Rendered(plan, 0),
             ].join("\n"),
             indexes: DeclaredIndexes(plan),
+            access: Access(plan),
           };
         }),
         serverMs: PerRun(

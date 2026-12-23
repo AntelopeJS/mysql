@@ -11,7 +11,8 @@ import {
 import { Schema } from "@antelopejs/interface-database/staged-query";
 
 import { DIALECTS, type Dialect } from "../../dialect";
-import { Bind, type Bound } from "../../statement";
+import type { Bound } from "../../statement";
+import { Bind } from "../bind";
 import { ParseSchema } from "../../implementations/database/fields";
 import {
   BuildSchemaPlan,
@@ -128,12 +129,12 @@ const DIRECTORY: SchemaDefinition = {
   entries: { fields: { _row: "number" }, indexes: {} },
 };
 
-const MODEL = ParseSchema(SCHEMA_ID, DIRECTORY);
+const MODEL = ParseSchema(SCHEMA_ID, DIRECTORY, () => DIALECTS.mysql.names);
 
 const PLANS = new Map(
   BuildSchemaPlan(SCHEMA_ID, DIRECTORY, MODEL, {
     prefix: "",
-    session: DIALECTS.mysql.session,
+    dialect: DIALECTS.mysql,
   }).tables.map((plan) => [plan.tableId, plan]),
 );
 
@@ -254,7 +255,7 @@ export function WrittenStatements(
     case "atomic":
       return [Bind(statement.statement)];
     case "insert":
-      return statement.statements.map((one) => Bind(one));
+      return statement.statement ? [Bind(statement.statement)] : [];
     case "upsert":
       return [statement.lock, ...statement.write(new Set(existing))].map(
         (one) => Bind(one),

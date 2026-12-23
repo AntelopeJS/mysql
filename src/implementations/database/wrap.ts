@@ -1,3 +1,5 @@
+import type { QueryStage } from "@antelopejs/interface-database/common";
+
 import type { InPlaceSyntax } from "../../dialect/sql-in-place-types";
 import { type Sql, sql } from "../../statement";
 import { Cast } from "./coerce";
@@ -12,6 +14,7 @@ import {
   ValueRelation,
 } from "./relation";
 import {
+  Fenced,
   HasFlag,
   Nested,
   NestedInOrder,
@@ -20,6 +23,7 @@ import {
   type RelationFlag,
   Render,
 } from "./render";
+import { RowsReadBy } from "./row-window";
 import type { Compiled } from "./sql";
 import { ArrayOf, OPAQUE, type SqlType } from "./types";
 
@@ -155,12 +159,14 @@ export function InPlaceFor(
  *
  * A stage blocked by `ordered`, such as `group` or `distinct`, drops the order ahead of it. Every
  * other stage keeps it across the wrap, since a derived table's own `ORDER BY` orders nothing the
- * statement around it reads.
+ * statement around it reads. A computed projection is {@link Fenced}, for a stage that answers one
+ * row per row by the rows its `later` stages read.
  */
 export function Prepare(
   relation: Relation,
   blockedBy: readonly RelationFlag[],
   context: DecodingContext,
+  later?: readonly QueryStage[],
 ): Relation {
   if (!HasFlag(relation, blockedBy)) {
     return relation;
@@ -175,7 +181,13 @@ export function Prepare(
       ? Walked(bounded, inPlace, context).relation
       : bounded;
   }
+  const { projection } = relation;
+  const read = Fenced(
+    relation,
+    projection ? [projection] : [],
+    later && RowsReadBy(later),
+  );
   return blockedBy.includes("ordered")
-    ? Nested(relation, context)
-    : NestedInOrder(relation, context);
+    ? Nested(read, context)
+    : NestedInOrder(read, context);
 }

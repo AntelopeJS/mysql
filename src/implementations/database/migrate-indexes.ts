@@ -38,12 +38,15 @@ interface Converged {
   readonly unbuilt: readonly UnbuiltUniqueIndex[];
 }
 
-/**
- * A later pass at a table's indexes, which tries again the unique indexes a lock held off: each step
- * gets one attempt, a failure is not logged again, and the indexes the server refused are left alone.
- */
-interface Retry {
-  readonly refused: ReadonlySet<string>;
+/** How a pass goes over a table's indexes. */
+interface PassRules {
+  /**
+   * Set on a later pass, which tries again the unique indexes a lock held off: each step gets one
+   * attempt, a failure is not logged again, and these indexes the server refused are left alone.
+   */
+  readonly refused?: ReadonlySet<string>;
+  /** Whether indexes the plan lacks stay, since another process may have built a newer definition's. */
+  readonly keepsUndeclared?: boolean;
 }
 
 /**
@@ -57,7 +60,7 @@ interface IndexBuild {
 }
 
 const INDEX_BUILD_STOPPED = new Error(
-  "MySQL index build stopped: the adapter is disconnecting",
+  "Index build stopped: the adapter is disconnecting",
 );
 
 /** The pause before an index phase the server stopped starts again, doubled at each attempt. */
@@ -168,15 +171,21 @@ function AgainWhenServerStops(
  * duplicates, or one that keeps timing out on a lock, is left for later while the others proceed; a
  * unique index left so is answered among `unbuilt`, and any other step is logged. A killed
  * statement, a broken session or `stop` ends this attempt at the phase.
+ *
+ * On an engine whose DDL is transactional, the table's lock is held from the first step on, so no
+ * transaction alters the table meanwhile. Waiting for it is safe: its holder waits for no build.
  */
 export async function ConvergeIndexes(
   session: ConvergenceSession,
   plan: TablePlan,
   stop: AbortSignal,
-  retry?: Retry,
+  { refused, keepsUndeclared }: PassRules = {},
 ): Promise<Converged> {
-  const lockAttempts = retry ? 1 : LOCK_ATTEMPTS;
-  const skipped = new Set<string>(retry?.refused);
+  const dialect = GetDialect();
+  const { transactional } = dialect.ddl;
+  let isHeld = false;
+  const lockAttempts = refused ? 1 : LOCK_ATTEMPTS;
+  const skipped = new Set<string>(refused);
   const unbuilt: UnbuiltUniqueIndex[] = [];
   let steps = 0;
   let attempts = 0;
@@ -185,11 +194,20 @@ export async function ConvergeIndexes(
     if (stop.aborted) {
       throw INDEX_BUILD_STOPPED;
     }
-    const observed = await Observe(session, plan.table);
+    const observed = await Observe(session, plan);
     const step =
-      observed && NextIndexStep(GetDialect(), plan, observed, skipped);
+      observed &&
+      NextIndexStep(dialect, plan, observed, skipped, keepsUndeclared);
     if (!step) {
+      if (transactional && isHeld) {
+        await session.read(transactional.release(plan));
+      }
       return { steps, unbuilt };
+    }
+    if (transactional && !isHeld) {
+      await session.read(transactional.hold(plan));
+      isHeld = true;
+      continue;
     }
     const key = `${step.kind} '${step.target}'`;
     if (key === previous) {
@@ -198,8 +216,10 @@ export async function ConvergeIndexes(
       continue;
     }
     try {
-      await session.apply(step.sql);
-      steps += 1;
+      for (const statement of step.statements) {
+        await session.apply(statement);
+        steps += 1;
+      }
     } catch (err) {
       attempts += 1;
       const failure = FailureOf(err);
@@ -212,10 +232,12 @@ export async function ConvergeIndexes(
         continue;
       }
       if (recovery === "skip") {
-        const left = UnbuiltUnique(plan, step, failure, Describe(err));
+        const left = dialect.indexes.guardsWrites
+          ? UnbuiltUnique(plan, step, failure, Describe(err))
+          : undefined;
         if (left) {
           unbuilt.push(left);
-        } else if (!retry) {
+        } else if (!refused) {
           WarnSkipped(plan, step, err);
         }
         skipped.add(step.target);
@@ -236,7 +258,7 @@ async function HoldsEveryUniqueIndex(
   plans: readonly TablePlan[],
 ): Promise<boolean> {
   for (const plan of plans.filter(DeclaresUnique)) {
-    if (!HoldsUniqueIndexes(plan, await Observe(session, plan.table))) {
+    if (!HoldsUniqueIndexes(GetDialect(), plan, await Observe(session, plan))) {
       return false;
     }
   }
@@ -256,15 +278,15 @@ async function RunPass(
   hooks: Parameters<typeof WithIndexesLock>[1],
   later: LaterPass | undefined,
 ): Promise<Converged> {
-  const refused = (plan: TablePlan): Retry | undefined =>
-    later && {
-      refused: new Set(
-        later.unbuilt
-          .filter((one) => !IsLocked(one) && one.tableId === plan.tableId)
-          .map((one) => one.index.name),
-      ),
-    };
-  return WithIndexesLock(SchemaKey(build.schemaId), hooks, async (session) => {
+  const refused = (plan: TablePlan) =>
+    later &&
+    new Set(
+      later.unbuilt
+        .filter((one) => !IsLocked(one) && one.tableId === plan.tableId)
+        .map((one) => one.index.name),
+    );
+  const schemaKey = SchemaKey(build.schemaId);
+  return WithIndexesLock(schemaKey, hooks, async (session, isFirst) => {
     build.session = session;
     try {
       if (later) {
@@ -275,12 +297,10 @@ async function RunPass(
       let steps = 0;
       const unbuilt: UnbuiltUniqueIndex[] = [];
       for (const plan of plans) {
-        const table = await ConvergeIndexes(
-          session,
-          plan,
-          build.stop.signal,
-          refused(plan),
-        );
+        const table = await ConvergeIndexes(session, plan, build.stop.signal, {
+          refused: refused(plan),
+          keepsUndeclared: later !== undefined || !isFirst,
+        });
         steps += table.steps;
         unbuilt.push(...table.unbuilt);
       }
@@ -380,10 +400,11 @@ export interface IndexPhase {
  * exists yet. `done` never rejects; a failure is logged and repaired by the next registration, and
  * a phase a disconnect stopped is run again by the registration the next pool makes.
  *
- * A btree index builds with writes flowing, and carries its signature from the statement that
- * builds it, so there is no unsigned window and a failed build leaves no index behind. Processes
- * take turns at the phase through a per-schema lock: one that finds it held waits for the holder,
- * then reads the catalog and builds what is left.
+ * A btree index builds with writes flowing. A failed build can leave its index behind, invalid or
+ * unsigned, on an engine that signs an index in a second statement; the next phase replaces it.
+ * Processes take turns at the phase through a per-schema lock: one that finds it held waits for the
+ * holder, then reads the catalog and builds what is left. It drops nothing then, since the holder
+ * may have built the indexes of a newer definition.
  */
 export function BuildIndexes(
   schemaId: string,

@@ -4,7 +4,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
-import { Bind, type Sql, sql } from "../../statement";
+import { Identity, type Sql, sql } from "../../statement";
 import { Compare, EqualityKey } from "./json";
 import { Cast, UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
@@ -44,12 +44,12 @@ import {
   Nested,
   type RelationFlag,
   Render,
-  SINGLE_ROW,
   WHERE_BLOCKERS,
 } from "./render";
+import { SINGLE_ROW } from "./row-window";
 import { InPlaceFor, Prepare, Walked } from "./wrap";
-import { IsString } from "./guards";
-import { ID_COLUMN, INSTANCE_COLUMN, MAX_KEY_CHARS, OptionsOf } from "./utils";
+import { Assert, IsString } from "./guards";
+import { ID_COLUMN, INSTANCE_COLUMN, OptionsOf } from "./utils";
 
 const MAPPER_OPERAND = 2;
 
@@ -304,15 +304,16 @@ const SINGLE_FORM: LookupForm = {
 
 const COLLECTED_FORM: LookupForm = {
   correlate: (dialect, other, local) =>
-    dialect.sql.json.includes(local.sql, other.sql),
+    dialect.sql.json.keyHolds(local.sql, other.sql),
   subselect: CollectedRows,
   replaced: ArrayOf,
 };
 
 function FormOf(local: Compiled, key: string): LookupForm {
-  assert(
+  Assert(
     !IsOpaque(local.type),
-    `The 'lookup' stage takes its form from the local key's declared type, and '${key}' has none;` +
+    () =>
+      `The 'lookup' stage takes its form from the local key's declared type, and '${key}' has none;` +
       " declare it on the table, as an array to look up a list and as anything else for one row",
   );
   return IsArray(local.type) ? COLLECTED_FORM : SINGLE_FORM;
@@ -337,19 +338,20 @@ const PUSHDOWN_BLOCKERS: readonly RelationFlag[] = WHERE_BLOCKERS.filter(
 );
 
 /**
- * The elements of a list key. A walk finds none in a scalar, which the correlation reads as a list
- * of itself. An object is left as it is, since no column of a scalar type equals one.
+ * The elements of a list key, which the correlation reads as a list of itself where it stores a
+ * bare scalar. An object has none, since no column of a scalar type equals one.
  */
 function ElementList(dialect: Dialect, local: Sql): Sql {
   const { json } = dialect.sql;
-  return sql`(CASE WHEN ${json.is(local, ["array", "object"])} THEN ${local} ELSE ${json.array([local])} END)`;
+  return sql`(CASE WHEN ${json.is(local, ["array"])} THEN ${local} WHEN ${json.is(local, ["object"])} THEN ${json.emptyArray} ELSE ${json.array([local])} END)`;
 }
 
 /**
  * Narrows a looked-up table to the rows an index finds by the elements of a list key. The
- * correlation still decides the rows, so an element longer than `_id` can be cut to its width. A key
- * of a JSON type is left alone: it also equals a null or a container, which its key columns do not
- * tell apart. An index finds the rows in the order of the elements, so `_id` ends the order.
+ * correlation still decides the rows, so an element longer than `_id` is cut to its width where it
+ * has one. A key of a JSON type is left alone: it also equals a null or a container, which its key
+ * columns do not tell apart. So is a column of an external relation whose type the elements would
+ * have to be converted to.
  */
 function NarrowToElements(
   right: Relation,
@@ -358,36 +360,43 @@ function NarrowToElements(
   context: DecodingContext,
 ): void {
   const { table, alias, dialect } = right;
-  if (!table || right.crossInstance || IsJsonBacked(other.type)) {
+  if (IsJsonBacked(other.type)) {
     return;
   }
-  const walk = dialect.sql.json.walk(
-    "elements",
-    ElementList(dialect, local.sql),
-    context.nextAlias(),
-  );
+  const list = ElementList(dialect, local.sql);
+  const walk = dialect.sql.json.walk("elements", list, context.nextAlias());
   const element = Cast(dialect, { sql: walk.value, type: OPAQUE }, other.type);
+  if (other.native && other.native.bind(element.sql, "=") !== element.sql) {
+    return;
+  }
   const [{ column, value }] = EqualityKey(dialect, other, element.sql) ?? [
     { column: other.sql, value: element.sql },
   ];
-  const spelled = Bind(column).sql;
-  const lookedUp = InstanceLookupColumns(table.plan).find(
-    (name) => spelled === Bind(QualifiedColumn(alias, name)).sql,
+  const spelled = Identity(column);
+  const indexed =
+    table && !right.crossInstance ? InstanceLookupColumns(table.plan) : [];
+  const lookedUp = indexed.find(
+    (name) => spelled === Identity(QualifiedColumn(alias, name)),
   );
-  if (!lookedUp) {
+  const { among } = dialect.sql.rows;
+  if (among.needsIndex && !lookedUp) {
     return;
   }
+  const { limits } = dialect.names;
   const sought =
-    lookedUp === ID_COLUMN
-      ? dialect.sql.scalar.left(value, MAX_KEY_CHARS)
+    lookedUp === ID_COLUMN && limits
+      ? dialect.sql.scalar.left(value, limits.id)
       : value;
-  right.where.push(sql`(${column} IN ${walk.aggregate(sought)})`);
-  right.orderBy.push({
-    sql: QualifiedColumn(alias, ID_COLUMN),
-    descending:
-      right.orderBy.length > 0 &&
-      dialect.sql.json.inPlace?.reversesTies === true,
-  });
+  const texts = other.type.kind === "text" ? among.texts?.(list) : undefined;
+  right.where.push(among.test(column, texts ?? walk.aggregate(sought)));
+  if (among.ordersById) {
+    right.orderBy.push({
+      sql: QualifiedColumn(alias, ID_COLUMN),
+      descending:
+        right.orderBy.length > 0 &&
+        dialect.sql.json.inPlace?.reversesTies === true,
+    });
+  }
 }
 
 /**
@@ -405,7 +414,7 @@ function Correlate(
   const dialect = right.dialect;
   if (IsArray(other.type) && !IsArray(local.type)) {
     const element = AsJson(dialect, local).sql;
-    right.where.push(dialect.sql.json.includes(other.sql, element));
+    right.where.push(dialect.sql.json.keyHolds(other.sql, element));
     return;
   }
   if (IsArray(local.type)) {
@@ -442,9 +451,9 @@ function Replaced(
  * row that the dialect brings in. `single` survives, because the relation is not wrapped on the
  * common path.
  */
-const LookupStage: PipelineStage = (relation, stage, context) => {
+const LookupStage: PipelineStage = (relation, stage, context, later) => {
   const keys = KeysOf(stage);
-  const prepared = Prepare(relation, LOOKUP_BLOCKERS, context);
+  const prepared = Prepare(relation, LOOKUP_BLOCKERS, context, later);
   const local = prepared.source.field(keys.localKey);
   const form = FormOf(local, keys.localKey);
   const other = LookedUp(stage, context);

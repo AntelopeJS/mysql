@@ -2,6 +2,7 @@ import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../statement";
+import { Quoted } from "../test/native-sql";
 import { Native, RegisterSales, type SalesTables } from "./sales";
 
 let sales: Schema<SalesTables>;
@@ -77,7 +78,9 @@ describe("what an external relation refuses", function () {
       const message = await Refusal(async () => {
         await write().run();
       });
-      expect(message).to.contain(expected).and.to.contain("`sales`.`accounts`");
+      expect(message)
+        .to.contain(expected)
+        .and.to.contain(Quoted("sales", "accounts"));
     });
   }
 
@@ -87,7 +90,7 @@ describe("what an external relation refuses", function () {
     });
     expect(message)
       .to.contain("changes()")
-      .and.to.contain("`sales`.`accounts`");
+      .and.to.contain(Quoted("sales", "accounts"));
   });
 
   it("refuses creating and destroying an instance", async () => {
@@ -125,7 +128,9 @@ describe("what an external relation refuses", function () {
       const message = await Refusal(async () => {
         await read().run();
       });
-      expect(message).to.contain("`sales`.`raw_log`").and.to.contain("no _id");
+      expect(message)
+        .to.contain(Quoted("sales", "raw_log"))
+        .and.to.contain("no _id");
     });
   }
 

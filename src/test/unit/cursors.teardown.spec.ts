@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import { SettleBeforeDisconnect } from "../../connection";
-import { Bind } from "../../statement";
+import { Bind } from "../bind";
 import {
   CloseAllCursors,
   CloseOneCursor,

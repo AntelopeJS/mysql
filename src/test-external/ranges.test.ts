@@ -10,7 +10,14 @@ import {
   Profile,
 } from "@antelopejs/interface-database-catalog";
 
+import { OnPostgres } from "../test/native-sql";
 import { Received } from "./received";
+
+/**
+ * The labels of `sales.grade` as PostgreSQL's catalog lists them in the relation's description, the
+ * one result set that may hold a rare label.
+ */
+const DECLARED_GRADES = '["bronze","silver","gold","platinum"]';
 
 /** The rows of `sales.grades` and `sales.snowflakes` that hold each value, as the fixture inserts them. */
 const FIXTURE_COUNTS = new Map<string, FixtureCount[]>(
@@ -48,7 +55,7 @@ async function ProfiledColumn(
   return {
     profile: answer.columns.find((profiled) => profiled.name === column),
     whole: answer,
-    sets,
+    sets: sets.filter((set) => !JSON.stringify(set).includes(DECLARED_GRADES)),
   };
 }
 
@@ -70,9 +77,23 @@ describe("the range of an external column", function () {
     const profiled = await ProfiledColumn("grade");
     expect(profiled.profile?.range).to.deep.equal({
       status: "ok",
-      value: { min: "gold", max: "silver" },
+      value: OnPostgres()
+        ? { min: "silver", max: "gold" }
+        : { min: "gold", max: "silver" },
     });
     AssertNoRare("grade", profiled);
+  });
+
+  it("ends a column typed as a domain over an enum like an enum column, and counts its nulls", async function () {
+    if (!OnPostgres()) {
+      this.skip();
+    }
+    const { profile } = await ProfiledColumn("grade", "sales.domain_grades");
+    expect(profile?.range).to.deep.equal({
+      status: "ok",
+      value: { min: "silver", max: "gold" },
+    });
+    expect(profile?.nulls).to.deep.equal({ status: "ok", value: 1 });
   });
 
   it("ends an integer column at values seen 5 times, past values seen 4 times", async () => {

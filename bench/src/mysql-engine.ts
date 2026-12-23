@@ -42,7 +42,8 @@ const EXPLAIN_COLUMNS = [
   "filtered",
   "Extra",
 ] as const;
-const STATEMENT = /^\s*(SELECT|WITH|\()/i;
+const READ = /^\s*(SELECT|WITH|\()/i;
+const WRITE = /^\s*(INSERT|UPDATE|DELETE|REPLACE)/i;
 
 /** A cell as the driver hands it over with `dateStrings`: text, a number, bytes or NULL. */
 type CellValue = string | number | Buffer | null;
@@ -324,7 +325,7 @@ export class MySqlEngine implements Engine {
         throw new Error(`${this.id} logged no session pin`);
       }
       const logged = all
-        .filter((statement) => STATEMENT.test(statement.text))
+        .filter(({ text }) => READ.test(text) || WRITE.test(text))
         .sort((left, right) => left.at - right.at);
       return { logged, pin: pin.text, output };
     });
@@ -339,22 +340,33 @@ export class MySqlEngine implements Engine {
       connection,
       `${explain} ${text}`,
     );
-    const analyzed = await this.rows<RowDataPacket>(
-      connection,
-      `${analyze} ${text}`,
-    );
+    const tree = READ.test(text)
+      ? await this.rows<RowDataPacket>(connection, `${analyze} ${text}`)
+      : [];
     const header = EXPLAIN_COLUMNS.join(" | ");
     const lines = traditional.map((row) =>
       Shortened(EXPLAIN_COLUMNS.map((column) => Text(row[column])).join(" | ")),
     );
-    const tree = AnalysisLines(analyzed).map(Shortened);
     const indexes = traditional
       .map((row) => Text(row.key))
       .filter((key) => DECLARED.has(key));
     return {
       text,
-      plan: [explain, header, ...lines, "", analyze, ...tree].join("\n"),
+      plan: [
+        explain,
+        header,
+        ...lines,
+        ...(tree.length > 0
+          ? ["", analyze, ...AnalysisLines(tree).map(Shortened)]
+          : []),
+      ].join("\n"),
       indexes: [...new Set(indexes)],
+      access: traditional
+        .filter((row) => row.type !== null)
+        .map(
+          (row) =>
+            `${Text(row.type)} ${Text(row.key === null ? row.table : row.key)}`,
+        ),
     };
   }
 

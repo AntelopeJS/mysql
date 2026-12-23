@@ -1,12 +1,11 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { Read, type Row } from "../connection";
-import { ident, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { MAX_KEY_CHARS } from "../implementations/database/utils";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { IndexName, LookedUpThrough } from "./plans";
+import { Analyze } from "./tables";
 
 const SCHEMA_ID = "lookup_list";
 const INSTANCE = "one";
@@ -136,22 +135,11 @@ function Expected(listed: readonly Listed[]): unknown[] {
   }));
 }
 
-function Text(row: Row, column: string): string {
-  const cell = row.get(column);
-  return Buffer.isBuffer(cell) ? cell.toString("utf8") : String(cell);
-}
-
-/** The indexes a plan looks rows up in by the instance and one value more. */
-async function LookedUpIn(
+function LookedUpIn(
   key: "ids" | "pages",
   other: "_id" | "slug" | "pages",
 ): Promise<string[]> {
-  const plan = await Read(
-    sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(Readers().lookup(Books(), key, other))}`,
-  );
-  return plan
-    .filter((row) => Text(row, "ref").startsWith("const,"))
-    .map((row) => Text(row, "key"));
+  return LookedUpThrough(Compiled(Readers().lookup(Books(), key, other)));
 }
 
 describe("a lookup of a list key on a real server", function () {
@@ -177,7 +165,7 @@ describe("a lookup of a list key on a real server", function () {
       ])
       .run();
     await WaitForIndexes(SCHEMA_ID);
-    await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, "books"))}`);
+    await Analyze(SCHEMA_ID, "books");
   });
 
   after(async () => {
@@ -186,9 +174,15 @@ describe("a lookup of a list key on a real server", function () {
   });
 
   it("reads the looked-up table by an index for each element, not whole for each row", async () => {
-    expect(await LookedUpIn("ids", "_id")).to.deep.equal(["PRIMARY"]);
-    expect(await LookedUpIn("ids", "slug")).to.deep.equal(["slug"]);
-    expect(await LookedUpIn("pages", "pages")).to.deep.equal(["pages"]);
+    for (const [key, other] of [
+      ["ids", "_id"],
+      ["ids", "slug"],
+      ["pages", "pages"],
+    ] as const) {
+      expect(await LookedUpIn(key, other)).to.deep.equal([
+        IndexName("books", other),
+      ]);
+    }
   });
 
   it("finds the rows a list equals as JSON, each once, a stored scalar as a list of itself", async () => {

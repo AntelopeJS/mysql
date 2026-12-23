@@ -3,7 +3,8 @@ import { expect } from "chai";
 import { type Options, GetOptions } from "../config";
 import { AcquireConnection, Disconnect, Read } from "../connection";
 import { Logger } from "../logger";
-import { int, sql } from "../statement";
+import { sql } from "../statement";
+import { EndSession, PoolOf } from "./native-sql";
 import { Reconnect, Run } from "./tables";
 
 const SLOW_ACQUIRE_MS = 10_000;
@@ -12,7 +13,9 @@ const SETTLE_MS = 200;
 
 async function ServerEngine(): Promise<string> {
   const [row] = await Read(sql`SELECT VERSION() AS version`);
-  return /mariadb/i.test(String(row.get("version"))) ? "MariaDB" : "MySQL";
+  const [engine = "MySQL"] =
+    /MariaDB|PostgreSQL/.exec(String(row.get("version"))) ?? [];
+  return engine;
 }
 
 /** Collects the warnings logged until the answered function is called, which answers them. */
@@ -64,9 +67,8 @@ describe("the connection's warnings and refusals", function () {
 
   it("names the connected engine when a pooled connection is killed", async () => {
     const victim = await AcquireConnection();
-    const [row] = await Read(sql`SELECT CONNECTION_ID() AS id`, victim);
     const stop = CollectWarnings();
-    await Run(sql`KILL ${int(Number(row.get("id")))}`);
+    await Run(EndSession(victim.id));
     await Delay(SETTLE_MS);
     victim.destroy();
     const failed = `a pooled ${engine} connection failed`;
@@ -74,7 +76,7 @@ describe("the connection's warnings and refusals", function () {
   });
 
   it("names the connected engine when no connection becomes available", async () => {
-    await Reconnect({ ...original, pool: { connectionLimit: 1 } });
+    await Reconnect({ ...original, pool: PoolOf(1) });
     const held = await AcquireConnection();
     const stop = CollectWarnings();
     const waiting = AcquireConnection();
@@ -88,7 +90,7 @@ describe("the connection's warnings and refusals", function () {
   it("names either engine when no server has been reached", async () => {
     await Disconnect();
     expect(await Refusal(() => Read(sql`SELECT 1`))).to.equal(
-      "MySQL or MariaDB adapter is not connected: construct() has not run yet",
+      "PostgreSQL, MySQL, or MariaDB adapter is not connected: construct() has not run yet",
     );
   });
 });

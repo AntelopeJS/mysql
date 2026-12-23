@@ -6,7 +6,7 @@ import { LostConnection, ModelError, type MysqlServer, type Session } from "./se
 
 /**
  * The driver the real code connects through: a `mysql2` pool whose connections are sessions of the
- * fake {@link MysqlServer}. `connection.ts` builds its pool with `createPool` from `mysql2/promise`,
+ * fake {@link MysqlServer}. `src/dialect/mysql/driver` builds its pool with `createPool` from `mysql2/promise`,
  * so installing this replaces that one export.
  *
  * The promise API's pooled connection over one server session.

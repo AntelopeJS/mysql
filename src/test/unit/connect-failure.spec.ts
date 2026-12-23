@@ -1,6 +1,7 @@
 import { expect } from "chai";
 
-import { DescribeConnectFailure } from "../../connect-failure";
+import { DescribeConnectFailure } from "../../dialect/mysql/driver/connect-failure";
+import { DescribeConnectFailure as DescribePostgresFailure } from "../../dialect/postgres/connect-failure";
 
 const URL = "mysql://reader:secret@client-db:6543/erp";
 const URL_WITHOUT_PORT = "mysql://reader:secret@client-db/erp";
@@ -9,7 +10,7 @@ function Coded(code: string, message = "driver message"): Error {
   return Object.assign(new Error(message), { code });
 }
 
-describe("DescribeConnectFailure", () => {
+describe("a failed first connection to MySQL or MariaDB", () => {
   const CASES = [
     {
       code: "ER_ACCESS_DENIED_ERROR",
@@ -73,4 +74,41 @@ describe("DescribeConnectFailure", () => {
       "socket hang up",
     );
   });
+});
+
+describe("a failed first connection to PostgreSQL", () => {
+  const POSTGRES_URL = "postgres://reader:secret@client-db/erp";
+  const CASES = [
+    { failure: Coded("28P01"), expected: "wrong user or password (28P01)" },
+    {
+      failure: Coded("3D000"),
+      expected: "the database does not exist (3D000)",
+    },
+    {
+      failure: Coded("ECONNREFUSED"),
+      expected: "the server is not answering at client-db:5432 (ECONNREFUSED)",
+    },
+    {
+      failure: Coded(
+        "28000",
+        'no pg_hba.conf entry for host "10.0.0.2", user "reader", database "erp", no encryption',
+      ),
+      expected: "the server requires SSL (28000)",
+    },
+    {
+      failure: Coded("28000", 'role "reader" is not permitted to log in'),
+      expected: 'role "reader" is not permitted to log in (28000)',
+    },
+    {
+      failure: Coded("53300", "too many connections"),
+      expected: "too many connections (53300)",
+    },
+    { failure: new Error("socket hang up"), expected: "socket hang up" },
+  ];
+
+  for (const { failure, expected } of CASES) {
+    it(`reads "${expected}"`, () => {
+      expect(DescribePostgresFailure(failure, POSTGRES_URL)).to.equal(expected);
+    });
+  }
 });

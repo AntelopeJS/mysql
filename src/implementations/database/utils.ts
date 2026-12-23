@@ -1,11 +1,12 @@
-import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import type { QueryStage } from "@antelopejs/interface-database/common";
-
-import { IsBoolean, IsNumber, IsObject, IsString } from "./guards";
 
 export const ID_COLUMN = "_id";
 export const INSTANCE_COLUMN = "_instance";
 export const EXTRA_COLUMN = "_extra";
+
+/** The change log's columns holding a row's image before and after a write, under one name on every engine. */
+export const OLD_IMAGE_COLUMN = "old_row";
+export const NEW_IMAGE_COLUMN = "new_row";
 
 /** Columns the adapter owns; no declared field and no overflow key may land in one. */
 export const RESERVED_COLUMNS: readonly string[] = [
@@ -25,25 +26,6 @@ export const MAX_INSTANCE_ID_CHARS = 128;
 
 /** Instance id stored for the unnamed (default) instance. */
 export const DEFAULT_INSTANCE_ID = "";
-
-const CREATE_INSTANCE = "createInstance";
-const DESTROY_INSTANCE = "destroyInstance";
-
-/**
- * The lifecycle stages that resolve an instance id, named once for both the
- * handler map that dispatches them and the errors that report them.
- */
-export type InstanceOperation =
-  | typeof CREATE_INSTANCE
-  | typeof DESTROY_INSTANCE;
-
-/** How a value a caller passed instead of a string is named, first match wins. */
-const RECEIVED_KINDS = [
-  ["number", IsNumber],
-  ["boolean", IsBoolean],
-  ["list", Array.isArray],
-  ["document", IsObject],
-] as const;
 
 type RecordedOptions = Exclude<QueryStage["options"], undefined>;
 
@@ -72,42 +54,4 @@ export function OptionsOf(
   stage: QueryStage | undefined,
 ): StageOptions | undefined {
   return stage?.options;
-}
-
-/**
- * Resolves the instance id an instance lifecycle stage names.
- *
- * An omitted id means the default instance, which is stored as the empty
- * string rather than as NULL so it compares like any other. An id passed
- * explicitly as `""` is that same default instance, not a named instance whose
- * name happens to be empty — the two are indistinguishable by construction.
- * `CROSS_INSTANCE` selects rows across instances and so has no meaning for an
- * operation that creates, destroys or enumerates one; it is rejected by name so
- * the caller sees which stage refused it. An id longer than the `_instance`
- * column is refused with the limit, rather than failing in the statement.
- */
-export function NormalizeInstanceId(
-  operation: InstanceOperation,
-  stage: QueryStage,
-): string {
-  const id: unknown = OptionsOf(stage)?.id;
-  if (id === CROSS_INSTANCE) {
-    throw new Error(
-      `${operation} does not accept CROSS_INSTANCE: pass a string id or omit it for the default instance`,
-    );
-  }
-  if (id === undefined || id === null) {
-    return DEFAULT_INSTANCE_ID;
-  }
-  if (!IsString(id)) {
-    throw new Error(
-      `${operation} expects a string instance id, received ${RECEIVED_KINDS.find(([, test]) => test(id))?.[0] ?? "value"}`,
-    );
-  }
-  if (Array.from(id).length > MAX_INSTANCE_ID_CHARS) {
-    throw new Error(
-      `${operation} received an instance id longer than ${MAX_INSTANCE_ID_CHARS} characters, the most an instance id may hold`,
-    );
-  }
-  return id;
 }

@@ -1,7 +1,10 @@
-import type { SampleInfo } from "@antelopejs/interface-database-catalog";
+import type {
+  RelationKind,
+  SampleInfo,
+} from "@antelopejs/interface-database-catalog";
 
 import { GetDialect } from "../../connection";
-import type { RelationRow } from "../../dialect/external";
+import type { RelationRow, SamplingSyntax } from "../../dialect/external";
 import { type Sql, ident, int, sql } from "../../statement";
 import { QualifiedColumn } from "./sql";
 
@@ -23,10 +26,17 @@ export function RelationTable(row: RelationRow): Sql {
   return sql`${ident(row.schema)}.${ident(row.name)}`;
 }
 
-function Kept(row: RelationRow, key: readonly string[], estimate: number): Sql {
-  const measures = GetDialect().external.measures;
+/** The kinds of relation that hold no rows of their own to pick from. */
+const UNSTORED: readonly RelationKind[] = ["view", "foreign"];
+
+/** The rows of a table `sampling` keeps, which still scans it under the measure's timeout. */
+function Kept(
+  sampling: Extract<SamplingSyntax, { kind: "rows" }>,
+  key: readonly string[],
+  estimate: number,
+): Sql {
   if (key.length === 0) {
-    return measures.sampledRandomly(SAMPLE_TARGET_ROWS / estimate);
+    return sampling.randomly(SAMPLE_TARGET_ROWS / estimate);
   }
   const columns = key.map((column) => QualifiedColumn(SOURCE_ALIAS, column));
   const text =
@@ -37,15 +47,15 @@ function Kept(row: RelationRow, key: readonly string[], estimate: number): Sql {
             position === 0 ? [column] : [sql`','`, column],
           ),
         );
-  return measures.sampled(text, Math.ceil(estimate / SAMPLE_TARGET_ROWS));
+  return sampling.byKey(text, Math.ceil(estimate / SAMPLE_TARGET_ROWS));
 }
 
 /**
- * A relation's rows, sampled above {@link SAMPLE_THRESHOLD_ROWS}. MySQL has no block sampling, so a
- * table keeps the rows whose key hashes into one bucket of as many as it takes to read about
- * {@link SAMPLE_TARGET_ROWS}, the same rows every time, which still scans the table under the
- * measure's timeout; a table without a key keeps a seeded random share. A view is read up to its
- * first {@link SAMPLE_TARGET_ROWS} rows.
+ * A relation's rows, sampled above {@link SAMPLE_THRESHOLD_ROWS} to read about
+ * {@link SAMPLE_TARGET_ROWS}, the same rows every time. An engine that samples blocks reads only
+ * those. On any other, a table keeps the rows whose key hashes into one bucket of as many as it
+ * takes, and a table without a key a seeded random share. A view or a foreign table is read up to
+ * its first {@link SAMPLE_TARGET_ROWS} rows.
  */
 export function SourceFor(
   row: RelationRow,
@@ -59,13 +69,20 @@ export function SourceFor(
   }
   const percent = Math.min(PERCENT, (SAMPLE_TARGET_ROWS / estimate) * PERCENT);
   const sample = { percent, rows: 0 };
-  if (row.kind === "view") {
+  if (UNSTORED.includes(row.kind)) {
     return {
       from: sql`(SELECT * FROM ${table} LIMIT ${int(SAMPLE_TARGET_ROWS)}) AS ${ident(alias)}`,
       sample,
     };
   }
-  const kept = Kept(row, key, estimate);
+  const { sampling } = GetDialect().external.measures;
+  if (sampling.kind === "blocks") {
+    return {
+      from: sql`${table} AS ${ident(alias)} ${sampling.clause(percent)}`,
+      sample,
+    };
+  }
+  const kept = Kept(sampling, key, estimate);
   return {
     from: sql`(SELECT * FROM ${table} AS ${ident(SOURCE_ALIAS)} WHERE ${kept}) AS ${ident(alias)}`,
     sample,

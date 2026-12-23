@@ -2,17 +2,10 @@ import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 import type { StagedObject } from "@antelopejs/interface-database/common";
 
-import { GetDialect, Read } from "../connection";
 import { type Sql, sql } from "../statement";
-import { Render } from "../implementations/database/render";
-import { BuildRoot } from "../implementations/database/selection";
-import { DecodingContext } from "../implementations/database/context";
-import { CompileSubquery } from "../implementations/database/subquery";
-import { CompileExpression } from "../implementations/database/expression";
-import {
-  ApplyStages,
-  CompileRelation,
-} from "../implementations/database/pipeline";
+import { Compiled } from "../test/compiled";
+import { NativeSql } from "../test/native-sql";
+import { IndexesRead } from "../test/plans";
 import { Native, NativeCount, RegisterSales, type SalesTables } from "./sales";
 
 type IntegerComparison = "gt" | "ge" | "lt" | "le" | "eq";
@@ -23,23 +16,9 @@ function Table(tableId: string) {
   return sales.instance().table(tableId);
 }
 
-function Compiled(query: StagedObject): Sql {
-  const context = new DecodingContext(
-    {
-      expression: CompileExpression,
-      subquery: CompileSubquery,
-      relation: CompileRelation,
-    },
-    GetDialect(),
-  );
-  const root = BuildRoot(query.build(), context);
-  return Render(ApplyStages(root.relation, root.rest, context));
-}
-
-/** The indexes the optimizer reads a query through, one per table the plan names. */
-async function IndexesOf(query: StagedObject): Promise<string[]> {
-  const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(query)}`);
-  return plan.map((row) => String(row.get("key")));
+/** The indexes the optimizer reads a query through. */
+function IndexesOf(query: StagedObject): Promise<string[]> {
+  return IndexesRead(Compiled(query));
 }
 
 describe("an external key that its column cannot hold", function () {
@@ -81,12 +60,14 @@ describe("the indexes that serve reads of an external relation", function () {
   });
 
   it("gets by a bigint _id through the primary key index", async () => {
-    expect(await IndexesOf(Table("accounts").get("42"))).to.include("PRIMARY");
+    expect(await IndexesOf(Table("accounts").get("42"))).to.include(
+      NativeSql().primaryKey("accounts"),
+    );
   });
 
   it("gets by a composite _id through the primary key index", async () => {
     expect(await IndexesOf(Table("order_lines").get('["4", "2"]'))).to.include(
-      "PRIMARY",
+      NativeSql().primaryKey("order_lines"),
     );
   });
 
@@ -94,10 +75,12 @@ describe("the indexes that serve reads of an external relation", function () {
     const query = Table("contacts")
       .slice(0, 3)
       .lookup(Table("accounts"), "account_id", "_id");
-    expect(await IndexesOf(query)).to.include("PRIMARY");
+    expect(await IndexesOf(query)).to.include(
+      NativeSql().primaryKey("accounts"),
+    );
   });
 
-  it("ranges over a naive DATETIME through its own index", async () => {
+  it("ranges over a naive moment through its own index", async () => {
     const query = Table("contacts").filter((row) =>
       row
         .key("created_at")
@@ -135,7 +118,7 @@ describe("numbers read from an external relation's exact types", function () {
       .sum("revenue")
       .run();
     const [expected] = await Native(
-      sql`SELECT CAST(SUM(revenue) AS DOUBLE) AS total FROM sales.accounts WHERE active`,
+      sql`SELECT ${NativeSql().double(sql`SUM(revenue)`)} AS total FROM sales.accounts WHERE active`,
     );
     expect(total).to.equal(Number(expected.total));
   });

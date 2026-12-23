@@ -5,7 +5,6 @@ import { type Sql, ident, join, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import type { ExternalRelation } from "./fields";
 import { ID_COLUMN, OptionsOf } from "./utils";
-import { RelationName } from "./external-refusals";
 import {
   type ColumnDescriptor,
   IsReadOnly,
@@ -30,8 +29,14 @@ import {
   WriteColumn,
   Written,
 } from "./external-write-shared";
-import { InsertedDocuments, type WriteTarget } from "./writes-shared";
-import { IsString } from "./guards";
+import {
+  InsertedDocuments,
+  WRITE_ALIAS,
+  type WriteTarget,
+} from "./writes-shared";
+import type { Dialect } from "../../dialect";
+import type { ConflictSyntax } from "../../dialect/write-types";
+import { Assert, IsString } from "./guards";
 
 const CONFLICT_MODES: readonly string[] = ["update", "replace"];
 const AND = sql` AND `;
@@ -51,16 +56,17 @@ function ConflictOf(stage: QueryStage): Conflict | undefined {
   if (conflict === undefined || conflict === null) {
     return undefined;
   }
-  assert(
+  Assert(
     IsString(conflict) && IsConflict(conflict),
-    `The '${stage.stage}' stage takes a conflict mode of ${CONFLICT_MODES.join(" or ")}, received ${JSON.stringify(conflict)}`,
+    () =>
+      `The '${stage.stage}' stage takes a conflict mode of ${CONFLICT_MODES.join(" or ")}, received ${JSON.stringify(conflict)}`,
   );
   return conflict;
 }
 
 function ReadOnlyKey(external: ExternalRelation, asserted: AssertedKey): Error {
   return new Error(
-    `Payload of '${external.schema}.${external.table}' gives key column \`${asserted.descriptor.column}\` a value through '${asserted.claimedBy}', but it is ${ReadOnlyReason(asserted.descriptor)}, which the database fills`,
+    `Payload of '${external.schema}.${external.table}' gives key column ${asserted.descriptor.label} a value through '${asserted.claimedBy}', but it is ${ReadOnlyReason(asserted.descriptor)}, which the database fills`,
   );
 }
 
@@ -69,7 +75,7 @@ function UnreportedKey(
   part: ColumnDescriptor,
 ): Error {
   return new Error(
-    `Key column \`${part.column}\` of ${RelationName(external)} has no value in the payload: give it one, since only an AUTO_INCREMENT key is answered back after an insert`,
+    `Key column ${part.label} of ${external.label} has no value in the payload: give it one, since only an AUTO_INCREMENT key is answered back after an insert`,
   );
 }
 
@@ -121,7 +127,7 @@ function KeyValues(
       if (value) {
         return [part.column, value];
       }
-      if (!part.autoIncrement) {
+      if (part.identity === null) {
         throw UnreportedKey(external, part);
       }
       return [part.column, GENERATED_KEY];
@@ -148,11 +154,14 @@ function UpsertSets(
   key: ColumnDescriptor[],
   columns: InsertedColumn[],
   conflict: Conflict,
+  { sql: { writes } }: Dialect,
 ): Sql[] {
   const keyColumns = new Set(key.map((part) => part.column));
   const assigned = columns.filter((column) => !keyColumns.has(column.column));
-  const sets = assigned.map(
-    (column) => sql`${WriteColumn(column.column)} = ${column.value}`,
+  const set = (column: string, value: Sql) =>
+    writes.assignment(WRITE_ALIAS, column, value);
+  const sets = assigned.map(({ column, value }) =>
+    set(column, writes.conflict ? writes.conflict.incoming(column) : value),
   );
   if (conflict === "replace") {
     const named = new Set(assigned.map((column) => column.column));
@@ -168,7 +177,7 @@ function UpsertSets(
         !IsReadOnly(descriptor)
       ) {
         const cleared = descriptor.hasDefault ? sql`DEFAULT` : sql`NULL`;
-        sets.push(sql`${WriteColumn(descriptor.column)} = ${cleared}`);
+        sets.push(set(descriptor.column, cleared));
       }
     }
   }
@@ -178,7 +187,11 @@ function UpsertSets(
 function InsertStatement(
   external: ExternalRelation,
   columns: InsertedColumn[],
+  { sql: { writes } }: Dialect,
 ): Sql {
+  if (columns.length === 0) {
+    return sql`INSERT INTO ${Table(external)} ${writes.defaults}`;
+  }
   const names = join(
     columns.map((column) => ident(column.column)),
     COMMA,
@@ -188,6 +201,56 @@ function InsertStatement(
     COMMA,
   );
   return sql`INSERT INTO ${Table(external)} (${names}) VALUES (${values})`;
+}
+
+/** An insert answering the written row's `_id`, on an engine that has `RETURNING`. */
+function Returning(insert: Sql, key: ColumnDescriptor[], dialect: Dialect) {
+  return sql`${insert} RETURNING ${IdOfWrittenRow(dialect, key, ident)} AS ${ident(ID_COLUMN)}`;
+}
+
+/** An upsert's mode, and the clause its insert settles a taken key by. */
+interface Upsert {
+  readonly conflict: Conflict;
+  readonly syntax: ConflictSyntax;
+}
+
+/**
+ * One document's insert that settles a taken key by itself: the existing row takes the upsert's
+ * assignments, or its own key again when there is nothing to assign, so it is answered all the same.
+ */
+function SettledInsert(
+  target: WriteTarget,
+  key: ColumnDescriptor[],
+  columns: InsertedColumn[],
+  upsert: Upsert | undefined,
+  dialect: Dialect,
+): Sql {
+  const external = ExternalOf(target);
+  const insert = InsertStatement(external, columns, dialect);
+  if (!upsert) {
+    return Returning(insert, key, dialect);
+  }
+  const { conflict, syntax } = upsert;
+  const sets = UpsertSets(target, key, columns, conflict, dialect);
+  if (sets.length === 0) {
+    const [{ column }] = key;
+    Assert(
+      !IsReadOnly(key[0]),
+      () => `An upsert into ${external.label} names no column to update`,
+    );
+    sets.push(
+      dialect.sql.writes.assignment(
+        WRITE_ALIAS,
+        column,
+        syntax.incoming(column),
+      ),
+    );
+  }
+  const clause = syntax.clause(
+    key.map((part) => part.column),
+    join(sets, COMMA),
+  );
+  return Returning(sql`${insert} ${clause}`, key, dialect);
 }
 
 function InsertRow(
@@ -202,9 +265,9 @@ function InsertRow(
   const match = KeyMatch(values);
   const from = AliasedTable(external);
   const readId = sql`SELECT ${IdOfWrittenRow(context.dialect, key)} AS ${ident(ID_COLUMN)} FROM ${from} WHERE ${match}`;
-  const insert = InsertStatement(external, columns);
+  const insert = InsertStatement(external, columns, context.dialect);
   const returning = context.dialect.sql.rows.returning
-    ? sql`${insert} RETURNING ${IdOfWrittenRow(context.dialect, key, ident)} AS ${ident(ID_COLUMN)}`
+    ? Returning(insert, key, context.dialect)
     : undefined;
   const supplied = [...values.values()].every(
     (value) => value !== GENERATED_KEY,
@@ -212,7 +275,7 @@ function InsertRow(
   if (!conflict || !supplied) {
     return { insert, returning, readId };
   }
-  const sets = UpsertSets(target, key, columns, conflict);
+  const sets = UpsertSets(target, key, columns, conflict, context.dialect);
   return {
     insert,
     returning,
@@ -228,12 +291,14 @@ function InsertRow(
 }
 
 /**
- * Inserts each document as its own statement, in one transaction, and answers the keys in input
- * order: the insert answers each row's `_id` where the engine has `RETURNING`, and on MySQL it is
- * read back right after the insert, by the key the payload gave or the one the server generated. A
- * column a document leaves out takes its `DEFAULT`. An upsert finds the row by its key, locking it,
- * and updates it instead; a clash on any other unique index still fails, as it would without the
- * upsert.
+ * Inserts each document and answers the keys in input order. A column a document leaves out takes
+ * its `DEFAULT`, and a clash on another unique index than the key fails, with an upsert too.
+ *
+ * Where an insert settles a taken key by itself, every document goes in one statement that answers
+ * the keys, those the server generated included. Elsewhere each is a statement of its own, in one
+ * transaction: the insert answers the row's `_id` where the engine has `RETURNING`, and on MySQL
+ * it is read back right after the insert, by the key the payload gave or the one the server
+ * generated. An upsert then finds the row by its key, locking it, and updates it instead.
  */
 export function ExternalInsert(
   target: WriteTarget,
@@ -243,16 +308,28 @@ export function ExternalInsert(
   const key = RequireKey(target);
   const external = ExternalOf(target);
   const conflict = ConflictOf(stage);
-  const rows = InsertedDocuments(stage).map((document) => {
-    const payload = SplitExternalPayload(
-      document,
-      target.origin.model,
-      context,
-      "insert",
+  const payloads = InsertedDocuments(stage).map((document) =>
+    SplitExternalPayload(document, target.origin.model, context, "insert"),
+  );
+  const check = Validate(external, payloads, "insert", context);
+  const inserted = payloads.map((payload) =>
+    InsertedColumns(external, payload, context),
+  );
+  const { dialect } = context;
+  const syntax = dialect.sql.writes.conflict;
+  if (syntax && inserted.length > 0) {
+    const upsert = conflict && { conflict, syntax };
+    const inserts = inserted.map((columns) =>
+      SettledInsert(target, key, columns, upsert, dialect),
     );
-    Validate(external, payload, "insert");
-    const columns = InsertedColumns(external, payload, context);
-    return InsertRow(target, key, columns, conflict, context);
-  });
-  return { kind: "insert", rows };
+    return {
+      kind: "ids",
+      statement: syntax.answered(inserts, ID_COLUMN),
+      check,
+    };
+  }
+  const rows = inserted.map((columns) =>
+    InsertRow(target, key, columns, conflict, context),
+  );
+  return { kind: "rows", rows, check };
 }

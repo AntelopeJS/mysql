@@ -3,7 +3,9 @@ import type { KeyColumn } from "../implementations/database/paths";
 import type { Ordering } from "../implementations/database/json";
 import type { SqlType } from "../implementations/database/types";
 import type { InPlaceSyntax } from "./sql-in-place-types";
+import type { RowSyntax } from "./sql-row-types";
 import type { TimeSyntax } from "./sql-time-types";
+import type { WriteSyntax } from "./write-types";
 
 /** The kinds of JSON value, in one vocabulary whatever names the engine gives them. */
 export type JsonKind =
@@ -66,38 +68,21 @@ export interface Walk {
 }
 
 /**
- * JSON access and construction. Every value going in and coming out is a JSON value except where a
- * member says it reads or takes a scalar; SQL NULL stays SQL NULL throughout.
+ * The generated columns an index keys on, on an engine that serves a read from an index only where
+ * the read names an indexed column: how they are named and sized, and what each holds for the JSON
+ * value it reads.
  */
-export interface JsonSyntax {
-  /**
-   * The value under a path of static keys below a document, read in one step however deep: SQL
-   * NULL when a key is absent or the value above it is not an object. No key is the document.
-   */
-  member(document: Sql, ...keys: readonly string[]): Sql;
-  /**
-   * The text of {@link JsonSyntax.member}'s value, as text in the session collation: a string's own
-   * text, SQL NULL where the value is absent or a JSON null, and some text for any other value. One
-   * read that stops at the member.
-   */
-  memberText(document: Sql, ...keys: readonly string[]): Sql;
-  /**
-   * The texts of a value that falls back to a default where it is absent or a JSON null, from the
-   * value's texts and the default's: wherever the result is a string, one of them is its text.
-   */
-  defaultTexts(value: readonly Sql[], def: readonly Sql[]): readonly Sql[];
-  /** The value under a key the statement computes as text. */
-  dynamicMember(document: Sql, key: Sql): Sql;
-  /** Whether a value is of the kind: SQL NULL for SQL NULL, and never an error. */
-  is(value: Sql, kinds: readonly JsonKind[]): Sql;
-  /** A value read as a scalar of `kind`; SQL NULL where it holds another kind. */
-  as(value: Sql, kind: ScalarKind): Sql;
+export interface KeyColumnSyntax {
+  /** The name of a key column over the readable `words` it reads, one per definition. */
+  readonly name: (words: readonly string[], definition: string) => string;
+  /** The most bytes an index key may span, `_instance` included, which bounds its text columns. */
+  readonly budgetBytes: number;
   /**
    * What a key column of `read` holds for the value read out of its source, before it is cut to its
    * width. The column's generation expression and the compiler's read of the same value are this
    * member, so an index serves what a statement reads.
    */
-  key(read: KeyColumn["read"], value: Sql): Sql;
+  readonly held: (read: KeyColumn["read"], value: Sql) => Sql;
   /**
    * The place of each kind in the engine's own sort order of JSON values, lowest first. A value
    * key's `text` column leads with it as a tag, and a boolean's value orders it further.
@@ -107,10 +92,50 @@ export interface JsonSyntax {
    * What a value key's `text` column holds for a value of the kind ranked `rank`: the rank's tag,
    * followed by `text` where the kind has one. A value of a higher rank holds a greater one.
    */
-  tagged(rank: number, text?: Sql): Sql;
+  readonly tagged: (rank: number, text?: Sql) => Sql;
+}
+
+/**
+ * Texts read out of JSON in one read, on an engine whose typed read of a string reads the value
+ * twice.
+ */
+interface JsonTextSyntax {
   /**
-   * Two JSON values compared as JSON: by kind in the order of {@link JsonSyntax.ranks}, then by
-   * value, so a number compares as a number however it is spelled.
+   * The text of {@link JsonSyntax.member}'s value, as text in the session collation: a string's own
+   * text, SQL NULL where the value is absent or a JSON null, and some text for any other value. One
+   * read that stops at the member.
+   */
+  member(document: Sql, ...keys: readonly string[]): Sql;
+  /**
+   * The texts of a value that falls back to a default where it is absent or a JSON null, from the
+   * value's texts and the default's: wherever the result is a string, one of them is its text.
+   */
+  orDefault(value: readonly Sql[], def: readonly Sql[]): readonly Sql[];
+}
+
+/**
+ * JSON access and construction. Every value going in and coming out is a JSON value except where a
+ * member says it reads or takes a scalar; SQL NULL stays SQL NULL throughout.
+ */
+export interface JsonSyntax {
+  /**
+   * The value under a path of static keys below a document, read in one step however deep: SQL
+   * NULL when a key is absent or the value above it is not an object. No key is the document.
+   */
+  member(document: Sql, ...keys: readonly string[]): Sql;
+  /** How a member's text is read in one read; absent where the typed read of a string is one already. */
+  readonly texts?: JsonTextSyntax;
+  /** The value under a key the statement computes as text. */
+  dynamicMember(document: Sql, key: Sql): Sql;
+  /** Whether a value is of the kind: SQL NULL for SQL NULL, and never an error. */
+  is(value: Sql, kinds: readonly JsonKind[]): Sql;
+  /** A value read as a scalar of `kind`; SQL NULL where it holds another kind. */
+  as(value: Sql, kind: ScalarKind): Sql;
+  /** What key columns hold; absent where an index keys on the expression a statement reads. */
+  readonly keyColumns?: KeyColumnSyntax;
+  /**
+   * Two JSON values compared as JSON: by kind in the engine's own order of kinds, then by value, so
+   * a number compares as a number however it is spelled.
    */
   compare(left: Sql, right: Sql, operator: Ordering): Sql;
   /** The sort terms that put JSON values in the order {@link JsonSyntax.compare} compares them in. */
@@ -154,12 +179,20 @@ export interface JsonSyntax {
   document(members: readonly DocumentMember[], overflow?: Sql): Sql;
   /** The document with the keys removed; a key it does not hold is ignored. */
   removeKeys(document: Sql, keys: readonly string[]): Sql;
+  /**
+   * {@link JsonSyntax.removeKeys} of a value of any kind: SQL NULL where it is neither an object nor,
+   * on an engine that removes the strings equal to a key from an array, an array. `alias` names the
+   * derived table that holds the value, where the engine would compute it once per read otherwise.
+   */
+  without(value: Sql, keys: readonly string[], alias: string): Sql;
   /** The document with each key set to its JSON value, added where absent. */
   setKeys(document: Sql, entries: readonly (readonly [string, Sql])[]): Sql;
   /** Whether a document holds the key, whatever its value. */
   hasKey(document: Sql, key: string): Sql;
   /** Whether a JSON array holds the scalar or JSON element, as an index over its elements serves. */
   includes(array: Sql, element: Sql): Sql;
+  /** Whether a key that declares a list holds the JSON value, where the key may store a bare value instead. */
+  keyHolds(key: Sql, value: Sql): Sql;
   /**
    * The array a column's multi-valued index is built on. A test that names the column through it,
    * as `includes` does, is served by the index; one that names the bare column is not.
@@ -170,9 +203,15 @@ export interface JsonSyntax {
   /**
    * Aggregates JSON elements into an array, empty rather than SQL NULL over no row, in the order of
    * `ordinal`, a distinct positive integer per row, or deduplicated, never both. A dedup is asked
-   * of it only where {@link JsonSyntax.collectsDistinct} holds.
+   * of it only where {@link JsonSyntax.collectsDistinct} holds. Given `kept`, it collects the rows
+   * that meet that condition alone.
    */
-  collect(element: Sql, ordinal: Sql | undefined, distinct: boolean): Sql;
+  collect(
+    element: Sql,
+    ordinal: Sql | undefined,
+    distinct: boolean,
+    kept?: Sql,
+  ): Sql;
   /**
    * Whether {@link JsonSyntax.collect} deduplicates elements as a `DISTINCT` does. Where it does
    * not, a dedup collects the elements ordered by `ordinal`, a number that two elements share
@@ -236,6 +275,8 @@ export interface Int32Syntax {
 
 /** Regular expressions, in the flavour of the engine and written in JavaScript's. */
 export interface RegexSyntax {
+  /** Whether a number, a boolean or an instant is matched by its text, an instant's being ISO 8601. */
+  readonly matchesRendering: boolean;
   /**
    * A JavaScript pattern rewritten for the engine, where the two flavours disagree on what `.`,
    * `$` and a nested class mean.
@@ -252,6 +293,16 @@ export interface ScalarSyntax {
   readonly bind: BindSyntax;
   /** Text read as a number where it spells a decimal literal, SQL NULL otherwise. */
   parseNumber(text: Sql): Sql;
+  /** A boolean as the number JavaScript reads it as, 1 or 0. */
+  boolNumber(value: Sql): Sql;
+  /** The remainder of two numbers with the dividend's sign; SQL NULL where the divisor is zero. */
+  modulo(left: Sql, right: Sql): Sql;
+  /** A number with a negative zero read as 0, where the engine's dedup tells the two apart. */
+  canonicalFloat(value: Sql): Sql;
+  /** A number as a JSON document answers it, which holds no NaN and no infinity: SQL NULL for either. */
+  documentFloat(value: Sql): Sql;
+  /** A text that compares by its characters, whatever the type and the collation it was read in. */
+  exactText(value: Sql): Sql;
   /** A number truncated toward zero. */
   truncate(value: Sql): Sql;
   /** Concatenated text; never an operator that reads as a boolean. */
@@ -262,96 +313,11 @@ export interface ScalarSyntax {
   readonly regex: RegexSyntax;
 }
 
-/**
- * A correlated subselect brought into the statement that reads it: the join clause that brings it
- * in, absent where the engine reads it inline instead, and how the row reads its one column.
- */
-interface CorrelatedRead {
-  readonly join?: Sql;
-  readonly value: Sql;
-}
-
-/** What {@link RowSyntax.keyedJoin} answers. */
-export interface KeyedJoinSyntax {
-  /**
-   * The select kept from being merged into the statement that reads it as a derived table, so each
-   * column it computes is computed once per row.
-   */
-  unmerged(select: Sql): Sql;
-  /**
-   * A number two values equal as JSON share, SQL NULL where the value is, which a derived table is
-   * keyed by where the JSON text it holds cannot be. Two unequal values may share it too.
-   */
-  jsonHash(value: Sql): Sql;
-  /** A column of a derived table read so the engine builds no index to look it up by. */
-  unindexed(column: Sql): Sql;
-}
-
-/** Row-level constructs that differ between engines in algorithm, not only in spelling. */
-export interface RowSyntax {
-  /** Equality that holds between two SQL NULLs. */
-  nullSafeEqual(left: Sql, right: Sql): Sql;
-  /**
-   * The clause bounding a result to `count` rows after skipping `offset`, either of them absent;
-   * nothing when both are. The counts are bound, so one statement serves every page.
-   */
-  limit(count: number | undefined, offset: number | undefined): Sql | undefined;
-  /**
-   * The hint that keeps a derived table from being merged into a statement that writes the table
-   * the derived table reads. It goes right after the statement's verb.
-   */
-  materialize(alias: string): Sql;
-  /**
-   * Brings in a subselect that answers at most one row, correlated to the row it is read for, at
-   * `alias`; `column` is the one column it selects. A row it answers nothing for reads SQL NULL.
-   */
-  lookup(subselect: Sql, alias: string, column: string): CorrelatedRead;
-  /**
-   * Restricts a table joined as itself to the rows whose `column`, the one every index of the table
-   * leads with, holds `value`, as part of the join's condition. `lookup` says whether an index can
-   * look each row of the join up by a column the condition names after `column`; where none can,
-   * the restriction leaves the server free to read the rows once and hash join them.
-   */
-  joinScope(column: Sql, value: Sql, lookup: boolean): Sql;
-  /**
-   * Whether the engine joins on a condition no index serves by nested loop, evaluating it once per
-   * pair of rows. Where it hash joins, it computes each equality's operands once per row instead.
-   */
-  readonly nestedLoopJoin: boolean;
-  /**
-   * How a join computes an operand of its equality once per row, in a derived table. Present where
-   * {@link RowSyntax.nestedLoopJoin} holds; absent where the engine hash joins, which evaluates an
-   * operand once per row already.
-   */
-  readonly keyedJoin?: KeyedJoinSyntax;
-  /**
-   * A one-row table, without its alias, holding a JSON value the row it is read for computes, and
-   * how that row reads the value back once the table is at `alias`. It stands where a derived table
-   * selecting the value would, which MariaDB cannot correlate.
-   */
-  hold(value: Sql, alias: string): { readonly from: Sql; readonly value: Sql };
-  /**
-   * {@link RowSyntax.hold} of a value at the depth it has, nested no deeper by the table. It may
-   * have no row where the value is SQL NULL.
-   */
-  holdBare(
-    value: Sql,
-    alias: string,
-  ): { readonly from: Sql; readonly value: Sql };
-  /** Whether an `INSERT` can answer values of the row it wrote, by a `RETURNING` clause. */
-  readonly returning: boolean;
-  /**
-   * Whether a grouped select reads a group term through `MIN`, an aggregate of the group. MySQL
-   * reads a bare term inside a subquery of a grouped select off another group's row, once the
-   * select is read again for each row of an enclosing query.
-   */
-  readonly aggregatesGroupTerms: boolean;
-}
-
 /** The expression members the compiler and the writes reach. */
 export interface CompilerSyntax {
   readonly json: JsonSyntax;
   readonly scalar: ScalarSyntax;
   readonly time: TimeSyntax;
   readonly rows: RowSyntax;
+  readonly writes: WriteSyntax;
 }

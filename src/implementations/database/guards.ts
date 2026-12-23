@@ -1,3 +1,12 @@
+import assert from "node:assert";
+
+/** Asserts what a query meets on every run, so its message is built only where it fails. */
+export function Assert(holds: unknown, message: () => string): asserts holds {
+  if (!holds) {
+    assert.fail(message());
+  }
+}
+
 /** Whether a stage argument or caller value is a string. */
 export function IsString(value: unknown): value is string {
   return typeof value === "string";

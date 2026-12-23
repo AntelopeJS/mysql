@@ -17,7 +17,10 @@ import {
 import { CheckFor } from "./external-checks";
 import type { Flavour } from "./flavour";
 
-const FAMILY_BY_TYPE = new Map<string, NativeFamily>([
+/** The families the engines of this family have, which have no array column. */
+type MysqlFamily = Exclude<NativeFamily, "array">;
+
+const FAMILY_BY_TYPE = new Map<string, MysqlFamily>([
   ["char", "text"],
   ["varchar", "text"],
   ["tinytext", "text"],
@@ -284,7 +287,7 @@ const KEY_FAMILIES: readonly NativeFamily[] = [
   "timestamp",
 ];
 
-const PROPOSED: Record<NativeFamily, SqlType> = {
+const PROPOSED: Record<MysqlFamily, SqlType> = {
   text: TEXT,
   enum: TEXT,
   set: TEXT,
@@ -301,12 +304,31 @@ const PROPOSED: Record<NativeFamily, SqlType> = {
   json: OPAQUE,
 };
 
-function Family(column: CatalogColumn): NativeFamily | undefined {
+function Family(column: CatalogColumn): MysqlFamily | undefined {
   if (column.dataType === "tinyint" && BOOLEAN_TYPE.test(column.native)) {
     return "bool";
   }
   return FAMILY_BY_TYPE.get(column.dataType);
 }
+
+/** Column types whose values are bytes, or an encoding of a shape no text reads. */
+const BINARY_TYPES: ReadonlySet<string> = new Set([
+  "binary",
+  "varbinary",
+  "tinyblob",
+  "blob",
+  "mediumblob",
+  "longblob",
+  "bit",
+  "geometry",
+  "point",
+  "linestring",
+  "polygon",
+  "multipoint",
+  "multilinestring",
+  "multipolygon",
+  "geometrycollection",
+]);
 
 /** What reading an instant column at millisecond precision loses, beside what its family loses. */
 function InstantLoss(
@@ -456,7 +478,11 @@ export function TypesOf(flavour: Flavour): ExternalTypeSyntax {
     family: Family,
     reading: ReadingOf,
     keyReading: KeyReading,
-    proposed: (family) => PROPOSED[family],
+    proposed: (column) => {
+      const family = Family(column);
+      return family && PROPOSED[family];
+    },
+    binary: ({ dataType }) => BINARY_TYPES.has(dataType),
     asRead: AsRead,
     compositeId: (parts) =>
       sql`CAST(JSON_ARRAY(${join(parts, sql`, `)}) AS CHAR)`,

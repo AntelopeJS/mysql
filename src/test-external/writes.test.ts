@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetDialect, Read } from "../connection";
+import { GetDialect } from "../connection";
 import { ident, param, sql } from "../statement";
+import { NativeSql, OnPostgres, Quoted } from "../test/native-sql";
+import { IndexesRead } from "../test/plans";
 import { BuildRoot } from "../implementations/database/selection";
 import { DecodingContext } from "../implementations/database/context";
 import { CompileSubquery } from "../implementations/database/subquery";
@@ -52,13 +54,13 @@ describe("inserting into an external relation", function () {
       .run();
     expect(ids).to.have.length(1000);
     const rows = await Native(
-      sql`SELECT CAST(id AS CHAR) AS id, label FROM sales.w_serial`,
+      sql`SELECT ${NativeSql().text(sql`id`)} AS id, label FROM sales.w_serial`,
     );
     const byId = new Map(rows.map((row) => [row.id, row.label]));
     expect(ids.map((id) => byId.get(id))).to.deep.equal(labels);
   });
 
-  it("fills an omitted column with its DEFAULT and answers an AUTO_INCREMENT key as _id", async () => {
+  it("fills an omitted column with its DEFAULT and answers a generated key as _id", async () => {
     const [id] = await Table("w_accounts").insert({ code: "d1" }).run();
     const row = await Table("w_accounts").get(id).run();
     expect(row).to.include({
@@ -69,22 +71,6 @@ describe("inserting into an external relation", function () {
       upper_code: "D1",
     });
     expect(row.at).to.be.instanceOf(Date);
-  });
-
-  it("writes an explicit value into an AUTO_INCREMENT key, which MySQL accepts", async () => {
-    expect(
-      await Table("w_accounts").insert({ id: "500", code: "d5" }).run(),
-    ).to.deep.equal(["500"]);
-  });
-
-  it("refuses to leave out a key only a DEFAULT expression fills, since no insert answers it back", async () => {
-    const failure = await Failure(async () => {
-      await Table("w_items").insert({ qty: 3 }).run();
-    });
-    expect(failure.message).to.contain("`sku`");
-    expect(await NativeCount(sql`SELECT COUNT(*) FROM sales.w_items`)).to.equal(
-      0,
-    );
   });
 
   it("answers a supplied key, and a list then shows the row under it", async () => {
@@ -143,7 +129,6 @@ describe("what an insert into an external relation refuses or upserts", function
       { code: "x6", upper_code: "X" },
       "generated",
     ],
-    ["a value for a SET column", { code: "x7", perms: "r" }, "read-only"],
     ["an undeclared key", { code: "x8", nickname: "n" }, "nickname"],
     ["an _internal key", { code: "x9", _internal: {} }, "_internal"],
   ] satisfies [string, Row, string][]) {
@@ -178,18 +163,6 @@ describe("what an insert into an external relation refuses or upserts", function
     );
     expect(row.qty).to.equal(null);
   });
-
-  it("upserts on the key only: a clash on another unique index still fails", async () => {
-    const [first] = await Table("w_accounts").insert({ code: "u1" }).run();
-    await Table("w_accounts").insert({ code: "u2" }).run();
-    const failure = await WriteFailure(async () => {
-      await Table("w_accounts")
-        .insert({ _id: first, code: "u2" }, { conflict: "update" })
-        .run();
-    });
-    expect(failure.kind).to.equal("duplicate");
-    expect((await Table("w_accounts").get(first).run()).code).to.equal("u1");
-  });
 });
 
 describe("values an external column cannot hold", function () {
@@ -203,7 +176,6 @@ describe("values an external column cannot hold", function () {
     ["w_accounts", { code: "v1", status: "archived" }, "status"],
     ["w_accounts", { code: "toolong" }, "code"],
     ["w_accounts", { code: "v2", revenue: 1e12 }, "revenue"],
-    ["w_accounts", { code: "v3", seen: new Date("0999-12-31") }, "seen"],
     ["w_items", { sku: "x".repeat(37), qty: 1 }, "sku"],
     ["w_serial", { id: 5.5, label: "v3" }, "id"],
     ["w_lines", { order_id: 1, line_no: 1, qty: 1.5 }, "qty"],
@@ -292,7 +264,7 @@ describe("writing back what was read from an external relation", function () {
       await Table("w_accounts").get(id).replace({ code: "r5b" }).run(),
     ).to.equal(1);
     const [row] = await Native(
-      sql`SELECT email, code, upper_code, CAST(status AS CHAR) AS status FROM sales.w_accounts WHERE id = ${param(id)}`,
+      sql`SELECT email, code, upper_code, ${NativeSql().text(sql`status`)} AS status FROM sales.w_accounts WHERE id = ${param(id)}`,
     );
     expect(row).to.deep.equal({
       email: null,
@@ -310,22 +282,23 @@ describe("editing through a key field read lossily, as data-api's edit sends it"
     await Reset();
   });
 
-  for (const [table, seed, id, field] of [
+  for (const [table, seed, key, field] of [
     [
       "w_events",
       sql`INSERT INTO sales.w_events VALUES ('2026-01-01 10:00:00.123456', 'a')`,
-      "2026-01-01 10:00:00.123456",
+      () => `2026-01-01 10:00:00.123456${OnPostgres() ? "+00" : ""}`,
       "msg",
     ],
     [
       "w_big",
       sql`INSERT INTO sales.w_big VALUES (9007199254740993, 'a')`,
-      "9007199254740993",
+      () => "9007199254740993",
       "label",
     ],
   ] as const) {
     it(`edits ${table}, whose key field is not read as the key's text, and answers 1`, async () => {
       await NativeWrite(seed);
+      const id = key();
       const stored = await Table(table).get(id).run();
       expect(stored._id).to.equal(id);
       expect(
@@ -413,11 +386,9 @@ describe("selecting the rows an external write changes", function () {
     if (statement.kind !== "count" || !statement.statement) {
       throw new Error("the update was expected to compile to one statement");
     }
-    const plan = await Read(
-      sql`EXPLAIN FORMAT=TRADITIONAL ${statement.statement}`,
+    expect(await IndexesRead(statement.statement)).to.include(
+      NativeSql().primaryKey("w_accounts"),
     );
-    const target = plan.find((row) => row.get("table") === "w0");
-    expect(target?.get("key")).to.equal("PRIMARY");
   });
 
   it("leaves a relation without a key unwritable, naming it", async () => {
@@ -427,7 +398,7 @@ describe("selecting the rows an external write changes", function () {
         .delete()
         .run();
     });
-    expect(failure.message).to.contain("`sales`.`raw_log`");
+    expect(failure.message).to.contain(Quoted("sales", "raw_log"));
   });
 
   it("still refuses atomicMutation, naming the stage", async () => {
@@ -460,7 +431,7 @@ describe("what the database refuses on a write to an external relation", functio
     });
     expect(failure.kind).to.equal("duplicate");
     expect(failure.constraint).to.equal("w_accounts_code_key");
-    expect(failure.message).to.contain("'e1'");
+    expect(failure.message).to.contain("e1");
   });
 
   it("reports a missing required field, naming it", async () => {

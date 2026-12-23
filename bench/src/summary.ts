@@ -1,4 +1,4 @@
-import type { EngineId } from "./engine";
+import type { CasePlan, EngineId } from "./engine";
 import type { BenchRecord, CaseRecord } from "./record";
 import { Median, P95 } from "./stats";
 
@@ -15,25 +15,42 @@ export interface CellSummary {
   readonly serverMedian: number;
   readonly rowsExamined: number;
   readonly indexes: readonly string[];
+  readonly access: readonly string[];
 }
 
 export const POSTGRES: EngineId = "postgres-18";
-export const FAMILY: readonly EngineId[] = [
-  "mysql-8.4",
-  "mysql-9.7",
-  "mariadb-11.8",
-  "mariadb-12.3",
-];
-export const ENGINES: readonly EngineId[] = [POSTGRES, ...FAMILY];
 
-/** The summary of one query on one engine. */
+/** The engines a run measured, in the order it lists them. */
+export function EnginesOf(record: BenchRecord): EngineId[] {
+  return record.engines.map((engine) => engine.id);
+}
+
+/** The engines a run measured beside PostgreSQL. */
+export function OthersOf(record: BenchRecord): EngineId[] {
+  return EnginesOf(record).filter((engine) => engine !== POSTGRES);
+}
+
+function PlanOf(
+  record: BenchRecord,
+  id: string,
+  engine: EngineId,
+  base: boolean,
+): CasePlan | undefined {
+  const server = record.engines.find((candidate) => candidate.id === engine);
+  return (base ? server?.basePlans : server?.plans)?.find(
+    (candidate) => candidate.id === id,
+  );
+}
+
+/** The summary of one query on one engine, on the code under test or on the engine's base module. */
 export function Cell(
   record: BenchRecord,
   id: string,
   engine: EngineId,
+  base = false,
 ): CellSummary {
   const rounds = record.rounds
-    .filter((round) => round.engine === engine && !round.base)
+    .filter((round) => round.engine === engine && round.base === base)
     .flatMap((round) => round.cases.filter((timed) => timed.id === id));
   const timings = rounds.flatMap((timed) => timed.timings);
   const roundMedians = rounds.map((timed) => Median(timed.timings));
@@ -43,9 +60,7 @@ export function Cell(
     first !== undefined &&
     first.answer.length === first.expected.length &&
     first.answer.every((value, at) => value === first.expected[at]);
-  const plan = record.engines
-    .find((candidate) => candidate.id === engine)
-    ?.plans.find((candidate) => candidate.id === id);
+  const plan = PlanOf(record, id, engine, base);
   return {
     runs: timings.length,
     median: Median(timings),
@@ -64,10 +79,15 @@ export function Cell(
         plan?.statements.flatMap((statement) => statement.indexes) ?? [],
       ),
     ],
+    access: [
+      ...new Set(
+        plan?.statements.flatMap((statement) => statement.access) ?? [],
+      ),
+    ],
   };
 }
 
-/** The cases that ask the same question of the same table: same kind, field and indexes. */
+/** The cases that ask the same question of the same table, in any form. */
 export function SameQuestion(
   record: BenchRecord,
   query: CaseRecord,
@@ -75,7 +95,7 @@ export function SameQuestion(
   return record.cases.filter(
     (other) =>
       other.kind === query.kind &&
-      other.field === query.field &&
+      other.question === query.question &&
       other.indexed === query.indexed,
   );
 }
@@ -92,7 +112,7 @@ export function BestPostgres(
     .sort((left, right) => left.median - right.median)[0];
 }
 
-/** Why a row of the MySQL family needs a cause in the report, if it does. */
+/** Why a cell of an engine other than PostgreSQL needs a cause in the report, if it does. */
 export interface Flags {
   readonly slower: boolean;
   readonly missesPostgresIndex: boolean;
@@ -100,7 +120,7 @@ export interface Flags {
   readonly wrong: boolean;
 }
 
-/** A cell of the MySQL family measured against postgres: its ratio to the best correct postgres answer, and why it is flagged. */
+/** A cell measured against PostgreSQL: its ratio to the best correct postgres answer, and why it is flagged. */
 export interface Judgement {
   readonly ratio: number;
   readonly flags: Flags;

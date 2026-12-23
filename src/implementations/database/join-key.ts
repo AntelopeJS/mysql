@@ -3,7 +3,7 @@ import type {
   QueryValue,
 } from "@antelopejs/interface-database/common";
 
-import { Bind, type Sql, join, sql } from "../../statement";
+import { Identity, type Sql, join, sql } from "../../statement";
 import { Cast, Unify } from "./coerce";
 import type { DecodingContext } from "./context";
 import { CompileExpression } from "./expression";
@@ -156,10 +156,10 @@ export interface JoinedSide {
 
 /** Whether a value is a column of the table read as stored, which costs no more read again. */
 function IsStoredColumn(table: Relation, value: Sql): boolean {
-  const text = Bind(value).sql;
+  const text = Identity(value);
   const columns = [ID_COLUMN, ...DeclaredColumns(RequireOrigin(table).model)];
   return columns.some(
-    (column) => Bind(QualifiedColumn(table.alias, column)).sql === text,
+    (column) => Identity(QualifiedColumn(table.alias, column)) === text,
   );
 }
 

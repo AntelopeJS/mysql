@@ -5,8 +5,9 @@ import type { Dialect } from "../../dialect";
 import { type Sql, join, sql } from "../../statement";
 import { ArrayOf, FLOAT, IsOpaque, OPAQUE, type SqlType } from "./types";
 import { Collected } from "./json";
-import { AsFloat, AsJson } from "./readings";
-import type { Compiled } from "./sql";
+import { AsJson, Holds } from "./readings";
+import { type Compiled, LeavesOf, OverMembers } from "./sql";
+import { RecordRows } from "./mapped-record";
 import { DecodeFunction, RecordedLambda } from "./value";
 import { FIRST_OPERAND, RequireOperand } from "./stage";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
@@ -15,6 +16,7 @@ import { BuildDocument, JsonRowSource, type RowSource } from "./row-source";
 import {
   type Aggregation,
   Deduplicable,
+  DISTINCT_VALUES,
   Maximum,
   Mean,
   Minimum,
@@ -46,7 +48,7 @@ import { OptionsOf } from "./utils";
 
 /**
  * What a sub-stream has reduced a group's rows to so far: what one row yields, how a field name
- * resolves against it, and a pending dedup only the terminal after it can spend.
+ * resolves against it, and a pending dedup and condition only the terminal after them can spend.
  *
  * `source` is carried beside `value` so a named field still reaches the table's own typed column,
  * and `sum("age")` inside a group is the text `SUM(t0.age)` outside one.
@@ -55,6 +57,8 @@ interface SubStream {
   source: RowSource;
   value: Compiled;
   distinct: boolean;
+  /** What a row must meet for the terminal to take it; absent where no `filter` ran. */
+  kept?: Sql;
   /** The group's first term, a column of the group's rows or a value computed from them. */
   term: Sql;
   /**
@@ -103,11 +107,9 @@ function Revalued(
   context: DecodingContext,
 ): SubStream {
   return {
+    ...state,
     source: new JsonRowSource(context.dialect, value),
     value,
-    distinct: state.distinct,
-    term: state.term,
-    anchor: state.anchor,
   };
 }
 
@@ -119,6 +121,18 @@ const MapSubStream: SubStreamStage = (state, stage, context) => {
     ...Revalued(state, RequireOperand(body, stage, FIRST_OPERAND), context),
     anchor: state.term,
   };
+};
+
+const FilterSubStream: SubStreamStage = (state, stage, context) => {
+  assert(
+    !state.distinct,
+    "The 'filter' stage cannot follow a 'distinct' in a group's sub-stream: filter the rows first",
+  );
+  const body = DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
+    state.source,
+  ]);
+  const test = sql`(${Holds(context.dialect, RequireOperand(body, stage, FIRST_OPERAND))})`;
+  return { ...state, kept: state.kept ? sql`${state.kept} AND ${test}` : test };
 };
 
 /**
@@ -155,27 +169,27 @@ const CountSubStream: SubStreamStage = (state, stage, context) => {
   const dialect = context.dialect;
   const field = NamedField(stage);
   if (field !== undefined) {
-    return Tally(dialect, Operand(state, stage, context));
-  }
-  const deduped = Deduped(state, context);
-  if (deduped !== undefined) {
-    return Tally(dialect, deduped);
+    return Tally(dialect, Operand(state, stage, context), {
+      ...state,
+      ...DISTINCT_VALUES,
+    });
   }
   const row = Anchored(dialect, state.term, { sql: sql`1`, type: FLOAT });
-  return AsFloat(dialect, sql`COUNT(${row.sql})`);
+  return Tally(dialect, Deduped(state, context) ?? row, state);
 };
 
 function AggregateSubStream(aggregate: Aggregation): SubStreamStage {
   return (state, stage, context) =>
-    aggregate(context.dialect, Operand(state, stage, context), state.distinct);
+    aggregate(context.dialect, Operand(state, stage, context), state);
 }
 
 /**
  * The stages a sub-stream accepts. A sub-stream either reduces its group to one value through one
  * of the five aggregates the whole stream uses, or it is still a stream at the end, the bare
- * parameter or a `map` or `distinct` of it, and answers the group's rows as one JSON array.
+ * parameter or a `filter`, `map` or `distinct` of it, and answers the group's rows as one JSON array.
  */
 const SUB_STREAM_STAGES = new Map<string, SubStreamStage>([
+  ["filter", FilterSubStream],
   ["map", MapSubStream],
   ["distinct", DistinctSubStream],
   ["count", CountSubStream],
@@ -244,13 +258,16 @@ function CollectedRows(
   const type = ArrayOf(state.value.type);
   if (!state.distinct || dialect.sql.json.collectsDistinct) {
     return {
-      sql: Collected(dialect, undefined, element, state.distinct),
+      sql: Collected(dialect, undefined, element, state.distinct, state.kept),
       type,
     };
   }
   const numbers = ValueNumbers(rows, element, context);
   joins.push(numbers.join);
-  return { sql: Collected(dialect, numbers.number, element), type };
+  return {
+    sql: Collected(dialect, numbers.number, element, false, state.kept),
+    type,
+  };
 }
 
 /**
@@ -345,11 +362,11 @@ function Folded(
  * select rather than in the query nested in the mapper, which then answers more than one row, or
  * the wrong one.
  *
- * The group's own term is read through `MIN`, which the group's select aggregates: MySQL 9.7 reads
- * a bare term that is not a column, over a group that aggregates in a temporary table, as the term
- * of one group for every group. Both engines refuse that `MIN` where the group's select is itself
- * inside the aggregate of an enclosing query, so a group two queries deep fails rather than answer
- * another group's rows.
+ * The group's own term is read through an aggregate of the group's select: MySQL 9.7 reads a bare
+ * term that is not a column, over a group that aggregates in a temporary table, as the term of one
+ * group for every group, and PostgreSQL refuses it. Every engine refuses that aggregate where the
+ * group's select is itself inside the aggregate of an enclosing query, so a group two queries deep
+ * fails rather than answer another group's rows.
  */
 function GroupRowsAgain(grouped: Relation, context: DecodingContext): Relation {
   const terms = grouped.groupBy.map((term) => term.sql);
@@ -363,10 +380,11 @@ function GroupRowsAgain(grouped: Relation, context: DecodingContext): Relation {
     sql: column,
     type: grouped.groupBy[index].type,
   }));
-  const matches = columns.map(
-    (column, index) => sql`(${column} <=> MIN(${terms[index]}))`,
+  const syntax = context.dialect.sql.rows;
+  const matches = columns.map((column, index) =>
+    syntax.nullSafeEqual(column, syntax.termOfGroup(terms[index])),
   );
-  rows.having = [sql`(MAX(${join(matches, sql` AND `)}) = 1)`];
+  rows.having = [syntax.anyRow(join(matches, sql` AND `))];
   return rows;
 }
 
@@ -458,23 +476,25 @@ const SPLITS_ZERO_BESIDE: ReadonlySet<SqlType["kind"]> = new Set([
 function GroupTerms(
   dialect: Dialect,
   members: readonly IndexedMember[],
-): IndexedMember[] {
-  const mixed = members.some((member) =>
-    SPLITS_ZERO_BESIDE.has(member.value.type.kind),
-  );
-  return members.map((member) =>
-    IsOpaque(member.value.type) || (mixed && members.length > 1)
-      ? { ...member, value: Deduplicable(dialect, member.value) }
-      : member,
+): Compiled[] {
+  const values = members.flatMap(({ value }) => LeavesOf(value));
+  const mixed = values.some(({ type }) => SPLITS_ZERO_BESIDE.has(type.kind));
+  return values.map((value) =>
+    IsOpaque(value.type) || (mixed && values.length > 1)
+      ? Deduplicable(dialect, value)
+      : value,
   );
 }
 
-/** A part of the key read through `MIN`, an aggregate of the group, which keeps its type. */
-function AggregatedPart(member: IndexedMember): IndexedMember {
-  return {
+/** Each value the key is built from, read another way. */
+function OverKey(
+  members: readonly IndexedMember[],
+  read: (value: Compiled) => Compiled,
+): IndexedMember[] {
+  return members.map((member) => ({
     ...member,
-    value: { sql: sql`MIN(${member.value.sql})`, type: member.value.type },
-  };
+    value: OverMembers(member.value, read),
+  }));
 }
 
 /**
@@ -507,28 +527,31 @@ function GroupValue(
  *
  * The relation is left `aggregated` and not `single`: a later `count()` wraps and counts the groups.
  * A group keeps no order of the rows ahead of it, which a group's rows are collected without and
- * both engines drop from a derived table a `GROUP BY` reads, so the order is dropped in place.
+ * both engines drop from a derived table a `GROUP BY` reads, so the order is dropped in place. A
+ * mapped record is read by its members through {@link RecordRows}.
  */
 const GroupStage: PipelineStage = (relation, stage, context) => {
-  const prepared = Prepare(relation, GROUP_BLOCKERS, context);
+  const name = GroupName(stage);
+  const mapper = RecordedLambda(stage, FIRST_OPERAND);
+  const prepared =
+    RecordRows(relation, mapper, context) ??
+    Prepare(relation, GROUP_BLOCKERS, context);
   AbsorbOrder(prepared);
-  const columns = IndexColumns(prepared, GroupName(stage));
-  const parts = columns.map((member) => ({
-    ...member,
-    value: Deduplicable(context.dialect, member.value),
+  const { rows } = context.dialect.sql;
+  const columns = IndexColumns(prepared, name);
+  const parts = OverKey(columns, (part) => Deduplicable(context.dialect, part));
+  const aggregated = OverKey(parts, ({ sql: term, type }) => ({
+    sql: rows.termOfGroup(term),
+    type,
   }));
   const value = context.groupKey(
     GroupValue(parts, context),
-    context.dialect.sql.rows.aggregatesGroupTerms
-      ? GroupValue(parts.map(AggregatedPart), context)
-      : GroupValue(parts, context),
+    GroupValue(rows.aggregatesGroupTerms ? aggregated : parts, context),
   );
-  prepared.groupBy.push(
-    ...GroupTerms(context.dialect, columns).map((member) => member.value),
-  );
+  prepared.groupBy.push(...GroupTerms(context.dialect, columns));
   const joins: Sql[] = [];
   const mapped = context.mappingGroup(value, () =>
-    DecodeFunction(RecordedLambda(stage, FIRST_OPERAND), context, [
+    DecodeFunction(mapper, context, [
       SubStreamProvider(prepared, value, joins, context),
       value,
     ]),

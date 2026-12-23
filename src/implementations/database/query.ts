@@ -7,7 +7,7 @@ import { GetDialect, Read, type Row, Write } from "../../connection";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
 import { CompileExpression } from "./expression";
-import { DecodeCell, DecodeRow, type RowValue } from "./result";
+import { CellDecoder, RowDecoder, type RowValue } from "./result";
 import { ApplyStages, CHANGES_STAGE, CompileRelation } from "./pipeline";
 import {
   DuplicateKeyFailure,
@@ -27,7 +27,7 @@ import {
 } from "./writes-shared";
 import { CompileWrite, SplitWrite, type WriteSplit, WriteRead } from "./writes";
 import { ATOMIC_MUTATION, ExecuteAtomicWrite } from "./writes-atomic";
-import { InTransaction } from "./transaction";
+import { InTransaction, Rerunning } from "./transaction";
 import { ID_COLUMN, OptionsOf } from "./utils";
 import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
 import { CloseOneFeed, ReadFeedEvents } from "./feeds";
@@ -126,12 +126,12 @@ function Lifecycle(stages: QueryStage[]): Promise<LifecycleAnswer> | undefined {
 export function DecodeRows(relation: Relation, rows: Row[]): RowValue[] {
   const projection = relation.projection;
   if (projection) {
-    return rows.map((row) =>
-      DecodeCell(row.get(OUTPUT_COLUMN), projection.type),
-    );
+    const decode = CellDecoder(projection.type);
+    return rows.map((row) => decode(row.get(OUTPUT_COLUMN)));
   }
   const model = RequireOrigin(relation).model;
-  return rows.map((row) => DecodeRow(row, model));
+  const { nullFields } = relation.dialect.sql.rows;
+  return rows.map(RowDecoder(model, nullFields));
 }
 
 /**
@@ -167,30 +167,31 @@ async function Execute(
   const dialect = target.relation.dialect;
   switch (statement.kind) {
     case "count":
-      return InTransaction((connection) =>
-        Write(statement.statement, connection),
-      );
+      return dialect.sql.writes.locksRead
+        ? InTransaction((connection) => connection.write(statement.statement))
+        : Rerunning((attempt) =>
+            Write(
+              attempt > 1 && statement.again
+                ? statement.again()
+                : statement.statement,
+            ),
+          );
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
     case "insert": {
-      const statements = statement.statements;
-      if (statements.length === 1) {
-        await Write(statements[0]);
-      } else if (statements.length > 1) {
-        await InTransaction(async (connection) => {
-          for (const one of statements) {
-            await Write(one, connection);
-          }
-        });
+      const insert = statement.statement;
+      if (insert) {
+        const run = () => Write(insert);
+        await (statement.settles ? Rerunning(run) : run());
       }
       return statement.ids;
     }
     case "upsert":
       await InTransaction(
         async (connection) => {
-          const existing = LockedIds(await Read(statement.lock, connection));
+          const existing = LockedIds(await connection.read(statement.lock));
           for (const one of statement.write(existing)) {
-            await Write(one, connection);
+            await connection.write(one);
           }
         },
         (err) => IsPrimaryKeyDuplicate(err, target.origin, dialect),

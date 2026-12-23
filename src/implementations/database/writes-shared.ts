@@ -1,12 +1,12 @@
-import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
 import { type Sql, ident, sql } from "../../statement";
 import type { DecodingContext } from "./context";
-import { EXTRA_COLUMN } from "./utils";
+import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import type { InstanceScope, RootSelection } from "./selection";
+import { TableReference } from "../../dialect/names";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { type Relation, RequireOrigin, type TableOrigin } from "./relation";
 import { AliasedColumns, ColumnRowSource, type RowSource } from "./row-source";
@@ -18,6 +18,7 @@ import {
   IsList,
   StageOperand,
 } from "./member";
+import { Assert } from "./guards";
 
 /**
  * The rows a write changes, and everything it may know about them.
@@ -47,10 +48,11 @@ export function WriteTargetOf(
 /**
  * What a write compiles to, and the answer it owes.
  *
- * - `count`: one statement, run as a transaction that a deadlock or a lock wait runs again, answered
- *   by the rows it matched.
- * - `insert`: statements run in one transaction, answered by the keys known before they run, in
- *   input order. None at all is an insert of no documents.
+ * - `count`: one statement, which a deadlock or a lock wait runs again, as `again` builds it
+ *   where it is given, answered by the rows it matched.
+ * - `insert`: one statement, answered by the keys known before it runs, in input order. None at all
+ *   is an insert of no documents. A deadlock or a lock wait runs it again where it `settles` a taken
+ *   key, and fails it where a taken key would fail it too.
  * - `upsert`: a transaction that reads which of `ids` exist with `lock`, holding them, and then
  *   runs what `write` builds from that answer; answered by `ids`.
  * - `atomic`: one statement whose match count is the mutation's outcome.
@@ -63,11 +65,16 @@ export type WriteStatement = WriteExecution & {
 };
 
 type WriteExecution =
-  | { readonly kind: "count"; readonly statement: Sql }
+  | {
+      readonly kind: "count";
+      readonly statement: Sql;
+      readonly again?: () => Sql;
+    }
   | {
       readonly kind: "insert";
       readonly ids: string[];
-      readonly statements: readonly Sql[];
+      readonly statement?: Sql;
+      readonly settles?: true;
     }
   | {
       readonly kind: "upsert";
@@ -91,16 +98,15 @@ export type WriteCompiler = (
  */
 export const WRITE_ALIAS = "w0";
 
+/** The columns that identify a row, in the order the primary key declares them. */
+export const IDENTITY: readonly string[] = [INSTANCE_COLUMN, ID_COLUMN];
+
 /** The table a write targets, under the alias the rest of its statement refers to it by. */
 export function WriteTable(origin: TableOrigin): Sql {
-  return sql`${ident(origin.plan.table)} AS ${ident(WRITE_ALIAS)}`;
+  return sql`${TableReference(origin.plan)} AS ${ident(WRITE_ALIAS)}`;
 }
 
-/**
- * The row the values a write computes read: the targeted row as the derived table of the read
- * holds it, at `alias`. The derived table is materialized before any row is changed, so every value
- * reads the row as it was before the statement, whatever order the assignments run in.
- */
+/** The row the values a write computes read, at the `alias` that holds it as it was before the statement. */
 export function WriteRowSource(
   dialect: Dialect,
   origin: TableOrigin,
@@ -116,8 +122,8 @@ export interface WrittenColumn {
 }
 
 /** One `SET` assignment, to a column of the targeted row; the column is already the physical one. */
-export function Assignment(column: string, value: Sql): Sql {
-  return sql`${QualifiedColumn(WRITE_ALIAS, column)} = ${value}`;
+export function Assignment(dialect: Dialect, column: string, value: Sql): Sql {
+  return dialect.sql.writes.assignment(WRITE_ALIAS, column, value);
 }
 
 /** The targeted row's own overflow document, read back as an object rather than as NULL. */
@@ -148,9 +154,10 @@ export function InsertedDocuments(stage: QueryStage): DocumentView[] {
   const list = IsList(argument) ? argument : [argument];
   return list.map((entry, position) => {
     const { document, kind } = ClassifyMember(entry);
-    assert(
+    Assert(
       document,
-      `The '${stage.stage}' stage takes documents, received ${kind} at position ${position}`,
+      () =>
+        `The '${stage.stage}' stage takes documents, received ${kind} at position ${position}`,
     );
     return document;
   });
@@ -165,9 +172,10 @@ export function RequireInstance(
   stage: QueryStage,
 ): Compiled {
   const scope = target.instance;
-  assert(
+  Assert(
     scope !== CROSS_INSTANCE,
-    `The '${stage.stage}' stage cannot write under CROSS_INSTANCE: name the instance the rows belong to, or omit the instance id for the default one`,
+    () =>
+      `The '${stage.stage}' stage cannot write under CROSS_INSTANCE: name the instance the rows belong to, or omit the instance id for the default one`,
   );
   return scope;
 }

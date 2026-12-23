@@ -1,83 +1,120 @@
 /** What the driver binds. Booleans, JSON and dates are encoded by the dialect before they get here. */
 export type SqlValue = string | number | bigint | null | Buffer;
 
-/** A statement ready for the driver: positional `?` text and its arguments, in textual order. */
+/** A statement ready for the driver: its text and the arguments its placeholders stand for. */
 export interface Bound {
   readonly sql: string;
-  readonly args: readonly SqlValue[];
+  readonly args: SqlValue[];
 }
 
-/**
- * The longest identifier MySQL and MariaDB accept, in characters, for tables, columns, indexes and
- * triggers. Every generated name is fitted to it before it is quoted.
- */
-export const MAX_IDENTIFIER_CHARS = 64;
+/** How an engine writes the parts of a statement whose text depends on it. */
+export interface Spelling {
+  /** A quoted identifier; refuses a name longer than the engine accepts. */
+  identifier(name: string): string;
+  /** A quoted string literal. */
+  literal(text: string): string;
+  /** The placeholder of the argument at a position, counted from 1. */
+  placeholder(position: number): string;
+  /**
+   * Whether a placeholder names its argument, so a value repeated in the text is one argument.
+   * PostgreSQL then sees a repeated expression as the same expression, as a `GROUP BY` needs.
+   */
+  readonly namesArguments: boolean;
+}
 
-const BACKTICK = "`";
-const QUOTE = "'";
-const BACKSLASH = "\\";
 const NUL = "\0";
-const PLACEHOLDER = "?";
-
-class BoundValue {
-  public constructor(public readonly value: SqlValue) {}
-}
-
-type Part = string | BoundValue;
 
 /**
- * SQL text with its bound values held in place, in the order they appear.
+ * An SQL statement or a fragment of one, held as its parts until an engine's {@link Spelling}
+ * writes it: an identifier, a string literal, a bound value, or text around other fragments.
  *
  * Only the constructors in this file make one: the `sql` tag over literal template text, `ident`,
  * `lit`, `int`, `param` and `join`. A string never type-checks where an `Sql` is expected, and lint
  * refuses an `Sql` interpolated into a plain template literal, so caller data reaches a statement
- * only as a bound value. A fragment may be repeated anywhere: each occurrence of a value becomes
- * its own `?` and its own argument when {@link Bind} flattens the statement.
+ * only as a bound value. A fragment may be repeated anywhere, and is shared rather than copied.
  */
-class Sql {
-  readonly #parts: readonly Part[];
+abstract class Sql {
+  protected abstract writeTo(binder: Binder): void;
 
-  public constructor(parts: readonly Part[]) {
-    this.#parts = parts;
-  }
-
-  /** Joins text and fragments into one fragment, merging adjacent text. */
-  public static Concat(pieces: readonly (string | Sql)[]): Sql {
-    const parts: Part[] = [];
-    for (const piece of pieces) {
-      for (const part of piece instanceof Sql ? piece.#parts : [piece]) {
-        const last = parts.at(-1);
-        if (
-          part instanceof BoundValue ||
-          last === undefined ||
-          last instanceof BoundValue
-        ) {
-          parts.push(part);
-        } else {
-          parts[parts.length - 1] = `${last}${part}`;
-        }
-      }
-    }
-    return new Sql(parts);
-  }
-
-  /** Flattens the fragment into positional text and its arguments. */
-  public static Flatten(statement: Sql): Bound {
-    let text = "";
-    const args: SqlValue[] = [];
-    for (const part of statement.#parts) {
-      if (part instanceof BoundValue) {
-        text += PLACEHOLDER;
-        args.push(part.value);
-      } else {
-        text += part;
-      }
-    }
-    return { sql: text, args };
+  public static Write(fragment: Sql, binder: Binder): void {
+    fragment.writeTo(binder);
   }
 }
 
 export type { Sql };
+
+class Identifier extends Sql {
+  public constructor(private readonly name: string) {
+    super();
+  }
+
+  protected writeTo(binder: Binder): void {
+    binder.text(binder.spelling.identifier(this.name));
+  }
+}
+
+class Literal extends Sql {
+  public constructor(private readonly content: string) {
+    super();
+  }
+
+  protected writeTo(binder: Binder): void {
+    binder.text(binder.spelling.literal(this.content));
+  }
+}
+
+class BoundValue extends Sql {
+  /** The last statement the value was written in, and the position it was given there. */
+  public statement = 0;
+  public position = 0;
+
+  public constructor(public readonly value: SqlValue) {
+    super();
+  }
+
+  protected writeTo(binder: Binder): void {
+    binder.value(this);
+  }
+}
+
+/** Text around other fragments. A query makes hundreds, so one keeps the arrays its call already made. */
+class Template extends Sql {
+  /** `texts` holds the text before each fragment, then the text after the last one. */
+  public constructor(
+    private readonly texts: readonly string[],
+    private readonly fragments: readonly Sql[],
+  ) {
+    super();
+  }
+
+  /** The text of a fragment that is text alone, if it is one. */
+  public static PlainText(fragment: Sql): string | undefined {
+    return fragment instanceof Template && fragment.fragments.length === 0
+      ? fragment.texts[0]
+      : undefined;
+  }
+
+  /** The fragment `call` holds between exactly `opening` and a closing parenthesis, if it is such a call. */
+  public static Operand(call: Sql, opening: string): Sql | undefined {
+    return call instanceof Template &&
+      call.fragments.length === 1 &&
+      call.texts[0] === opening &&
+      call.texts[1] === ")"
+      ? call.fragments[0]
+      : undefined;
+  }
+
+  protected writeTo(binder: Binder): void {
+    const { texts, fragments } = this;
+    binder.text(texts[0]);
+    for (let index = 0; index < fragments.length; index += 1) {
+      Sql.Write(fragments[index], binder);
+      binder.text(texts[index + 1]);
+    }
+  }
+}
+
+const NOTHING: readonly Sql[] = [];
 
 function RefuseNul(text: string, what: string): void {
   if (text.includes(NUL)) {
@@ -90,45 +127,22 @@ export function sql(
   strings: TemplateStringsArray,
   ...fragments: readonly Sql[]
 ): Sql {
-  const pieces: (string | Sql)[] = [strings[0]];
-  fragments.forEach((fragment, index) => {
-    pieces.push(fragment, strings[index + 1]);
-  });
-  return Sql.Concat(pieces);
+  return new Template(strings, fragments);
 }
 
-/**
- * Quotes one identifier with backticks, doubling any backtick inside it.
- *
- * Refuses a NUL, which MySQL never accepts in a name, and a name longer than
- * {@link MAX_IDENTIFIER_CHARS}, which the server would refuse only once the statement runs.
- */
+/** One identifier, quoted as the engine quotes it. Refuses a NUL, which no engine accepts in a name. */
 export function ident(name: string): Sql {
   RefuseNul(name, "Identifiers");
-  const length = Array.from(name).length;
-  if (length > MAX_IDENTIFIER_CHARS) {
-    throw new Error(
-      `Identifier '${name}' is ${length} characters long; MySQL accepts at most ${MAX_IDENTIFIER_CHARS}`,
-    );
-  }
-  return Sql.Concat([
-    `${BACKTICK}${name.replaceAll(BACKTICK, BACKTICK + BACKTICK)}${BACKTICK}`,
-  ]);
+  return new Identifier(name);
 }
 
 /**
  * A string literal for text the module itself writes: JSON paths, index signatures, comments,
  * session settings. Caller data is bound with {@link param}, never quoted.
- *
- * Backslashes are escaped because every session runs without `NO_BACKSLASH_ESCAPES`, which the
- * dialect's session pin guarantees.
  */
 export function lit(text: string): Sql {
   RefuseNul(text, "String literals");
-  const escaped = text
-    .replaceAll(BACKSLASH, BACKSLASH + BACKSLASH)
-    .replaceAll(QUOTE, QUOTE + QUOTE);
-  return Sql.Concat([`${QUOTE}${escaped}${QUOTE}`]);
+  return new Literal(text);
 }
 
 /** An integer literal, for widths and limits the module computes; refuses anything but a safe integer. */
@@ -138,29 +152,122 @@ export function int(value: number): Sql {
       `Expected a safe integer for an SQL literal, received ${String(value)}`,
     );
   }
-  return Sql.Concat([String(value)]);
+  return new Template([String(value)], NOTHING);
 }
 
 /** A bound value: it reaches the server as an argument, never as statement text. */
 export function param(value: SqlValue): Sql {
-  return new Sql([new BoundValue(value)]);
+  return new BoundValue(value);
 }
 
-/** Joins fragments with a separator, as `Array.prototype.join` does for text. */
+/** Joins fragments with a separator that is text alone, as `Array.prototype.join` does for text. */
 export function join(fragments: readonly Sql[], separator: Sql): Sql {
-  return Sql.Concat(
-    fragments.flatMap((fragment, index) =>
-      index === 0 ? [fragment] : [separator, fragment],
-    ),
-  );
+  const between = Template.PlainText(separator);
+  if (between === undefined) {
+    throw new Error("A separator is text alone");
+  }
+  const texts = fragments.map((_, index) => (index === 0 ? "" : between));
+  texts.push("");
+  return new Template(texts, [...fragments]);
+}
+
+/** How many statements were written, which tells a value's place in one from its place in another. */
+let written = 0;
+
+/** One statement being written as an engine spells it, and what its placeholders stand for. */
+class Binder {
+  public readonly args: SqlValue[] = [];
+  public sql = "";
+  private readonly statement = (written += 1);
+
+  public constructor(public readonly spelling: Spelling) {}
+
+  public text(text: string): void {
+    this.sql += text;
+  }
+
+  public value(bound: BoundValue): void {
+    if (bound.statement !== this.statement || !this.spelling.namesArguments) {
+      bound.statement = this.statement;
+      bound.position = this.args.push(bound.value);
+    }
+    this.text(this.spelling.placeholder(bound.position));
+  }
+}
+
+/** A fragment being written with its values left out, so its text falls into the pieces between them. */
+class Settler extends Binder {
+  public readonly texts: string[] = [];
+  public readonly values: BoundValue[] = [];
+
+  public override value(bound: BoundValue): void {
+    this.texts.push(this.sql);
+    this.values.push(bound);
+    this.sql = "";
+  }
+}
+
+/** Writes a statement as an engine spells it, with its arguments in the order of their placeholders. */
+export function Bind(statement: Sql, spelling: Spelling): Bound {
+  const binder = new Binder(spelling);
+  Sql.Write(statement, binder);
+  return { sql: binder.sql, args: binder.args };
 }
 
 /**
- * Turns a statement into positional `?` text and its arguments, in the order the values occur.
- *
- * A value repeated in the text is an argument per occurrence, so a fragment can be reused in one
- * statement without disturbing the order of the others.
+ * The same fragment with everything but its values already written, for one that many statements of
+ * one engine repeat.
  */
-export function Bind(statement: Sql): Bound {
-  return Sql.Flatten(statement);
+export function Settled(fragment: Sql, spelling: Spelling): Sql {
+  const settler = new Settler(spelling);
+  Sql.Write(fragment, settler);
+  return new Template([...settler.texts, settler.sql], settler.values);
+}
+
+/** The operand of a call of one operand written as `opening`, such as `to_jsonb(`; undefined for any other fragment. */
+export function OperandOf(call: Sql, opening: string): Sql | undefined {
+  return Template.Operand(call, opening);
+}
+
+const MARKED_IDENTIFIER = "i";
+
+/** Frames each mark in {@link Identity} with a character no identifier, literal or template holds. */
+const MARKED: Spelling = {
+  identifier: (name) => `${NUL}${MARKED_IDENTIFIER}${name}${NUL}`,
+  literal: (text) => `${NUL}l${text}${NUL}`,
+  placeholder: () => `${NUL}?${NUL}`,
+  namesArguments: false,
+};
+
+/**
+ * A text two fragments share when every engine spells them alike, bound values aside, and that a
+ * fragment's text holds wherever it holds the other fragment. For comparing fragments, never to run.
+ */
+export function Identity(statement: Sql): string {
+  return Bind(statement, MARKED).sql;
+}
+
+/** What a statement is made of: its text at the even places, and a mark at each odd one. */
+function Pieces(statement: Sql): string[] {
+  return Identity(statement).split(NUL);
+}
+
+/** Whether a fragment is one identifier behind another, such as a column behind its table's alias. */
+export function IsQualifiedName(statement: Sql): boolean {
+  const [before, qualifier, dot, name, after, ...rest] = Pieces(statement);
+  return (
+    before === "" &&
+    dot === "." &&
+    after === "" &&
+    rest.length === 0 &&
+    qualifier.startsWith(MARKED_IDENTIFIER) &&
+    name.startsWith(MARKED_IDENTIFIER)
+  );
+}
+
+/** Whether a fragment holds a query of its own. */
+export function HoldsSubselect(statement: Sql): boolean {
+  return Pieces(statement).some(
+    (piece, place) => place % 2 === 0 && /\bSELECT\b/.test(piece),
+  );
 }

@@ -1,10 +1,11 @@
-import assert from "node:assert";
 import { randomUUID } from "node:crypto";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import { DuplicateKeyError } from "@antelopejs/interface-database";
 
 import type { Dialect } from "../../dialect";
+import type { ConflictSyntax } from "../../dialect/write-types";
 import { type Sql, ident, join, sql } from "../../statement";
+import { TableReference } from "../../dialect/names";
 import type { TableOrigin } from "./relation";
 import type { DecodingContext } from "./context";
 import { type Compiled, QualifiedColumn, TextParam } from "./sql";
@@ -21,6 +22,8 @@ import {
 } from "./payload";
 import {
   Assignment,
+  ExistingExtra,
+  IDENTITY,
   InsertedDocuments,
   MergeExtra,
   RequireInstance,
@@ -29,6 +32,7 @@ import {
   WriteTable,
 } from "./writes-shared";
 import type { DocumentView } from "./member";
+import { Assert } from "./guards";
 
 const INSERTED: PayloadOptions = { id: ID_AS_KEY };
 const COMMA = sql`, `;
@@ -50,9 +54,10 @@ function ConflictModeOf(stage: QueryStage): ConflictMode | undefined {
   if (conflict === undefined || conflict === null) {
     return undefined;
   }
-  assert(
+  Assert(
     IsConflictMode(conflict),
-    `The '${stage.stage}' stage takes a conflict mode of ${CONFLICT_MODES.join(" or ")}, received ${JSON.stringify(conflict)}`,
+    () =>
+      `The '${stage.stage}' stage takes a conflict mode of ${CONFLICT_MODES.join(" or ")}, received ${JSON.stringify(conflict)}`,
   );
   return conflict;
 }
@@ -70,9 +75,10 @@ function SuppliedId(document: DocumentView): string | undefined {
   if (supplied === undefined || NoIdSupplied(supplied)) {
     return undefined;
   }
-  assert(
+  Assert(
     supplied.kind === "text",
-    `An inserted document's '${ID_COLUMN}' must be a string, received ${supplied.kind}`,
+    () =>
+      `An inserted document's '${ID_COLUMN}' must be a string, received ${supplied.kind}`,
   );
   return supplied.value;
 }
@@ -123,9 +129,13 @@ function RowTuple(plan: InsertPlan, row: InsertRow, columns: string[]): Sql {
   return sql`(${join(values, COMMA)})`;
 }
 
-/** One `INSERT` of the rows given, naming exactly the columns those rows write. */
-function InsertStatement(plan: InsertPlan, rows: readonly InsertRow[]): Sql {
-  const columns = BatchColumns(plan.origin.model, rows);
+/** One `INSERT` into `table` of the rows given, naming the declared `columns`. */
+function InsertInto(
+  table: Sql,
+  plan: InsertPlan,
+  rows: readonly InsertRow[],
+  columns: string[],
+): Sql {
   const named = PhysicalOrder(
     ID_COLUMN,
     INSTANCE_COLUMN,
@@ -133,7 +143,63 @@ function InsertStatement(plan: InsertPlan, rows: readonly InsertRow[]): Sql {
     EXTRA_COLUMN,
   ).map((column) => ident(column));
   const tuples = rows.map((row) => RowTuple(plan, row, columns));
-  return sql`INSERT INTO ${ident(plan.origin.plan.table)} (${join(named, COMMA)}) VALUES ${join(tuples, COMMA)}`;
+  return sql`INSERT INTO ${table} (${join(named, COMMA)}) VALUES ${join(tuples, COMMA)}`;
+}
+
+/** One `INSERT` of the rows given, naming exactly the columns those rows write. */
+function InsertStatement(plan: InsertPlan, rows: readonly InsertRow[]): Sql {
+  const { origin } = plan;
+  const columns = BatchColumns(origin.model, rows);
+  return InsertInto(TableReference(origin.plan), plan, rows, columns);
+}
+
+/**
+ * The rows of a batch in the groups one statement each can write: a merge names the columns its
+ * rows wrote, so rows that wrote different ones cannot share a column list.
+ */
+function ConflictGroups(
+  model: TableModel,
+  rows: readonly InsertRow[],
+  mode: ConflictMode,
+): (readonly InsertRow[])[] {
+  if (mode === "replace") {
+    return [rows];
+  }
+  const groups = new Map<string, InsertRow[]>();
+  for (const row of rows) {
+    const written = JSON.stringify(BatchColumns(model, [row]));
+    const group = groups.get(written);
+    if (group) {
+      group.push(row);
+    } else {
+      groups.set(written, [row]);
+    }
+  }
+  return [...groups.values()];
+}
+
+/** The insert of one such group, which merges into or replaces the rows whose key is taken. */
+function ConflictInsert(
+  plan: InsertPlan,
+  rows: readonly InsertRow[],
+  mode: ConflictMode,
+  { clause, incoming, merged }: ConflictSyntax,
+): Sql {
+  const { dialect, origin } = plan;
+  const replaces = mode === "replace";
+  const columns = replaces
+    ? DeclaredColumns(origin.model)
+    : BatchColumns(origin.model, rows);
+  const extra = incoming(EXTRA_COLUMN);
+  const set = [
+    ...columns.map((column) => Assignment(dialect, column, incoming(column))),
+    Assignment(
+      dialect,
+      EXTRA_COLUMN,
+      replaces ? extra : merged(ExistingExtra(dialect), extra),
+    ),
+  ];
+  return sql`${InsertInto(WriteTable(origin), plan, rows, columns)} ${clause(IDENTITY, join(set, COMMA))}`;
 }
 
 /**
@@ -175,17 +241,21 @@ function ConflictAssignments(
   const json = plan.dialect.sql.json;
   if (mode === "replace") {
     const declared = DeclaredColumns(model).map((column) =>
-      Assignment(column, row.values.get(column)?.sql ?? NULL_VALUE),
+      Assignment(
+        plan.dialect,
+        column,
+        row.values.get(column)?.sql ?? NULL_VALUE,
+      ),
     );
     const extra = row.extra?.document.sql ?? json.emptyObject;
-    return [...declared, Assignment(EXTRA_COLUMN, extra)];
+    return [...declared, Assignment(plan.dialect, EXTRA_COLUMN, extra)];
   }
   const declared = BatchColumns(model, [row]).map((column) =>
-    Assignment(column, row.values.get(column)?.sql ?? NULL_VALUE),
+    Assignment(plan.dialect, column, row.values.get(column)?.sql ?? NULL_VALUE),
   );
   return [
     ...declared,
-    Assignment(EXTRA_COLUMN, MergeExtra(plan.dialect, row.extra)),
+    Assignment(plan.dialect, EXTRA_COLUMN, MergeExtra(plan.dialect, row.extra)),
   ];
 }
 
@@ -200,20 +270,24 @@ function UpdateStatement(
   return sql`UPDATE ${WriteTable(plan.origin)} SET ${assignments} WHERE ${instance} = ${plan.instance} AND ${id} = ${row.key.sql}`;
 }
 
+/** The order a batch settles its taken keys in, so that two batches of the same keys queue instead of deadlocking. */
+function ByKey(left: InsertRow, right: InsertRow): number {
+  return left.id < right.id ? -1 : 1;
+}
+
 /**
  * Writes new rows, and answers their keys in input order. Every key is known before a statement
  * runs, supplied or generated, so nothing is read back.
  *
- * With a conflict mode the batch becomes a select-then-write transaction: the keys that exist are
- * locked and updated row by row, and the rest are inserted. Only the primary key is a conflict
- * target, as it is by construction here; `ON DUPLICATE KEY UPDATE` is not used, since it fires on
- * any unique key and would rewrite the other row a secondary index collided with.
+ * Only the primary key is a conflict target. Where the engine's insert can settle a taken key by
+ * itself, a batch with a conflict mode is one statement. Elsewhere it becomes a select-then-write
+ * transaction: the keys that exist are locked and updated row by row, and the rest are inserted.
  */
 export const InsertWrite: WriteCompiler = (target, stage, context) => {
   const instance = RequireInstance(target, stage);
   const documents = InsertedDocuments(stage);
   if (documents.length === 0) {
-    return { kind: "insert", ids: [], statements: [], sets: [] };
+    return { kind: "insert", ids: [], sets: [] };
   }
   const sets = target.origin.plan.columns.map((column) => column.name);
   const plan: InsertPlan = {
@@ -230,11 +304,26 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
     return {
       kind: "insert",
       ids,
-      statements: [InsertStatement(plan, rows)],
+      statement: InsertStatement(plan, rows),
       sets,
     };
   }
   AssertDistinctIds(rows);
+  const { conflict } = context.dialect.sql.writes;
+  if (conflict) {
+    const statements = ConflictGroups(
+      target.origin.model,
+      [...rows].sort(ByKey),
+      mode,
+    ).map((group) => ConflictInsert(plan, group, mode, conflict));
+    return {
+      kind: "insert",
+      ids,
+      statement: conflict.together(statements),
+      settles: true,
+      sets,
+    };
+  }
   return {
     kind: "upsert",
     ids,

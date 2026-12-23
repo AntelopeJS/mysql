@@ -1,4 +1,4 @@
-import { Bind } from "../../statement";
+import { Bind } from "../bind";
 import { DIALECTS, type ObservedColumn } from "../../dialect";
 import type { TablePlan } from "../../implementations/database/plan";
 

@@ -77,7 +77,7 @@ describe("probe, against a server that asks for credentials", function () {
   this.timeout(TIMEOUT_MS * 5);
 
   it("signs in with what the URL carries, never with MYSQL_PWD, MYSQL_HOST or ~/.my.cnf", async () => {
-    const home = await mkdtemp(path.join(os.tmpdir(), "ajs-mysql-probe-home-"));
+    const home = await mkdtemp(path.join(os.tmpdir(), "ajs-sql-probe-home-"));
     let response: HandshakeResponse | undefined;
     const server = await HandshakeServer(
       "mysql_native_password",

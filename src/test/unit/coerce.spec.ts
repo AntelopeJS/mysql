@@ -3,7 +3,8 @@ import { ValueProxy } from "@antelopejs/interface-database";
 import type { QueryValue } from "@antelopejs/interface-database/common";
 
 import { DIALECTS } from "../../dialect";
-import { Bind, sql } from "../../statement";
+import { sql } from "../../statement";
+import { Bind } from "../bind";
 import {
   Cast,
   Unify,

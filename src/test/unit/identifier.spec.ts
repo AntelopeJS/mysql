@@ -1,55 +1,57 @@
 import { expect } from "chai";
 
-import {
-  CrossInstanceIndexName,
-  IndexName,
-  KeyColumnName,
-  MysqlIdentifier,
-  TableName,
-} from "../../implementations/database/identifier";
+import { DIALECTS } from "../../dialect";
+import { KeyColumnsIn } from "../../implementations/database/value-key";
+
+const NAMES = DIALECTS.mysql.names;
+const KeyColumnName = KeyColumnsIn(DIALECTS.mysql).name;
 
 const LONG = "a".repeat(100);
 
-describe("MysqlIdentifier", () => {
+describe("MySQL's fit", () => {
   it("passes a name that fits through untouched", () => {
-    expect(MysqlIdentifier("orders")).to.equal("orders");
-    expect(MysqlIdentifier("a".repeat(64))).to.equal("a".repeat(64));
+    expect(NAMES.fit("orders")).to.equal("orders");
+    expect(NAMES.fit("a".repeat(64))).to.equal("a".repeat(64));
   });
 
   it("cuts a name that does not fit to 55 characters and a digest", () => {
-    const out = MysqlIdentifier(LONG);
+    const out = NAMES.fit(LONG);
     expect(out).to.have.length(64);
     expect(out.slice(0, 55)).to.equal("a".repeat(55));
     expect(out.slice(55)).to.match(/^_[0-9a-f]{8}$/);
   });
 
   it("is deterministic and distinguishes near-identical names", () => {
-    expect(MysqlIdentifier(LONG)).to.equal(MysqlIdentifier(LONG));
-    expect(MysqlIdentifier(LONG)).to.not.equal(MysqlIdentifier(`${LONG}b`));
+    expect(NAMES.fit(LONG)).to.equal(NAMES.fit(LONG));
+    expect(NAMES.fit(LONG)).to.not.equal(NAMES.fit(`${LONG}b`));
   });
 
   it("counts characters, as MySQL does, not bytes", () => {
-    expect(MysqlIdentifier("é".repeat(64))).to.equal("é".repeat(64));
-    expect(Array.from(MysqlIdentifier("é".repeat(65)))).to.have.length(64);
+    expect(NAMES.fit("é".repeat(64))).to.equal("é".repeat(64));
+    expect(Array.from(NAMES.fit("é".repeat(65)))).to.have.length(64);
   });
 });
 
 describe("generated names", () => {
   it("joins the prefix, the schema id and the table id into the table name", () => {
-    expect(TableName("app_", "shop", "orders")).to.equal("app_shop__orders");
-    expect(TableName("", "shop", "orders")).to.equal("shop__orders");
-    expect(TableName("", LONG, "orders")).to.have.length(64);
+    expect(NAMES.table("app_", "shop", "orders")).to.deep.equal({
+      table: "app_shop__orders",
+    });
+    expect(NAMES.table("", "shop", "orders").table).to.equal("shop__orders");
+    expect(NAMES.table("", LONG, "orders").table).to.have.length(64);
   });
 
   it("names an index after its id, since index names are per table", () => {
-    expect(IndexName("customerId")).to.equal("customerId");
-    expect(CrossInstanceIndexName("customerId")).to.equal("customerId__g");
+    expect(NAMES.index("orders", "customerId")).to.equal("customerId");
+    expect(NAMES.twin("orders", "customerId")).to.equal("customerId__g");
   });
 
   it("moves an index id off the name only the primary key may use", () => {
-    expect(IndexName("primary")).to.match(/^primary_[0-9a-f]{8}$/);
-    expect(IndexName("PRIMARY")).to.match(/^PRIMARY_[0-9a-f]{8}$/);
-    expect(IndexName("primary")).to.not.equal(IndexName("PRIMARY"));
+    expect(NAMES.index("orders", "primary")).to.match(/^primary_[0-9a-f]{8}$/);
+    expect(NAMES.index("orders", "PRIMARY")).to.match(/^PRIMARY_[0-9a-f]{8}$/);
+    expect(NAMES.index("orders", "primary")).to.not.equal(
+      NAMES.index("orders", "PRIMARY"),
+    );
   });
 
   it("names a key column readably, within the limit, and apart for each definition", () => {
@@ -58,5 +60,33 @@ describe("generated names", () => {
     expect(KeyColumnName(["title", "fr"], "definition-2")).to.not.equal(name);
     expect(KeyColumnName([LONG, "x.y"], "d")).to.have.length(64);
     expect(KeyColumnName(["a b", "c`d"], "d")).to.match(/^__k_a_b_c_d_/);
+  });
+});
+
+describe("PostgreSQL's names", () => {
+  const { names } = DIALECTS.postgres;
+
+  it("cuts a name past 63 bytes to 55 and a digest, as @antelopejs/postgres stored it", () => {
+    expect(names.fit("a".repeat(63))).to.equal("a".repeat(63));
+    expect(names.fit(LONG)).to.equal(`${"a".repeat(55)}_2816597`);
+    expect(names.fit(LONG)).to.not.equal(names.fit(`${LONG}b`));
+  });
+
+  it("never splits a character of several bytes", () => {
+    const name = names.fit("é".repeat(40));
+    expect(name).to.match(/^é{27}_[0-9a-f]{7}$/);
+    expect(Buffer.byteLength(name)).to.be.at.most(63);
+  });
+
+  it("puts a schema id in a schema of its own, after the prefix", () => {
+    expect(names.table("app_", "shop", "orders")).to.deep.equal({
+      namespace: "app_shop",
+      table: "orders",
+    });
+  });
+
+  it("starts an index's name with its table's, since they share a schema", () => {
+    expect(names.index("orders", "customerId")).to.equal("orders_customerId");
+    expect(names.twin("orders", "customerId")).to.equal("orders_customerId__g");
   });
 });

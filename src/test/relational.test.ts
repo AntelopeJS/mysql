@@ -2,14 +2,14 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { AcquireConnection, Read, type Row } from "../connection";
-import { ident, sql } from "../statement";
+import { sql } from "../statement";
 import {
   GetTablePlan,
   WaitForIndexes,
 } from "../implementations/database/schema";
-import { SessionOf } from "../implementations/database/locks";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { OnPostgres } from "./native-sql";
+import { Analyze } from "./tables";
 
 const SCHEMA_ID = "relational";
 const INSTANCE = "one";
@@ -87,7 +87,7 @@ async function Seed(): Promise<void> {
     .run();
   await Posts().insert(POSTS).run();
   await WaitForIndexes(SCHEMA_ID);
-  await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, "articles"))}`);
+  await Analyze(SCHEMA_ID, "articles");
 }
 
 async function LeftJoin(): Promise<void> {
@@ -238,17 +238,23 @@ async function LookupOrderedListInNestedQuery(): Promise<void> {
   ]);
 }
 
-async function LookupPlan(): Promise<void> {
+/** PostgreSQL serves a path below a field declared as an object only where the declaration types it. */
+async function LookupPlan(this: Mocha.Context): Promise<void> {
+  if (OnPostgres()) {
+    this.skip();
+  }
   const index = GetTablePlan(SCHEMA_ID, "articles").indexes.find(
     (planned) => planned.id === "titleFr",
   );
-  const plan = await Read(
-    sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(Posts().lookup(Articles(), "titleKey", "title.fr"))}`,
+  const statement = Compiled(
+    Posts().lookup(Articles(), "titleKey", "title.fr"),
   );
+  const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
   const inner = plan.filter((row) => Text(row, "key") === index?.name);
   expect(inner.map((row) => Text(row, "type"))).to.deep.equal(["ref"]);
 }
 
+/** PostgreSQL always refuses a bare column outside the group; MySQL and MariaDB refuse it in this mode. */
 async function GroupFullMode(): Promise<void> {
   const statement = Compiled(
     Articles().group("published", (stream, published) => ({
@@ -260,10 +266,12 @@ async function GroupFullMode(): Promise<void> {
   );
   const held = await AcquireConnection();
   try {
-    await SessionOf(held).apply(
-      sql`SET SESSION sql_mode = CONCAT(@@sql_mode, ',ONLY_FULL_GROUP_BY')`,
-    );
-    const rows = await Read(statement, held);
+    if (!OnPostgres()) {
+      await held.apply(
+        sql`SET SESSION sql_mode = CONCAT(@@sql_mode, ',ONLY_FULL_GROUP_BY')`,
+      );
+    }
+    const rows = await held.read(statement);
     expect(rows).to.have.lengthOf(2);
   } finally {
     held.destroy();

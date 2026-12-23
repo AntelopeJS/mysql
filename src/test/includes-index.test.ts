@@ -2,10 +2,12 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect, Read } from "../connection";
-import { type Sql, ident, sql } from "../statement";
+import { type Sql, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { OnPostgres } from "./native-sql";
+import { IndexesRead } from "./plans";
+import { Analyze } from "./tables";
 
 const SCHEMA_ID = "includes_index";
 const INSTANCE = "one";
@@ -42,10 +44,15 @@ async function KeyPartsUsed(statement: Sql): Promise<string[]> {
 const ELEMENTS_PART = /as char\(512\) array/;
 
 /**
- * How many multi-valued key parts the plan for `query` reads: one where the engine builds the index,
- * none where it has no such index and the rows are tested one by one.
+ * How many element-wise indexes the plan for `query` reads, a multi-valued key part on MySQL and a
+ * GIN index on PostgreSQL: one where the engine builds the index, none where it has no such index and
+ * the rows are tested one by one.
  */
 async function ElementsRead(query: Parameters<typeof Compiled>[0]) {
+  if (OnPostgres()) {
+    const indexes = await IndexesRead(Compiled(query));
+    return indexes.filter((index) => index === "items_tags").length;
+  }
   const parts = await KeyPartsUsed(Compiled(query));
   return parts.filter((part) => ELEMENTS_PART.test(part)).length;
 }
@@ -64,13 +71,13 @@ describe("a membership test on a column with a multi-valued index", function () 
       )
       .run();
     await WaitForIndexes(SCHEMA_ID);
-    await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID))}`);
+    await Analyze(SCHEMA_ID);
   });
 
   it("reads the index's elements for `includes`, and finds the same rows", async () => {
     const query = Items().filter((row) => row.key("tags").includes("tag-7"));
     expect(await ElementsRead(query)).to.equal(
-      GetDialect().session.multiValuedIndex ? 1 : 0,
+      GetDialect().indexes.elements.supported ? 1 : 0,
     );
     const found = await query.run();
     expect(found.map((item) => item._id).sort()).to.deep.equal(["i6", "i7"]);
@@ -79,7 +86,7 @@ describe("a membership test on a column with a multi-valued index", function () 
   it("reads the index's elements for a key looked up in a `multi` index", async () => {
     const query = Items().getAll("tag-7", "tags");
     expect(await ElementsRead(query)).to.equal(
-      GetDialect().session.multiValuedIndex ? 1 : 0,
+      GetDialect().indexes.elements.supported ? 1 : 0,
     );
     const found = await query.run();
     expect(found.map((item) => item._id).sort()).to.deep.equal(["i6", "i7"]);

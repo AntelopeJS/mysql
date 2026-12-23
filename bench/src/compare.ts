@@ -1,48 +1,142 @@
 import type { EngineId } from "./engine";
-import { Call, ENGINE_TITLES, Ms, Ratio } from "./format";
-import type { QueryKind } from "./queries";
-import type { BenchRecord, RoundRecord } from "./record";
-import { Median } from "./stats";
-import { FAMILY } from "./summary";
+import { ENGINE_TITLES, Ms, Ratio } from "./format";
+import type { BenchRecord, CaseRecord, RoundRecord } from "./record";
+import { Cell, EnginesOf, type CellSummary } from "./summary";
 
-function Load(round: RoundRecord): number {
-  return Number(round.loadAverage.split(" ")[0]);
+/** The marks a pair carries in the tables. */
+const SLOWER = "▲";
+const OTHER_PLAN = "◇";
+
+/** One query on one server, on the base module and on the code under test. */
+export interface Pair {
+  readonly query: CaseRecord;
+  readonly engine: EngineId;
+  readonly base: CellSummary;
+  readonly head: CellSummary;
+  /** Every round of the code under test took longer than every round of the base. */
+  readonly slower: boolean;
+  /** The two modules' statements reach the tables through other scans or indexes. */
+  readonly otherAccess: boolean;
 }
 
-/** The median of a case's timed runs over every run of one side on one engine. */
-function SideMedian(
-  record: BenchRecord,
-  id: string,
-  engine: EngineId,
-  base: boolean,
-): number {
-  return Median(
-    record.rounds
-      .filter((round) => round.engine === engine && round.base === base)
-      .flatMap((round) => round.cases.filter((timed) => timed.id === id))
-      .flatMap((timed) => timed.timings),
+function SameAccess(left: CellSummary, right: CellSummary): boolean {
+  return [...left.access].sort().join() === [...right.access].sort().join();
+}
+
+/** Every query on every server of the run, both modules side by side. */
+export function Pairs(record: BenchRecord): Pair[] {
+  return record.cases.flatMap((query) =>
+    EnginesOf(record).map((engine) => {
+      const base = Cell(record, query.id, engine, true);
+      const head = Cell(record, query.id, engine);
+      return {
+        query,
+        engine,
+        base,
+        head,
+        slower: head.roundMedians[0] > base.roundMedians[1],
+        otherAccess: base.error === undefined && !SameAccess(base, head),
+      };
+    }),
   );
 }
 
-function Pair(record: BenchRecord, id: string, engine: EngineId): string {
-  const base = SideMedian(record, id, engine, true);
-  const head = SideMedian(record, id, engine, false);
-  return `${Ms(base)} → ${Ms(head)} (${Ratio(head / base)})`;
+function Side(cell: CellSummary): string {
+  if (cell.error !== undefined) {
+    return "refused";
+  }
+  return `${Ms(cell.median)}${cell.correct ? "" : " ✗"}`;
+}
+
+function PairText({ base, head, slower, otherAccess }: Pair): string {
+  const ratio =
+    (base.error ?? head.error) ? "" : ` (${Ratio(head.median / base.median)})`;
+  const marks = [slower ? SLOWER : "", otherAccess ? OTHER_PLAN : ""].join("");
+  return `${Side(base)} → ${Side(head)}${ratio}${marks ? ` ${marks}` : ""}`;
+}
+
+function PairTable(record: BenchRecord, pairs: readonly Pair[]): string[] {
+  const engines = EnginesOf(record);
+  const rows = record.cases.map((query) => {
+    const cells = pairs.filter((pair) => pair.query.id === query.id);
+    return `| \`${query.call}\` | ${query.indexed ? "declared" : "none"} | ${cells.map(PairText).join(" | ")} |`;
+  });
+  return [
+    `| query | indexes | ${engines.map((engine) => ENGINE_TITLES[engine]).join(" | ")} |`,
+    `|---|---|${engines.map(() => "---:").join("|")}|`,
+    ...rows,
+  ];
+}
+
+function Range([low, high]: readonly [number, number]): string {
+  return `${Ms(low)} to ${Ms(high)}`;
+}
+
+/** The pairs of a mark as a list, or a line saying there is none. */
+function Listed(
+  pairs: readonly Pair[],
+  none: string,
+  text: (pair: Pair) => string,
+): string[] {
+  return pairs.length === 0
+    ? [none]
+    : pairs.map(
+        (pair) =>
+          `- ${ENGINE_TITLES[pair.engine]}, \`${pair.query.id}\`: ${text(pair)}`,
+      );
+}
+
+/** The section of `RESULTS.md` that sets the code under test against each engine's base module. */
+export function Comparison(
+  record: BenchRecord,
+  pairs: readonly Pair[],
+): string[] {
+  const bases = record.engines.map(
+    ({ id, base }) => `${ENGINE_TITLES[id]}: ${base}`,
+  );
+  return [
+    `Median client ms, base → head (head ÷ base). The head is this repository at ${record.revision}. The base is ${bases.join("; ")}. Each round measured both back to back on the same server and the same rows, which goes first alternating from round to round.`,
+    "",
+    ...PairTable(record, pairs),
+    "",
+    `${SLOWER} marks a query whose every head round is slower than every base round, which the noise of the rounds does not explain:`,
+    "",
+    ...Listed(
+      pairs.filter((pair) => pair.slower),
+      "None.",
+      ({ base, head }) =>
+        `rounds of ${Range(base.roundMedians)} ms before, ${Range(head.roundMedians)} ms after.`,
+    ),
+    "",
+    `${OTHER_PLAN} marks a query whose statements reach a table through another scan or index:`,
+    "",
+    ...Listed(
+      pairs.filter((pair) => pair.otherAccess),
+      "None.",
+      ({ base, head }) =>
+        `${base.access.join(", ") || "nothing logged"} before, ${head.access.join(", ") || "nothing logged"} after.`,
+    ),
+    "",
+  ];
+}
+
+function Load(round: RoundRecord): string {
+  return Number(round.loadAverage.split(" ")[0]).toFixed(2);
 }
 
 /** The load average when each side's run started, round by round, on every engine. */
-function LoadTable(record: BenchRecord): string[] {
+export function LoadTable(record: BenchRecord): string[] {
   const rounds = [...new Set(record.rounds.map((round) => round.round))];
   const rows = rounds.flatMap((round) =>
-    FAMILY.map((engine) => {
-      const runs = record.rounds.filter(
-        (one) => one.round === round && one.engine === engine,
-      );
+    EnginesOf(record).map((engine) => {
       const side = (base: boolean) =>
-        runs
-          .filter((one) => one.base === base)
-          .map((one) => Load(one).toFixed(2))
-          .join(", ") || "–";
+        record.rounds
+          .filter(
+            (one) =>
+              one.round === round && one.engine === engine && one.base === base,
+          )
+          .map(Load)
+          .join(", ");
       return `| ${round + 1} | ${ENGINE_TITLES[engine]} | ${side(true)} | ${side(false)} |`;
     }),
   );
@@ -51,68 +145,4 @@ function LoadTable(record: BenchRecord): string[] {
     "|---:|---|---:|---:|",
     ...rows,
   ];
-}
-
-/** The paired runs' report: a section of `RESULTS.md` and the file it links to, under `plans/`. */
-export interface Comparison {
-  readonly section: readonly string[];
-  readonly file: readonly string[];
-}
-
-/** The file of every unindexed case's pair and each run's load, in `plans/`. */
-export const COMPARISON_FILE = "base-head.md";
-
-function PairTable(record: BenchRecord, kind?: QueryKind): string[] {
-  const rows = record.cases
-    .filter(
-      (query) => !query.indexed && (kind === undefined || query.kind === kind),
-    )
-    .map(
-      (query) =>
-        `| \`${Call(query)}\` | ${FAMILY.map((engine) => Pair(record, query.id, engine)).join(" | ")} |`,
-    );
-  return [
-    `| query | ${FAMILY.map((engine) => ENGINE_TITLES[engine]).join(" | ")} |`,
-    `|---|${FAMILY.map(() => "---:").join("|")}|`,
-    ...rows,
-  ];
-}
-
-/**
- * Base and head measured back to back on the same servers, where the run had a base checkout:
- * median client ms of each side and their ratio, and the load each run started at. Nothing where
- * the run measured the code under test alone.
- */
-export function Compared(record: BenchRecord): Comparison | undefined {
-  const paired = record.rounds.filter((round) => FAMILY.includes(round.engine));
-  if (!paired.some((round) => round.base)) {
-    return undefined;
-  }
-  const loads = paired.map(Load);
-  const base = record.baseRevision ?? "`BENCH_BASE`";
-  const method = `Each round measured the base (${base}) and the code under test back to back on each MySQL-family server, against the same rows, which goes first alternating from round to round, so both sides share the machine's load. Median client ms of each side over its rounds, base → head (head ÷ base).`;
-  return {
-    section: [
-      "### Base and head in the same window",
-      "",
-      `${method} The paired runs started at a load average of ${Math.min(...loads).toFixed(2)} to ${Math.max(...loads).toFixed(2)}. Unindexed filters:`,
-      "",
-      ...PairTable(record, "filter"),
-      "",
-      `Every unindexed case, and the load each run started at: [plans/${COMPARISON_FILE}](plans/${COMPARISON_FILE}).`,
-      "",
-    ],
-    file: [
-      "# Base and head in the same window",
-      "",
-      `${method} Back to [RESULTS.md](../RESULTS.md).`,
-      "",
-      ...PairTable(record),
-      "",
-      "The load average when each run started:",
-      "",
-      ...LoadTable(record),
-      "",
-    ],
-  };
 }

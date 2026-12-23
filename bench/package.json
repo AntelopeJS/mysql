@@ -1,8 +1,8 @@
 {
-  "name": "@antelopejs/mysql-nested-bench",
+  "name": "@antelopejs/sql-nested-bench",
   "version": "0.0.0",
   "private": true,
-  "description": "Nested-field benchmark of @antelopejs/mysql against @antelopejs/postgres, run by `pnpm run bench` at the repository root.",
+  "description": "Benchmark of @antelopejs/sql against the modules it replaces, run by `pnpm run bench` at the repository root.",
   "license": "Apache-2.0",
   "main": "dist/index.js",
   "antelopeJs": {

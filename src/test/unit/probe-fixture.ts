@@ -59,7 +59,7 @@ export async function ClosedPort(): Promise<number> {
 
 /** A local socket path for {@link RefusingServer}: a named pipe on Windows, a file in the temp directory elsewhere. */
 export function LocalSocketPath(): string {
-  const name = `ajs-mysql-probe-${randomBytes(6).toString("hex")}`;
+  const name = `ajs-sql-probe-${randomBytes(6).toString("hex")}`;
   return process.platform === "win32"
     ? `\\\\.\\pipe\\${name}`
     : path.join(os.tmpdir(), `${name}.sock`);

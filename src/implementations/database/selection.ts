@@ -1,10 +1,19 @@
-import assert from "node:assert";
-import type { QueryStage } from "@antelopejs/interface-database/common";
+import type {
+  QueryStage,
+  QueryValue,
+} from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, sql } from "../../statement";
+import { type Sql, sql } from "../../statement";
+import { TableReference } from "../../dialect/names";
 import { IndexFields } from "./plan";
-import { ClassifyMember, type Member, StageOperand } from "./member";
+import {
+  ClassifyMember,
+  IsList,
+  IsRecordLiteral,
+  type Member,
+  StageOperand,
+} from "./member";
 import type { DecodingContext } from "./context";
 import { type Compiled, QualifiedColumn, TextParam } from "./sql";
 import { type Relation, type TableOrigin, TableRelation } from "./relation";
@@ -15,9 +24,9 @@ import {
   GetTablePlan,
 } from "./schema";
 import { DEFAULT_INSTANCE_ID, INSTANCE_COLUMN, OptionsOf } from "./utils";
-import { IsString } from "./guards";
+import { Assert, IsObject, IsString } from "./guards";
+import { IsStagedObject } from "./staged-object";
 import type { ExternalRelation } from "./fields";
-import { RelationName } from "./external-refusals";
 
 export const SCHEMA_STAGE = "schema";
 const INSTANCE_STAGE = "instance";
@@ -72,18 +81,19 @@ function RootStage(
   index: number,
 ): QueryStage {
   const found = stages[index]?.stage;
-  assert(
+  Assert(
     found === expected,
-    `A table query must open with ${ROOT_STAGES.join(", ")}; stage ${index} is '${found ?? "missing"}'`,
+    () =>
+      `A table query must open with ${ROOT_STAGES.join(", ")}; stage ${index} is '${found ?? "missing"}'`,
   );
   return stages[index];
 }
 
 function RootId(stage: QueryStage): string {
   const id: unknown = OptionsOf(stage)?.id;
-  assert(
+  Assert(
     IsString(id),
-    `The '${stage.stage}' stage of a table query is missing its id`,
+    () => `The '${stage.stage}' stage of a table query is missing its id`,
   );
   return id;
 }
@@ -106,9 +116,10 @@ function RootInstanceScope(
   if (id === CROSS_INSTANCE) {
     return CROSS_INSTANCE;
   }
-  assert(
+  Assert(
     id === undefined || id === null || IsString(id),
-    `An instance id must be a string or CROSS_INSTANCE, received ${ReceivedKind(instance)}`,
+    () =>
+      `An instance id must be a string or CROSS_INSTANCE, received ${ReceivedKind(instance)}`,
   );
   return TextParam(context.dialect, id ?? DEFAULT_INSTANCE_ID);
 }
@@ -136,7 +147,7 @@ function RefuseNamedInstance(
   ];
   if (!unscoped.includes(id)) {
     throw new Error(
-      `${RelationName(external)} is an external relation and has no instances, so instance '${String(id)}' names nothing: read it through the default instance`,
+      `${external.label} is an external relation and has no instances, so instance '${String(id)}' names nothing: read it through the default instance`,
     );
   }
 }
@@ -149,7 +160,10 @@ function ExternalRoot(
   context: DecodingContext,
 ): Relation {
   RefuseNamedInstance(external, instance);
-  const from = sql`${ident(external.schema)}.${ident(external.table)}`;
+  const from = TableReference({
+    namespace: external.schema,
+    table: external.table,
+  });
   return TableRelation(context.dialect, from, context.nextAlias(), origin);
 }
 
@@ -180,7 +194,7 @@ export function BuildRoot(
   const alias = context.nextAlias();
   const relation = TableRelation(
     context.dialect,
-    ident(origin.plan.table),
+    TableReference(origin.plan),
     alias,
     origin,
   );
@@ -205,27 +219,21 @@ interface StageWalk {
  * Walks a stage argument, which is caller data and may be any shape a document may be.
  * Plain objects reach every recorded lambda body; the visited set is for a caller's cyclic object.
  */
-function CollectValue(value: Member, walk: StageWalk): void {
-  if (!("identity" in value) || walk.visited.has(value.identity)) {
+function CollectValue(value: QueryValue, walk: StageWalk): void {
+  if (!IsObject(value) || value instanceof Date || walk.visited.has(value)) {
     return;
   }
-  walk.visited.add(value.identity);
-  switch (value.kind) {
-    case "proxy":
-    case "query":
-    case "staged":
-      CollectInto(value.value.build(), walk);
-      return;
-    case "list":
-      value.items().forEach((item) => CollectValue(item, walk));
-      return;
-    case "record":
-      for (const [, item] of value.document.entries()) {
-        CollectValue(item, walk);
-      }
-      return;
-    default:
-      return value satisfies never;
+  walk.visited.add(value);
+  if (IsStagedObject(value)) {
+    CollectInto(value.build(), walk);
+  } else if (IsList(value)) {
+    for (const item of value) {
+      CollectValue(item, walk);
+    }
+  } else if (IsRecordLiteral(value)) {
+    for (const name of Object.keys(value)) {
+      CollectValue(value[name], walk);
+    }
   }
 }
 
@@ -235,9 +243,9 @@ function CollectInto(stages: QueryStage[], walk: StageWalk): void {
     if (stage.stage === "atomicMutation") {
       continue;
     }
-    stage.args.forEach((_, index) => {
-      CollectValue(ClassifyMember(StageOperand(stage, index)), walk);
-    });
+    for (let index = 0; index < stage.args.length; index += 1) {
+      CollectValue(StageOperand(stage, index), walk);
+    }
   }
 }
 

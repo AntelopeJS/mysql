@@ -2,7 +2,7 @@ import { expect } from "chai";
 
 import { DIALECTS } from "../../dialect";
 import type { CheckedValue } from "../../dialect/external";
-import { Bind } from "../../statement";
+import { Bind } from "../bind";
 import { ParseFieldType } from "../../implementations/database/fields";
 import {
   Describe,

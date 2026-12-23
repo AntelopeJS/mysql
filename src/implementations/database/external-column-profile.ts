@@ -72,7 +72,10 @@ export function Profiled(column: CatalogColumn): ProfiledColumn | undefined {
   if (!family || !proposed || !reading) {
     return undefined;
   }
-  const quoted = QualifiedColumn(SOURCE_ALIAS, column.name);
+  const quoted = dialect.external.measures.ordered(
+    column,
+    QualifiedColumn(SOURCE_ALIAS, column.name),
+  );
   return {
     name: column.name,
     family,

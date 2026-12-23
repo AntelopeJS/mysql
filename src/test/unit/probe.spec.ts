@@ -134,7 +134,7 @@ describe("probe, at socket paths nothing answers at", function () {
 
   it("answers the same message for every socket path nothing answers at", async () => {
     const directory = await mkdtemp(
-      path.join(os.tmpdir(), "ajs-mysql-probe-socket-"),
+      path.join(os.tmpdir(), "ajs-sql-probe-socket-"),
     );
     try {
       const file = path.join(directory, "plain.txt");

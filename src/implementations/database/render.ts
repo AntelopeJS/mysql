@@ -1,11 +1,20 @@
 import assert from "node:assert";
 
-import { Bind, type Sql, ident, join, sql } from "../../statement";
+import {
+  Bind,
+  HoldsSubselect,
+  IsQualifiedName,
+  type Sql,
+  ident,
+  join,
+  sql,
+} from "../../statement";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
-import { QualifiedColumn } from "./sql";
+import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
 import { ExternalNames } from "./external-row-source";
+import type { RowsRead } from "./row-window";
 import {
   OUTPUT_COLUMN,
   type Relation,
@@ -57,9 +66,13 @@ function SelectList(relation: Relation): Sql {
 
 type ClauseBuilder = (relation: Relation) => Sql | undefined;
 
-function SelectClause(relation: Relation): Sql {
+function Select(relation: Relation, selected: Sql): Sql {
   const modifier = relation.distinct ? sql`DISTINCT ` : sql``;
-  return sql`SELECT ${modifier}${SelectList(relation)}`;
+  return sql`SELECT ${modifier}${selected}`;
+}
+
+function SelectClause(relation: Relation): Sql {
+  return Select(relation, SelectList(relation));
 }
 
 /** A relation's FROM text at its alias, as a FROM or join clause names it. */
@@ -152,7 +165,8 @@ function OrderByClause(relation: Relation): Sql | undefined {
 export function AbsorbOrder(relation: Relation): void {
   const terms = OrderTerms(relation);
   assert(
-    terms === undefined || Bind(terms).args.length === 0,
+    terms === undefined ||
+      Bind(terms, relation.dialect.spelling).args.length === 0,
     "An order term must carry no bound value, since absorbing an aggregate discards it",
   );
   relation.orderBy = [];
@@ -163,11 +177,10 @@ function HavingClause(relation: Relation): Sql | undefined {
   return having.length === 0 ? undefined : sql`HAVING ${join(having, AND)}`;
 }
 
-/** The row count that makes a relation answer at most one row, which `nth` and a lookup take. */
-export const SINGLE_ROW = 1;
-
 function LimitClause(relation: Relation): Sql | undefined {
-  return relation.dialect.sql.rows.limit(relation.limit, relation.offset);
+  const { rows } = relation.dialect.sql;
+  const bounds = rows.limit(relation.limit, relation.offset);
+  return bounds ?? (relation.fenced ? rows.fence?.clause : undefined);
 }
 
 /** The clauses that choose the rows, between the select list and their order. */
@@ -197,6 +210,49 @@ function RenderClauses(relation: Relation, builders: ClauseBuilder[]): Sql {
 
 export function Render(relation: Relation): Sql {
   return RenderClauses(relation, CLAUSES);
+}
+
+/** The relation's rows, each answered as `columns` rather than as the relation's own output. */
+export function RenderColumns(
+  relation: Relation,
+  columns: readonly Sql[],
+): Sql {
+  return sql`${Select(relation, join(columns, COMMA))} ${RenderClauses(relation, TAIL)}`;
+}
+
+/** Whether something already bounds the rows a relation answers. */
+export function IsBounded({ limit, offset }: Relation): boolean {
+  return limit !== undefined || offset !== undefined;
+}
+
+/**
+ * The relation as a derived table selects it, where one of the values it `selected` is computed,
+ * since a statement the table is merged into computes a value once per place that reads it.
+ *
+ * It answers no row past the last its reader reads, and that bound keeps it unmerged. Without one it
+ * is fenced. An engine that stores a fenced table computes every row before the first is read, so
+ * there only a subselect is worth it, and only where the query answers every row. Over a table that
+ * is unmerged already MariaDB finds no outer column in a subselect it merges, so there it always is.
+ */
+export function Fenced(
+  relation: Relation,
+  selected: readonly Compiled[],
+  read?: RowsRead,
+): Relation {
+  const computed = selected.filter((value) => !IsQualifiedName(value.sql));
+  if (IsBounded(relation) || computed.length === 0) {
+    return relation;
+  }
+  if (read?.limit !== undefined) {
+    const last = Math.min(read.offset + read.limit, Number.MAX_SAFE_INTEGER);
+    return { ...relation, limit: last };
+  }
+  const { fence } = relation.dialect.sql.rows;
+  const isWorthIt =
+    fence?.streams ||
+    ((read?.answered || relation.overUnmerged) &&
+      computed.some((value) => HoldsSubselect(value.sql)));
+  return fence && isWorthIt ? { ...relation, fenced: true } : relation;
 }
 
 /**
@@ -231,6 +287,7 @@ function Wrapped(
       );
   wrapped.single = relation.single;
   wrapped.absent = relation.absent;
+  wrapped.overUnmerged = IsUnmerged(relation) || undefined;
   return wrapped;
 }
 
@@ -363,6 +420,21 @@ const FLAG_PREDICATES: Record<RelationFlag, RelationPredicate> = {
   ordered: (relation) => relation.orderBy.length > 0,
   aggregated: (relation) => relation.aggregated,
 };
+
+const UNMERGED: readonly RelationFlag[] = [
+  "limit",
+  "offset",
+  "distinct",
+  "aggregated",
+];
+
+function IsUnmerged(relation: Relation): boolean {
+  return (
+    relation.fenced === true ||
+    relation.overUnmerged === true ||
+    HasFlag(relation, UNMERGED)
+  );
+}
 
 /** Whether any of the flags is set on the relation. */
 export function HasFlag(

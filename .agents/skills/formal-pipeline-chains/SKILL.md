@@ -1,6 +1,6 @@
 ---
 name: formal-pipeline-chains
-description: Property check, with fast-check against a live server, that every engine answers a drawn chain of stages (filter, map and merge, orderBy, slice, nth, group, lookup, union, pluck, without, a nested query on the outer row) and the events of a change feed over such a chain as an in-memory reference evaluator does, row for row and in order (the stage compiler in src/implementations/database/ stage*.ts, render.ts, wrap.ts, grouped.ts, relation.ts, subquery.ts, context.ts and feed-pipeline.ts, and the SQL of src/dialect/). Use when a change touches any of those files, or needs proof that a chain of stages answers the same on MySQL 8.4, MySQL 9.7, MariaDB 11.8 and MariaDB 12.3.
+description: Property check, with fast-check against a live server, that every engine answers a drawn chain of stages (filter, map and merge, orderBy, slice, nth, group, lookup, union, pluck, without, a nested query on the outer row) and the events of a change feed over such a chain as an in-memory reference evaluator does, row for row and in order (the stage compiler in src/implementations/database/ stage*.ts, render.ts, wrap.ts, grouped.ts, relation.ts, subquery.ts, context.ts and feed-pipeline.ts, and the SQL of src/dialect/). Use when a change touches any of those files, or needs proof that a chain of stages answers the same on MySQL 8.4, MySQL 9.7, MariaDB 11.8, MariaDB 12.3 and PostgreSQL 18.
 ---
 
 # Formal check: pipeline chains
@@ -21,8 +21,9 @@ The properties run the real module, so they need a server. `check.mjs` builds th
 | `pipeline-chains-feeds.test.ts` | `FeedsMatchReference` | 0 to 5 stages before `changes()`, then 1 to 5 writes of one row each: an insert, an update or a delete |
 
 - `draw.ts` draws a stage only where it keeps the answer defined. Each draw is a list of numbers that `Resolve` turns into stages by what the chain holds so far: its fields, the fields no two rows share and whether its order is defined. A `slice`, an `nth` or a feed's order of rows is never drawn over rows in no defined order, since two engines could both be right.
-- `model.ts` is the reference: `Evaluate` runs the stages over `Doc`s in memory, and `Delivered` turns a script of writes into the events of a feed. It follows `docs/behaviour.md` (an ascending sort puts an absent value first, `ne` keeps a row that lacks the field, successive `orderBy` stages are stable, `group` and `union` keep no order) and `docs/change-feeds.md` (an event is delivered when either image passes the filter, and both images go through the maps).
+- `model.ts` is the reference: `Evaluate` runs the stages over `Doc`s in memory, and `Delivered` turns a script of writes into the events of a feed. It follows `docs/behaviour.md` (an ascending sort puts an absent value first, and last on PostgreSQL, `ne` keeps a row that lacks the field, successive `orderBy` stages are stable, `group` and `union` keep no order) and `docs/change-feeds.md` (an event is delivered when either image passes the filter, and both images go through the maps).
 - `build.ts` writes the same stages as module calls.
+- PostgreSQL answers a declared field that holds no value as `null` in a row of the table itself, and leaves it out of a document. `AsRow` in `seed.ts` holds that rule, and `ON_POSTGRES` in `engine.ts` turns it on.
 - Each run draws from the fixed seed `CHAINS_SEED` (20261116), so a failure repeats. fast-check shrinks a chain that fails. A feed script that fails is not shrunk, since each case takes seconds.
 
 The seed tables hold ten items, three extra items for `union`, and five owners. `n` takes 0 to 3, `kind` takes `a`, `b`, `c` or is missing, `ownerId` names an owner, a missing owner or nothing, and `refs` lists owners, some missing.

@@ -44,7 +44,7 @@ async function KeyOfSide(side: Side): Promise<readonly string[]> {
 function Equality(from: Side, to: Side): Sql {
   const left = QualifiedColumn("t", to.column.name);
   const right = QualifiedColumn("f", from.column.name);
-  if (from.column.native === to.column.native) {
+  if (from.column.compared === to.column.compared) {
     return sql`${left} = ${right}`;
   }
   const scalar = GetDialect().sql.scalar;

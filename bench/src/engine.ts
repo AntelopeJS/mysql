@@ -15,6 +15,8 @@ export interface StatementPlan {
   readonly plan: string;
   /** The declared indexes the plan reads, by the name the query declares them under. */
   readonly indexes: readonly string[];
+  /** How the plan reaches each table it reads, in its order: the kind of read and the index or table. */
+  readonly access: readonly string[];
 }
 
 /** What the server logged for one query over the capture runs. */

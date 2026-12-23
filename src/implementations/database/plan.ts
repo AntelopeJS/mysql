@@ -4,17 +4,17 @@ import type {
   TableDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import type { SessionSyntax } from "../../dialect";
-import { IsArray, type SqlType } from "./types";
+import type { Dialect, NamingSyntax, TableName } from "../../dialect";
+import type { SqlType } from "./types";
+import { ExpressionKeyParts } from "./expression-keys";
 import {
+  ColumnKeyParts,
   type KeyColumn,
   KeyColumnsOf,
   type KeyPart,
-  KeyParts,
   type ValueKey,
 } from "./paths";
 import { PhysicalOrder, type SchemaModel, type TableModel } from "./fields";
-import { CrossInstanceIndexName, IndexName, TableName } from "./identifier";
 import {
   EXTRA_COLUMN,
   ID_COLUMN,
@@ -24,7 +24,7 @@ import {
 } from "./utils";
 
 /** One stored column, by the role it plays in a row. Key columns are planned apart, in {@link TablePlan.keyColumns}. */
-type ColumnPlan =
+export type ColumnPlan =
   | {
       readonly role: "id" | "instance";
       readonly name: string;
@@ -56,12 +56,15 @@ export interface IndexPlan {
 }
 
 /** The whole physical description of one table, a pure function of its declaration. */
-export interface TablePlan {
+export interface TablePlan extends TableName {
   readonly schemaId: string;
   readonly tableId: string;
-  readonly table: string;
   readonly columns: readonly ColumnPlan[];
   readonly keyColumns: readonly KeyColumn[];
+  /** The value keys the indexes key on, through which a typed read of a value of no declared type is served. */
+  readonly valueKeys: readonly ValueKey[];
+  /** The columns the multi-valued indexes are built over, where a membership test can be served by one. */
+  readonly elementColumns: readonly string[];
   readonly indexes: readonly IndexPlan[];
 }
 
@@ -82,14 +85,15 @@ export interface SchemaPlan {
   readonly refusals: readonly IndexRefusal[];
 }
 
-/** What a plan depends on beyond the declaration: the table prefix and the engine's limits. */
+/** What a plan depends on beyond the declaration: the table prefix, and the engine's names and limits. */
 export interface PlanContext {
   readonly prefix: string;
-  readonly session: SessionSyntax;
+  readonly dialect: Dialect;
 }
 
 const SIGNATURE_PREFIX = "antelopejs:1";
 const UNIQUE_MARKER = "unique:";
+const BTREE = "btree";
 
 const ID_PLAN: ColumnPlan = {
   role: "id",
@@ -114,20 +118,32 @@ export function IndexFields(indexId: string, index: IndexDefinition): string[] {
 }
 
 /**
- * Whether a physical index keyed without `_instance` backs this declared index. Every index leads
- * with `_instance` unless the declaration asks for the unprefixed twin.
+ * Whether a physical index keyed without `_instance` backs this declared index: the unprefixed twin
+ * the declaration asks for, or an index over a field's elements where the engine keys those alone.
  */
-export function ServesCrossInstance(index: IndexDefinition): boolean {
-  return index.crossInstance === true;
+export function ServesCrossInstance(
+  indexId: string,
+  index: IndexDefinition,
+  model: TableModel,
+  { indexes }: Dialect,
+): boolean {
+  return (
+    index.crossInstance === true ||
+    (!indexes.elements.scoped &&
+      ElementPartOf(IndexFields(indexId, index), index, model, indexes) !==
+        undefined)
+  );
 }
 
-/** The physical column a key part leads with. */
-function PartColumn(part: KeyPart): string {
+/** The physical column a key part leads with, where it leads with one rather than an expression. */
+function PartColumn(part: KeyPart): string | undefined {
   switch (part.kind) {
     case "key":
       return part.key.name;
     case "value":
       return part.key.text.name;
+    case "expression":
+      return undefined;
     default:
       return part.column;
   }
@@ -140,59 +156,43 @@ function PartColumn(part: KeyPart): string {
 export function InstanceLookupColumns(plan: TablePlan): string[] {
   const following = plan.indexes.flatMap((index) => {
     const part = index.parts.find((one) => one.kind !== "instance");
-    return part ? [PartColumn(part)] : [];
+    const column = part && PartColumn(part);
+    return column === undefined ? [] : [column];
   });
   return [ID_COLUMN, ...following];
 }
 
-function PartSignature(part: KeyPart): string {
-  switch (part.kind) {
-    case "instance":
-    case "stored":
-      return part.column;
-    case "key":
-    case "value":
-      return KeyColumnsOf(part)
-        .map((key) => key.name)
-        .join(",");
-    case "elements":
-      return `${part.column}[${part.elem.kind}]`;
-  }
-}
-
 function PhysicalIndex(
+  { elements, signed }: Dialect["indexes"],
   id: string,
   name: string,
   parts: readonly KeyPart[],
   unique = false,
 ): IndexPlan {
   const method = parts.some((part) => part.kind === "elements")
-    ? "mv"
-    : "btree";
+    ? elements.method
+    : BTREE;
   const marker = unique ? UNIQUE_MARKER : "";
   return {
     id,
     name,
     unique,
     parts,
-    signature: `${SIGNATURE_PREFIX}:${method}:${marker}${parts.map(PartSignature).join(",")}`,
+    signature: `${SIGNATURE_PREFIX}:${method}:${marker}${parts.map(signed).join(",")}`,
   };
 }
 
 type ElementPart = Extract<KeyPart, { kind: "elements" }>;
 
 /**
- * The elements of the one declared array of strings a `multi` index keys on, as its key part.
- *
- * Only strings: MySQL has no `DOUBLE` cast for multi-valued elements and refuses a write whose
- * array holds an object, so the elements are indexed as `CHAR(512) ARRAY`, which also refuses a
- * write with a longer element.
- * Any other array is keyed whole.
+ * The elements of the one declared field a `multi` index keys on, as its key part, where the engine
+ * can key the elements of a field of its type. Any other field is keyed whole.
  */
 function ElementPartOf(
   fields: readonly string[],
   index: IndexDefinition,
   model: TableModel,
+  { elements }: Dialect["indexes"],
 ): ElementPart | undefined {
   const [field] = fields;
   if (
@@ -203,8 +203,8 @@ function ElementPartOf(
     return undefined;
   }
   const { column, type } = model.fields[field];
-  return IsArray(type) && type.elem.kind === "text"
-    ? { kind: "elements", field, column, elem: type.elem }
+  return elements.keys(type)
+    ? { kind: "elements", field, column, type }
     : undefined;
 }
 
@@ -225,16 +225,33 @@ function KeyColumnCount(part: KeyPart): number {
 function TooManyKeyColumns(
   parts: readonly KeyPart[],
   unique: boolean,
-  session: SessionSyntax,
+  { maxColumns }: Dialect["indexes"],
 ): string | undefined {
   const columns = parts.reduce((sum, part) => sum + KeyColumnCount(part), 0);
-  if (columns <= session.maxKeyColumns) {
+  if (columns <= maxColumns) {
     return undefined;
   }
-  const reason = `it needs ${columns} key columns with the instance, past the ${session.maxKeyColumns} the engine allows in one index, since a field of no declared type takes two; declare the type of some of its fields, or index fewer`;
+  const remedy = parts.some((part) => part.kind === "value")
+    ? "since a field of no declared type takes two; declare the type of some of its fields, or index fewer"
+    : "so index fewer fields";
+  const reason = `it needs ${columns} key columns with the instance, past the ${maxColumns} the engine allows in one index, ${remedy}`;
   return unique
     ? `${reason}. Until then nothing refuses a duplicate of its key`
     : reason;
+}
+
+/** The key parts of a btree index over `fields`, `_instance` excluded, as the engine keys an index. */
+function KeyParts(
+  indexId: string,
+  fields: readonly string[],
+  unique: boolean,
+  model: TableModel,
+  dialect: Dialect,
+): KeyPart[] {
+  const { keyColumns } = dialect.sql.json;
+  return keyColumns
+    ? ColumnKeyParts(indexId, fields, unique, model, keyColumns)
+    : ExpressionKeyParts(dialect, indexId, fields, model);
 }
 
 function PlanIndex(
@@ -242,17 +259,18 @@ function PlanIndex(
   indexId: string,
   index: IndexDefinition,
   model: TableModel,
-  session: SessionSyntax,
+  dialect: Dialect,
 ): PlannedIndex {
+  const { names, indexes } = dialect;
   const fields = IndexFields(indexId, index);
   const unique = index.unique === true;
-  const elements = ElementPartOf(fields, index, model);
+  const elements = ElementPartOf(fields, index, model, indexes);
   if (elements && unique) {
     throw new Error(
-      `Index '${indexId}' on table '${tableId}' is unique and multi over an array field, whose elements MySQL cannot hold unique; drop one of the two flags`,
+      `Index '${indexId}' on table '${tableId}' is unique and multi over an array field, whose elements ${dialect.name} cannot hold unique; drop one of the two flags`,
     );
   }
-  if (elements && !session.multiValuedIndex) {
+  if (elements && !indexes.elements.supported) {
     return {
       indexes: [],
       refusal: `this engine has no multi-valued index for the elements of '${elements.field}'`,
@@ -260,21 +278,31 @@ function PlanIndex(
   }
   const parts = elements
     ? [elements]
-    : KeyParts(indexId, fields, unique, model, session);
-  const refusal = TooManyKeyColumns([INSTANCE_PART, ...parts], unique, session);
+    : KeyParts(indexId, fields, unique, model, dialect);
+  const refusal = TooManyKeyColumns([INSTANCE_PART, ...parts], unique, indexes);
   if (refusal !== undefined) {
     return { indexes: [], refusal };
   }
+  const name = names.index(tableId, indexId);
+  if (elements && !indexes.elements.scoped) {
+    return { indexes: [PhysicalIndex(indexes, indexId, name, parts)] };
+  }
   const scoped = PhysicalIndex(
+    indexes,
     indexId,
-    IndexName(indexId),
+    name,
     [INSTANCE_PART, ...parts],
     unique,
   );
-  if (!ServesCrossInstance(index)) {
+  if (index.crossInstance !== true) {
     return { indexes: [scoped] };
   }
-  const twin = PhysicalIndex(indexId, CrossInstanceIndexName(indexId), parts);
+  const twin = PhysicalIndex(
+    indexes,
+    indexId,
+    names.twin(tableId, indexId),
+    parts,
+  );
   return { indexes: [scoped, twin] };
 }
 
@@ -288,10 +316,9 @@ function DistinctKeyColumns(indexes: readonly IndexPlan[]): KeyColumn[] {
   return [...byName.values()];
 }
 
-/** The value keys a table's indexes key on, through which a typed read of a value of no declared type is served. */
-export function ValueKeys(plan: TablePlan): ValueKey[] {
+function DistinctValueKeys(indexes: readonly IndexPlan[]): ValueKey[] {
   const byText = new Map<string, ValueKey>();
-  for (const part of plan.indexes.flatMap((index) => index.parts)) {
+  for (const part of indexes.flatMap((index) => index.parts)) {
     if (part.kind === "value") {
       byText.set(part.key.text.name, part.key);
     }
@@ -299,19 +326,21 @@ export function ValueKeys(plan: TablePlan): ValueKey[] {
   return [...byText.values()];
 }
 
-/** The columns a table's multi-valued indexes are built over, where a membership test can be served by one. */
-export function ElementColumns(plan: TablePlan): string[] {
-  const columns = plan.indexes
+function ElementColumns(indexes: readonly IndexPlan[]): string[] {
+  const columns = indexes
     .flatMap((index) => index.parts)
     .flatMap((part) => (part.kind === "elements" ? [part.column] : []));
   return [...new Set(columns)];
 }
 
-/** Refuses two names MySQL would read as one: names compare without case. */
-function AssertDistinct(claims: readonly (readonly [string, string])[]): void {
+/** Refuses two names the engine would read as one. */
+function AssertDistinct(
+  names: NamingSyntax,
+  claims: readonly (readonly [string, string])[],
+): void {
   const owners = new Map<string, string>();
   for (const [name, claimant] of claims) {
-    const folded = name.toLowerCase();
+    const folded = names.fold(name);
     const owner = owners.get(folded);
     if (owner !== undefined) {
       throw new Error(
@@ -326,8 +355,8 @@ function AssertDistinct(claims: readonly (readonly [string, string])[]): void {
  * Rejects a table whose columns, or whose indexes, do not all get distinct names: a key column
  * named like a declared column, or two index ids that differ only in case or in their cut tail.
  */
-function AssertDistinctNames(plan: TablePlan): void {
-  AssertDistinct([
+function AssertDistinctNames(names: NamingSyntax, plan: TablePlan): void {
+  AssertDistinct(names, [
     ...plan.columns.map(
       (column) => [column.name, `column '${column.name}'`] as const,
     ),
@@ -336,6 +365,7 @@ function AssertDistinctNames(plan: TablePlan): void {
     ),
   ]);
   AssertDistinct(
+    names,
     plan.indexes.map(
       (index) =>
         [index.name, `index '${index.id}' on table '${plan.tableId}'`] as const,
@@ -352,7 +382,7 @@ export function BuildTablePlan(
   tableId: string,
   definition: TableDefinition,
   model: TableModel,
-  context: PlanContext,
+  { prefix, dialect }: PlanContext,
 ): PlannedTable {
   const declared: ColumnPlan[] = Object.entries(model.fields).map(
     ([field, spec]) => ({
@@ -365,13 +395,7 @@ export function BuildTablePlan(
   const refusals: IndexRefusal[] = [];
   const indexes = Object.entries(definition.indexes ?? {}).flatMap(
     ([indexId, index]) => {
-      const planned = PlanIndex(
-        tableId,
-        indexId,
-        index,
-        model,
-        context.session,
-      );
+      const planned = PlanIndex(tableId, indexId, index, model, dialect);
       if (planned.refusal !== undefined) {
         refusals.push({
           table: tableId,
@@ -385,19 +409,43 @@ export function BuildTablePlan(
   const plan: TablePlan = {
     schemaId,
     tableId,
-    table: TableName(context.prefix, schemaId, tableId),
+    ...dialect.names.table(prefix, schemaId, tableId),
     columns: PhysicalOrder(ID_PLAN, INSTANCE_PLAN, declared, EXTRA_PLAN),
     keyColumns: DistinctKeyColumns(indexes),
+    valueKeys: DistinctValueKeys(indexes),
+    elementColumns: ElementColumns(indexes),
     indexes,
   };
-  AssertDistinctNames(plan);
+  AssertDistinctNames(dialect.names, plan);
   return { plan, refusals };
+}
+
+/**
+ * The names a schema's tables claim beside each other: their own, and those of their indexes where
+ * the engine keeps both in one namespace, each index's replacement included.
+ */
+function SchemaClaims(
+  { replacement }: NamingSyntax,
+  tables: readonly TablePlan[],
+): (readonly [string, string])[] {
+  return tables.flatMap((plan) => [
+    [plan.table, `table '${plan.tableId}'`] as const,
+    ...(replacement
+      ? plan.indexes.flatMap((index) => {
+          const claimant = `index '${index.id}' on table '${plan.tableId}'`;
+          return [
+            [index.name, claimant] as const,
+            [replacement(index.name), `the rebuild of ${claimant}`] as const,
+          ];
+        })
+      : []),
+  ]);
 }
 
 /**
  * Turns a whole registered schema into the plans of its tables. Pure, and the only supported way
  * to build them: every table is checked for distinct names, and the tables against each other,
- * since the schema id and table id share one table name.
+ * since the schema id and table id may share one table name, and the indexes one namespace.
  */
 export function BuildSchemaPlan(
   schemaId: string,
@@ -409,8 +457,7 @@ export function BuildSchemaPlan(
     BuildTablePlan(schemaId, tableId, definition, model[tableId], context),
   );
   const tables = built.map(({ plan }) => plan);
-  AssertDistinct(
-    tables.map((plan) => [plan.table, `table '${plan.tableId}'`] as const),
-  );
+  const { names } = context.dialect;
+  AssertDistinct(names, SchemaClaims(names, tables));
   return { tables, refusals: built.flatMap(({ refusals }) => refusals) };
 }

@@ -1,35 +1,33 @@
 import { mysql } from "./mysql";
 import { mariadb } from "./mariadb";
+import { postgres } from "./postgres";
 
-export type { Dialect, SessionSyntax } from "./types";
+export type { Dialect } from "./types";
+export type { NamingSyntax, TableName } from "./names";
 export type {
+  BackfillSyntax,
   DdlFailure,
-  DdlSyntax,
   InstancesTable,
   ObservedColumn,
   ObservedIndex,
   ObservedTable,
   RowKey,
 } from "./ddl";
-export type {
-  CapturedColumn,
-  ChangeLogTables,
-  ChangeOperation,
-} from "./capture";
+export type { CapturedColumn, ChangeOperation } from "./capture";
 
 /**
  * The one list of engines. A new engine is one entry here and one directory beside `mysql/`; no
  * compiler, planner or runtime file names an engine. MariaDB is MySQL's family, so its directory
  * holds only what it spells its own way.
  */
-export const DIALECTS = { mysql, mariadb } as const;
+export const DIALECTS = { postgres, mysql, mariadb } as const;
 
 export type DialectId = keyof typeof DIALECTS;
 
 /** Every engine's name, for a message about a server no configuration or answer has identified. */
-export const ANY_ENGINE = Object.values(DIALECTS)
-  .map(({ name }) => name)
-  .join(" or ");
+export const ANY_ENGINE = new Intl.ListFormat("en", {
+  type: "disjunction",
+}).format(Object.values(DIALECTS).map(({ name }) => name));
 
 const MARIADB_MARKER = /mariadb/i;
 
@@ -39,9 +37,9 @@ export function IsDialectId(id: string): id is DialectId {
 }
 
 /**
- * The dialect for a server, from `SELECT VERSION()`: a version naming MariaDB is MariaDB, anything
- * else is MySQL.
+ * The dialect for a server of the MySQL family, from `SELECT VERSION()`: a version naming MariaDB
+ * is MariaDB, anything else is MySQL.
  */
-export function DetectDialect(version: string): DialectId {
+export function DetectDialect(version: string): "mysql" | "mariadb" {
   return MARIADB_MARKER.test(version) ? "mariadb" : "mysql";
 }

@@ -7,10 +7,11 @@ import type {
   Int32Syntax,
   JsonSyntax,
   RegexSyntax,
-  RowSyntax,
   ScalarSyntax,
 } from "../../dialect/sql-types";
+import type { RowSyntax } from "../../dialect/sql-row-types";
 import type { TimeSyntax } from "../../dialect/sql-time-types";
+import type { RowMatch, WriteSyntax } from "../../dialect/write-types";
 import { type Bound, type Sql, join, sql } from "../../statement";
 import {
   Compile,
@@ -37,18 +38,24 @@ function Present(fragment: Sql | undefined): Sql[] {
 
 const MASKED_JSON: JsonSyntax = {
   member: (document) => Marked(document),
-  memberText: (document) => Marked(document),
-  defaultTexts: (value, def) => [...value, ...def],
+  texts: {
+    member: (document) => Marked(document),
+    orDefault: (value, def) => [...value, ...def],
+  },
   dynamicMember: (document, key) => Marked(document, key),
   is: (value) => Marked(value),
   as: (value) => Marked(value),
-  key: (_read, value) => Marked(value),
   compare: (left, right) => Marked(left, right),
   same: (left, right) => Marked(left, right),
   canonicalNumber: (value) => Marked(value),
   order: (value) => [Marked(value)],
-  ranks: { null: 0, number: 1, string: 2, object: 3, array: 4, boolean: 5 },
-  tagged: (_rank, text) => Marked(...Present(text)),
+  keyColumns: {
+    name: (words) => words.join("_"),
+    budgetBytes: 3072,
+    held: (_read, value) => Marked(value),
+    ranks: { null: 0, number: 1, string: 2, object: 3, array: 4, boolean: 5 },
+    tagged: (_rank, text) => Marked(...Present(text)),
+  },
   of: (value) => Marked(value),
   parse: (text) => Marked(text),
   text: (value) => Marked(value),
@@ -63,13 +70,16 @@ const MASKED_JSON: JsonSyntax = {
   document: (members, overflow) =>
     Marked(...members.map((member) => member.value), ...Present(overflow)),
   removeKeys: (document) => Marked(document),
+  without: (value) => Marked(value),
   setKeys: (document, entries) =>
     Marked(document, ...entries.map(([, value]) => value)),
   hasKey: (document) => Marked(document),
   includes: (array, element) => Marked(array, element),
+  keyHolds: (key, value) => Marked(key, value),
   indexedElements: (column) => Marked(column),
   truthy: (value) => Marked(value),
-  collect: (element, order) => Marked(element, ...Present(order)),
+  collect: (element, order, _distinct, kept) =>
+    Marked(element, ...Present(order), ...Present(kept)),
   collectsDistinct: true,
   length: (container) => Marked(container),
   at: (array, position) => Marked(array, position),
@@ -96,6 +106,7 @@ const MASKED_INT32: Int32Syntax = {
 };
 
 const MASKED_REGEX: RegexSyntax = {
+  matchesRendering: false,
   translate: (pattern) => pattern,
   matches: (text, pattern) => Marked(text, pattern),
 };
@@ -110,6 +121,11 @@ const MASKED_SCALAR: ScalarSyntax = {
     json: () => Marked(),
   },
   parseNumber: (text) => Marked(text),
+  boolNumber: (value) => Marked(value),
+  modulo: (left, right) => Marked(left, right),
+  canonicalFloat: (value) => Marked(value),
+  documentFloat: (value) => Marked(value),
+  exactText: (value) => Marked(value),
   truncate: (value) => Marked(value),
   concat: (parts) => Marked(...parts),
   left: (text) => Marked(text),
@@ -118,8 +134,7 @@ const MASKED_SCALAR: ScalarSyntax = {
 };
 
 const MASKED_TIME: TimeSyntax = {
-  part: (moment) => Marked(moment),
-  inZone: (moment, zone) => Marked(moment, zone),
+  part: (moment, _part, zone) => Marked(moment, ...Present(zone)),
   isoText: (value) => Marked(value),
   toEpochMs: (value) => Marked(value),
   fromEpochMs: (value) => Marked(value),
@@ -128,15 +143,46 @@ const MASKED_TIME: TimeSyntax = {
 
 const MASKED_ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => Marked(left, right),
+  alwaysReading: (value) => Marked(value),
   limit: () => Marked(),
-  materialize: () => Marked(),
   lookup: (subselect) => ({ join: Marked(subselect), value: Marked() }),
   joinScope: (column, value) => Marked(column, value),
   nestedLoopJoin: false,
   hold: (value) => ({ from: Marked(value), value: Marked() }),
   holdBare: (value) => ({ from: Marked(value), value: Marked() }),
+  among: { test: Marked, texts: Marked, needsIndex: false, ordersById: false },
+  nullFields: "absent",
   returning: false,
   aggregatesGroupTerms: false,
+  countsDistinct: false,
+  termOfGroup: (term) => Marked(term),
+  anyRow: (condition) => Marked(condition),
+  aggregateOf: (call, operand, kept) => Marked(call(operand), kept),
+};
+
+function Matches(on: readonly RowMatch[]): Sql[] {
+  return on.flatMap(({ written, selected }) => [written, selected]);
+}
+
+const MASKED_WRITES: WriteSyntax = {
+  locksRead: false,
+  before: "written",
+  assignment: (_alias, _column, value) => Marked(value),
+  assignments: (rows, _columns, document, values) => ({
+    rows,
+    set: Marked(...values(document.value)),
+  }),
+  update: ({ table, read, on }, { set, where }) =>
+    Marked(table, read, ...Matches(on), set, ...where),
+  remove: ({ table, read, on }) => Marked(table, read, ...Matches(on)),
+  conflict: {
+    clause: (_key, set) => Marked(set),
+    incoming: () => Marked(),
+    merged: (stored, incoming) => Marked(stored, incoming),
+    together: (statements) => Marked(...statements),
+    answered: (inserts) => Marked(...inserts),
+  },
+  defaults: Marked(),
 };
 
 const MASKED_SYNTAX: CompilerSyntax = {
@@ -144,6 +190,7 @@ const MASKED_SYNTAX: CompilerSyntax = {
   scalar: MASKED_SCALAR,
   time: MASKED_TIME,
   rows: MASKED_ROWS,
+  writes: MASKED_WRITES,
 };
 
 /**
@@ -432,37 +479,37 @@ function CompiledCorpus(dialect: Dialect): [string, Bound][] {
   return [...reads, ...writes];
 }
 
+function CorpusText(dialect: Dialect): string {
+  return CompiledCorpus(dialect)
+    .map(([, statement]) => statement.sql)
+    .join("\n");
+}
+
+/** Each pipeline of the corpus whose statement holds one of the tokens, with that token. */
+function Spelled(dialect: Dialect, tokens: readonly string[]): string[] {
+  return CompiledCorpus(dialect).flatMap(([name, statement]) =>
+    tokens
+      .filter((token) => statement.sql.includes(token))
+      .map((token) => `${name} spells '${token}'`),
+  );
+}
+
 describe("The dialect seam", () => {
   it("leaves no engine-only spelling in the text the compiler writes itself", () => {
-    for (const [name, statement] of CompiledCorpus(MASKED)) {
-      for (const token of FORBIDDEN) {
-        expect(
-          statement.sql,
-          `${name} spells '${token}' outside the dialect`,
-        ).to.not.include(token);
-      }
-    }
+    expect(Spelled(MASKED, FORBIDDEN)).to.deep.equal([]);
   });
 
   it("masks every function the dialect spells, so the check reads the compiler's text alone", () => {
-    const masked = CompiledCorpus(MASKED)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
-    const real = CompiledCorpus(DIALECTS.mysql)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
+    const masked = CorpusText(MASKED);
+    const real = CorpusText(DIALECTS.mysql);
     expect(real).to.match(/JSON_EXTRACT|JSON_MERGE_PRESERVE|CAST\(/);
     expect(real).to.include("LEFT JOIN LATERAL (");
     expect(masked).to.not.match(/JSON_|CAST\(|DATE_FORMAT|NO_MERGE|<=>|LIMIT/);
   });
 
   it("masks the members the value stages read, so each engine spelling comes from the dialect alone", () => {
-    const masked = CompiledCorpus(MASKED)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
-    const real = CompiledCorpus(DIALECTS.mysql)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
+    const masked = CorpusText(MASKED);
+    const real = CorpusText(DIALECTS.mysql);
     const SPELLINGS = [
       "REGEXP_LIKE",
       "CONCAT(",
@@ -481,19 +528,11 @@ describe("The dialect seam", () => {
     ];
     for (const spelling of SPELLINGS) {
       expect(real, `the real dialect spells ${spelling}`).to.include(spelling);
-      expect(masked, `a compiler file spells ${spelling}`).to.not.include(
-        spelling,
-      );
+      expect(masked, `compiler spells ${spelling}`).to.not.include(spelling);
     }
   });
 
   it("compiles every pipeline of the corpus with the MySQL dialect too", () => {
-    for (const [name, statement] of CompiledCorpus(DIALECTS.mysql)) {
-      for (const token of MYSQL_FORBIDDEN) {
-        expect(statement.sql, `${name} spells '${token}'`).to.not.include(
-          token,
-        );
-      }
-    }
+    expect(Spelled(DIALECTS.mysql, MYSQL_FORBIDDEN)).to.deep.equal([]);
   });
 });

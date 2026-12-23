@@ -4,12 +4,34 @@ import { type CatalogOptions, GetOptions } from "../config";
 import { Connect, Read } from "../connection";
 import { Logger } from "../logger";
 import { sql } from "../statement";
+import { OnPostgres } from "../test/native-sql";
 import { Info } from "../implementations/catalog";
 
 const EXTERNAL = "external";
 const WRONG_PASSWORD = "not-the-password";
 const CLOSED_PORT = "1";
 const NO_DATABASE = "antelopejs_missing";
+
+/** What each engine's refusals read as, once worded for the person who configured the URL. */
+const REASONS = {
+  mysql: {
+    family: "MySQL or MariaDB",
+    dialect: "mariadb",
+    engine: "MariaDB",
+    password: "wrong user or password (ER_ACCESS_DENIED_ERROR)",
+    database:
+      "the user may not use the database, or it does not exist (ER_DBACCESS_DENIED_ERROR)",
+    refused: "Access denied",
+  },
+  postgres: {
+    family: "PostgreSQL",
+    dialect: "postgres",
+    engine: "PostgreSQL",
+    password: "wrong user or password (28P01)",
+    database: "the database does not exist (3D000)",
+    refused: "password authentication failed",
+  },
+} as const;
 
 interface Restorable {
   url: string;
@@ -51,8 +73,10 @@ function Altered(url: string, change: (target: URL) => void): string {
 describe("an external instance whose first connection fails", function () {
   this.timeout(30_000);
   let original: Restorable;
+  let reasons: (typeof REASONS)[keyof typeof REASONS] = REASONS.mysql;
 
   before(() => {
+    reasons = OnPostgres() ? REASONS.postgres : REASONS.mysql;
     const { url, catalog } = GetOptions();
     original = { url, catalog };
   });
@@ -76,20 +100,23 @@ describe("an external instance whose first connection fails", function () {
 
     it("starts with a wrong password, and Info() and a query refuse with the reason", async () => {
       await ConnectTo(WithWrongPassword(), ENABLED);
-      const expected =
-        "not connected: wrong user or password (ER_ACCESS_DENIED_ERROR)";
+      const expected = `not connected: ${reasons.password}`;
       expect(await Refusal(() => Info())).to.contain(expected);
       expect(await Refusal(() => Read(sql`SELECT 1`))).to.contain(expected);
     });
 
-    it("names either engine while the dialect is left to detection", async () => {
+    it("names every engine of the URL's scheme while the dialect is left to detection", async () => {
       const warnings = await CaptureWarnings(() =>
         ConnectTo(WithWrongPassword(), ENABLED),
       );
-      expect(warnings[0]).to.match(/^could not connect to MySQL or MariaDB; /);
-      expect(await Refusal(() => Info())).to.match(
-        /^MySQL or MariaDB adapter is not connected: /,
-      );
+      expect(
+        warnings[0].startsWith(`could not connect to ${reasons.family}; `),
+      ).to.equal(true);
+      expect(
+        (await Refusal(() => Info())).startsWith(
+          `${reasons.family} adapter is not connected: `,
+        ),
+      ).to.equal(true);
     });
 
     it("names the configured dialect's engine", async () => {
@@ -98,13 +125,17 @@ describe("an external instance whose first connection fails", function () {
           mode: EXTERNAL,
           url: WithWrongPassword(),
           catalog: ENABLED,
-          dialect: "mariadb",
+          dialect: reasons.dialect,
         }),
       );
-      expect(warnings[0]).to.match(/^could not connect to MariaDB; /);
-      expect(await Refusal(() => Info())).to.match(
-        /^MariaDB adapter is not connected: /,
-      );
+      expect(
+        warnings[0].startsWith(`could not connect to ${reasons.engine}; `),
+      ).to.equal(true);
+      expect(
+        (await Refusal(() => Info())).startsWith(
+          `${reasons.engine} adapter is not connected: `,
+        ),
+      ).to.equal(true);
     });
 
     it("starts with a port nobody answers on, naming the host and port", async () => {
@@ -118,13 +149,13 @@ describe("an external instance whose first connection fails", function () {
       );
     });
 
-    it("starts with a database the account may not use, as a missing one reads to it", async () => {
+    it("starts with a database that does not exist, as the engine words it to the account", async () => {
       const url = Altered(original.url, (target) => {
         target.pathname = `/${NO_DATABASE}`;
       });
       await ConnectTo(url, ENABLED);
       expect(await Refusal(() => Info())).to.contain(
-        "not connected: the user may not use the database, or it does not exist (ER_DBACCESS_DENIED_ERROR)",
+        `not connected: ${reasons.database}`,
       );
     });
 
@@ -140,11 +171,11 @@ describe("an external instance whose first connection fails", function () {
     const message = await Refusal(() =>
       ConnectTo(WithWrongPassword(), { enabled: false }),
     );
-    expect(message).to.contain("Access denied");
+    expect(message).to.contain(reasons.refused);
   });
 
   it("refuses to start outside development when the catalog is left to follow it", async () => {
     const message = await Refusal(() => ConnectTo(WithWrongPassword(), {}));
-    expect(message).to.contain("Access denied");
+    expect(message).to.contain(reasons.refused);
   });
 });

@@ -9,12 +9,12 @@ import type { DecodingContext } from "./context";
 import type { Compiled } from "./sql";
 import type { ExternalRelation, TableModel } from "./fields";
 import { ID_COLUMN, INSTANCE_COLUMN } from "./utils";
-import { RelationName } from "./external-refusals";
 import {
   type ColumnDescriptor,
   IsReadOnly,
   ReadOnlyReason,
 } from "./external-types";
+import { Assert } from "./guards";
 
 /** Which statement a payload is split for: the three treat keys and absences differently. */
 export type ExternalWriteMode = "insert" | "update" | "replace";
@@ -99,7 +99,7 @@ export function KeyValue(
     context.dialect,
     decoded,
     TEXT,
-    `Key column \`${asserted.descriptor.column}\``,
+    `Key column ${asserted.descriptor.label}`,
   );
 }
 
@@ -122,7 +122,7 @@ function Decoded(walk: ExternalWalk, value: Member): Compiled {
 
 function Undeclared(walk: ExternalWalk, name: string): Error {
   return new Error(
-    `Payload key '${name}' is not a field of '${walk.path}': ${RelationName(walk.external)} is an external relation, and only its declared fields can be written`,
+    `Payload key '${name}' is not a field of '${walk.path}': ${walk.external.label} is an external relation, and only its declared fields can be written`,
   );
 }
 
@@ -138,12 +138,12 @@ function ReadOnlyValue(
 
 function KeyDisagreement(
   walk: ExternalWalk,
-  column: string,
+  { label }: ColumnDescriptor,
   first: string,
   second: string,
 ): Error {
   return new Error(
-    `Payload of '${walk.path}' claims two values for key column \`${column}\`, through '${first}' and '${second}'`,
+    `Payload of '${walk.path}' claims two values for key column ${label}, through '${first}' and '${second}'`,
   );
 }
 
@@ -158,7 +158,12 @@ function Claim(walk: ExternalWalk, claimed: AssertedKey): void {
   const column = claimed.descriptor.column;
   const existing = walk.payload.asserted.get(column);
   if (existing && existing.raw !== claimed.raw) {
-    throw KeyDisagreement(walk, column, existing.claimedBy, claimed.claimedBy);
+    throw KeyDisagreement(
+      walk,
+      claimed.descriptor,
+      existing.claimedBy,
+      claimed.claimedBy,
+    );
   }
   if (!existing) {
     walk.payload.asserted.set(column, claimed);
@@ -236,7 +241,7 @@ function SettleInsertKeys(walk: ExternalWalk): void {
     if (Disagrees(claim, claimed.raw)) {
       throw KeyDisagreement(
         walk,
-        claim.descriptor.column,
+        claim.descriptor,
         claimed.claimedBy,
         claim.field,
       );
@@ -273,7 +278,7 @@ function TakeField(walk: ExternalWalk, name: string, value: Member): void {
   const spec = Object.hasOwn(walk.model.fields, name)
     ? walk.model.fields[name]
     : undefined;
-  assert(spec, `No declared field ${name}`);
+  Assert(spec, () => `No declared field ${name}`);
   const supplied = value.kind !== "absent" && value.kind !== "null";
   const descriptor = spec.native;
   assert(descriptor, "An external field needs the column it was resolved to");

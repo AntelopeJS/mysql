@@ -1,10 +1,8 @@
-import type { PoolConnection } from "mysql2/promise";
-
 import { type Sql, ident, int, join, param, sql } from "../statement";
-import { TableName } from "../implementations/database/identifier";
-import { SessionOf } from "../implementations/database/locks";
+import { type TableName, TableReference } from "../dialect/names";
 import { StartReaper } from "../implementations/database/reaper";
 import { IsExternal, type Options } from "../config";
+import { IsObject } from "../implementations/database/guards";
 import {
   AcquireConnection,
   Connect,
@@ -12,23 +10,81 @@ import {
   GetSchemaPrefix,
   Read,
   type Row,
+  type HeldConnection,
 } from "../connection";
+import { OnPostgres, Quoted } from "./native-sql";
 
 const DIGITS = sql`(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)`;
 
-/** The physical name of a schema's table under the configured prefix. */
+/** The physical name of a schema's table under the configured prefix, with its namespace where it has one. */
+export function PhysicalName(schemaId: string, tableId = "items"): TableName {
+  return GetDialect().names.table(GetSchemaPrefix(), schemaId, tableId);
+}
+
+/** The physical name of a schema's table alone. */
 export function PhysicalTable(schemaId: string, tableId = "items"): string {
-  return TableName(GetSchemaPrefix(), schemaId, tableId);
+  return PhysicalName(schemaId, tableId).table;
+}
+
+/** A schema's table under the configured prefix, as a statement names it. */
+export function StoredTable(schemaId: string, tableId = "items"): Sql {
+  return TableReference(PhysicalName(schemaId, tableId));
+}
+
+/**
+ * A document as a stored row reads back: a `declared` field that is null stays null on PostgreSQL
+ * and is absent on MySQL and MariaDB.
+ */
+export function AsRead<T extends object>(
+  document: T,
+  declared: readonly (keyof T)[],
+): Partial<T> {
+  const read: Partial<T> = { ...document };
+  for (const field of OnPostgres() ? [] : declared) {
+    if (read[field] === null) {
+      delete read[field];
+    }
+  }
+  return read;
+}
+
+/** Which rows of the change log a schema's table logged. */
+export function LoggedBy(schemaId: string, tableId: string): Sql {
+  const { namespace, table } = PhysicalName(schemaId, tableId);
+  return namespace === undefined
+    ? sql`tbl = ${param(table)}`
+    : sql`schema_id = ${param(namespace)} AND table_id = ${param(table)}`;
+}
+
+/** Whether the engine's triggers log every row an update touches, unchanged ones included. */
+export function LogsWholeRows(): boolean {
+  return GetDialect().capture.triggers.kind === "wholeRow";
+}
+
+/** The change log, as a statement names it. */
+export function LogTable(): Sql {
+  return TableReference(GetDialect().capture.log);
+}
+
+/** Answers a statement's rows, read on `held` or else on a pooled connection of its own. */
+export function ReadOn(statement: Sql, held?: HeldConnection): Promise<Row[]> {
+  return held ? held.read(statement) : Read(statement);
+}
+
+/** Has the server read a table's statistics again, so its plans follow the rows just written. */
+export function Analyze(schemaId: string, tableId = "items"): Promise<void> {
+  const verb = OnPostgres() ? sql`ANALYZE` : sql`ANALYZE TABLE`;
+  return Run(sql`${verb} ${StoredTable(schemaId, tableId)}`);
 }
 
 /** Runs a statement that answers no rows, on `held` or else on a pooled connection of its own. */
 export async function Run(
   statement: Sql,
-  held?: PoolConnection,
+  held?: HeldConnection,
 ): Promise<void> {
   const connection = held ?? (await AcquireConnection());
   try {
-    await SessionOf(connection).apply(statement);
+    await connection.apply(statement);
   } finally {
     if (!held) {
       connection.release();
@@ -62,10 +118,20 @@ export interface TableSnapshot {
 
 function Cells(rows: readonly Row[]): string[][] {
   return rows.map((row) =>
-    [...row.values()].map((cell) =>
-      Buffer.isBuffer(cell) ? cell.toString("utf8") : String(cell),
+    [...row.entries()].map(([, cell]) =>
+      Buffer.isBuffer(cell)
+        ? cell.toString("utf8")
+        : String(IsObject(cell) ? JSON.stringify(cell) : cell),
     ),
   );
+}
+
+/** Rows in the order of their texts, for a table with no column every table has. */
+function Sorted(rows: string[][]): string[][] {
+  return rows
+    .map((cells) => ({ cells, text: JSON.stringify(cells) }))
+    .sort((left, right) => (left.text < right.text ? -1 : 1))
+    .map(({ cells }) => cells);
 }
 
 /** The expression a functional key part indexes, which MariaDB's catalog has no column for. */
@@ -73,33 +139,38 @@ export function IndexExpression(): Sql {
   return GetDialect().id === "mysql" ? sql`EXPRESSION` : sql`NULL`;
 }
 
-/** The table's columns, indexes and every row, read on `held` when given. */
-export async function Snapshot(
-  table: string,
-  held?: PoolConnection,
-): Promise<TableSnapshot> {
+type CatalogReads = Record<"columns" | "indexes" | "triggers", Sql>;
+
+function MysqlCatalog({ table }: TableName): CatalogReads {
   const where = sql`TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${param(table)}`;
-  const columns = await Read(
-    sql`SELECT COLUMN_NAME, COLUMN_TYPE, EXTRA, COLUMN_COMMENT, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE ${where} ORDER BY ORDINAL_POSITION`,
-    held,
-  );
-  const indexes = await Read(
-    sql`SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, ${IndexExpression()} AS EXPRESSION, INDEX_COMMENT FROM information_schema.STATISTICS WHERE ${where} ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
-    held,
-  );
-  const triggers = await Read(
-    sql`SELECT TRIGGER_NAME, EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ${param(table)} ORDER BY TRIGGER_NAME`,
-    held,
-  );
-  const rows = await Read(
-    sql`SELECT * FROM ${ident(table)} ORDER BY _instance, _id`,
-    held,
-  );
   return {
-    columns: Cells(columns),
-    indexes: Cells(indexes),
-    triggers: Cells(triggers),
-    rows: Cells(rows),
+    columns: sql`SELECT COLUMN_NAME, COLUMN_TYPE, EXTRA, COLUMN_COMMENT, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE ${where} ORDER BY ORDINAL_POSITION`,
+    indexes: sql`SELECT INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, ${IndexExpression()} AS EXPRESSION, INDEX_COMMENT FROM information_schema.STATISTICS WHERE ${where} ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
+    triggers: sql`SELECT TRIGGER_NAME, EVENT_MANIPULATION FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ${param(table)} ORDER BY TRIGGER_NAME`,
+  };
+}
+
+function PostgresCatalog(name: TableName): CatalogReads {
+  const relation = sql`to_regclass(${param(Quoted(name.namespace ?? "", name.table))})`;
+  return {
+    columns: sql`SELECT a.attname, format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull, pg_get_expr(d.adbin, d.adrelid) AS fallback FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attrelid = ${relation} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`,
+    indexes: sql`SELECT c.relname, i.indisunique, i.indisvalid, m.amname, (SELECT string_agg(pg_get_indexdef(i.indexrelid, part, true), ' | ' ORDER BY part) FROM generate_series(1, i.indnkeyatts) AS part) AS parts, obj_description(i.indexrelid, 'pg_class') AS signature FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am m ON m.oid = c.relam WHERE i.indrelid = ${relation} ORDER BY c.relname`,
+    triggers: sql`SELECT trigger_name, event_manipulation FROM information_schema.triggers WHERE event_object_schema = ${param(name.namespace ?? "")} AND event_object_table = ${param(name.table)} ORDER BY trigger_name, event_manipulation`,
+  };
+}
+
+/** The table's columns, indexes, triggers and every row, read on `held` when given. */
+export async function Snapshot(
+  table: TableName,
+  held?: HeldConnection,
+): Promise<TableSnapshot> {
+  const read = async (statement: Sql) => Cells(await ReadOn(statement, held));
+  const catalog = OnPostgres() ? PostgresCatalog(table) : MysqlCatalog(table);
+  return {
+    columns: await read(catalog.columns),
+    indexes: await read(catalog.indexes),
+    triggers: await read(catalog.triggers),
+    rows: Sorted(await read(sql`SELECT * FROM ${TableReference(table)}`)),
   };
 }
 
