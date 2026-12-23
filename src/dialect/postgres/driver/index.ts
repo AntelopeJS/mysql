@@ -17,8 +17,15 @@ export { AssertUsable } from "./ssl";
  */
 const SESSION_PIN = "SET TIME ZONE 'UTC'; SET DateStyle = 'ISO, MDY'";
 
+/**
+ * Has the session's process allocate and free one block of 1 MB. Until a process has freed a block of
+ * more than 128 KB, glibc gives the memory above that back to the kernel after each statement, and
+ * the next one takes it again a page at a time: 98 page faults for each event of a change feed.
+ */
+const KEEP_MEMORY = "SELECT length(repeat(' ', 1048576))";
+
 function Pin(client: ClientBase) {
-  return client.query(SESSION_PIN);
+  return client.query(`${SESSION_PIN}; ${KEEP_MEMORY}`);
 }
 
 /**
