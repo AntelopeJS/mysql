@@ -38,10 +38,33 @@ interface ComputedChange {
   readonly set: Sql;
 }
 
+/** One `INSERT`, by its parts. */
+export interface InsertParts {
+  readonly table: Sql;
+  /** What `taken` names the table's columns behind, where it reads one. */
+  readonly alias?: string;
+  readonly columns: readonly string[];
+  /** A value per column for each row; no column stands for one row of defaults. */
+  readonly rows: readonly (readonly Sql[])[];
+  /** What changes the row already holding `key`, in place of inserting, where the insert settles a taken key. */
+  readonly taken?: { readonly key: readonly string[]; readonly set: Sql };
+  /** A value of each written row the statement answers, under the name `as`. */
+  readonly answers?: {
+    readonly value: (column: (name: string) => Sql) => Sql;
+    readonly as: string;
+  };
+}
+
+/** A table a write names by its key, not through a read. */
+export interface KeyedRows {
+  /** The table, already at `alias`. */
+  readonly table: Sql;
+  readonly alias: string;
+  readonly where: Sql;
+}
+
 /** An insert that settles a taken key by itself, in the one statement. */
 export interface ConflictSyntax {
-  /** The clause that applies `set` to the row already holding `key`, in place of inserting. */
-  readonly clause: (key: readonly string[], set: Sql) => Sql;
   /** The value the row that was not inserted gives a column. */
   readonly incoming: (column: string) => Sql;
   /** A stored document with every member of an incoming one set. */
@@ -67,12 +90,14 @@ interface TurnSyntax {
 /** How an engine changes the rows a read of the same table selects. */
 export interface WriteSyntax {
   /**
-   * Whether the read must lock each row exclusively as it reaches it, in a transaction. An engine
-   * where it need not computes a write from the row as it stands once its lock is held, so a lone
-   * statement loses no concurrent change. It does not run the read again: a row that left the
-   * selection while the statement waited for it is still written.
+   * Whether the read must lock each row exclusively as it reaches it. An engine where it need not
+   * computes a write from the row as it stands once its lock is held, so a lone statement loses no
+   * concurrent change. It does not run the read again: a row that left the selection while the
+   * statement waited for it is still written.
    */
   readonly locksRead: boolean;
+  /** Whether a write whose read locks its rows runs in a transaction of its own, rather than alone. */
+  readonly transacts: boolean;
   /** Which side holds a row as it was before the statement, for the values a write computes from it. */
   readonly before: "written" | "read";
   /** One column of the written table, at `alias`, given a value. */
@@ -86,8 +111,12 @@ export interface WriteSyntax {
   ): ComputedChange;
   update(rows: TargetedRows, change: RowChange): Sql;
   remove(rows: TargetedRows): Sql;
-  /** What an insert that names no column gives in place of its columns and their values. */
-  readonly defaults: Sql;
+  insert(parts: InsertParts): Sql;
+  /** Whether an insert can answer values of the rows it wrote. */
+  readonly answersInserts: boolean;
+  /** Changes, or deletes, the rows of a table its own columns name. */
+  updateRows(rows: KeyedRows, set: Sql): Sql;
+  removeRows(rows: KeyedRows): Sql;
   /** Absent where the server ends a deadlock at once, so a rerun costs little. */
   readonly turns?: TurnSyntax;
   /** Absent where an insert that finds a key taken acts on any unique key, whichever row it collided with. */

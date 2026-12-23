@@ -4,7 +4,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnSqlite, PerFamily } from "./native-sql";
+import { OnMysql, OnSqlite, PerFamily } from "./native-sql";
 import { IndexesRead, IndexName } from "./plans";
 import { Analyze } from "./tables";
 
@@ -64,7 +64,7 @@ const NAMED = VALUES.map(([id]) => id);
 const POSTGRES_ORDER =
   "null s10 s5 sA sb sTrue neg n5 n9 n10 n100 f t arr obj absent".split(" ");
 
-/** The same rows in the order SQLite sorts what the module keys each value by. */
+/** The same rows in the order SQLite and SQL Server sort what the module keys each value by. */
 const SQLITE_ORDER =
   "absent null neg n5 n9 n10 n100 s10 s5 sA sb sTrue f t arr obj".split(" ");
 
@@ -197,6 +197,7 @@ describe("an index over a value of no declared type", function () {
       mysql: NAMED,
       postgres: POSTGRES_ORDER,
       sqlite: SQLITE_ORDER,
+      sqlserver: SQLITE_ORDER,
     });
     const present = NAMED.filter((id) => id !== "absent" && id !== "null");
     for (const direction of ["asc", "desc"] as const) {
@@ -332,8 +333,6 @@ describe("a unique index over a value of no declared type", function () {
         () => undefined,
         (err: unknown) => err,
       );
-    expect(IsDuplicateKeyError(failure)).to.equal(
-      PerFamily({ mysql: false, postgres: true, sqlite: true }),
-    );
+    expect(IsDuplicateKeyError(failure)).to.equal(!OnMysql());
   });
 });

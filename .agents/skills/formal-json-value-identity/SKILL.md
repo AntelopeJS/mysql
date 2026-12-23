@@ -52,8 +52,8 @@ Each finding is excluded from the main property and pinned by a test under "know
 
 | Covers | What it holds to |
 | --- | --- |
-| `src/dialect/mysql/sql-json.ts`, `sql-key-columns.ts`, `sql-json-kinds.ts`, `flavour.ts`, `src/dialect/mariadb/numbers.ts`, `json-text.ts` | the SQL that reads one value in one spelling |
-| `src/implementations/database/stages-aggregate.ts`, `stages-group.ts`, `grouped.ts`, `join-key.ts`, `value-key.ts`, `ranked-key.ts` | the dedup, the group, the join key and the sort key built from it |
+| `src/dialect/mysql/sql-json.ts`, `src/dialect/mysql/sql-key-columns.ts`, `src/dialect/mysql/sql-json-kinds.ts`, `src/dialect/mysql/flavour.ts`, `src/dialect/mariadb/numbers.ts`, `json-text.ts` | the SQL that reads one value in one spelling |
+| `src/implementations/database/stages-aggregate.ts`, `stages-group.ts`, `sub-stream.ts`, `grouped.ts`, `join-key.ts`, `value-key.ts`, `ranked-key.ts` | the dedup, the group, the join key and the sort key built from it |
 
 Sync commit: `0328962`. Move it forward only after you confirm the check still describes the covered code at the new commit.
 

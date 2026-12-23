@@ -31,7 +31,7 @@ const DEFINITION: SchemaDefinition = {
 
 /** Whether a number column stores a number JSON cannot hold. */
 const HoldsInfinity = () =>
-  PerFamily({ mysql: false, postgres: true, sqlite: true });
+  PerFamily({ mysql: false, postgres: true, sqlite: true, sqlserver: false });
 
 const Largest = () => (HoldsInfinity() ? Number.POSITIVE_INFINITY : 9);
 

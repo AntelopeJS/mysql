@@ -19,7 +19,7 @@ These rules hold on every engine:
 
 A PostgreSQL index keys on the columns themselves, or on the expression a read of the field compiles to. It has no key columns, no width per part and no multi-valued form, and `multi: true` is a GIN index. [Storage on PostgreSQL](./storage-postgres.md#indexes) lists its rules, and [how its builds run](./storage-postgres.md#schema-convergence).
 
-[SQLite](./sqlite.md#indexes) keys its indexes the same way, and has no `multi` index.
+[SQLite](./sqlite.md#indexes) keys its indexes the same way, and has no `multi` index. [SQL Server](./sqlserver.md#indexes) keys them on computed columns, as MySQL does on generated ones, and has no `multi` index either.
 
 The rest of this page is about MySQL and MariaDB, up to [What reaches an index](#what-reaches-an-index). A declared index there becomes an InnoDB index named after its index id. Index names are per table, so no table name is added. An id that reads as `PRIMARY` gets a digest suffix.
 
@@ -64,7 +64,7 @@ One text part gets 640 characters, two get 320 each, and a text part beside `_id
 
 ## A unique index a lock holds off
 
-This happens on MySQL and MariaDB only. An `ALTER` waits for every transaction that has used its table, and the index phase gives each attempt 5 s. When a long transaction holds the table through 6 attempts, the phase logs a warning that names the index. It treats the index as unbuilt and goes on to the schema's other tables. The writes the index would check are then refused with this error, and every other write to the schema goes through:
+This happens on MySQL, MariaDB and SQL Server. The statement that builds an index waits for every transaction that has used its table, and the index phase gives each attempt 5 s. When a long transaction holds the table through 6 attempts, the phase logs a warning that names the index. It treats the index as unbuilt and goes on to the schema's other tables. The writes the index would check are then refused with this error, and every other write to the schema goes through:
 
 ```text fragment
 Write refused: unique index '{indexId}' on '{schema}.{table}' is not built, because a transaction holds the table ({the server's message}), so a write that adds rows or sets {fields} could store the duplicate it exists to refuse. It is built once that transaction ends, and the write can be run again then
@@ -74,9 +74,9 @@ The phase then tries the index again, one attempt per pass, after a pause that d
 
 ## A unique index the server refuses
 
-This is what MySQL and MariaDB do. On PostgreSQL, [the writes go through](./storage-postgres.md#schema-convergence) and nothing refuses a duplicate until the index is built.
+This is what MySQL, MariaDB and SQL Server do. On PostgreSQL and SQLite, [the writes go through](./storage-postgres.md#schema-convergence) and nothing refuses a duplicate until the index is built.
 
-The server can refuse to build a declared unique index. It refuses with errno 1062 when rows of one instance already share a key, and with errno 1071 when the key is longer than the server allows. The index phase logs a warning that names the index and quotes the server's message. It then builds the other indexes and ends. A refused build is not tried again until the schema registers again. A build that the server stops, by a restart, a `KILL` or a lost connection, is a different case: the phase tries it again on the pool, and writes wait for it.
+The server can refuse to build a declared unique index. It refuses with errno 1062, or 1505 on SQL Server, when rows of one instance already share a key. MySQL and MariaDB refuse with errno 1071 when the key is longer than the server allows. The index phase logs a warning that names the index and quotes the server's message. It then builds the other indexes and ends. A refused build is not tried again until the schema registers again. A build that the server stops, by a restart, a `KILL` or a lost connection, is a different case: the phase tries it again on the pool, and writes wait for it.
 
 Until a later registration builds the index, the writes that it would check fail with this error:
 

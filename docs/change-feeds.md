@@ -4,7 +4,7 @@ description: How change feeds work, triggers that fill one log and a pull-based 
 mode: explanation
 ---
 
-A change feed is triggers that fill one log, and a pull-based reader. This page covers the ordering guarantee, the retention contract, and what a feed cannot see by design. The interface is the same on every engine, and the log is not. The sections on capture, numbering, delivery and the log describe MySQL and MariaDB. [Change feeds on PostgreSQL](./change-feeds-postgres.md) and [SQLite](./sqlite.md#change-feeds) describe the same parts there.
+A change feed is triggers that fill one log, and a pull-based reader. This page covers the ordering guarantee, the retention contract, and what a feed cannot see by design. The interface is the same on every engine, and the log is not. The sections on capture, numbering, delivery and the log describe MySQL and MariaDB. [Change feeds on PostgreSQL](./change-feeds-postgres.md), [SQLite](./sqlite.md#change-feeds) and [SQL Server](./sqlserver.md#change-feeds) describe the same parts there.
 
 `table.changes()` returns an async iterable of `{ changeType, oldValue?, newValue? }`. You must iterate it, and it must be the last stage of a query.
 
@@ -21,7 +21,7 @@ for await (const change of table
 - **Every committed change, once.** A feed delivers each change to its table that commits after the feed opened, also when its transaction began before. A change committed before the open is not delivered.
 - **Per-row order.** Two writers of one row serialize on its lock, so their events arrive in commit order.
 - **No commit order across rows.** Changes that committed by the time the log is looked at come in the order they were written. A transaction that writes first and commits last arrives after the ones that a feed read meanwhile.
-- **No wait for a long transaction.** It delays only its own events.
+- **No wait for a long transaction.** It delays only its own events, except on SQL Server, where it [delays every feed of the database](./sqlserver.md#change-feeds).
 - **Never a silent gap.** A feed that lost events ends with an error.
 
 ## Capture on MySQL and MariaDB

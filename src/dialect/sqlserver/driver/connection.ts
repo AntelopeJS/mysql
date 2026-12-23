@@ -1,0 +1,191 @@
+import type { HeldConnection, Row, RowStream } from "../../../driver";
+import { Bind, type Bound, type Sql } from "../../../statement";
+import { ServerNumberOf } from "../errors";
+import { SPELLING } from "../spelling";
+import type { Client } from "./client";
+import { type Answer, RequestedRows, Run } from "./requests";
+
+/** What every connection of one pool shares. */
+export interface Shared {
+  readonly statementTimeoutMs: number;
+  /**
+   * Whether a read outside a transaction asks for a snapshot, so that it neither waits for an open
+   * write nor holds one off. The database answers one where it is told to keep the rows' versions.
+   */
+  readonly readsSnapshots: boolean;
+  /** Told once a commit of this process is done. */
+  readonly committed: () => void;
+}
+
+/** The level lasts as long as the text it stands in, so the session keeps its own. */
+const SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL SNAPSHOT; ";
+
+/** Has the server compile the text that follows and run none of it. */
+const COMPILED_ONLY = "SET NOEXEC ON; ";
+
+/** A statement of the module that starts so changes nothing. */
+const READS = /^\s*(?:SELECT|WITH|DECLARE @frontier)\b/i;
+
+const BEGIN: Bound = { sql: "BEGIN TRANSACTION", args: [] };
+const COMMIT: Bound = { sql: "COMMIT TRANSACTION", args: [] };
+/** The server has ended the transaction itself after some failures, such as a deadlock. */
+const ROLLBACK: Bound = {
+  sql: "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION",
+  args: [],
+};
+
+/** The server refuses a snapshot of a table whose definition changed after the snapshot began. */
+const REDEFINED = 3961;
+const MOST_SNAPSHOTS = 5;
+
+/** Runs a read again while a table it reads is being changed by convergence. */
+async function OfSettledTables<T>(read: () => Promise<T>): Promise<T> {
+  for (let left = MOST_SNAPSHOTS; ; left -= 1) {
+    try {
+      return await read();
+    } catch (error) {
+      const isRedefined =
+        error instanceof Error && ServerNumberOf(error) === REDEFINED;
+      if (left === 1 || !isRedefined) {
+        throw error;
+      }
+    }
+  }
+}
+
+/** A connection its caller holds. */
+export class SqlServerConnection implements HeldConnection {
+  public readonly id: number;
+  #timeoutMs: number;
+
+  public constructor(
+    private readonly client: Client,
+    private readonly shared: Shared,
+    /** Gives the client back, or closes it where something may still be open on it. */
+    private readonly give: (isUsable: boolean) => void,
+  ) {
+    this.id = client.id;
+    this.#timeoutMs = shared.statementTimeoutMs;
+  }
+
+  /** The server says so with each answer, whichever statement began or ended the transaction. */
+  get #isInTransaction(): boolean {
+    return this.client.native.inTransaction;
+  }
+
+  public async read(statement: Sql): Promise<Row[]> {
+    const bound = Bind(statement, SPELLING);
+    const { rows } = READS.test(bound.sql)
+      ? await OfSettledTables(() => this.#run(this.#snapshot(bound)))
+      : await this.#changing(this.#run(bound));
+    return rows;
+  }
+
+  public async write(statement: Sql): Promise<number> {
+    const { count } = await this.#changing(
+      this.#run(Bind(statement, SPELLING)),
+    );
+    return count;
+  }
+
+  public async apply(statement: Sql): Promise<number> {
+    const bound = Bind(statement, SPELLING);
+    const { count } = await this.#changing(
+      this.#run(bound, bound.args.length === 0),
+    );
+    return count;
+  }
+
+  public async prepares(statement: Sql): Promise<boolean> {
+    const { sql: text, args } = Bind(statement, SPELLING);
+    try {
+      await this.#run({ sql: `${COMPILED_ONLY}${text}`, args });
+      return true;
+    } catch (error) {
+      if (error instanceof Error && ServerNumberOf(error) !== undefined) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  public async begin(): Promise<void> {
+    await this.#run(BEGIN, true);
+  }
+
+  public async commit(): Promise<void> {
+    await this.#changing(this.#run(COMMIT, true));
+  }
+
+  public async rollback(): Promise<void> {
+    await this.#run(ROLLBACK, true);
+  }
+
+  public async stream(statement: Sql, batchSize: number): Promise<RowStream> {
+    const bound = this.#snapshot(Bind(statement, SPELLING));
+    try {
+      const rows = await OfSettledTables(async () => {
+        const asked = new RequestedRows(this.client.native, bound, batchSize);
+        await asked.open();
+        return asked;
+      });
+      return this.#streamOf(rows);
+    } catch (error) {
+      this.give(this.client.isOpen);
+      throw error;
+    }
+  }
+
+  public limit(timeoutMs: number): void {
+    this.#timeoutMs = timeoutMs;
+  }
+
+  public interrupt(): void {
+    this.client.native.cancel();
+  }
+
+  public release(): void {
+    this.give(!this.#isInTransaction);
+  }
+
+  public destroy(): void {
+    this.give(false);
+  }
+
+  #streamOf(rows: RequestedRows): RowStream {
+    let isClosed = false;
+    return {
+      next: (count) => rows.next(count),
+      close: async () => {
+        if (!isClosed) {
+          isClosed = true;
+          await rows.end();
+          this.give(this.client.isOpen);
+        }
+      },
+    };
+  }
+
+  /** The read as of one moment, where it is the only statement of its transaction. */
+  #snapshot({ sql: text, args }: Bound): Bound {
+    return this.shared.readsSnapshots && !this.#isInTransaction
+      ? { sql: `${SNAPSHOT}${text}`, args }
+      : { sql: text, args };
+  }
+
+  #run(bound: Bound, isBatch = false): Promise<Answer> {
+    return Run(this.client.native, bound, {
+      isBatch,
+      timeoutMs: this.#timeoutMs,
+    });
+  }
+
+  /** Outside a transaction, the server commits a statement before it answers. */
+  async #changing(answer: Promise<Answer>): Promise<Answer> {
+    const answered = await answer;
+    if (!this.#isInTransaction) {
+      this.shared.committed();
+    }
+    return answered;
+  }
+}

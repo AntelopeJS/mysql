@@ -2,7 +2,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { TimePart } from "../../dialect/sql-time-types";
 import { sql } from "../../statement";
-import { BOOL } from "./types";
+import { Truth } from "./sql";
 import { AsFloat, MILLISECONDS_PER_SECOND, Moment } from "./readings";
 import {
   AsValue,
@@ -35,12 +35,11 @@ function LocalStage(part: TimePart): StageHandler {
   return (state, _stage, context) => {
     const dialect = context.dialect;
     const moment = Moment(dialect, AsValue(state)).sql;
-    const zone =
-      state.timezone === undefined
-        ? undefined
-        : dialect.sql.scalar.bind.text(state.timezone);
     return {
-      current: AsFloat(dialect, dialect.sql.time.part(moment, part, zone)),
+      current: AsFloat(
+        dialect,
+        dialect.sql.time.part(moment, part, state.timezone),
+      ),
     };
   };
 }
@@ -77,10 +76,7 @@ const DuringStage = Lift((value, args, stage, context) => {
     dialect,
     RequireOperand(args[SECOND_OPERAND], stage, SECOND_OPERAND),
   ).sql;
-  return {
-    sql: sql`((${moment} >= ${low}) AND (${moment} < ${high}))`,
-    type: BOOL,
-  };
+  return Truth(dialect, sql`((${moment} >= ${low}) AND (${moment} < ${high}))`);
 });
 
 /**

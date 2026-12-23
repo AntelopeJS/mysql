@@ -7,7 +7,8 @@ export type EngineId =
   | "mysql-9.7"
   | "mariadb-11.8"
   | "mariadb-12.3"
-  | "sqlite";
+  | "sqlite"
+  | "sqlserver-2022";
 
 /** A statement the server ran for one query, with the plan it explained it with. */
 export interface StatementPlan {

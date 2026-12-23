@@ -75,7 +75,8 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     nullSafeEqual: (left, right) => sql`(${left} <=> ${right})`,
     alwaysReading: (value) => sql`(${value} <=> ${value})`,
     concatenated: (left, right) => sql`((${left}) UNION ALL (${right}))`,
-    limit: Limit,
+    limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
+    lock: { clause: sql`FOR UPDATE` },
     lookup: Lookup(flavour),
     among: {
       test: (value, rows) => sql`(${value} IN ${rows})`,
@@ -89,7 +90,6 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
     nullFields: "absent",
-    returning: flavour.returning,
     aggregatesGroupTerms: flavour.aggregatesGroupTerms,
     countsDistinct: true,
     termOfGroup: (term) => sql`MIN(${term})`,

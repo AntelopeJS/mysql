@@ -10,15 +10,23 @@ import {
   type StartedMySqlContainer,
 } from "@testcontainers/mysql";
 import {
+  MSSQLServerContainer,
+  type StartedMSSQLServerContainer,
+} from "@testcontainers/mssqlserver";
+import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
 } from "@testcontainers/postgresql";
 
-import { READER_PASSWORD } from "../test-external/fixture";
+import { type ClientDatabase, READER_PASSWORD } from "../test-external/fixture";
 import { MysqlClient } from "../test-external/fixture-mysql";
 import { POSTGRES_CLIENT } from "../test-external/fixture-postgres";
 import { FillSqliteClient } from "../test-external/fixture-sqlite";
+import { SQLSERVER_CLIENT } from "../test-external/fixture-sqlserver";
 import { DetectDialect } from "../dialect";
+import { Client as SqlServerClient } from "../dialect/sqlserver/driver/client";
+import { Run as RunRequest } from "../dialect/sqlserver/driver/requests";
+import { ConfigurationOf } from "../dialect/sqlserver/options";
 
 const DEFAULT_IMAGE = "mysql:8.4";
 const EXTERNAL_MODE = "external";
@@ -69,7 +77,11 @@ function ApiModule(): string {
 const SUITE_DATABASE_PREFIX = "ajs_";
 const SUITE_DATABASE_ENTROPY_BYTES = 6;
 
-let container: StartedMySqlContainer | StartedPostgreSqlContainer | undefined;
+let container:
+  | StartedMSSQLServerContainer
+  | StartedMySqlContainer
+  | StartedPostgreSqlContainer
+  | undefined;
 let adminUrl: string | undefined;
 let suiteDatabase: string | undefined;
 let suiteFolder: string | undefined;
@@ -101,6 +113,9 @@ const SQLITE_FILE = "sqlite:file";
 const SQLITE_MEMORY = "sqlite:memory";
 const MEMORY_URL = "sqlite::memory:";
 
+/** What the images of SQL Server start with. */
+const SQL_SERVER_IMAGE = "mcr.microsoft.com/mssql/";
+
 /** Whether a URL names a SQLite database, which the suite opens with no server. */
 function IsSqlite(url: string): boolean {
   return url.startsWith("sqlite:");
@@ -130,6 +145,13 @@ async function ServerUrl(): Promise<string> {
     container = postgres;
     return postgres.getConnectionUri();
   }
+  if (image.startsWith(SQL_SERVER_IMAGE)) {
+    const sqlserver = await new MSSQLServerContainer(image)
+      .acceptLicense()
+      .start();
+    container = sqlserver;
+    return `sqlserver://${sqlserver.getUsername()}:${encodeURIComponent(sqlserver.getPassword())}@${sqlserver.getHost()}:${sqlserver.getPort()}/master?trustServerCertificate=true`;
+  }
   const mysql = await new MySqlContainer(image).start();
   container = mysql;
   return mysql.getConnectionUri(true);
@@ -140,13 +162,18 @@ function IsPostgres(url: string): boolean {
   return /^postgres(ql)?:/.test(url);
 }
 
+/** Whether a URL names a SQL Server. */
+function IsSqlServer(url: string): boolean {
+  return url.startsWith("sqlserver:");
+}
+
 /**
  * The admin URL of the server under test. Unless it names one of {@link PUBLIC_KEY_OPTIONS}, it
  * fetches the server's public key, which `mysql2` refuses by default over a connection without TLS.
  */
 async function AdminUrl(): Promise<string> {
   const server = await ServerUrl();
-  if (IsSqlite(server)) {
+  if (IsSqlite(server) || IsSqlServer(server)) {
     return server;
   }
   const url = new URL(server);
@@ -197,7 +224,25 @@ async function RunOnPostgres(url: string, statements: readonly string[]) {
   }
 }
 
+async function RunOnSqlServer(url: string, statements: readonly string[]) {
+  const client = await SqlServerClient.Open(ConfigurationOf(url, {}));
+  try {
+    for (const statement of statements) {
+      await RunRequest(
+        client.native,
+        { sql: statement, args: [] },
+        { isBatch: true, timeoutMs: 0 },
+      );
+    }
+  } finally {
+    client.close();
+  }
+}
+
 async function Run(url: string, statements: readonly string[]) {
+  if (IsSqlServer(url)) {
+    return RunOnSqlServer(url, statements);
+  }
   if (IsPostgres(url)) {
     return RunOnPostgres(url, statements);
   }
@@ -231,20 +276,37 @@ async function SuiteDatabase(url: string): Promise<string> {
   return WithDatabase(url, suiteDatabase);
 }
 
+/** The client's database, as the server a URL names spells it. */
+async function ClientOf(url: string): Promise<ClientDatabase> {
+  if (IsPostgres(url)) {
+    return POSTGRES_CLIENT;
+  }
+  return IsSqlServer(url)
+    ? SQLSERVER_CLIENT
+    : MysqlClient(await EngineOf(url), await CaseSensitiveNames(url));
+}
+
+/** Drops a suite's database, whatever is still connected to it. */
+function DropStatement(url: string, database: string): string {
+  if (IsSqlServer(url)) {
+    return `ALTER DATABASE ${database} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${database}`;
+  }
+  const force = IsPostgres(url) ? " WITH (FORCE)" : "";
+  return `DROP DATABASE IF EXISTS ${database}${force}`;
+}
+
 /**
  * Builds the client database as its owner would, and answers the URL of the account the module is
  * given: the database the external suite reads is one the adapter did not create. The owner's own
  * URL goes to `SQL_TEST_OWNER_URL`, for a test that acts as the client does.
  */
-async function ClientDatabase(url: string): Promise<string> {
+async function ClientUrl(url: string): Promise<string> {
   if (IsSqlite(url)) {
     const client = SuiteFile("sales.db");
     FillSqliteClient(new URL(client).pathname);
     return client;
   }
-  const client = IsPostgres(url)
-    ? POSTGRES_CLIENT
-    : MysqlClient(await EngineOf(url), await CaseSensitiveNames(url));
+  const client = await ClientOf(url);
   const ownerUrl = WithDatabase(url, client.database);
   await Run(url, client.create);
   await Run(ownerUrl, client.fill);
@@ -271,17 +333,14 @@ export default defineConfig({
         return moduleConfig({ url: await SuiteDatabase(adminUrl) });
       }
       return moduleConfig({
-        url: await ClientDatabase(adminUrl),
+        url: await ClientUrl(adminUrl),
         mode: EXTERNAL_MODE,
         catalog: { enabled: true },
       });
     },
     async cleanup() {
       if (adminUrl && suiteDatabase) {
-        const force = IsPostgres(adminUrl) ? " WITH (FORCE)" : "";
-        await Run(adminUrl, [
-          `DROP DATABASE IF EXISTS ${suiteDatabase}${force}`,
-        ]);
+        await Run(adminUrl, [DropStatement(adminUrl, suiteDatabase)]);
       }
       if (suiteFolder) {
         rmSync(suiteFolder, { recursive: true, force: true });

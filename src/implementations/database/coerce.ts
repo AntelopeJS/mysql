@@ -128,7 +128,10 @@ export function Cast(
       texts: target.kind === "text" ? TextsOf(dialect, value) : undefined,
     };
   }
-  return { sql: dialect.sql.scalar.cast(value.sql, target.kind), type: target };
+  return {
+    sql: dialect.sql.scalar.cast(value.sql, target.kind, type.kind),
+    type: target,
+  };
 }
 
 /**
@@ -187,7 +190,7 @@ function Mirrored(operator: Ordering): Ordering {
 }
 
 function NativeSide(native: NativeOperand, type: SqlType): Compiled {
-  return { sql: native.sql, type };
+  return { sql: native.sql, type, isNative: true };
 }
 
 /** Where every native column a pair compares bare holds a value a read answers, if any may not. */
@@ -262,10 +265,23 @@ function TextsOf(
   return path && texts && [texts.member(path.document, ...path.path)];
 }
 
+/** A value of `type`, or `other` where it is SQL NULL. */
+export function OrElse(
+  { sql: { scalar } }: Dialect,
+  value: Sql,
+  other: Sql,
+  type: SqlType,
+): Sql {
+  return scalar.orElse
+    ? scalar.orElse(value, other, IsJsonBacked(type) ? "json" : type.kind)
+    : sql`COALESCE(${value}, ${other})`;
+}
+
 /** A JSON value's default, with the value held at `alias` so the statement evaluates it once. */
 function HeldDefault(dialect: Dialect, pair: CompiledPair, alias: string) {
   const held = dialect.sql.rows.holdBare(pair.left.sql, alias);
-  return sql`COALESCE((SELECT ${dialect.sql.json.present(held.value)} FROM ${held.from} AS ${ident(alias)}), ${pair.right.sql})`;
+  const present = sql`(SELECT ${dialect.sql.json.present(held.value)} FROM ${held.from} AS ${ident(alias)})`;
+  return OrElse(dialect, present, pair.right.sql, pair.type);
 }
 
 /** The texts of a JSON value or its default, where both have texts. */
@@ -324,7 +340,7 @@ export function WithDefault(
     sql:
       nextAlias && IsJsonBacked(type) && !left.path?.column
         ? HeldDefault(dialect, pair, nextAlias())
-        : sql`COALESCE(${Absent(dialect, pair)}, ${pair.right.sql})`,
+        : OrElse(dialect, Absent(dialect, pair), pair.right.sql, type),
     type: pair.type,
     key: left.key && { ...left.key, rows: "set" },
     defaulted: left.path ?? left.defaulted,

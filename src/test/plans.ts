@@ -1,7 +1,7 @@
 import { type Sql, sql } from "../statement";
 import { AcquireConnection, type HeldConnection, Read } from "../connection";
 import { IsDocument, IsString } from "../implementations/database/guards";
-import { NativeSql, OnPostgres, OnSqlite } from "./native-sql";
+import { NativeSql, OnPostgres, OnSqlite, OnSqlServer } from "./native-sql";
 import { ReadOn } from "./tables";
 
 /**
@@ -143,13 +143,73 @@ async function SqliteJoin(statement: Sql): Promise<string> {
     .join(" ");
 }
 
+/** A read of an index in SQL Server's plan: its attributes, and what stands inside it. */
+const INDEX_SCAN = /<IndexScan\b([^>]*)>(.*?)<\/IndexScan>/gs;
+const SCANNED =
+  /<Object\b[^>]*\bSchema="\[(\w+)\]"[^>]*\bIndex="\[([^"]*)\]"([^>]*)/;
+const SEEK = /<SeekPredicates>.*?<SeekKeys>(.*?)<\/SeekKeys>/s;
+const SOUGHT = /<RangeColumns>(.*?)<\/RangeColumns>/gs;
+const COLUMN = /<ColumnReference\b[^>]*\bColumn="([^"]*)"/g;
+/** The name the server makes up for a primary key that has none. */
+const KEY_NAME = /^PK__/;
+
+/** An index SQL Server reads a stored table through, and the columns of its key it finds the rows by. */
+interface SqlServerRead {
+  readonly index: string | null;
+  readonly sought: readonly string[];
+}
+
+/** The indexes a plan reads, those it only takes the rest of a row from left out. */
+function ReadsOf(plan: string): SqlServerRead[] {
+  return [...plan.matchAll(INDEX_SCAN)].flatMap(([, attributes, scan]) => {
+    const [, schema, name, kind] = SCANNED.exec(scan) ?? [];
+    if (/\bLookup="(?:1|true)"/.test(attributes) || !name || schema === "sys") {
+      return [];
+    }
+    const [, keys = ""] = SEEK.exec(scan) ?? [];
+    const sought = [...keys.matchAll(SOUGHT)].flatMap(([, columns]) =>
+      [...columns.matchAll(COLUMN)].map(([, column]) => column),
+    );
+    const isWhole = sought.length === 0 && kind.includes('"Clustered"');
+    const index = KEY_NAME.test(name) ? NativeSql().primaryKey("") : name;
+    return [{ index: isWhole ? null : index, sought }];
+  });
+}
+
+/** How SQL Server's plan reads each stored table of a statement, which it compiles and does not run. */
+async function SqlServerReads(statement: Sql): Promise<SqlServerRead[]> {
+  const held = await AcquireConnection();
+  try {
+    await held.apply(sql`SET SHOWPLAN_XML ON`);
+    const rows = await held.read(statement);
+    return rows.flatMap((row) =>
+      [...row.entries()].flatMap(([, plan]) => ReadsOf(String(plan))),
+    );
+  } finally {
+    await held.apply(sql`SET SHOWPLAN_XML OFF`);
+    held.release();
+  }
+}
+
+/** The indexes whose rows SQL Server finds by the instance and one value more. */
+async function SqlServerLookups(statement: Sql): Promise<string[]> {
+  const reads = await SqlServerReads(statement);
+  return reads
+    .filter(({ sought }) => new Set(sought).size > 1)
+    .map(({ index }) => String(index));
+}
+
 /**
  * How the plan PostgreSQL or SQLite picks joins: PostgreSQL's outermost join and then the indexes
- * under it, and the index SQLite, which joins by nested loops alone, looks each row up through.
+ * under it, and the index SQLite, which joins by nested loops alone, or SQL Server looks each row up
+ * through.
  */
 export async function JoinRead(statement: Sql): Promise<string> {
   if (OnSqlite()) {
     return SqliteJoin(statement);
+  }
+  if (OnSqlServer()) {
+    return (await SqlServerLookups(statement)).join(" ");
   }
   const nodes = await PlanNodes(statement);
   const join = nodes.find((node) => JOINS.has(node["Node Type"]));
@@ -205,6 +265,9 @@ export async function IndexesRead(statement: Sql): Promise<string[]> {
   if (OnSqlite()) {
     return (await SqliteReads(statement)).map(({ index }) => String(index));
   }
+  if (OnSqlServer()) {
+    return (await SqlServerReads(statement)).map(({ index }) => String(index));
+  }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
   return plan
     .filter((row) => !TABLE_FUNCTION.test(String(row.get("Extra"))))
@@ -226,6 +289,9 @@ export async function LookedUpThrough(statement: Sql): Promise<string[]> {
     return (await SqliteReads(statement))
       .filter(({ terms }) => terms.startsWith(`${ONE_INSTANCE} AND `))
       .map(({ index }) => String(index));
+  }
+  if (OnSqlServer()) {
+    return SqlServerLookups(statement);
   }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
   return plan

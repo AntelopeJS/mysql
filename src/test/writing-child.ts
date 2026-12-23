@@ -1,4 +1,4 @@
-import { construct, destroy } from "../../index";
+import { construct, destroy } from "../index";
 import { COUNTED, Counters, Rows } from "./written-schema";
 
 const [url, writer, writes] = process.argv.slice(2);

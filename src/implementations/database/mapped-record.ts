@@ -3,7 +3,7 @@ import { IsQueryStage } from "@antelopejs/interface-database/common";
 
 import { ident, sql } from "../../statement";
 import type { DecodingContext } from "./context";
-import { WithDefault } from "./coerce";
+import { OrElse, WithDefault } from "./coerce";
 import { ClassifyMember, type Member, StageOperand } from "./member";
 import { ProjectedRelation, type Relation } from "./relation";
 import { Fenced, IsBounded, RenderColumns } from "./render";
@@ -89,7 +89,7 @@ class RecordRowSource extends JsonRowSource {
 function MemberColumn({ dialect, table }: Relation, member: Compiled) {
   const { json, scalar } = dialect.sql;
   if (IsJsonBacked(member.type)) {
-    return sql`COALESCE(${member.sql}, ${json.null})`;
+    return OrElse(dialect, member.sql, json.null, member.type);
   }
   if (member.type.kind === "float") {
     return scalar.documentFloat(member.sql);

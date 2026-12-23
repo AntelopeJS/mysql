@@ -1,5 +1,5 @@
 import type { TimePart, TimeSyntax } from "../sql-time-types";
-import { type Sql, sql } from "../../statement";
+import { type Sql, param, sql } from "../../statement";
 import type { Flavour } from "./flavour";
 
 /** `DATETIME`'s range in epoch milliseconds: 1000-01-01 to the last millisecond of 9999. */
@@ -58,7 +58,9 @@ export function TimeOf(flavour: Flavour): TimeSyntax {
   return {
     part: (moment, part, zone) =>
       PARTS[part](
-        zone ? sql`CONVERT_TZ(${moment}, '+00:00', ${zone})` : moment,
+        zone === undefined
+          ? moment
+          : sql`CONVERT_TZ(${moment}, '+00:00', ${param(zone)})`,
       ),
     isoText: IsoText,
     toEpochMs: ToEpochMs,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { PerFamily } from "./native-sql";
+import { OnMysql } from "./native-sql";
 
 const INSTANCE = "one";
 
@@ -66,7 +66,7 @@ describe("match on a value that is not text", function () {
         constant: ValueProxy.constant<unknown>(42).match("^4"),
       }))
       .run();
-    const matched = PerFamily({ mysql: false, postgres: true, sqlite: true });
+    const matched = !OnMysql();
     assert.deepEqual(row, {
       count: matched,
       flag: matched,

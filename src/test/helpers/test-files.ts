@@ -6,14 +6,20 @@ import { IsDocument, IsString } from "../../implementations/database/guards";
 const TEST_FILE = /\.(test|spec)\.(js|ts)$/;
 
 /** The engine families that have tests only they run, each in a directory of this name. */
-const FAMILIES = ["mysql", "postgres", "sqlite"] as const;
+const FAMILIES = ["mysql", "postgres", "sqlite", "sqlserver"] as const;
 
 export type Family = (typeof FAMILIES)[number];
+
+/** What the images of SQL Server are named after, which is no engine. */
+const SQL_SERVER_IMAGE = "mcr.microsoft.com/mssql/";
 
 /** The family of the server under test, by its URL, else by the image a run starts. */
 function FamilyUnderTest(): Family {
   const { MYSQL_TEST_URL: url, MYSQL_TEST_IMAGE: image = "" } = process.env;
   const server = url ?? image;
+  if (server.startsWith(SQL_SERVER_IMAGE)) {
+    return "sqlserver";
+  }
   return FAMILIES.find((family) => server.startsWith(family)) ?? "mysql";
 }
 

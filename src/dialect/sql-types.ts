@@ -63,8 +63,13 @@ export interface Walk {
   readonly ordinal: Sql;
   /** An element, a key as a JSON string, or a member's value. */
   readonly value: Sql;
-  /** The scalar subquery that evaluates `select` over the rows `where` keeps, or over all of them. */
-  aggregate(select: Sql, where?: Sql): Sql;
+  /**
+   * The scalar subquery that reduces `operand`, computed per row, over the rows `where` keeps, or
+   * over all of them.
+   */
+  aggregate(operand: Sql, reduce: (operand: Sql) => Sql, where?: Sql): Sql;
+  /** The subquery of one column, `selected`, that answers a row per row of the walk that `where` keeps. */
+  select(selected: Sql, where?: Sql): Sql;
 }
 
 /**
@@ -77,6 +82,8 @@ export interface KeyColumnSyntax {
   readonly name: (words: readonly string[], definition: string) => string;
   /** The most bytes an index key may span, `_instance` included, which bounds its text columns. */
   readonly budgetBytes: number;
+  /** The most bytes one character takes in an index key. */
+  readonly bytesPerChar: number;
   /**
    * What a key column of `read` holds for the value read out of its source, before it is cut to its
    * width. The column's generation expression and the compiler's read of the same value are this
@@ -287,12 +294,36 @@ export interface RegexSyntax {
   translate(pattern: string): string;
   /** Whether text matches a pattern, case-sensitively; SQL NULL where either is. */
   matches(text: Sql, pattern: Sql): Sql;
+  /**
+   * {@link RegexSyntax.matches} of a pattern the query states, on an engine that reads it into a test
+   * of another kind.
+   */
+  readonly matchesLiteral?: (text: Sql, pattern: string) => Sql;
+}
+
+/** How a condition becomes a value, and a boolean value a condition, on an engine that tells them apart. */
+export interface LogicSyntax {
+  /** A condition as a boolean value: SQL NULL where the condition is unknown. */
+  truth(condition: Sql): Sql;
+  /** A boolean value as a condition, unknown for SQL NULL. */
+  holds(value: Sql): Sql;
+  /** A condition that is false where the one given is unknown. */
+  certain(condition: Sql): Sql;
+  /** A condition that holds where the one given is false or unknown. */
+  untrue(condition: Sql): Sql;
+  /** A condition every row meets. */
+  readonly always: Sql;
+  /** A condition no row meets. */
+  readonly never: Sql;
 }
 
 /** Text and number readings an engine spells its own way. */
 export interface ScalarSyntax {
-  /** A scalar converted to `kind`, as the engine's own cast does. */
-  cast(value: Sql, kind: ScalarKind): Sql;
+  /**
+   * A scalar converted to `kind`, as the engine's own cast does. `from` is the kind it has, and is
+   * absent for a column of a type the module gives no column.
+   */
+  cast(value: Sql, kind: ScalarKind, from?: ScalarKind): Sql;
   readonly bind: BindSyntax;
   /** Text read as a number where it spells a decimal literal, SQL NULL otherwise. */
   parseNumber(text: Sql): Sql;
@@ -306,8 +337,20 @@ export interface ScalarSyntax {
   documentFloat(value: Sql): Sql;
   /** A text that compares by its characters, whatever the type and the collation it was read in. */
   exactText(value: Sql): Sql;
+  /**
+   * Whether two texts the module's collation orders are equal to the last character. Absent where
+   * `=` says so; SQL Server's holds two texts for equal that end in another number of spaces.
+   */
+  readonly sameText?: (left: Sql, right: Sql) => Sql;
+  /**
+   * A value, or `other` where it is SQL NULL, with the value evaluated once. Absent where `COALESCE`
+   * does so; SQL Server's reads its first operand twice, and nests no more than ten deep.
+   */
+  readonly orElse?: (value: Sql, other: Sql, kind: ScalarKind | "json") => Sql;
   /** A number truncated toward zero. */
   truncate(value: Sql): Sql;
+  /** The least whole number not below a number. */
+  ceiling(value: Sql): Sql;
   /** The larger of two numbers. */
   greatest(left: Sql, right: Sql): Sql;
   /** The smaller of two numbers. */
@@ -320,6 +363,7 @@ export interface ScalarSyntax {
   concat(parts: readonly Sql[]): Sql;
   /** The first `width` characters of a text. */
   left(text: Sql, width: number): Sql;
+  readonly logic: LogicSyntax;
   readonly int32: Int32Syntax;
   readonly regex: RegexSyntax;
 }

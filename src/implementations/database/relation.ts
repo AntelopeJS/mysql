@@ -1,7 +1,7 @@
 import assert from "node:assert";
 
 import type { Dialect } from "../../dialect";
-import { type Sql, sql } from "../../statement";
+import { IsQualifiedName, type Sql, sql } from "../../statement";
 import type { SqlType } from "./types";
 import type { TablePlan } from "./plan";
 import type { TableModel } from "./fields";
@@ -411,6 +411,32 @@ export function SetPlainProjection(
 /** What the relation currently yields, materialized — the operand of a field-less stage. */
 export function CurrentValue(relation: Relation): Compiled {
   return relation.projection ?? relation.source.toJson();
+}
+
+/** Reads a value as an aggregate or a `GROUP BY` takes it. */
+export type Lift = (value: Sql) => Sql;
+
+/**
+ * How the aggregates and the `GROUP BY` of a select read a value that is no column, on an engine that
+ * refuses some there: as a column of a join, pushed to `joins` for the select to carry.
+ */
+export function LiftInto(
+  joins: Sql[],
+  dialect: Dialect,
+  nextAlias: () => string,
+): Lift | undefined {
+  const { lift } = dialect.sql.rows;
+  return (
+    lift &&
+    ((value) => {
+      if (IsQualifiedName(value)) {
+        return value;
+      }
+      const lifted = lift(value, nextAlias());
+      joins.push(lifted.join);
+      return lifted.value;
+    })
+  );
 }
 
 /** A column of the rows the relation reads, or a value it computes from them. */

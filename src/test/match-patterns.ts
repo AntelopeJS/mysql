@@ -67,3 +67,51 @@ export async function Mismatches(
   }
   return mismatches;
 }
+
+/** The members a class of {@link ClassFuzzCases} is built from: class escapes, hyphens and range ends. */
+const CLASS_PARTS = ["\\d", "\\w", "\\s", "\\D", "-", ".", "a", "e", "0"];
+
+/** Texts on every side of those members: digits, letters, a space, a hyphen, a dot and punctuation. */
+const CLASS_TEXTS = [
+  "-",
+  ".",
+  "/",
+  "0",
+  "5",
+  "a",
+  "b",
+  "e",
+  "f",
+  "_",
+  " ",
+  "#",
+];
+
+/** Whether JavaScript accepts a pattern, which it does not for a range whose ends are out of order. */
+function IsPattern(pattern: string): boolean {
+  try {
+    RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Every class of three members, and every fifth of four, that JavaScript accepts, against each text. */
+export function ClassFuzzCases(): PatternCase[] {
+  const bodies = (length: number): string[] =>
+    length === 0
+      ? [""]
+      : bodies(length - 1).flatMap((body) =>
+          CLASS_PARTS.map((part) => body + part),
+        );
+  const patterns = [
+    ...bodies(3),
+    ...bodies(4).filter((_, index) => index % 5 === 0),
+  ]
+    .map((body) => `^[${body}]$`)
+    .filter(IsPattern);
+  return patterns.flatMap((pattern) =>
+    CLASS_TEXTS.map((text): PatternCase => [text, pattern]),
+  );
+}

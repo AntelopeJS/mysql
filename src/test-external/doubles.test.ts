@@ -2,7 +2,7 @@ import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { param, sql } from "../statement";
-import { NativeSql, PerFamily } from "../test/native-sql";
+import { NativeSql, OnMysql } from "../test/native-sql";
 import { Native, NativeWrite, RegisterSales, type SalesTables } from "./sales";
 
 /**
@@ -13,7 +13,7 @@ const DOUBLES = [123456789.12345679, 0.1 + 0.2, 5e-324, 1.7976931348623157e308];
 
 /** The zero a write keeps: PostgreSQL and SQLite are sent JSON text, which spells a negative zero `0`. */
 function Zero(): number {
-  return PerFamily({ mysql: -0, postgres: 0, sqlite: 0 });
+  return OnMysql() ? -0 : 0;
 }
 
 const RAW = { list: DOUBLES, long: DOUBLES[0], zero: -0 };

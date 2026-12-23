@@ -7,7 +7,7 @@ import type { DialectId } from "../dialect";
 import { sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnPostgres, OnSqlite, PerFamily } from "./native-sql";
+import { OnMysql, PerFamily } from "./native-sql";
 import { IndexName, JoinRead } from "./plans";
 import { Analyze } from "./tables";
 
@@ -245,7 +245,7 @@ async function JoinAccess(
   joined: Parameters<typeof Compiled>[0],
   pageRows?: number,
 ): Promise<string> {
-  if (OnPostgres() || OnSqlite()) {
+  if (!OnMysql()) {
     return JoinRead(Compiled(joined));
   }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(joined)}`);
@@ -280,6 +280,7 @@ const UNINDEXED: ByEngine = {
   mariadb: "derived ALL null buffered, eq_ref PRIMARY",
   postgres: "Hash Join",
   sqlite: "automatic index",
+  sqlserver: "",
 };
 
 /** The access of books a join hashes, wherever in the plan they are read. */
@@ -288,6 +289,7 @@ const HASHED: ByEngine = {
   mariadb: "derived ALL null buffered",
   postgres: "Hash Join",
   sqlite: "automatic index",
+  sqlserver: "",
 };
 
 async function Pairs(
@@ -407,6 +409,7 @@ describe("a join against a table read whole", function () {
         mysql: "ref titleFr",
         postgres: "Hash Join",
         sqlite: "automatic index",
+        sqlserver: "",
       }),
     );
     expect(await Pairs("indexed", CONDITIONS.title)).to.deep.equal(EXPECTED);
@@ -418,6 +421,7 @@ describe("a join against a table read whole", function () {
         mysql: "ref_or_null titleFr",
         postgres: "Hash Join",
         sqlite: "automatic index",
+        sqlserver: "",
       }),
     );
     expect(await Pairs("indexed", CONDITIONS.fallback)).to.deep.equal(
@@ -432,6 +436,7 @@ describe("a join against a table read whole", function () {
           mysql: "eq_ref PRIMARY",
           postgres: `Nested Loop ${table}_pkey`,
           sqlite: IndexName(table, "_id"),
+          sqlserver: IndexName(table, "_id"),
         }),
       );
       expect(await Pairs(table, CONDITIONS.id), table).to.deep.equal(

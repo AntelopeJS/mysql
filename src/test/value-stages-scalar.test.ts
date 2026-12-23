@@ -202,7 +202,12 @@ describe("The date stages", function () {
     assert.deepEqual(read, [
       Date.parse("2024-06-01T12:00:00-14:00") / 1000,
       Date.parse("2024-06-01T12:00:00+14:00") / 1000,
-      ...(PerFamily({ mysql: false, postgres: true, sqlite: true })
+      ...(PerFamily({
+        mysql: false,
+        postgres: true,
+        sqlite: true,
+        sqlserver: true,
+      })
         ? [
             Date.parse("2024-06-01T12:00:00Z") / 1000,
             Date.parse("2024-06-01T11:59:00+14:00") / 1000,

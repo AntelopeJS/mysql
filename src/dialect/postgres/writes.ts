@@ -5,6 +5,7 @@ import type {
   TargetedRows,
   WriteSyntax,
 } from "../write-types";
+import { PLAIN_KEYED_WRITES, PlainInsert } from "../plain-writes";
 import { type Sql, ident, int, join, sql } from "../../statement";
 
 const AND = sql` AND `;
@@ -107,11 +108,6 @@ function Answered(inserts: readonly Sql[], column: string): Sql {
 }
 
 const CONFLICT: ConflictSyntax = {
-  clause: (key, set) =>
-    sql`ON CONFLICT (${join(
-      key.map((column) => ident(column)),
-      COMMA,
-    )}) DO UPDATE SET ${set}`,
   incoming: (column) => sql`EXCLUDED.${ident(column)}`,
   merged: (stored, incoming) => sql`(${stored} || ${incoming})`,
   together: (statements) => [Together(statements)],
@@ -120,12 +116,15 @@ const CONFLICT: ConflictSyntax = {
 
 export const WRITES: WriteSyntax = {
   locksRead: false,
+  transacts: false,
   before: "written",
   assignment: Assignment,
   assignments: Assignments,
   update: Update,
   remove: (rows) => sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`,
-  defaults: sql`DEFAULT VALUES`,
+  insert: (parts) => PlainInsert(parts, sql`DEFAULT VALUES`),
+  answersInserts: true,
+  ...PLAIN_KEYED_WRITES,
   turns: TURNS,
   conflict: CONFLICT,
 };

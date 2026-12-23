@@ -1,6 +1,6 @@
 ---
 title: The connection probe
-description: Reference for the probe that signs in to a MySQL, MariaDB or PostgreSQL URL, or opens a SQLite file, and reports what its account may do, outside the AntelopeJS runtime.
+description: Reference for the probe that signs in to a MySQL, MariaDB, PostgreSQL or SQL Server URL, or opens a SQLite file, and reports what its account may do, outside the AntelopeJS runtime.
 mode: reference
 ---
 
@@ -15,34 +15,35 @@ const answer = await probe({
 });
 ```
 
-The URL's scheme picks the engine: `mysql://` and `mariadb://` sign in with `mysql2`, `postgres://`, `postgresql://` and `socket://` with `pg`, and `sqlite://` and `file://` open a file with `node:sqlite`. The probe loads only the client library of that engine. A URL of no known scheme answers `refused` with `other` and `The URL must start with one of postgres://, postgresql://, socket://, mysql://, mariadb://, sqlite://, file://.`, and nothing connects.
+The URL's scheme picks the engine: `mysql://` and `mariadb://` sign in with `mysql2`, `postgres://`, `postgresql://` and `socket://` with `pg`, `sqlserver://` and `mssql://` with `tedious`, and `sqlite://` and `file://` open a file with `node:sqlite`. The probe loads only the client library of that engine. A URL of no known scheme answers `refused` with `other` and `The URL must start with one of postgres://, postgresql://, socket://, mysql://, mariadb://, sqlite://, file://, sqlserver://, mssql://.`, and nothing connects.
 
 The probe signs in on a connection of its own, runs no statement that writes, and never rejects. It answers one of three outcomes.
 
 ## `signed-in`
 
-`user` is the account the server reports: `CURRENT_USER()` on MySQL and MariaDB, such as `dms_client@%`, and `current_user` on PostgreSQL. SQLite has no accounts, so its answer has no `user`. `latencyMs` is the time the first query took, rounded up.
+`user` is the account the server reports: `CURRENT_USER()` on MySQL and MariaDB, such as `dms_client@%`, `current_user` on PostgreSQL, and `USER_NAME()` on SQL Server. SQLite has no accounts, so its answer has no `user`. `latencyMs` is the time the first query took, rounded up.
 
 `canRead` and `canWrite` come from the relations the catalog's `ListRelations` sees, each decided as the catalog decides it. The account reads when it may `SELECT` from any relation as a whole, or sees none. A relation it may read on some columns only does not count. It writes when it may `INSERT`, `UPDATE` or `DELETE` in any relation, or when it may create a table in the database, so an empty database it may build in is not read-only.
 
 - On MySQL and MariaDB, the probe asks the server to prepare a `CREATE TABLE` and never runs it. `INSERT` and `UPDATE` count only on a relation it may read. A URL with no database answers `unreadable: "no-database-named"`.
 - On PostgreSQL, creating counts through `CREATE` on the database, which lets the account create a schema, or through `CREATE` on a schema other than `information_schema` and the `pg_*` ones. The probe reads these privileges and creates nothing. A database whose `public` schema still grants `CREATE` to `PUBLIC`, as older PostgreSQL releases did by default, makes every account `canWrite` until `REVOKE CREATE ON SCHEMA public FROM PUBLIC`.
+- On SQL Server, creating counts through `CREATE TABLE` on the database with `ALTER` on one of its schemas. The probe reads these rights and creates nothing.
 - On SQLite, the account is the process: `canRead` is always `true`, and `canWrite` says whether the process may write the file. A database in memory answers both, with a `latencyMs` of 0.
 
-A server error after the sign-in answers `canRead: false`, `canWrite: false` and `unreadable: "cannot-list"`, with the account's `user` and `latencyMs`. On MySQL and MariaDB, that is an error that refuses or fails the listing, or that says the server could not take up a relation's check. On PostgreSQL, it is any server error.
+A server error after the sign-in answers `canRead: false`, `canWrite: false` and `unreadable: "cannot-list"`, with the account's `user` and `latencyMs`. On MySQL and MariaDB, that is an error that refuses or fails the listing, or that says the server could not take up a relation's check. On PostgreSQL and SQL Server, it is any server error.
 
 ## `refused`
 
 The server turned the sign-in down, or the probe refused the URL before it connected. `refusal` says why:
 
-| `refusal`          | MySQL and MariaDB                                       | PostgreSQL                                   |
-| ------------------ | ------------------------------------------------------- | -------------------------------------------- |
-| `credentials`      | `ER_ACCESS_DENIED_ERROR`, when the URL gives a password | `28P01`                                      |
-| `sign-in-required` | `ER_ACCESS_DENIED_ERROR`, when the URL gives none       | the server asks for a password the URL lacks |
-| `host`             | `ER_HOST_NOT_PRIVILEGED`                                | `28000`                                      |
-| `database`         | `ER_BAD_DB_ERROR`                                       | `3D000`                                      |
-| `database-denied`  | `ER_DBACCESS_DENIED_ERROR`                              | `42501`, no `CONNECT` on the database        |
-| `other`            | any other `ER_*`, and the cases below                   | any other server error, and the cases below  |
+| `refusal`          | MySQL and MariaDB                                       | PostgreSQL                                   | SQL Server                                                                                                 |
+| ------------------ | ------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `credentials`      | `ER_ACCESS_DENIED_ERROR`, when the URL gives a password | `28P01`                                      | `ELOGIN`                                                                                                   |
+| `sign-in-required` | `ER_ACCESS_DENIED_ERROR`, when the URL gives none       | the server asks for a password the URL lacks | never                                                                                                      |
+| `host`             | `ER_HOST_NOT_PRIVILEGED`                                | `28000`                                      | never                                                                                                      |
+| `database`         | `ER_BAD_DB_ERROR`                                       | `3D000`                                      | `ELOGIN`, whose message says that the database cannot be opened. The server does not say whether it exists |
+| `database-denied`  | `ER_DBACCESS_DENIED_ERROR`                              | `42501`, no `CONNECT` on the database        | never                                                                                                      |
+| `other`            | any other `ER_*`, and the cases below                   | any other server error, and the cases below  | a certificate the machine does not trust, and the cases below                                              |
 
 On MySQL and MariaDB, `other` also covers a server that greets the probe and then asks for what it does not give: the password in clear, an authentication plugin `mysql2` lacks, TLS it does not offer, or a certificate that fails. A URL option the probe does not take answers `other` before the probe connects.
 

@@ -53,6 +53,16 @@ export interface HeldConnection {
    * so does an open that fails.
    */
   stream(statement: Sql, batchSize: number): Promise<RowStream>;
+  /**
+   * Stops the statement the connection is running, which then fails as an interrupted one. Absent
+   * where only a statement of another session can stop it, or nothing can.
+   */
+  readonly interrupt?: () => void;
+  /**
+   * Bounds how long each statement runs until the connection is given back, and 0 bounds none.
+   * Absent where a setting of the session does.
+   */
+  readonly limit?: (timeoutMs: number) => void;
   /** Gives the connection back to the pool. */
   release(): void;
   /** Closes the connection, which ends its session and whatever the session still holds. */

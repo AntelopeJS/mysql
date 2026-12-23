@@ -12,6 +12,7 @@ import {
 } from "node:sqlite";
 import { Client, type QueryResult, type QueryResultRow } from "pg";
 import { Connection, PoolConnection } from "mysql2/promise";
+import { Connection as SqlServerClient, type Request } from "tedious";
 import { PerFamily } from "../test/native-sql";
 
 /** Whether a parsed JSON value is one `ResultValue` spells, every nested element checked. */
@@ -147,6 +148,47 @@ function TapSqlite(told: Told): () => void {
   };
 }
 
+/** A column of a row as a request of `tedious` tells it. */
+interface ToldColumn {
+  readonly metadata: { readonly colName: string };
+  readonly value: unknown;
+}
+
+/** The `execSql` of a connection of `tedious`, called on the connection. */
+type SqlServerQuery = (this: SqlServerClient, request: Request) => void;
+
+function IsSqlServerQuery(value: unknown): value is SqlServerQuery {
+  return typeof value === "function";
+}
+
+/** Taps `tedious`, whose connections all run a statement with arguments through the one `execSql` of their prototype. */
+function TapSqlServer(told: Told): () => void {
+  const tapped = SqlServerClient.prototype;
+  const original = Object.getOwnPropertyDescriptor(tapped, "execSql");
+  const run: unknown = original?.value;
+  if (!original || !IsSqlServerQuery(run)) {
+    throw new Error("tedious' connection has no execSql of its own");
+  }
+  Object.defineProperty(tapped, "execSql", {
+    ...original,
+    value(this: SqlServerClient, request: Request) {
+      const rows: string[] = [];
+      request.on("row", (columns: ToldColumn[]) => {
+        const cells = columns.map(({ metadata, value }) => [
+          metadata.colName,
+          value,
+        ]);
+        rows.push(JSON.stringify(Object.fromEntries(cells)));
+      });
+      request.on("requestCompleted", () => told(`[${rows.join(",")}]`));
+      run.call(this, request);
+    },
+  });
+  return () => {
+    Object.defineProperty(tapped, "execSql", original);
+  };
+}
+
 /** Every result set the module's pooled connections receive while `work` runs, as JSON. */
 export async function Received<T>(
   work: () => Promise<T>,
@@ -156,6 +198,7 @@ export async function Received<T>(
     mysql: TapMysql,
     postgres: TapPostgres,
     sqlite: TapSqlite,
+    sqlserver: TapSqlServer,
   });
   const untap = tap((json) => {
     results.push(json);

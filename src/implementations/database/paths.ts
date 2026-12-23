@@ -1,14 +1,9 @@
+import type { KeyLimits } from "../../dialect/names";
 import type { KeyColumnSyntax } from "../../dialect/sql-types";
 import type { Sql } from "../../statement";
 import type { TableModel } from "./fields";
 import { IsJsonBacked, KeyTypesOf, type SqlType } from "./types";
-import {
-  EXTRA_COLUMN,
-  ID_COLUMN,
-  MAX_INSTANCE_ID_CHARS,
-  MAX_KEY_CHARS,
-  RESERVED_COLUMNS,
-} from "./utils";
+import { EXTRA_COLUMN, ID_COLUMN, RESERVED_COLUMNS } from "./utils";
 
 /** A path below a JSON column: `["fr"]` under `title`, `["_internal", "data", "owner"]` under `_extra`. */
 type JsonPath = readonly string[];
@@ -136,11 +131,6 @@ export type KeyPart =
 const PATH_SEPARATOR = ".";
 const SIGNATURE_PREFIX = "antelopejs:1:key";
 
-/** Bytes a utf8mb4 character may take in an index key. */
-const BYTES_PER_CHAR = 4;
-const INSTANCE_BYTES = MAX_INSTANCE_ID_CHARS * BYTES_PER_CHAR;
-const ID_BYTES = MAX_KEY_CHARS * BYTES_PER_CHAR;
-
 /** A value keyed by its kind as well as its value, which is how every JSON value without a scalar declared type is keyed. */
 const VALUE = "value";
 
@@ -178,7 +168,12 @@ const VALUE_BYTES = SCALAR_BYTES["ranked-number"];
 
 /** A key part before text widths are known: they depend on every other part of the index. */
 type Draft =
-  | { readonly kind: "stored"; readonly column: string; readonly bytes: number }
+  | {
+      readonly kind: "stored";
+      readonly column: string;
+      readonly bytes: number;
+    }
+  | { readonly kind: "id" }
   | {
       readonly kind: "key";
       readonly source: string;
@@ -266,7 +261,7 @@ function ResolveIndexField(
 
 function DraftOf(target: IndexTarget): Draft {
   if (target.kind === "id") {
-    return { kind: "stored", column: ID_COLUMN, bytes: ID_BYTES };
+    return { kind: "id" };
   }
   if (target.kind === "member") {
     const read = target.type ? MEMBER_READS[target.type.kind] : VALUE;
@@ -289,8 +284,10 @@ function IsTextRead(read: KeyRead): read is TextRead {
 }
 
 /** The key bytes a part takes before its text: all of a fixed-width part, and none of a text part. */
-function DraftBytes(draft: Draft): number {
+function DraftBytes(draft: Draft, idBytes: number): number {
   switch (draft.kind) {
+    case "id":
+      return idBytes;
     case "stored":
       return draft.bytes;
     case "value":
@@ -388,22 +385,27 @@ export function KeyColumnsOf(part: KeyPart): KeyColumn[] {
  * The text width each text part of an index gets, from the engine's key budget.
  *
  * The key leads with `_instance`; the fixed-width parts take their bytes; what remains is split
- * evenly between the text parts at four bytes a character. More text parts make each narrower,
+ * evenly between the text parts at the bytes a character may take. More text parts make each narrower,
  * never refused, until no character is left.
  */
 function TextWidth(
   indexId: string,
   drafts: readonly Draft[],
-  { budgetBytes }: KeyColumnSyntax,
+  { budgetBytes, bytesPerChar }: KeyColumnSyntax,
+  limits: KeyLimits,
 ): number {
-  const fixed = drafts.reduce((sum, draft) => sum + DraftBytes(draft), 0);
+  const instance = limits.instance * bytesPerChar;
+  const fixed = drafts.reduce(
+    (sum, draft) => sum + DraftBytes(draft, limits.id * bytesPerChar),
+    0,
+  );
   const textParts = drafts.filter(HasText).length;
-  const remaining = budgetBytes - INSTANCE_BYTES - fixed;
+  const remaining = budgetBytes - instance - fixed;
   const width =
-    textParts === 0 ? 0 : Math.floor(remaining / BYTES_PER_CHAR / textParts);
+    textParts === 0 ? 0 : Math.floor(remaining / bytesPerChar / textParts);
   if (remaining < 0 || (textParts > 0 && width < 1)) {
     throw new Error(
-      `Index '${indexId}' needs ${INSTANCE_BYTES} bytes for the instance and ${fixed} for its fixed-width fields, which leaves ${remaining} of the ${budgetBytes}-byte key for ${textParts} text field(s); drop a field from the index`,
+      `Index '${indexId}' needs ${instance} bytes for the instance and ${fixed} for its fixed-width fields, which leaves ${remaining} of the ${budgetBytes}-byte key for ${textParts} text field(s); drop a field from the index`,
     );
   }
   return width;
@@ -419,18 +421,23 @@ export function ColumnKeyParts(
   fields: readonly string[],
   unique: boolean,
   model: TableModel,
-  syntax: KeyColumnSyntax,
+  {
+    syntax,
+    limits,
+  }: { readonly syntax: KeyColumnSyntax; readonly limits: KeyLimits },
 ): KeyPart[] {
   const drafts = fields.map((field) =>
     DraftOf(ResolveIndexField(indexId, field, model)),
   );
   const fit: KeyFit = {
     kind: unique ? "exact" : "prefix",
-    width: TextWidth(indexId, drafts, syntax),
+    width: TextWidth(indexId, drafts, syntax, limits),
   };
   return drafts.map((draft, position): KeyPart => {
     const field = fields[position];
     switch (draft.kind) {
+      case "id":
+        return { kind: "stored", field, column: ID_COLUMN };
       case "stored":
         return { kind: "stored", field, column: draft.column };
       case "value":

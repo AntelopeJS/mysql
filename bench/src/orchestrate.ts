@@ -18,6 +18,7 @@ import {
 } from "./record";
 import { WriteReport } from "./report";
 import { SqliteEngine } from "./sqlite-engine";
+import { SqlServerEngine } from "./sqlserver-engine";
 import {
   IsRunOutput,
   type CaptureOutput,
@@ -96,6 +97,11 @@ function Engines(): Engine[] {
       MARIADB,
     ),
     new SqliteEngine(path.join(OUTPUT, "sqlite")),
+    new SqlServerEngine(
+      "sqlserver-2022",
+      "mcr.microsoft.com/mssql/server:2022-latest",
+      `${prefix}-sqlserver-2022`,
+    ),
   ];
   const wanted = process.env.BENCH_ENGINES?.split(",");
   const unknown = wanted?.find((id) =>

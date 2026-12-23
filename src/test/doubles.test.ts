@@ -9,7 +9,7 @@ import { GetOptions } from "../config";
 import { Read } from "../connection";
 import { IsDocument } from "../implementations/database/guards";
 import { param, sql } from "../statement";
-import { OnPostgres, OnSqlite } from "./native-sql";
+import { OnMysql, OnPostgres, OnSqlServer, OnSqlite } from "./native-sql";
 import { PhysicalName, PhysicalTable, StoredTable } from "./tables";
 import { QUIET_MS, SettlesWithin } from "./watch";
 
@@ -88,12 +88,12 @@ function Unsigned<T extends object>(value: T): T {
 }
 
 /**
- * Values as the engine keeps them. PostgreSQL and SQLite are sent JSON text, which spells a negative
- * zero `0`.
+ * Values as the engine keeps them. Every engine but MySQL and MariaDB is sent JSON text, which spells
+ * a negative zero `0`.
  */
 function Kept<T extends object>(values: T): T {
   const zeroed: T = structuredClone(values);
-  return OnPostgres() || OnSqlite() ? Unsigned(zeroed) : zeroed;
+  return OnMysql() ? zeroed : Unsigned(zeroed);
 }
 
 /** {@link Printed} on PostgreSQL. */
@@ -123,6 +123,12 @@ async function Printed(id: string): Promise<string> {
   if (OnSqlite()) {
     const [row] = await Read(
       sql`SELECT json_set(_extra, '$.n', n, '$.nums', json(nums), '$.meta', json(meta)) AS doc FROM ${StoredTable("doubles", "rows")} WHERE _instance = '' AND _id = ${param(id)}`,
+    );
+    return String(row?.get("doc"));
+  }
+  if (OnSqlServer()) {
+    const [row] = await Read(
+      sql`SELECT CONCAT('{"n":', CONVERT(nvarchar(40), n, 3), ',"nums":', nums, ',"meta":', meta, CASE WHEN LEN(_extra) > 2 THEN ',' + SUBSTRING(_extra, 2, LEN(_extra)) ELSE '}' END) AS doc FROM ${StoredTable("doubles", "rows")} WHERE _instance = '' AND _id = ${param(id)}`,
     );
     return String(row?.get("doc"));
   }

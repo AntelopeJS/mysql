@@ -27,6 +27,15 @@ export interface ObservedIndex {
   readonly valid: boolean;
 }
 
+/** A column that takes another type, as the catalog holds it, and what the module derived from it. */
+export interface RetypedColumn {
+  /** The type it has, as {@link ObservedColumn} spells it; the declared one where only the comment changes. */
+  readonly type: string;
+  /** The key columns that read it, and the indexes over it or over one of them, which are there now. */
+  readonly keyColumns: readonly string[];
+  readonly indexes: readonly string[];
+}
+
 /** What sits at a table name: `table` for a base table, `other` for a view or anything else. */
 export interface ObservedTable {
   readonly kind: "table" | "other";
@@ -133,11 +142,15 @@ export interface DdlSyntax {
     column: ColumnPlan,
     comment: string,
   ): readonly Sql[];
-  /** Restates a declared column with its declared type and `comment`; the server converts the values. */
+  /**
+   * Restates a declared column with its declared type and `comment`, and converts its values. The next
+   * steps add again what an engine has to drop of `from` first.
+   */
   readonly modifyColumn: (
     table: TableName,
     column: DeclaredColumn,
     comment: string,
+    from: RetypedColumn,
   ) => readonly Sql[];
   /** Adds a generated key column, signed with its definition, where the engine keys an index on one. */
   readonly addKeyColumn?: (table: TableName, key: KeyColumn) => Sql;
@@ -168,8 +181,11 @@ export interface DdlSyntax {
    * how long it runs; `undefined` restores both.
    */
   lockWait(seconds: number | undefined): Sql;
-  /** Stops the statement another session is running. */
-  killQuery(connectionId: number): Sql;
+  /**
+   * Stops the statement another session is running; absent where the session itself is asked to stop,
+   * by `HeldConnection.interrupt`, or runs each to its end.
+   */
+  readonly killQuery?: (connectionId: number) => Sql;
   /** The table instance ids are recorded in, created when absent. */
   readonly createInstances: (registry: InstancesTable) => Sql;
   /** Records an instance of a schema, and changes nothing where it is recorded already. */

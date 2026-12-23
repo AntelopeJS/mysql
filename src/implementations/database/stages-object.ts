@@ -1,17 +1,10 @@
 import { join, sql } from "../../statement";
 import type { WalkKind } from "../../dialect/sql-types";
 import { AsJson } from "./readings";
-import type { Compiled } from "./sql";
-import { Collected } from "./json";
+import { type Compiled, Truth } from "./sql";
+import { Collecting } from "./json";
 import { GuardJson } from "./json-guard";
-import {
-  ArrayOf,
-  BOOL,
-  MergeKeyTypes,
-  OPAQUE,
-  type SqlType,
-  TEXT,
-} from "./types";
+import { ArrayOf, MergeKeyTypes, OPAQUE, type SqlType, TEXT } from "./types";
 import {
   BuildStages,
   FIRST_OPERAND,
@@ -66,9 +59,9 @@ function WalkStage(walked: ObjectWalk): StageHandler {
       json.sql,
       context.nextAlias(),
     );
-    const collected = Collected(dialect, walk.ordinal, walk.value);
+    const collected = walk.aggregate(walk.value, Collecting(dialect, walk));
     return {
-      sql: GuardJson(dialect, json, "object", walk.aggregate(collected)),
+      sql: GuardJson(dialect, json, "object", collected),
       type: ArrayOf(walked.elem),
     };
   });
@@ -79,13 +72,12 @@ const HasStage = LiftRaw((value, stage, context) => {
   const json = dialect.sql.json;
   const document = AsJson(dialect, value).sql;
   const present = FieldNames(stage).map((key) => json.hasKey(document, key));
-  return {
-    sql:
-      present.length === 0
-        ? json.is(document, ["object"])
-        : sql`(${join(present, sql` AND `)})`,
-    type: BOOL,
-  };
+  return Truth(
+    dialect,
+    present.length === 0
+      ? json.is(document, ["object"])
+      : sql`(${join(present, sql` AND `)})`,
+  );
 });
 
 /**

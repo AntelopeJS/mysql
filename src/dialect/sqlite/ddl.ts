@@ -161,7 +161,6 @@ export const DDL: DdlSyntax = {
   ],
   dropIndex: DropIndex,
   lockWait: () => NOTHING,
-  killQuery: () => NOTHING,
   createInstances: CreateInstances,
   recordInstance: (registry, schema, instance) => {
     const key = sql`${ident(registry.schema)}, ${ident(registry.instance)}`;

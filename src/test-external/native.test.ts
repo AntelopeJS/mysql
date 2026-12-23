@@ -128,7 +128,7 @@ describe("numbers read from an external relation's exact types", function () {
       .sum("revenue")
       .run();
     const [expected] = await Native(
-      sql`SELECT ${NativeSql().double(sql`SUM(revenue)`)} AS total FROM sales.accounts WHERE active`,
+      sql`SELECT ${NativeSql().double(sql`SUM(revenue)`)} AS total FROM sales.accounts WHERE ${NativeSql().isTrue(sql`active`)}`,
     );
     expect(total).to.equal(Number(expected.total));
   });
@@ -149,7 +149,7 @@ describe("numbers read from an external relation's exact types", function () {
         .run();
       expect(total).to.equal(
         await NativeCount(
-          sql`SELECT COUNT(*) FROM sales.accounts WHERE CAST(score AS DECIMAL(65,30)) ${operator} 5.5`,
+          sql`SELECT COUNT(*) FROM sales.accounts WHERE CAST(score AS DECIMAL(38,18)) ${operator} 5.5`,
         ),
       );
     });

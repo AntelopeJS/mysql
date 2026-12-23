@@ -10,6 +10,8 @@ import {
   sql,
   throughIndex,
 } from "../../statement";
+import type { BoundClauses, RowBounds } from "../../dialect/sql-row-types";
+import type { Dialect } from "../../dialect";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import { type Compiled, QualifiedColumn } from "./sql";
@@ -68,9 +70,48 @@ function SelectList(relation: Relation): Sql {
 
 type ClauseBuilder = (relation: Relation) => Sql | undefined;
 
+function BoundsOf(relation: Relation): BoundClauses {
+  return relation.dialect.sql.rows.limit({
+    count: relation.limit,
+    offset: relation.offset,
+    ordered: relation.orderBy.length > 0,
+    distinct: relation.distinct,
+  });
+}
+
 function Select(relation: Relation, selected: Sql): Sql {
   const modifier = relation.distinct ? sql`DISTINCT ` : sql``;
-  return sql`SELECT ${modifier}${selected}`;
+  const { head } = BoundsOf(relation);
+  return head
+    ? sql`SELECT ${modifier}${head} ${selected}`
+    : sql`SELECT ${modifier}${selected}`;
+}
+
+/** A select of the rows of one table that `where` keeps, each locked against every other writer. */
+export function LockedRows(
+  { sql: { rows } }: Dialect,
+  selected: Sql,
+  table: Sql,
+  where: Sql,
+): Sql {
+  const { hint, clause } = rows.lock;
+  const from = hint ? sql`${table} ${hint}` : table;
+  const read = sql`SELECT ${selected} FROM ${from} WHERE ${where}`;
+  return clause ? sql`${read} ${clause}` : read;
+}
+
+/** The first `count` rows of a select written as its list and its clauses from `FROM` on. */
+export function FirstRows(
+  dialect: Dialect,
+  selected: Sql,
+  clauses: Sql,
+  bounds: Pick<RowBounds, "count" | "ordered">,
+): Sql {
+  const { head, tail } = dialect.sql.rows.limit({ ...bounds, distinct: false });
+  const list = head ? sql`${head} ${selected}` : selected;
+  return tail
+    ? sql`SELECT ${list} ${clauses} ${tail}`
+    : sql`SELECT ${list} ${clauses}`;
 }
 
 function SelectClause(relation: Relation): Sql {
@@ -83,9 +124,12 @@ export function FromItem(from: Sql, alias: string): Sql {
 }
 
 function FromClause(relation: Relation): Sql {
-  const { from, alias, readThrough } = relation;
+  const { from, alias, readThrough, locked, dialect } = relation;
+  const item = FromItem(from, alias);
+  const { hint } = dialect.sql.rows.lock;
   const index = readThrough ? throughIndex(sql` ${readThrough}`, sql``) : sql``;
-  return sql`FROM ${FromItem(from, alias)}${index}`;
+  const lock = locked && hint ? sql` ${hint}` : sql``;
+  return sql`FROM ${item}${index}${lock}`;
 }
 
 const JOIN_KEYWORDS = {
@@ -213,9 +257,11 @@ function HavingClause(relation: Relation): Sql | undefined {
 }
 
 function LimitClause(relation: Relation): Sql | undefined {
-  const { rows } = relation.dialect.sql;
-  const bounds = rows.limit(relation.limit, relation.offset);
-  return bounds ?? (relation.fenced ? rows.fence?.clause : undefined);
+  const { tail } = BoundsOf(relation);
+  return (
+    tail ??
+    (relation.fenced ? relation.dialect.sql.rows.fence?.clause : undefined)
+  );
 }
 
 /** The clauses that choose the rows, between the select list and their order. */
@@ -228,7 +274,7 @@ const BODY: ClauseBuilder[] = [
 ];
 
 function LockClause(relation: Relation): Sql | undefined {
-  return relation.locked ? sql`FOR UPDATE` : undefined;
+  return relation.locked ? relation.dialect.sql.rows.lock.clause : undefined;
 }
 
 /** Every clause after the select list. */
@@ -433,7 +479,7 @@ export function Numbered(
   context: DecodingContext,
 ): NumberedRows {
   const column = FreeColumn(relation);
-  const terms = OrderTerms(relation);
+  const terms = OrderTerms(relation) ?? relation.dialect.sql.rows.anyOrder;
   const order = terms === undefined ? sql`` : sql`ORDER BY ${terms}`;
   const select = sql`${SelectClause(relation)}, ROW_NUMBER() OVER (${order}) AS ${ident(column)}`;
   const body = RenderClauses(relation, [...BODY, LockClause]);

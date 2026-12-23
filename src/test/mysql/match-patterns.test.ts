@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 
-import { Mismatches, type PatternCase } from "../match-patterns";
+import {
+  ClassFuzzCases,
+  Mismatches,
+  type PatternCase,
+} from "../match-patterns";
 import { ValueStageTable } from "../value-stage-table";
 
 const table = ValueStageTable("match-patterns");
@@ -73,54 +77,6 @@ const HYPHEN_CASES: readonly PatternCase[] = [
   ["a.b+c@d.co", "^[\\w.+-]+@[\\w-]+\\.[\\w.-]+$"],
   ["my-host.example", "^[\\w-]+(\\.[\\w-]+)*$"],
 ];
-
-/** The members a class of the fuzz below is built from: class escapes, hyphens and range ends. */
-const CLASS_PARTS = ["\\d", "\\w", "\\s", "\\D", "-", ".", "a", "e", "0"];
-
-/** Texts on every side of those members: digits, letters, a space, a hyphen, a dot and punctuation. */
-const CLASS_TEXTS = [
-  "-",
-  ".",
-  "/",
-  "0",
-  "5",
-  "a",
-  "b",
-  "e",
-  "f",
-  "_",
-  " ",
-  "#",
-];
-
-/** Whether JavaScript accepts a pattern, which it does not for a range whose ends are out of order. */
-function IsPattern(pattern: string): boolean {
-  try {
-    RegExp(pattern);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Every class of three members, and every fifth of four, that JavaScript accepts, against each text. */
-function ClassFuzzCases(): PatternCase[] {
-  const bodies = (length: number): string[] =>
-    length === 0
-      ? [""]
-      : bodies(length - 1).flatMap((body) =>
-          CLASS_PARTS.map((part) => body + part),
-        );
-  const patterns = [
-    ...bodies(3),
-    ...bodies(4).filter((_, index) => index % 5 === 0),
-  ]
-    .map((body) => `^[${body}]$`)
-    .filter(IsPattern);
-  return patterns.flatMap((pattern) =>
-    CLASS_TEXTS.map((text): PatternCase => [text, pattern]),
-  );
-}
 
 describe("A match on MySQL and MariaDB", function () {
   this.timeout(30_000);

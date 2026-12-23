@@ -303,12 +303,17 @@ export async function ConvergeTables(
     for (const plan of plans) {
       tables.push({ plan, observed: await Observe(session, plan) });
     }
-    await claim(Altered(dialect, mode, tables));
+    const altered = Altered(dialect, mode, tables);
+    await claim(altered);
     if (createNamespace) {
       await session.apply(createNamespace(schemaKey));
     }
     for (const found of tables) {
-      const table = await ConvergeTable(session, found, mode);
+      const isStale = transactional && altered.includes(found.plan);
+      const current = isStale
+        ? { ...found, observed: await Observe(session, found.plan) }
+        : found;
+      const table = await ConvergeTable(session, current, mode);
       steps += table.steps;
       warnings.push(...table.warnings);
     }

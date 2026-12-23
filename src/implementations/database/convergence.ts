@@ -6,6 +6,7 @@ import type {
   ObservedColumn,
   ObservedIndex,
   ObservedTable,
+  RetypedColumn,
 } from "../../dialect";
 import { TableLabel } from "../../dialect/names";
 import { IsKeyColumnSignature } from "./paths";
@@ -249,6 +250,21 @@ function DropObsoleteIndexes(view: TableView): TableStep | undefined {
   };
 }
 
+/** What the catalog holds that reads a column: the plan's key columns over it, and the indexes over either. */
+function RetypedOf(view: TableView, found: ObservedColumn): RetypedColumn {
+  const { fold } = view.dialect.names;
+  const keyColumns = view.plan.keyColumns.flatMap((key) =>
+    fold(key.source) === fold(found.name) && ColumnNamed(view, key.name)
+      ? [key.name]
+      : [],
+  );
+  return {
+    type: found.type,
+    keyColumns,
+    indexes: IndexesOver(view, [found.name, ...keyColumns]),
+  };
+}
+
 /** Retypes a column in place; a pending column stays pending, so its backfill still runs. */
 function RetypeColumn(view: TableView): TableStep | undefined {
   const [column] = Retyped(view);
@@ -257,7 +273,12 @@ function RetypeColumn(view: TableView): TableStep | undefined {
     return undefined;
   }
   const { ddl } = view.dialect;
-  const statements = ddl.modifyColumn(view.plan, column, found.comment);
+  const statements = ddl.modifyColumn(
+    view.plan,
+    column,
+    found.comment,
+    RetypedOf(view, found),
+  );
   return { kind: "retypeColumn", target: column.name, statements };
 }
 
@@ -265,8 +286,9 @@ function Backfill(view: TableView): TableStep | undefined {
   const pending = DeclaredColumns(view.plan).find(
     (column) => ColumnNamed(view, column.name)?.comment === PENDING,
   );
+  const found = pending && ColumnNamed(view, pending.name);
   const { backfill, modifyColumn } = view.dialect.ddl;
-  if (!pending || !backfill) {
+  if (!found || !backfill) {
     return undefined;
   }
   return {
@@ -274,7 +296,7 @@ function Backfill(view: TableView): TableStep | undefined {
     target: pending.name,
     column: pending,
     moves: backfill,
-    settle: modifyColumn(view.plan, pending, ""),
+    settle: modifyColumn(view.plan, pending, "", RetypedOf(view, found)),
   };
 }
 

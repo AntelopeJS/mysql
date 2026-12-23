@@ -9,7 +9,7 @@ import { Compare, SortTerms } from "./json";
 import { UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
 import { IndexedReads, type JoinedSide, KeyedSide } from "./join-key";
-import { AsJson, Holds, Predicate } from "./readings";
+import { AsJson, ConditionOf, Holds } from "./readings";
 import type { DecodingContext } from "./context";
 import { NamedField, type RowSource } from "./row-source";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
@@ -135,7 +135,7 @@ function Condition(
   const { dialect } = context;
   const truth = dialect.sql.rows.nestedLoopJoin
     ? Holds(dialect, matched)
-    : Predicate(dialect, matched).sql;
+    : ConditionOf(dialect, matched);
   return sql`(${truth})`;
 }
 

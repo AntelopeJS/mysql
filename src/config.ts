@@ -56,8 +56,8 @@ export interface Options {
    */
   url?: string;
   /**
-   * Additional pool options of the engine's client library, `pg` or `mysql2`, or those of
-   * SQLite's connections. The URL wins over a connection setting given in both.
+   * Additional pool options of the engine's client library, `pg`, `mysql2` or `tedious`, or those
+   * of SQLite's connections. The URL wins over a connection setting given in both.
    */
   pool?: PoolSettings;
   /** Which engine's SQL to speak. Defaults to `auto`: the URL's scheme, and the version the server reports. */
@@ -66,7 +66,7 @@ export interface Options {
   schemaPrefix?: string;
   /** Schema convergence policy. Defaults to `safe`. */
   migrations?: MigrationMode;
-  /** The most rows one read of a cursor hands over. Defaults to 1000 on PostgreSQL and SQLite, and to 100 on MySQL and MariaDB. */
+  /** The most rows one read of a cursor hands over. Defaults to 100 on MySQL and MariaDB, and to 1000 on the other engines. */
   cursorBatchSize?: number;
   /**
    * How long a cursor is kept open without a read before being reclaimed. Defaults to 60000. A read
@@ -78,13 +78,13 @@ export interface Options {
    * How many cursors may be open at once. An open cursor keeps one pooled connection for as long as
    * it is iterated, so a cursor past this number is refused instead of starving every other
    * statement. Defaults to half of the pool's connections on MySQL and MariaDB, and to at least 1.
-   * Unset on PostgreSQL and SQLite, where a cursor past the pool waits for a connection.
+   * Unset on the other engines, where a cursor past the pool waits for a connection.
    */
   maxOpenCursors?: number;
   /**
-   * How long a statement may run on a pooled connection: `statement_timeout` on PostgreSQL, which
-   * bounds a write too, `max_execution_time` on MySQL and `max_statement_time` on MariaDB, which
-   * bound reads only. Refused on SQLite, which stops no statement. Unset or 0 leaves statements
+   * How long a statement may run on a pooled connection: `statement_timeout` on PostgreSQL and the
+   * client's own clock on SQL Server, which bound a write too, `max_execution_time` on MySQL and
+   * `max_statement_time` on MariaDB, which bound reads only. Refused on SQLite, which stops no statement. Unset or 0 leaves statements
    * unbounded. At most 31536000000, one year, the longest MariaDB takes.
    */
   statementTimeoutMs?: number;
@@ -100,7 +100,7 @@ export interface Options {
   changeBatchSize?: number;
   /**
    * How often a write from another process is looked for while a feed is open. Defaults to 5000 on
-   * PostgreSQL, where the server announces each write, and to 100 on MySQL, MariaDB and SQLite. A
+   * PostgreSQL, where the server announces each write, and to 100 on the other engines. A
    * write from this process wakes its feeds directly.
    */
   changePollIntervalMs?: number;

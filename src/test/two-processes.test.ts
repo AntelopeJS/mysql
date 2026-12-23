@@ -3,10 +3,10 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { expect } from "chai";
 
-import { GetOptions } from "../../config";
-import { WaitForSchemaReady } from "../../implementations/database/schema";
-import { Delivered } from "../watch";
-import { IsInMemory } from "./file";
+import { GetOptions } from "../config";
+import { WaitForSchemaReady } from "../implementations/database/schema";
+import { IsInMemory } from "./sqlite/file";
+import { Delivered } from "./watch";
 import {
   COUNTED,
   Counters,
@@ -35,7 +35,7 @@ function DeliveredFrom(writer: string, delivered: readonly Written[]) {
   return delivered.filter((row) => row.writer === writer).map((row) => row.n);
 }
 
-describe("two processes that write one file at once", function () {
+describe("two processes that write one database at once", function () {
   this.timeout(60_000);
 
   before(async function () {
@@ -46,7 +46,7 @@ describe("two processes that write one file at once", function () {
     await Counters().insert({ _id: COUNTED, n: 0 }).run();
   });
 
-  it("lose no write, meet no busy error, and a feed of a third delivers every row once, in commit order", async () => {
+  it("lose no write, meet no error, and a feed of a third delivers every row once, each writer's in the order it wrote them", async () => {
     const feed = Rows().changes().cursor();
     const first = feed.next();
     await Rows().insert({ _id: "opening", writer: "test", n: 0 }).run();

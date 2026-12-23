@@ -1,10 +1,10 @@
 ---
 title: Storage and schema
-description: What a registered schema becomes in PostgreSQL, MySQL, MariaDB and SQLite, the field-type table, and how registration converges.
+description: What a registered schema becomes in PostgreSQL, MySQL, MariaDB, SQLite and SQL Server, the field-type table, and how registration converges.
 mode: reference
 ---
 
-How a registered schema becomes tables, which field types map to which column types, and how registration reconciles the declared schema with the database. [Storage on PostgreSQL](./storage-postgres.md) and [SQLite](./sqlite.md#storage-layout) list what only those engines do.
+How a registered schema becomes tables, which field types map to which column types, and how registration reconciles the declared schema with the database. [Storage on PostgreSQL](./storage-postgres.md), [SQLite](./sqlite.md#storage-layout) and [SQL Server](./sqlserver.md#storage-layout) list what only those engines do.
 
 ## Storage layout
 
@@ -28,7 +28,7 @@ CREATE TABLE `shop__items` (
   COMMENT='antelopejs:1:table:["shop","items"]';
 ```
 
-MariaDB takes the same table with [a few other types](./mariadb.md). PostgreSQL takes [`"shop"."items"`](./storage-postgres.md#storage-layout), in a PostgreSQL schema named after the schema id. SQLite takes [`"shop__items"`](./sqlite.md#storage-layout).
+MariaDB takes the same table with [a few other types](./mariadb.md). PostgreSQL takes [`"shop"."items"`](./storage-postgres.md#storage-layout), in a PostgreSQL schema named after the schema id. SQLite takes [`"shop__items"`](./sqlite.md#storage-layout), and SQL Server [`[shop__items]`](./sqlserver.md#storage-layout).
 
 These rules hold on every engine:
 
@@ -41,14 +41,14 @@ These rules hold on every engine:
 
 The engines differ here:
 
-|                                 | PostgreSQL                                             | MySQL and MariaDB                                                              | SQLite                                                                       |
-| ------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| Table                           | `<tableId>` in the schema `<schemaPrefix><schemaId>`   | `<schemaPrefix><schemaId>__<tableId>`                                          | `<schemaPrefix><schemaId>__<tableId>`                                        |
-| Longest name                    | 63 bytes                                               | 64 characters                                                                  | No limit                                                                     |
-| Longest `_id` and instance id   | about 2,700 bytes together, what one index entry holds | 512 and 128 characters                                                         | No limit                                                                     |
-| What marks a table              | an `_id` column                                        | the table comment, `antelopejs:1:table:` and the schema and table ids, as JSON | an `_id` column                                                              |
-| Instance registry               | `__antelope.instances`                                 | `__antelope_instances`                                                         | `__antelope_instances`                                                       |
-| [Change log](./change-feeds.md) | `__antelope.changes`, `__antelope.changes_reaped`      | `__antelope_changes`, `__antelope_change_clock`, `__antelope_change_reaped`    | `__antelope_changes`, `__antelope_change_reaped`, `__antelope_change_moving` |
+|                                 | PostgreSQL                                             | MySQL and MariaDB                                                              | SQLite                                                                       | SQL Server                                       |
+| ------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------ |
+| Table                           | `<tableId>` in the schema `<schemaPrefix><schemaId>`   | `<schemaPrefix><schemaId>__<tableId>`                                          | `<schemaPrefix><schemaId>__<tableId>`                                        | `<schemaPrefix><schemaId>__<tableId>`            |
+| Longest name                    | 63 bytes                                               | 64 characters                                                                  | No limit                                                                     | 128 characters                                   |
+| Longest `_id` and instance id   | about 2,700 bytes together, what one index entry holds | 512 and 128 characters                                                         | No limit                                                                     | 322 and 128 characters                           |
+| What marks a table              | an `_id` column                                        | the table comment, `antelopejs:1:table:` and the schema and table ids, as JSON | an `_id` column                                                              | an `_id` column                                  |
+| Instance registry               | `__antelope.instances`                                 | `__antelope_instances`                                                         | `__antelope_instances`                                                       | `__antelope_instances`                           |
+| [Change log](./change-feeds.md) | `__antelope.changes`, `__antelope.changes_reaped`      | `__antelope_changes`, `__antelope_change_clock`, `__antelope_change_reaped`    | `__antelope_changes`, `__antelope_change_reaped`, `__antelope_change_moving` | `__antelope_changes`, `__antelope_change_reaped` |
 
 Registration refuses a table at the derived name that lacks the mark, so the module never converges a table it did not create.
 
@@ -66,27 +66,27 @@ Every table, every text column, `_id`, `_instance` and every key column is `utf8
 - **NO PAD.** Trailing spaces are significant. `utf8mb4_bin` is a PAD SPACE collation, so `"a"` and `"a "` would be one primary key there.
 - **One collation on both sides.** A literal in another collation than its column's stops the index from serving the comparison. The server default, `utf8mb4_0900_ai_ci`, never reaches a comparison.
 
-On PostgreSQL, text follows the collation of the database, so choose it when you create the database. On SQLite, text compares by code point too, and trailing spaces are significant.
+On PostgreSQL, text follows the collation of the database, so choose it when you create the database. On SQLite, text compares by code point too, and trailing spaces are significant. On SQL Server, it compares by UTF-16 unit, and [a key ignores trailing spaces](./sqlserver.md#indexes).
 
 ## Field types
 
 The set of accepted tokens is closed and case-insensitive. `"date"` and `"Date"` both work.
 
-| Declared                                 | PostgreSQL         | MySQL and MariaDB | SQLite         | Notes                                                                                           |
-| ---------------------------------------- | ------------------ | ----------------- | -------------- | ----------------------------------------------------------------------------------------------- |
-| `string`                                 | `text`             | `LONGTEXT`        | `text`         | On MySQL and MariaDB, an index reaches it through a key column                                  |
-| `number`                                 | `double precision` | `DOUBLE`          | `real`         | JavaScript numbers are float64, so this type is exact                                           |
-| `boolean`                                | `boolean`          | `TINYINT(1)`      | `boolean_int`  | Read back as a boolean                                                                          |
-| `date`                                   | `timestamptz`      | `DATETIME(6)`     | `epoch_ms_int` | In UTC, since every connection is. Read back as a `Date`                                        |
-| `object` or `any`                        | `jsonb`            | `JSON`            | `json_text`    | No declared shape                                                                               |
-| nested record, such as `{ a: "number" }` | `jsonb`            | `JSON`            | `json_text`    | The shape is kept for type inference and for the indexes over paths below it                    |
-| `"string[]"` or `["string"]`             | `jsonb`            | `JSON`            | `json_text`    |                                                                                                 |
-| io-ts codec at the field root            | `jsonb`            | `JSON`            | `json_text`    | The module records the codec and never calls it. The field is a plain JSON column with no shape |
-| anything else                            | none               | none              | none           | Error at registration, naming the field                                                         |
+| Declared                                 | PostgreSQL         | MySQL and MariaDB | SQLite         | SQL Server      | Notes                                                                                           |
+| ---------------------------------------- | ------------------ | ----------------- | -------------- | --------------- | ----------------------------------------------------------------------------------------------- |
+| `string`                                 | `text`             | `LONGTEXT`        | `text`         | `nvarchar(max)` | On MySQL and MariaDB, an index reaches it through a key column                                  |
+| `number`                                 | `double precision` | `DOUBLE`          | `real`         | `float`         | JavaScript numbers are float64, so this type is exact                                           |
+| `boolean`                                | `boolean`          | `TINYINT(1)`      | `boolean_int`  | `bit`           | Read back as a boolean                                                                          |
+| `date`                                   | `timestamptz`      | `DATETIME(6)`     | `epoch_ms_int` | `datetime2(3)`  | In UTC, since every connection is. Read back as a `Date`                                        |
+| `object` or `any`                        | `jsonb`            | `JSON`            | `json_text`    | `nvarchar(max)` | No declared shape                                                                               |
+| nested record, such as `{ a: "number" }` | `jsonb`            | `JSON`            | `json_text`    | `nvarchar(max)` | The shape is kept for type inference and for the indexes over paths below it                    |
+| `"string[]"` or `["string"]`             | `jsonb`            | `JSON`            | `json_text`    | `nvarchar(max)` |                                                                                                 |
+| io-ts codec at the field root            | `jsonb`            | `JSON`            | `json_text`    | `nvarchar(max)` | The module records the codec and never calls it. The field is a plain JSON column with no shape |
+| anything else                            | none               | none              | none           | none            | Error at registration, naming the field                                                         |
 
 A field name longer than the engine allows gets a shortened column name, as table names do. A column name is therefore not always the field name verbatim.
 
-**A number in a JSON column is the exact double you wrote**, in an array, in `_extra` or in a value the server computes. A negative zero stays negative on MySQL and MariaDB, and becomes `0` on PostgreSQL and SQLite. The JSON parser of `mysql:8.4` reads some doubles of 17 significant digits as a neighbour, and JSON text spells -0 as `0`, so on MySQL and MariaDB a number never reaches the server as JSON text. Each one is bound as a `DOUBLE`, and an array a query computes, such as a `map` result, is assembled without printing its elements. A list or document that holds only strings, booleans, nulls and integers up to 2^53 is still bound as one JSON text, so a long list of keys stays one argument.
+**A number in a JSON column is the exact double you wrote**, in an array, in `_extra` or in a value the server computes. A negative zero stays negative on MySQL and MariaDB, and becomes `0` on the other engines. The JSON parser of `mysql:8.4` reads some doubles of 17 significant digits as a neighbour, and JSON text spells -0 as `0`, so on MySQL and MariaDB a number never reaches the server as JSON text. Each one is bound as a `DOUBLE`, and an array a query computes, such as a `map` result, is assembled without printing its elements. A list or document that holds only strings, booleans, nulls and integers up to 2^53 is still bound as one JSON text, so a long list of keys stays one argument.
 
 ## Indexes
 
@@ -106,18 +106,18 @@ Registration reconciles the declared schema with what the database holds.
 | Index definition changed                | Rebuilt                                                     | Same                                     |
 | Module-signed index no longer declared  | Dropped                                                     | Same                                     |
 | Index the module did not create         | Left alone, unless it holds a name the module derives       | Same                                     |
-| Key column missing, or no longer needed | Added or dropped (MySQL and MariaDB)                        | Same                                     |
+| Key column missing, or no longer needed | Added or dropped (MySQL, MariaDB and SQL Server)            | Same                                     |
 | Watched table's columns changed         | New triggers, then the old ones dropped (MySQL and MariaDB) | Same                                     |
 
 A type mismatch is fatal under `safe` because it would otherwise be a failure at query time, silent until the first read. Dropping an index loses no data, which is why the index rows need no opt-in. Under `destructive`, the server converts the stored values itself. A value it cannot convert fails the change, which then changes nothing.
 
 **Tables and columns converge before the schema is ready. Indexes converge after it, in the background.** A schema answers queries once its tables, columns, backfills and triggers have converged. No read ever waits for a secondary index, and results never depend on whether one exists yet. Writes to a schema that declares a unique index wait for the first pass of the index phase.
 
-**A refused index is skipped, and the next registration tries again.** If you add `unique` to an index over rows that already share a key, the build fails with a duplicate. The module logs the failure, keeps the other indexes building, and the previous index, if any, keeps serving. On MySQL and MariaDB, the writes that the unique index would check are then refused until a registration builds it. On PostgreSQL they go through. Remove the duplicates, then restart. See [A unique index the server refuses](./indexes.md#a-unique-index-the-server-refuses).
+**A refused index is skipped, and the next registration tries again.** If you add `unique` to an index over rows that already share a key, the build fails with a duplicate. The module logs the failure, keeps the other indexes building, and the previous index, if any, keeps serving. On MySQL, MariaDB and SQL Server, the writes that the unique index would check are then refused until a registration builds it. On PostgreSQL and SQLite they go through. Remove the duplicates, then restart. See [A unique index the server refuses](./indexes.md#a-unique-index-the-server-refuses).
 
 **Several processes may converge the same schema at once.** A lock per schema serializes the tables phase. The process that goes second waits for the first, reads the catalog again, and finds nothing left to do. The index phase takes a second lock. A process that finds it held waits for the holder to finish, then reads the catalog and builds what the holder's plan left out, such as an index only its own schema declares. It drops no index then, because the holder may run a newer definition.
 
-The rest of this section is about MySQL and MariaDB. [Storage on PostgreSQL](./storage-postgres.md#schema-convergence) and [SQLite](./sqlite.md#schema-convergence) say how those engines do the same work in one transaction.
+The rest of this section is about MySQL and MariaDB. [Storage on PostgreSQL](./storage-postgres.md#schema-convergence), [SQLite](./sqlite.md#schema-convergence) and [SQL Server](./sqlserver.md#schema-convergence) say how those engines do the same work in one transaction.
 
 **The module moves a new column's values out of `_extra` in chunks.** The new column is added with the comment `antelopejs:1:pending`. The module then moves the existing values from `_extra` into it, 1000 rows per statement in key order, and clears the comment. Until it is cleared, the next registration moves values again, so a stop part way finishes on the next start. A value that the column cannot hold, such as a string under a declared `number`, a date string that names no real day, or a JSON `null`, stays in `_extra` and is not coerced. A read through the module does not answer it, because the declared column wins over an `_extra` key of the same name and the column is NULL. SQL still reads it in `_extra`.
 

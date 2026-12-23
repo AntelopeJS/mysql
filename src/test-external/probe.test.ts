@@ -47,6 +47,7 @@ describe("probe, beside the catalog", function () {
         mysql: { user: `${name}@%` },
         postgres: { user: name },
         sqlite: {},
+        sqlserver: { user: name },
       }),
       canRead:
         relations.length === 0 ||
@@ -63,7 +64,12 @@ describe("probe, beside the catalog", function () {
       PLAIN_NODE_SCRIPT,
       path.join(__dirname, "..", "probe.js"),
       GetOptions().url,
-      PerFamily({ mysql: "pg", postgres: "mysql2", sqlite: "pg" }),
+      PerFamily({
+        mysql: "pg",
+        postgres: "mysql2",
+        sqlite: "pg",
+        sqlserver: "pg",
+      }),
     ]);
     expect(JSON.parse(stdout)).to.include({
       outcome: "signed-in",

@@ -2,7 +2,7 @@ import type { HeldKeys, InPlaceSyntax } from "../../dialect/sql-in-place-types";
 import type { Walk } from "../../dialect/sql-types";
 import { type Sql, ident, int, join, sql } from "../../statement";
 import { ArrayOf, FLOAT, OPAQUE, TEXT } from "./types";
-import { Collected } from "./json";
+import { Collected, Collecting } from "./json";
 import { AsJson } from "./readings";
 import { type Compiled, QualifiedColumn } from "./sql";
 import type { DecodingContext } from "./context";
@@ -354,10 +354,13 @@ function Groups(
     sql: sql`(${group})`,
     type: value.type,
   });
-  const select = Collected(context.dialect, keys.walk.ordinal, element.sql);
   if (!held) {
-    return keys.walk.aggregate(select);
+    return keys.walk.aggregate(
+      element.sql,
+      Collecting(context.dialect, keys.walk),
+    );
   }
+  const select = Collected(context.dialect, keys.walk.ordinal, element.sql);
   return sql`(SELECT ${select} FROM ${held} CROSS JOIN ${FromItem(keys.walk.from, keys.alias)})`;
 }
 

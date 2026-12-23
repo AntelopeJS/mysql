@@ -31,7 +31,7 @@ type Arithmetic = (
 
 type OperandTable = Record<string, Arithmetic | null>;
 
-type Rounding = (value: Sql) => Sql;
+type Rounding = (value: Sql, dialect: Dialect) => Sql;
 
 type Bitwise = (bits: Int32Syntax, left: Sql, right: Sql) => Sql;
 
@@ -174,12 +174,16 @@ function PolymorphicStage(
 }
 
 const NEAREST_INTEGER: Rounding = (value) => sql`FLOOR(${value} + 0.5)`;
-const UPPER_INTEGER: Rounding = (value) => sql`CEIL(${value})`;
+const UPPER_INTEGER: Rounding = (value, { sql: { scalar } }) =>
+  scalar.ceiling(value);
 const LOWER_INTEGER: Rounding = (value) => sql`FLOOR(${value})`;
 
 function RoundingStage(round: Rounding): StageHandler {
   return Lift((value, _args, _stage, context) =>
-    AsFloat(context.dialect, round(Numeric(context.dialect, value).sql)),
+    AsFloat(
+      context.dialect,
+      round(Numeric(context.dialect, value).sql, context.dialect),
+    ),
   );
 }
 

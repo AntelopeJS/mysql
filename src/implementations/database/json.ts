@@ -1,6 +1,7 @@
 import assert from "node:assert";
 
 import type { Dialect } from "../../dialect";
+import type { Walk } from "../../dialect/sql-types";
 import { type Sql, join, sql } from "../../statement";
 import type { KeyColumn } from "./paths";
 import { IsJsonBacked, type SqlType } from "./types";
@@ -237,6 +238,11 @@ export function SortTerms(dialect: Dialect, value: Compiled): readonly Sql[] {
     : [value.sql];
 }
 
+/** Whether a value is a text the module reads as its own, and not a column compared as its database compares it. */
+function IsOwnText({ type, native, isNative }: Compiled): boolean {
+  return type.kind === "text" && !native && !isNative;
+}
+
 /** Two operands of one type compared, as JSON where both are JSON values. */
 export function Compared(
   dialect: Dialect,
@@ -244,8 +250,12 @@ export function Compared(
   right: Compiled,
   operator: Ordering,
 ): Sql {
-  return IsJsonBacked(left.type) && IsJsonBacked(right.type)
-    ? dialect.sql.json.compare(left.sql, right.sql, operator)
+  if (IsJsonBacked(left.type) && IsJsonBacked(right.type)) {
+    return dialect.sql.json.compare(left.sql, right.sql, operator);
+  }
+  const { sameText } = dialect.sql.scalar;
+  return sameText && operator === "=" && IsOwnText(left) && IsOwnText(right)
+    ? sameText(left.sql, right.sql)
     : sql`${left.sql} ${OPERATORS[operator]} ${right.sql}`;
 }
 
@@ -307,4 +317,12 @@ export function Collected(
     "A collected aggregate orders its elements or dedups them, never both",
   );
   return dialect.sql.json.collect(target, ordinal, distinct, kept);
+}
+
+/** Reduces a value of each row of a walk to a JSON array, in the walk's order. */
+export function Collecting(
+  dialect: Dialect,
+  { ordinal }: Walk,
+): (target: Sql) => Sql {
+  return (target) => Collected(dialect, ordinal, target);
 }
