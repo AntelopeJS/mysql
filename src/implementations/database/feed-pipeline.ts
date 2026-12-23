@@ -101,7 +101,7 @@ function Accepted(stages: QueryStage[]): QueryStage[] {
   return stages;
 }
 
-/** The admission test for one side: every predicate the stages absorbed, or nothing to test. */
+/** One side's predicates as a SQL boolean: every one the stages absorbed, or nothing to test. */
 function Matches(where: readonly Sql[]): Sql {
   return where.length > 0 ? join(where, sql` AND `) : MATCHES_EVERYTHING;
 }
@@ -110,12 +110,16 @@ function Matches(where: readonly Sql[]): Sql {
  * One side's select list: the document `projected` delivers beside whether `matched` passed, as
  * the text of one JSON object, so a document nested to the engine's depth limit is still delivered.
  * `matched` is its own statement, since a stage that wraps the filtered side keeps its predicates
- * inside the wrap and answers no row, rather than a false one, for a side that fails them.
+ * inside the wrap and answers no row, rather than a false one, for a side that fails them. Without
+ * it, every side passes.
  */
-function Side(projected: Relation, matched: Sql): Relation {
+function Side(projected: Relation, matched: Sql | undefined): Relation {
   const { json } = projected.dialect.sql;
   const document = AsJson(projected.dialect, CurrentValue(projected));
-  const passed = json.of(sql`COALESCE((${matched}), FALSE)`, "bool");
+  const test = matched
+    ? sql`COALESCE((${matched}), FALSE)`
+    : MATCHES_EVERYTHING;
+  const passed = json.of(test, "bool");
   return {
     ...projected,
     projection: {
@@ -137,9 +141,9 @@ function Match(folded: Relation): Relation {
   };
 }
 
-/** The stages that build what a side delivers, which no predicate changes. */
-function Projecting(stages: QueryStage[]): QueryStage[] {
-  return stages.filter((stage) => FEED_STAGES.get(stage.stage) === "projects");
+/** The stages of one role: those that select, or those that build what a side delivers, which no predicate changes. */
+function InRole(stages: QueryStage[], role: FeedStageRole): QueryStage[] {
+  return stages.filter((stage) => FEED_STAGES.get(stage.stage) === role);
 }
 
 /**
@@ -185,7 +189,8 @@ function CompileSide(
  *
  * A side is answered only for an event either side of which passed the stages: an engine builds a
  * side's document whenever it is read, and one that refuses a document nested too deep would fail the
- * poll over an event the feed never delivers.
+ * poll over an event the feed never delivers. Where no stage selects, every event is delivered and
+ * the poll holds no test, since the engine parses and plans the statement again for each poll.
  */
 export function CompileFeed(
   stages: QueryStage[],
@@ -201,20 +206,26 @@ export function CompileFeed(
     dialect,
   );
   const accepted = Accepted(stages);
-  const projecting = Projecting(accepted);
+  const projecting = InRole(accepted, "projects");
+  const selects = InRole(accepted, "selects").length > 0;
   const [before, after] = [OLD_IMAGE_COLUMN, NEW_IMAGE_COLUMN].map((image) => {
-    const matched = Render(
-      Match(CompileSide(accepted, origin, context, image)),
-    );
+    const matched = selects
+      ? Render(Match(CompileSide(accepted, origin, context, image)))
+      : undefined;
     const projected = CompileSide(projecting, origin, context, image);
     return { matched, projected };
   });
-  const admitted = sql`(COALESCE(${WhereLogged(OLD_IMAGE_COLUMN, before.matched)}, FALSE) OR COALESCE(${WhereLogged(NEW_IMAGE_COLUMN, after.matched)}, FALSE))`;
-  const shown = (image: string, { projected, matched }: typeof before) =>
-    Settled(
-      sql`CASE WHEN ${admitted} THEN ${WhereLogged(image, Render(Side(projected, matched)))} END`,
+  const admitted =
+    before.matched &&
+    after.matched &&
+    sql`(COALESCE(${WhereLogged(OLD_IMAGE_COLUMN, before.matched)}, FALSE) OR COALESCE(${WhereLogged(NEW_IMAGE_COLUMN, after.matched)}, FALSE))`;
+  const shown = (image: string, { projected, matched }: typeof before) => {
+    const side = WhereLogged(image, Render(Side(projected, matched)));
+    return Settled(
+      admitted ? sql`CASE WHEN ${admitted} THEN ${side} END` : side,
       dialect.spelling,
     );
+  };
   return {
     old: shown(OLD_IMAGE_COLUMN, before),
     new: shown(NEW_IMAGE_COLUMN, after),
