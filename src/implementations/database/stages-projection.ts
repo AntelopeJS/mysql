@@ -3,7 +3,12 @@ import { WithDefault } from "./coerce";
 import { JsonOf, OPAQUE, KeyTypesOf, type SqlType } from "./types";
 import { DecodeFunction, NullJson, RecordedLambda } from "./value";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
-import { BuildDocument, type DocumentMember } from "./row-source";
+import type { Dialect } from "../../dialect";
+import {
+  BuildDocument,
+  type DocumentMember,
+  type RowSource,
+} from "./row-source";
 import {
   DecodeOperand,
   FIRST_OPERAND,
@@ -21,7 +26,7 @@ import {
   SetPlainProjection,
   SetProjection,
 } from "./relation";
-import type { RelationFlag } from "./render";
+import { HasFlag, type RelationFlag } from "./render";
 import type { Compiled } from "./sql";
 import { RowsReadBy } from "./row-window";
 import { Prepare } from "./wrap";
@@ -110,19 +115,29 @@ const MapStage: PipelineStage = (relation, stage, context, later) => {
   return mapped;
 };
 
-/** Builds a document from the named fields alone; `_id` is present only if it was asked for. */
-const PluckStage: PipelineStage = (relation, stage, context, later) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
-  const source = prepared.source;
-  const members = FieldNames(stage).map((name): DocumentMember => ({
+/** A document of the named fields alone, read from `source`. */
+function Picked(
+  dialect: Dialect,
+  source: RowSource,
+  names: readonly string[],
+): Compiled {
+  const members = names.map((name): DocumentMember => ({
     name,
     ...source.field(name),
   }));
-  return SetPlainProjection(
-    prepared,
-    BuildDocument(context.dialect, members),
+  return BuildDocument(dialect, members);
+}
+
+/** `_id` is present only if it was asked for. */
+const PluckStage: PipelineStage = (relation, stage, context, later) => {
+  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
+  const { source } = prepared;
+  const picked = FieldNames(stage);
+  return SetPlainProjection(prepared, Picked(context.dialect, source, picked), {
     source,
-  );
+    picked,
+    removed: [],
+  });
 };
 
 function RemainingType(type: SqlType, removed: readonly string[]): SqlType {
@@ -136,12 +151,33 @@ function RemainingType(type: SqlType, removed: readonly string[]): SqlType {
   return JsonOf(Object.fromEntries(kept));
 }
 
+/** The pending flags under which a `without` cannot join the plain projection before it. */
+const APART_FROM_WITHOUT: readonly RelationFlag[] = ["distinct", "aggregated"];
+
+/**
+ * A `without` behind a `pluck` or another `without` selects from their source in one projection, so
+ * the source's columns stay in reach of a later stage.
+ */
 const WithoutStage: PipelineStage = (relation, stage, context, later) => {
   const { dialect } = context;
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
-  const { source } = prepared;
-  const value = CurrentValue(prepared);
-  const removed = FieldNames(stage);
+  const plain = HasFlag(relation, APART_FROM_WITHOUT)
+    ? undefined
+    : relation.plain;
+  const prepared = plain
+    ? relation
+    : Prepare(relation, PROJECTION_BLOCKERS, context, later);
+  const source = plain?.source ?? prepared.source;
+  const names = FieldNames(stage);
+  const removed = [...(plain?.removed ?? []), ...names];
+  const picked = plain?.picked?.filter((name) => !names.includes(name));
+  if (picked) {
+    return SetPlainProjection(prepared, Picked(dialect, source, picked), {
+      source,
+      picked,
+      removed,
+    });
+  }
+  const value = plain ? source.toJson() : CurrentValue(prepared);
   const kept: Compiled = {
     sql: dialect.sql.json.without(
       AsJson(dialect, value).sql,
@@ -150,7 +186,7 @@ const WithoutStage: PipelineStage = (relation, stage, context, later) => {
     ),
     type: RemainingType(value.type, removed),
   };
-  return SetPlainProjection(prepared, kept, source, removed);
+  return SetPlainProjection(prepared, kept, { source, removed });
 };
 
 /** The stages that reshape what each row yields, moving the relation into value mode. */

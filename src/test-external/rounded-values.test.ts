@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import { expect } from "chai";
-import type { ValueProxy } from "@antelopejs/interface-database";
+import type { Stream, ValueProxy } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql, stored } from "../statement";
@@ -104,6 +104,45 @@ describe("a row found by the value a read answers, through an index of an extern
         lookup: false,
         filter: true,
       });
+    });
+  }
+});
+
+describe("a lookup through a chain of projections of an external relation", function () {
+  this.timeout(30_000);
+
+  before(async () => {
+    sales = await RegisterSales();
+  });
+
+  for (const [column] of COLUMNS) {
+    it(`finds by '${column}' what it finds through one without`, async () => {
+      for (const id of ["1", "2"]) {
+        const [own] = await Roundings()
+          .filter((row) => row.key("_id").eq(id))
+          .pluck("_id", column)
+          .run();
+        const foundThrough = async (other: Stream<SalesRow>) => {
+          const [{ found }] = await sales
+            .instance()
+            .table("flags")
+            .slice(0, 1)
+            .map((flag: ValueProxy<SalesRow>) => ({
+              found: [own[column], flag.key("ref")],
+            }))
+            .lookup(other, "found", column)
+            .run();
+          return found.map((row: SalesRow) => row._id);
+        };
+        const one = await foundThrough(Roundings().without("id").cast());
+        const picked = await foundThrough(
+          Roundings().pluck("_id", column, "id").without("id").cast(),
+        );
+        const twice = await foundThrough(
+          Roundings().without("id").without("_id_").cast(),
+        );
+        expect([picked, twice], id).to.deep.equal([one, one]);
+      }
     });
   }
 });

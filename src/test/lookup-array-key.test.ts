@@ -17,6 +17,7 @@ interface Owner {
   rank: number;
   title: { fr: string };
   "title.fr"?: string;
+  _instance?: string;
 }
 
 interface List {
@@ -99,14 +100,46 @@ const INDEXED_KEYS = [
   ["title.fr", "titleFr"],
 ] as const;
 
-/** The owners each owner's name and each list name, of a table read through a `without`. */
-function OwnersWithout(otherKey: (typeof INDEXED_KEYS)[number][0]) {
-  const ranked = Table("owners").without("rank");
-  return {
-    named: Table("owners").lookup(ranked, "name", otherKey),
-    listed: Table("lists").lookup(ranked, "owners", otherKey),
-  };
+/** An owner as a chain of projections that leaves out its instance too answers it. */
+function Bare(name: string) {
+  return { _id: name, name, title: { fr: name } };
 }
+
+/** The ways of leaving an owner's rank out that keep every key an index serves. */
+const PROJECTED = [
+  ["a 'without'", () => Table("owners").without("rank"), Unranked],
+  [
+    "a 'pluck' then a 'without'",
+    () => Table("owners").pluck("_id", "name", "title", "rank").without("rank"),
+    Bare,
+  ],
+  [
+    "two 'without'",
+    () => Table("owners").without("rank").without("_instance"),
+    Bare,
+  ],
+] as const;
+
+/** The projections that leave no `title` to match by. */
+const UNTITLED = [
+  ["a 'without'", () => Table("owners").without("title")],
+  [
+    "a 'pluck' then a 'without'",
+    () => Table("owners").pluck("_id", "name", "title").without("title"),
+  ],
+  [
+    "a 'pluck' that leaves it out then a 'without'",
+    () => Table("owners").pluck("_id", "name", "rank").without("rank"),
+  ],
+  [
+    "the first of two 'without'",
+    () => Table("owners").without("title").without("rank"),
+  ],
+  [
+    "the second of two 'without'",
+    () => Table("owners").without("rank").without("title"),
+  ],
+] as const;
 
 function OwnersBy(otherKey: "_id" | "name" | "rank" | "title.fr") {
   return Table("lists").lookup(Table("owners"), "owners", otherKey);
@@ -175,34 +208,39 @@ describe("a lookup on an array local key", function () {
     });
   }
 
-  for (const [otherKey, index] of INDEXED_KEYS) {
-    it(`finds the rows of a 'without' through the index over '${otherKey}'`, async () => {
-      const { named, listed } = OwnersWithout(otherKey);
-      for (const owner of await named.run()) {
-        expect(owner.name).to.deep.equal(Unranked(owner._id));
-      }
-      for (const { _id, owners } of await listed.run()) {
-        const expected = STORED_LISTS.find((list) => list.holds === _id);
-        const matches = (expected?.matches ?? []).map(Unranked);
-        expect(owners, _id).to.have.deep.members(matches);
-      }
-      for (const lookedUp of [named, listed]) {
-        expect(await LookedUpThrough(Compiled(lookedUp))).to.deep.equal([
-          IndexName("owners", index),
-        ]);
-      }
-    });
+  for (const [through, projected, answered] of PROJECTED) {
+    for (const [otherKey, index] of INDEXED_KEYS) {
+      it(`finds the rows of ${through} through the index over '${otherKey}'`, async () => {
+        const other = projected().cast<Owner>();
+        const named = Table("owners").lookup(other, "name", otherKey);
+        const listed = Table("lists").lookup(other, "owners", otherKey);
+        for (const owner of await named.run()) {
+          expect(owner.name).to.deep.equal(answered(owner._id));
+        }
+        for (const { _id, owners } of await listed.run()) {
+          const expected = STORED_LISTS.find((list) => list.holds === _id);
+          const matches = (expected?.matches ?? []).map(answered);
+          expect(owners, _id).to.have.deep.members(matches);
+        }
+        for (const lookedUp of [named, listed]) {
+          expect(await LookedUpThrough(Compiled(lookedUp))).to.deep.equal([
+            IndexName("owners", index),
+          ]);
+        }
+      });
+    }
   }
 
-  it("matches nothing by a key a 'without' takes away", async () => {
-    const untitled = Table("owners").without("title");
-    const owners = await Table("owners")
-      .lookup(untitled, "name", "title.fr")
-      .run();
-    expect(owners.map((owner) => owner.name)).to.deep.equal(
-      owners.map(() => null),
-    );
-  });
+  for (const [through, untitled] of UNTITLED) {
+    it(`matches nothing by a key ${through} takes away`, async () => {
+      const owners = await Table("owners")
+        .lookup(untitled().cast<Owner>(), "name", "title.fr")
+        .run();
+      expect(owners.map((owner) => owner.name)).to.deep.equal(
+        owners.map(() => null),
+      );
+    });
+  }
 
   it("matches a number column against the numbers the key holds", async () => {
     const matches = await MatchesById(OwnersBy("rank"));
