@@ -214,6 +214,7 @@ This repository documents what is specific to the SQL backend. A page that names
 | [Behaviour on PostgreSQL](./docs/behaviour-postgres.md)         | Null fields, sorting, writes that contend and regular expressions on that engine                                           |
 | [Errors and refusals](./docs/errors.md)                         | Everything the module refuses, with the message it refuses by                                                              |
 | [External mode](./docs/external-mode.md)                        | Reading tables the module did not create, in a database it does not own                                                    |
+| [One database per instance](./docs/instance-databases.md)       | Making each schema instance a database of the server, in external mode                                                     |
 | [External mode on PostgreSQL](./docs/external-mode-postgres.md) | The value types, the keys, the grants and the catalog of that engine                                                       |
 | [The connection probe](./docs/probe.md)                         | Checking a URL and what its account may do, outside the AntelopeJS runtime                                                 |
 | [SQLite](./docs/sqlite.md)                                      | Running with no server: the file, the storage, writers in several processes, change feeds, external files and limits       |

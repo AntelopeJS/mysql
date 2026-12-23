@@ -2,9 +2,11 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import type { AtomicMutationOutcome } from "@antelopejs/interface-database";
 import { ValidateAtomicMutationTable } from "@antelopejs/interface-database/atomic";
 
-import { IsExternal } from "../../config";
+import { HasInstanceDatabases, IsExternal } from "../../config";
 import { GetDialect, Read, type Row, Write } from "../../connection";
 import type { Sql } from "../../statement";
+import { ListInstanceIds } from "../../instance-databases";
+import { InInstance, StreamIn } from "./instance-route";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
 import { CompileExpression } from "./expression";
@@ -38,6 +40,7 @@ import { Render } from "./render";
 import {
   BuildRoot,
   CollectSchemaIds,
+  type OriginResolver,
   type RootSelection,
   SCHEMA_STAGE,
 } from "./selection";
@@ -83,7 +86,8 @@ const LIFECYCLE_HANDLERS = new Map<string, LifecycleHandler>([
 
 /**
  * An external instance's relations have no instances: creating or destroying one is refused, and
- * the list of them is empty.
+ * the list of them is empty. With `instanceDatabases` the list is what its query answers, and an
+ * instance is still not the module's to create or destroy.
  */
 const EXTERNAL_LIFECYCLE = new Map<string, LifecycleHandler>([
   [
@@ -94,7 +98,10 @@ const EXTERNAL_LIFECYCLE = new Map<string, LifecycleHandler>([
     "destroyInstance",
     (_schemaId, stage) => Promise.reject(ExternalInstanceRefusal(stage.stage)),
   ],
-  ["listInstances", () => Promise.resolve([])],
+  [
+    "listInstances",
+    () => (HasInstanceDatabases() ? ListInstanceIds() : Promise.resolve([])),
+  ],
 ]);
 
 /** Dispatches a schema-rooted instance lifecycle query, after the schema's readiness gate. */
@@ -244,7 +251,7 @@ async function RunWrite(
 }
 
 /** The one production construction of a compiling context, fresh per statement. */
-function QueryContext(): DecodingContext {
+function QueryContext(resolveOrigin?: OriginResolver): DecodingContext {
   return new DecodingContext(
     {
       expression: CompileExpression,
@@ -252,6 +259,7 @@ function QueryContext(): DecodingContext {
       relation: CompileRelation,
     },
     GetDialect(),
+    resolveOrigin,
   );
 }
 
@@ -289,7 +297,17 @@ export async function RunQuery(
   if (lifecycle) {
     return lifecycle;
   }
-  const compiled = await ReadyQuery(stages, QueryContext());
+  return InInstance(stages, (resolveOrigin) =>
+    RunCompiled(stages, resolveOrigin),
+  );
+}
+
+/** Compiles and runs a query on the database its statements reach here. */
+async function RunCompiled(
+  stages: QueryStage[],
+  resolveOrigin?: OriginResolver,
+): Promise<RowValue> {
+  const compiled = await ReadyQuery(stages, QueryContext(resolveOrigin));
   if (!compiled.split.write) {
     const rows = await Read(Render(compiled.relation));
     return DecodeResult(compiled.relation, rows);
@@ -315,8 +333,11 @@ function RefuseCursorWrite(write: QueryStage): never {
  * Compiles the relation a cursor reads, or refuses a query that has none: a terminal write is
  * refused by name rather than executed, so iterating a write never runs it.
  */
-async function CompileCursor(stages: QueryStage[]): Promise<CursorRequest> {
-  const compiled = await ReadyQuery(stages, QueryContext());
+async function CompileCursor(
+  stages: QueryStage[],
+  resolveOrigin?: OriginResolver,
+): Promise<CursorRequest> {
+  const compiled = await ReadyQuery(stages, QueryContext(resolveOrigin));
   if (compiled.split.write) {
     RefuseCursorWrite(compiled.split.write);
   }
@@ -351,7 +372,9 @@ export function ReadCursor(
       ? RefuseExternalFeed(stages).then(() => ReadFeedEvents(reqId, stages))
       : ReadFeedEvents(reqId, stages);
   }
-  return ReadCursorBatch(reqId, () => CompileCursor(stages));
+  return ReadCursorBatch(reqId, () =>
+    StreamIn(stages, (resolveOrigin) => CompileCursor(stages, resolveOrigin)),
+  );
 }
 
 /**

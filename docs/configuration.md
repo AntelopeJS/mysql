@@ -31,6 +31,7 @@ Every option that `construct` accepts, and what each one does.
 | `changePollIntervalMs` | `5000`                                                                          | `100`                                    | `100`                                                                | `100`                                                                       | How often a feed looks for changes it was not told of                                     |
 | `pool`                 | `{}`                                                                            | same                                     | same                                                                 | same                                                                        | Options of the engine's client library                                                    |
 | `catalog`              | `{}`                                                                            | same                                     | same                                                                 | same                                                                        | External mode only: `{ enabled?: boolean }`                                               |
+| `instanceDatabases`    | none                                                                            | same                                     | refused                                                              | none                                                                        | External mode only: a database of the server for each schema instance                     |
 
 ## Which engine the module speaks to
 
@@ -61,6 +62,7 @@ The module reads the engine from the scheme of `url`:
 - A statement that waits more than 10 s for a pooled connection logs a warning that names both causes: every connection checked out, or a server that does not answer.
 - `changeRetentionMs` is a contract, not a tuning value. It sets how long a consumer may stall before its feed is ended. See [Change feeds](./change-feeds.md).
 - `catalog.enabled` turns the catalog of an external instance on or off. Unset, the catalog follows the project's development mode. See [The catalog](./external-mode.md#the-catalog).
+- `instanceDatabases` makes a schema instance name a database of the server. See [One database per instance](./instance-databases.md).
 
 ## Options on PostgreSQL
 

@@ -6,6 +6,8 @@ import { Connect, Disconnect } from "./connection";
 export type {
   CatalogOptions,
   DialectSetting,
+  InstanceDatabasesOptions,
+  InstanceListOptions,
   MigrationMode,
   Mode,
   Options,

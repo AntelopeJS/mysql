@@ -19,6 +19,18 @@ export type PoolSettings =
   | SqlitePoolSettings
   | SqlServerPoolSettings;
 
+/**
+ * How the databases of one server are read: `together`, over any connection, where a schema id is
+ * the name of a database, or `apart`, each over connections of its own, which the options `at`
+ * answers open.
+ */
+type ServerDatabases =
+  | { readonly kind: "together" }
+  | {
+      readonly kind: "apart";
+      at(options: ResolvedOptions, database: string): ResolvedOptions;
+    };
+
 /** What an engine's options are where a project leaves them out. */
 interface EngineDefaults {
   readonly url: string;
@@ -50,6 +62,8 @@ export interface EngineFamily {
   /** The URL schemes that name the family, as `URL.protocol` spells them. */
   readonly schemes: readonly string[];
   readonly defaults: EngineDefaults;
+  /** How a project reads several databases of one server. Absent where a URL names a file and no server. */
+  readonly databases?: ServerDatabases;
   /** Why no statement of the engine can be stopped once it runs, so `statementTimeoutMs` is refused; absent where one can. */
   readonly neverStops?: string;
   /** Refuses connection settings the module sets itself or the client library cannot use. */

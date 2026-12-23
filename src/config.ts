@@ -9,6 +9,7 @@ import {
   KNOWN_SCHEMES,
   type PoolSettings,
 } from "./dialect/families";
+import { IsString } from "./implementations/database/guards";
 
 /**
  * How aggressively schema registration is allowed to alter existing tables.
@@ -107,6 +108,45 @@ export interface Options {
   changePollIntervalMs?: number;
   /** The catalog an external instance answers. See {@link CatalogOptions}. */
   catalog?: CatalogOptions;
+  /** External mode only: a database of the server for each schema instance. See {@link InstanceDatabasesOptions}. */
+  instanceDatabases?: InstanceDatabasesOptions;
+}
+
+/** Where the ids of the instances an external project serves come from. */
+export interface InstanceListOptions {
+  /** The database the query runs in, on the server of `url`. Defaults to the database of `url`. */
+  database?: string;
+  /** A statement whose first column answers one instance id a row. */
+  query: string;
+}
+
+/**
+ * External mode only: a schema instance is a database on the server of `url`.
+ *
+ * The default instance reads the database of `url`. Registration reads the catalog there, and every
+ * instance database is expected to hold the same tables.
+ */
+export interface InstanceDatabasesOptions {
+  /** The name of an instance's database, with `{instance}` where its id goes. */
+  database: string;
+  list: InstanceListOptions;
+  /**
+   * How many instance databases may have a pool open at once. Defaults to 10. One more waits until
+   * another is idle, and closes it. Without effect on MySQL and MariaDB, whose connections read
+   * every database of the server.
+   */
+  maxOpenPools?: number;
+  /** How long an instance database keeps its pool with no statement on it. Defaults to 60000. */
+  poolIdleMs?: number;
+}
+
+export interface ResolvedInstanceDatabases {
+  readonly database: string;
+  readonly list: Readonly<InstanceListOptions>;
+  readonly maxOpenPools: number;
+  readonly poolIdleMs: number;
+  /** The database of `url`, known where a schema id is the name of a database. */
+  readonly defaultDatabase?: string;
 }
 
 export interface ResolvedOptions<Pool = PoolSettings> {
@@ -126,6 +166,7 @@ export interface ResolvedOptions<Pool = PoolSettings> {
   changeBatchSize: number;
   changePollIntervalMs: number;
   catalog: CatalogOptions;
+  instanceDatabases?: ResolvedInstanceDatabases;
 }
 
 const DEFAULT_MODE: Mode = "owned";
@@ -149,6 +190,13 @@ const DEFAULT_SCHEMA_PREFIX = "";
 const DEFAULT_CURSOR_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_CHANGE_RETENTION_MS = 300_000;
 const DEFAULT_CHANGE_BATCH_SIZE = 256;
+
+/** What stands for an instance's id in the name of its database. */
+export const INSTANCE_PLACEHOLDER = "{instance}";
+const DEFAULT_MAX_OPEN_POOLS = 10;
+const DEFAULT_POOL_IDLE_MS = 60_000;
+/** The longest delay of a Node timer; a longer one fires at once. */
+const LONGEST_TIMER_MS = 2_147_483_647;
 
 const SMALLEST_POSITIVE_INTEGER = 1;
 const SMALLEST_TIMEOUT = 0;
@@ -277,6 +325,77 @@ function ResolveStatementTimeout(
   return timeout;
 }
 
+/** The configuration is untyped where it arrives, so text is checked to be text. */
+function IsFilledText(value: string | undefined): value is string {
+  return IsString(value) && value.trim() !== "";
+}
+
+/** The database a URL names, needed where a schema id is the name of one. */
+function DefaultDatabase(url: string): string {
+  const database = decodeURIComponent(new URL(url).pathname.slice(1));
+  if (database === "") {
+    throw new Error(
+      "instanceDatabases needs config.url to name a database, which is the one of the default instance",
+    );
+  }
+  return database;
+}
+
+function ResolveInstanceDatabases(
+  mode: Mode,
+  { name, databases }: EngineFamily,
+  url: string,
+  supplied: InstanceDatabasesOptions | undefined,
+): ResolvedInstanceDatabases | undefined {
+  if (supplied === undefined) {
+    return undefined;
+  }
+  if (mode !== "external") {
+    throw new Error(
+      `instanceDatabases cannot be set with mode "owned": an owned instance keeps every schema instance in the database of its url`,
+    );
+  }
+  if (!databases) {
+    throw new Error(
+      `instanceDatabases cannot be set on ${name}: its url names one database file, and no server that holds others`,
+    );
+  }
+  const { database, list } = supplied;
+  if (!IsFilledText(database) || !database.includes(INSTANCE_PLACEHOLDER)) {
+    throw new Error(
+      `instanceDatabases.database must be a database name holding ${INSTANCE_PLACEHOLDER}, received ${JSON.stringify(database)}`,
+    );
+  }
+  if (!IsFilledText(list?.query)) {
+    throw new Error(
+      "instanceDatabases.list.query must be a statement answering one instance id a row: without it an id could name any database of the server",
+    );
+  }
+  if (list.database !== undefined && !IsFilledText(list.database)) {
+    throw new Error(
+      "instanceDatabases.list.database must be a database name; leave it out to run the list query in the database of config.url",
+    );
+  }
+  return {
+    database,
+    list: { database: list.database, query: list.query },
+    maxOpenPools: SafeInteger(
+      "instanceDatabases.maxOpenPools",
+      supplied.maxOpenPools,
+      DEFAULT_MAX_OPEN_POOLS,
+    ),
+    poolIdleMs: SafeInteger(
+      "instanceDatabases.poolIdleMs",
+      supplied.poolIdleMs,
+      DEFAULT_POOL_IDLE_MS,
+      SMALLEST_POSITIVE_INTEGER,
+      LONGEST_TIMER_MS,
+    ),
+    defaultDatabase:
+      databases.kind === "together" ? DefaultDatabase(url) : undefined,
+  };
+}
+
 export function SetOptions(options?: Options): ResolvedOptions {
   const mode = ResolveMode(options);
   const configuredUrl = ConfiguredUrl(mode, options);
@@ -329,6 +448,12 @@ export function SetOptions(options?: Options): ResolvedOptions {
       defaults.changePollIntervalMs,
     ),
     catalog: options?.catalog ?? {},
+    instanceDatabases: ResolveInstanceDatabases(
+      mode,
+      family,
+      url,
+      options?.instanceDatabases,
+    ),
   };
   return resolved;
 }
@@ -343,6 +468,11 @@ export function GetOptions(): ResolvedOptions {
 /** Whether the configured instance serves tables it does not own. */
 export function IsExternal(): boolean {
   return GetOptions().mode === "external";
+}
+
+/** Whether schema instances are databases here. False before `construct()`, when no instance is one. */
+export function HasInstanceDatabases(): boolean {
+  return resolved?.instanceDatabases !== undefined;
 }
 
 /** Whether the catalog answers: `catalog.enabled` when set, and otherwise the project's development mode. */

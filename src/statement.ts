@@ -170,8 +170,9 @@ export function int(value: number): Sql {
 }
 
 /**
- * SQL text as the engine's own catalog answers it, such as the default expression of a column the
- * module did not create. Caller data is never such text.
+ * SQL text the module did not write: what the engine's own catalog answers, such as the default
+ * expression of a column, or a statement of the project's configuration. Caller data is never such
+ * text.
  */
 export function stored(text: string): Sql {
   RefuseNul(text, "Stored SQL");

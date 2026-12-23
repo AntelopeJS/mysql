@@ -4,6 +4,7 @@ import type {
 } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
+import { HasInstanceDatabases } from "../../config";
 import { type Sql, sql } from "../../statement";
 import { TableReference } from "../../dialect/names";
 import { IndexFields } from "./plan";
@@ -29,7 +30,7 @@ import { IsStagedObject } from "./staged-object";
 import type { ExternalRelation } from "./fields";
 
 export const SCHEMA_STAGE = "schema";
-const INSTANCE_STAGE = "instance";
+export const INSTANCE_STAGE = "instance";
 const TABLE_STAGE = "table";
 
 const ROOT_STAGES: readonly string[] = [
@@ -132,12 +133,16 @@ function InstancePredicate(alias: string, value: Compiled): Sql {
 /**
  * The scope of a read over a relation the adapter did not create, which has no instances: the
  * default instance and `CROSS_INSTANCE` both read every row, and a named instance is refused rather
- * than answered with rows nobody scoped to it.
+ * than answered with rows nobody scoped to it. With `instanceDatabases` an instance is a database,
+ * which the query was routed to before it is compiled.
  */
 function RefuseNamedInstance(
   external: ExternalRelation,
   instance: QueryStage,
 ): void {
+  if (HasInstanceDatabases()) {
+    return;
+  }
   const id: unknown = OptionsOf(instance)?.id;
   const unscoped: readonly unknown[] = [
     undefined,
