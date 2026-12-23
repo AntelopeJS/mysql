@@ -6,7 +6,7 @@ import type { Dialect } from "../../dialect";
 import { type Compiled, Truth } from "./sql";
 import { AsJson, ConditionOf, Holds } from "./readings";
 import { IsNullJson, ParameterKey } from "./value";
-import { Compare, Compared, type Ordering } from "./json";
+import { Compare, Compared, type Ordering, SameOrAbsent } from "./json";
 import { IsJsonBacked, IsOpaque, OPAQUE } from "./types";
 import { type CompiledPair, UnifyOperands, WithDefault } from "./coerce";
 import {
@@ -205,7 +205,7 @@ const Distinct: Equality = (dialect, value, other) => {
   }
   const same = IsJsonBacked(pair.type)
     ? dialect.sql.json.same(pair.left.sql, pair.right.sql)
-    : dialect.sql.rows.nullSafeEqual(pair.left.sql, pair.right.sql);
+    : SameOrAbsent(dialect, pair.left, pair.right);
   return Truth(dialect, sql`(NOT ${same})`);
 };
 

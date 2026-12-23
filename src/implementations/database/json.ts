@@ -243,6 +243,18 @@ function IsOwnText({ type, native, isNative }: Compiled): boolean {
   return type.kind === "text" && !native && !isNative;
 }
 
+/** The sizes two texts are compared by after the texts, on an engine whose equality leaves something out. */
+function SizesOf(
+  dialect: Dialect,
+  left: Compiled,
+  right: Compiled,
+): readonly [Sql, Sql] | undefined {
+  const { textSize } = dialect.sql.scalar;
+  return textSize && IsOwnText(left) && IsOwnText(right)
+    ? [textSize(left.sql), textSize(right.sql)]
+    : undefined;
+}
+
 /** Two operands of one type compared, as JSON where both are JSON values. */
 export function Compared(
   dialect: Dialect,
@@ -253,10 +265,21 @@ export function Compared(
   if (IsJsonBacked(left.type) && IsJsonBacked(right.type)) {
     return dialect.sql.json.compare(left.sql, right.sql, operator);
   }
-  const { sameText } = dialect.sql.scalar;
-  return sameText && operator === "=" && IsOwnText(left) && IsOwnText(right)
-    ? sameText(left.sql, right.sql)
-    : sql`${left.sql} ${OPERATORS[operator]} ${right.sql}`;
+  const sizes = operator === "=" ? SizesOf(dialect, left, right) : undefined;
+  const compared = sql`${left.sql} ${OPERATORS[operator]} ${right.sql}`;
+  return sizes ? sql`(${compared} AND ${sizes[0]} = ${sizes[1]})` : compared;
+}
+
+/** Whether two operands of one type that are no JSON are equal, or both absent. */
+export function SameOrAbsent(
+  dialect: Dialect,
+  left: Compiled,
+  right: Compiled,
+): Sql {
+  const { rows } = dialect.sql;
+  const same = rows.nullSafeEqual(left.sql, right.sql);
+  const sizes = SizesOf(dialect, left, right);
+  return sizes ? sql`(${same} AND ${rows.nullSafeEqual(...sizes)})` : same;
 }
 
 export function Compare(

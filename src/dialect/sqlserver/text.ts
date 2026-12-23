@@ -36,6 +36,11 @@ export function Concatenated(parts: readonly Sql[]): Sql {
   return Concatenated(groups);
 }
 
+/** The bytes of a text, the spaces it ends with counted, which `=` and `LEN` leave out. */
+export function TextSize(text: Sql): Sql {
+  return sql`DATALENGTH(${text})`;
+}
+
 /** The characters of a text. `LEN` counts no space at the end, so a character is put after it. */
 export function Characters(text: Sql): Sql {
   return sql`(LEN((CAST(${text} AS nvarchar(max)) + N'.') ${BY_CODE_POINT}) - 1)`;

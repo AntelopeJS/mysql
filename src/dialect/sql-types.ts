@@ -338,10 +338,10 @@ export interface ScalarSyntax {
   /** A text that compares by its characters, whatever the type and the collation it was read in. */
   exactText(value: Sql): Sql;
   /**
-   * Whether two texts the module's collation orders are equal to the last character. Absent where
-   * `=` says so; SQL Server's holds two texts for equal that end in another number of spaces.
+   * What tells two texts apart that `=` holds for equal, as SQL Server does two that end in another
+   * number of spaces. Absent where `=` tells every two apart.
    */
-  readonly sameText?: (left: Sql, right: Sql) => Sql;
+  readonly textSize?: (text: Sql) => Sql;
   /**
    * A value, or `other` where it is SQL NULL, with the value evaluated once. Absent where `COALESCE`
    * does so; SQL Server's reads its first operand twice, and nests no more than ten deep.

@@ -166,6 +166,11 @@ export function PerFamily<T>(expected: Readonly<Record<Family, T>>): T {
   return expected[FamilyOf(GetDialect().id)];
 }
 
+/** The longest `_id` the live server's key holds, or `chars` where it holds a longer one. */
+export function IdChars(chars: number): number {
+  return Math.min(chars, GetDialect().names.limits?.id ?? chars);
+}
+
 /** The spellings of the live server's engine. */
 export function NativeSql(): NativeSql {
   const { id } = GetDialect();

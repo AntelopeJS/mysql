@@ -195,7 +195,7 @@ export function CanonicalNumber(value: Sql): Sql {
   });
 }
 
-export const JSON_NULL = sql`N'null'`;
+export const JSON_NULL = TextConstant(sql`N'null'`, "null");
 
 export function Member(document: Sql, ...path: readonly string[]): Sql {
   if (path.length === 0) {

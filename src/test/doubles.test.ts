@@ -27,8 +27,16 @@ const DOUBLES = [
 ];
 const LONG = DOUBLES[0];
 
-/** The doubles a dedup answers, which reads a negative zero as the 0 that `eq` finds equal to it. */
-const DEDUPED = DOUBLES.map((value) => (value === 0 ? 0 : value));
+const LEAST_NORMAL = 2.2250738585072014e-308;
+
+/**
+ * The doubles a dedup answers, which reads a negative zero as the 0 that `eq` finds equal to it. SQL
+ * Server computes with no subnormal, and reads one as 0.
+ */
+function Deduped(): number[] {
+  const least = OnSqlServer() ? LEAST_NORMAL : Number.MIN_VALUE;
+  return [...new Set(DOUBLES.map((value) => (value < least ? 0 : value)))];
+}
 
 /** A container of doubles, as each JSON column and undeclared object holds one. */
 interface Numbers {
@@ -262,7 +270,7 @@ describe("a double read back from JSON", function () {
       .run();
     expect(walked).to.deep.equal(Kept(DOUBLES));
     expect(group?.all).to.have.deep.members(Kept(DOUBLES));
-    expect(group?.distinct).to.have.deep.members(DEDUPED);
+    expect(group?.distinct).to.have.deep.members(Deduped());
     expect(nested?.ones).to.deep.equal(Kept(DOUBLES));
   });
 

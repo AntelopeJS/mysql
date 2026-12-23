@@ -5,8 +5,10 @@ import type {
   TargetedRows,
   WriteSyntax,
 } from "../write-types";
-import { type Sql, ident, join, sql } from "../../statement";
+import { Bind, type Sql, ident, join, sql } from "../../statement";
 import { ConstantRows, IsNull } from "./rows-source";
+import { LockName, WaitForLock } from "./session";
+import { SPELLING } from "./spelling";
 import { JSON_SYNTAX } from "./sql-json";
 
 const AND = sql` AND `;
@@ -165,6 +167,21 @@ function Insert(parts: InsertParts): Sql {
   );
 }
 
+/**
+ * How long a write waits for a row before it runs again. The server looks for a deadlock every five
+ * seconds, until it finds one. The setting ends with the statement.
+ */
+const GIVES_UP = sql`SET LOCK_TIMEOUT 250`;
+
+/** The writes of one table that run again go one after the other, and the server ends any other write they deadlock with. */
+const TURNS: WriteSyntax["turns"] = {
+  first: (rows, write) => sql`${GIVES_UP}; ${write(rows)}`,
+  again: (rows, write) => {
+    const name = LockName("turn", Bind(rows.table, SPELLING).sql);
+    return sql`SET DEADLOCK_PRIORITY HIGH; BEGIN TRANSACTION; ${WaitForLock(name, "Transaction")}; ${write(rows)}; COMMIT TRANSACTION`;
+  },
+};
+
 const CONFLICT: ConflictSyntax = {
   incoming: (column) => sql`${INCOMING}.${ident(column)}`,
   merged: (stored, incoming) =>
@@ -206,5 +223,6 @@ export const WRITES: WriteSyntax = {
     sql`UPDATE ${ident(alias)} SET ${set} FROM ${table} WHERE ${where}`,
   removeRows: ({ table, alias, where }) =>
     sql`DELETE ${ident(alias)} FROM ${table} WHERE ${where}`,
+  turns: TURNS,
   conflict: CONFLICT,
 };

@@ -15,6 +15,8 @@ import { Holds, Numeric } from "./readings";
 import { FIRST_OPERAND, RequireOperand, SECOND_OPERAND } from "./stage";
 import {
   CurrentValue,
+  type Lift,
+  LiftInto,
   type OrderTerm,
   ScanColumns,
   SortedTerms,
@@ -107,6 +109,13 @@ function CountOf(dialect: Dialect, bound: RowBound): Sql {
     : dialect.sql.scalar.bind.float(bound.count);
 }
 
+/** A bound the statement computes as a column beside the rows it bounds, where the engine would compute it for each. */
+function Held(bound: RowBound, lift: Lift | undefined): RowBound {
+  return bound.kind === "computed" && lift
+    ? { kind: "computed", count: lift(bound.count) }
+    : bound;
+}
+
 /** The numbered rows after `offset` and within `count` of them. */
 function RowRange(
   dialect: Dialect,
@@ -144,8 +153,16 @@ function Bounded(
     ? Walked(Prepare(relation, BOUND_BLOCKERS, context), inPlace, context)
     : Numbered(Prepare(relation, NUMBERING_BLOCKERS, context), context);
   numbered.relation.orderBy = [{ sql: numbered.rowNumber, descending: false }];
+  const lift = LiftInto(numbered.relation.joins, context.dialect, () =>
+    context.nextAlias(),
+  );
   numbered.relation.where.push(
-    RowRange(context.dialect, numbered.rowNumber, offset, count),
+    RowRange(
+      context.dialect,
+      numbered.rowNumber,
+      Held(offset, lift),
+      Held(count, lift),
+    ),
   );
   return numbered.relation;
 }

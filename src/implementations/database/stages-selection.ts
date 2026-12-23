@@ -7,7 +7,6 @@ import {
 
 import { Identity, type Sql, join, sql } from "../../statement";
 import { IsArray, IsJsonBacked } from "./types";
-import type { Dialect } from "../../dialect";
 import { StoredAs } from "./readings";
 import { DecodeValue } from "./value";
 import type { DecodingContext } from "./context";
@@ -47,6 +46,7 @@ import { Assert, IsString } from "./guards";
 import { ClassifyMember, IsList, StageOperand } from "./member";
 
 const COMMA = sql`, `;
+const AND = sql` AND `;
 const SINGLE_FIELD = 1;
 
 /**
@@ -230,16 +230,23 @@ function Row(parts: readonly Sql[]): Sql {
     : sql`(${join(parts, COMMA)})`;
 }
 
-/** Whether a row of columns equals one of several rows of values. */
+/** Whether a row of columns equals one of several rows of values, or nothing where the engine lists none. */
 function OneOf(
-  dialect: Dialect,
+  { context, parts }: KeySelection,
   columns: readonly Sql[],
   rows: readonly (readonly Sql[])[],
-): Sql {
-  const { oneOf } = dialect.sql.rows;
+): Sql | undefined {
+  const { oneOf } = context.dialect.sql.rows;
+  const isNative = parts.some(({ value }) => value.native || value.isNative);
   return oneOf
-    ? oneOf(columns, rows)
+    ? oneOf(columns, rows, isNative)
     : sql`${Row(columns)} IN (${join(rows.map(Row), COMMA)})`;
+}
+
+/** Whether every equality of one of several rows holds. */
+function AnyOf(rows: readonly (readonly Sql[])[]): Sql {
+  const matches = rows.map((equalities) => sql`(${join(equalities, AND)})`);
+  return sql`(${join(matches, sql` OR `)})`;
 }
 
 /**
@@ -272,7 +279,7 @@ function TupleEqualities(
  * of a value key, so a list of them is one such test per kind.
  */
 function EqualitySets(
-  dialect: Dialect,
+  selection: KeySelection,
   bounds: readonly (readonly Equality[])[],
 ): Sql {
   const byColumns = new Map<string, (readonly Equality[])[]>();
@@ -280,12 +287,18 @@ function EqualitySets(
     const columns = Identity(Row(bound.map((equality) => equality.column)));
     byColumns.set(columns, [...(byColumns.get(columns) ?? []), bound]);
   }
-  const sets = [...byColumns.values()].map((group) =>
-    OneOf(
-      dialect,
-      group[0].map((equality) => equality.column),
-      group.map((bound) => bound.map((equality) => equality.value)),
-    ),
+  const sets = [...byColumns.values()].map(
+    (group) =>
+      OneOf(
+        selection,
+        group[0].map((equality) => equality.column),
+        group.map((bound) => bound.map((equality) => equality.value)),
+      ) ??
+      AnyOf(
+        group.map((bound) =>
+          bound.map(({ column, value }) => sql`${column} = ${value}`),
+        ),
+      ),
   );
   return sets.length === SINGLE_FIELD
     ? sets[0]
@@ -302,20 +315,23 @@ function Matching(
 ): Sql {
   const parts = selection.parts;
   const dialect = selection.context.dialect;
-  if (!parts.some((part) => IsJsonBacked(part.value.type))) {
-    return OneOf(
-      dialect,
-      parts.map((part) => part.value.sql),
-      tuples.map((tuple) => tuple.map((operand) => operand.compared.sql)),
-    );
-  }
-  const matches = tuples.map((tuple) => {
-    const equalities = tuple.map((operand, position) =>
-      Compared(dialect, parts[position].value, operand.compared, "="),
-    );
-    return sql`(${join(equalities, sql` AND `)})`;
-  });
-  return sql`(${join(matches, sql` OR `)})`;
+  const listed = parts.some((part) => IsJsonBacked(part.value.type))
+    ? undefined
+    : OneOf(
+        selection,
+        parts.map((part) => part.value.sql),
+        tuples.map((tuple) => tuple.map((operand) => operand.compared.sql)),
+      );
+  return (
+    listed ??
+    AnyOf(
+      tuples.map((tuple) =>
+        tuple.map((operand, position) =>
+          Compared(dialect, parts[position].value, operand.compared, "="),
+        ),
+      ),
+    )
+  );
 }
 
 /**
@@ -339,10 +355,7 @@ function InList(
     return plain;
   }
   const present = parts.flatMap((part) => part.value.stored?.present ?? []);
-  return join(
-    [...present, EqualitySets(selection.context.dialect, bounds), plain],
-    sql` AND `,
-  );
+  return join([...present, EqualitySets(selection, bounds), plain], AND);
 }
 
 /**

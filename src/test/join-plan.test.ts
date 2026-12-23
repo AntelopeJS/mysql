@@ -273,14 +273,15 @@ function OnEngine(answers: ByEngine): string {
  * The books' access where no index serves the condition. MySQL hash joins the instance's range.
  * MariaDB, whose join buffer would compute the books' side once per pair of rows, computes it once
  * per book into a derived table of identities, joins that through the buffer, and reads each
- * matched book by its primary key. SQLite builds an index over the books for the statement.
+ * matched book by its primary key. SQLite builds an index over the books for the statement. SQL
+ * Server hashes the books, merges them sorted, or spools them.
  */
 const UNINDEXED: ByEngine = {
   mysql: "range PRIMARY buffered",
   mariadb: "derived ALL null buffered, eq_ref PRIMARY",
   postgres: "Hash Join",
   sqlite: "automatic index",
-  sqlserver: "",
+  sqlserver: "read once",
 };
 
 /** The access of books a join hashes, wherever in the plan they are read. */
@@ -289,7 +290,7 @@ const HASHED: ByEngine = {
   mariadb: "derived ALL null buffered",
   postgres: "Hash Join",
   sqlite: "automatic index",
-  sqlserver: "",
+  sqlserver: "read once",
 };
 
 async function Pairs(
@@ -409,7 +410,7 @@ describe("a join against a table read whole", function () {
         mysql: "ref titleFr",
         postgres: "Hash Join",
         sqlite: "automatic index",
-        sqlserver: "",
+        sqlserver: "titleFr",
       }),
     );
     expect(await Pairs("indexed", CONDITIONS.title)).to.deep.equal(EXPECTED);
@@ -421,7 +422,7 @@ describe("a join against a table read whole", function () {
         mysql: "ref_or_null titleFr",
         postgres: "Hash Join",
         sqlite: "automatic index",
-        sqlserver: "",
+        sqlserver: "read once",
       }),
     );
     expect(await Pairs("indexed", CONDITIONS.fallback)).to.deep.equal(

@@ -1,67 +1,108 @@
+import { type CharSet, Complement, SPACES } from "./char-set";
 import type { RegexSyntax } from "../sql-types";
 import { sql } from "../../statement";
 
-/** The white space of JavaScript, of which the server's `\s` holds the part in ASCII. */
-const SPACES =
-  "\\t-\\r \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}";
+const HEX = 16;
+
+function Spelled(set: CharSet): string {
+  return set
+    .map(
+      ([low, high]) => `\\x{${low.toString(HEX)}}-\\x{${high.toString(HEX)}}`,
+    )
+    .join("");
+}
+
+/** The characters past the first 65,536, which JavaScript reads as two. */
+const ASTRAL = "\\x{10000}-\\x{10ffff}";
+
+/** The white space of JavaScript, of which the server's `\s` holds the part in ASCII, and all else. */
+const SPACE = Spelled(SPACES);
+const NOT_SPACE = `${Spelled(Complement(SPACES))}${ASTRAL}`;
 
 const ANY = "\\x{0}-\\x{10ffff}";
 
-/** What JavaScript and the server read apart, outside a class: `.`, a class of nothing, and a named group. */
-const TOKENS = /\\u([0-9a-fA-F]{4})|\\([^])|\[\^?\]|\[\^?|\]|\.|\(\?<(?![=!])/g;
+/** What JavaScript and the server read apart: an escape, a class, `.`, and a named group. */
+const TOKENS =
+  /\\u[0-9a-fA-F]{4}|\\[^]|\[(\^?)((?:\\[^]|[^\]\\])*)\]|\.|\(\?<(?![=!])/g;
 
-const OUTSIDE: ReadonlyMap<string, string> = new Map([
-  [".", "[^\\n\\r\\x{2028}\\x{2029}]"],
-  ["[]", `[^${ANY}]`],
-  ["[^]", `[${ANY}]`],
-  ["(?<", "(?P<"],
-]);
+/** A character, an escape or a hyphen between the brackets of a class. */
+const MEMBER = /\\u[0-9a-fA-F]{4}|\\[^]|[^]/g;
 
-function Escaped(char: string, isInClass: boolean): string {
-  switch (char) {
-    case "/":
-      return char;
-    case "s":
-      return isInClass ? SPACES : `[${SPACES}]`;
-    case "S":
-      return isInClass ? "\\S" : `[^${SPACES}]`;
+/** An escape that stands for many characters, which no range starts or ends with. */
+const MANY = /^\\[dDwWsS]$/;
+
+function Unit(escape: string): string {
+  return `\\x{${escape.slice(2)}}`;
+}
+
+/** A member of a class as the server reads it, whose brackets and hyphens stand for themselves. */
+function Member(text: string): string {
+  switch (text) {
+    case "\\s":
+      return SPACE;
+    case "\\S":
+      return NOT_SPACE;
+    case "\\b":
+      return "\\x{8}";
+    case "\\/":
+      return "/";
+    case "-":
+    case "[":
+      return `\\${text}`;
     default:
-      return `\\${char}`;
+      return text.startsWith("\\u") ? Unit(text) : text;
   }
+}
+
+/** A hyphen beside an escape that stands for many characters is a hyphen, and any other between two members a range. */
+function Class(isNegated: boolean, body: string): string {
+  const members = body.match(MEMBER) ?? [];
+  const read: string[] = [];
+  for (let at = 0; at < members.length; at += 1) {
+    const [low, hyphen, high] = members.slice(at, at + 3);
+    read.push(Member(low));
+    if (hyphen === "-" && high !== undefined) {
+      const isRange = !MANY.test(low) && !MANY.test(high);
+      read.push(isRange ? "-" : Member("-"), Member(high));
+      at += 2;
+    }
+  }
+  if (read.length === 0) {
+    return isNegated ? `[${ANY}]` : `[^${ANY}]`;
+  }
+  return `[${isNegated ? "^" : ""}${read.join("")}]`;
 }
 
 /** A JavaScript pattern as RE2 reads it, whose library the server runs. */
 function TranslatePattern(pattern: string): string {
-  let isInClass = false;
   return pattern.replace(
     TOKENS,
-    (token: string, unit?: string, escaped?: string) => {
-      if (unit !== undefined) {
-        return `\\x{${unit}}`;
+    (token: string, negation?: string, body?: string) => {
+      if (body !== undefined) {
+        return Class(negation === "^", body);
       }
-      if (escaped !== undefined) {
-        return Escaped(escaped, isInClass);
+      switch (token) {
+        case ".":
+          return "[^\\n\\r\\x{2028}\\x{2029}]";
+        case "(?<":
+          return "(?P<";
+        case "\\s":
+          return `[${SPACE}]`;
+        case "\\S":
+          return `[^${SPACE}]`;
+        case "\\/":
+          return "/";
+        default:
+          return token.startsWith("\\u") ? Unit(token) : token;
       }
-      const spelled = isInClass ? undefined : OUTSIDE.get(token);
-      if (spelled !== undefined) {
-        return spelled;
-      }
-      if (isInClass && token.endsWith("]")) {
-        isInClass = false;
-        return token.replace("[", "\\[");
-      }
-      if (isInClass || !token.startsWith("[")) {
-        return token.replace("[", "\\[");
-      }
-      isInClass = true;
-      return token;
     },
   );
 }
 
-/** Regular expressions, which SQL Server 2025 has in a database of compatibility level 170. */
+/** Regular expressions, which SQL Server 2025 has in a database of compatibility level 170. It takes no pattern of any length. */
 export const REGEXP: RegexSyntax = {
   matchesRendering: true,
   translate: TranslatePattern,
-  matches: (text, pattern) => sql`REGEXP_LIKE(${text}, ${pattern})`,
+  matches: (text, pattern) =>
+    sql`REGEXP_LIKE(${text}, CAST(${pattern} AS nvarchar(4000)))`,
 };

@@ -1,16 +1,19 @@
-import { type Sql, sql } from "../../statement";
+import { type Sql, int, sql } from "../../statement";
 import { BINARY } from "./text";
 
 /** A value as `JSON.stringify` writes it where its column reads it back from the text. */
 type Carried = string | number | boolean | null;
 
 /** A value a statement binds, as one of many in a bound list holds it, and the type it is read back as. */
-interface Constant {
+export interface Constant {
   readonly type: Sql;
   readonly carried: Carried;
 }
 
+/** The longest text SQL Server holds outside `max`, in UTF-16 units; a column of `max` finds no row by an index. */
+const SIZED_TEXT = 4000;
 const TEXT = sql`nvarchar(max) ${BINARY}`;
+const SHORT_TEXT = sql`nvarchar(${int(SIZED_TEXT)}) ${BINARY}`;
 const FLOAT = sql`float`;
 const BOOLEAN = sql`bit`;
 const INSTANT = sql`datetime2(3)`;
@@ -28,13 +31,24 @@ export function ConstantOf(value: Sql): Constant | undefined {
 }
 
 export function TextConstant(bound: Sql, text: string): Sql {
-  return Recorded(bound, { type: TEXT, carried: text });
+  const type = text.length > SIZED_TEXT ? TEXT : SHORT_TEXT;
+  return Recorded(bound, { type, carried: text });
 }
 
-/** JSON carries neither a sign of zero nor a number that is not finite, which are bound alone. */
+export function IsText({ type }: Constant): boolean {
+  return type === TEXT || type === SHORT_TEXT;
+}
+
+/** The type of a text no longer than any of them. */
+export function WiderOf(left: Constant, right: Constant): Constant {
+  return left.type === SHORT_TEXT ? right : left;
+}
+
+/** `JSON.stringify` drops the sign of a zero, which goes as text; JSON carries no number that is not finite. */
 export function FloatConstant(bound: Sql, value: number): Sql {
-  return Number.isFinite(value) && !Object.is(value, -0)
-    ? Recorded(bound, { type: FLOAT, carried: value })
+  const carried = Object.is(value, -0) ? "-0" : value;
+  return Number.isFinite(value)
+    ? Recorded(bound, { type: FLOAT, carried })
     : bound;
 }
 

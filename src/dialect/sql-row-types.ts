@@ -119,12 +119,15 @@ export interface RowSyntax {
   readonly lock: LockSyntax;
   /**
    * Whether `columns` equal one of `rows`, each a value per column, on an engine that takes no
-   * `(a, b) IN ((…), (…))` or few arguments; absent where that is how it is spelled.
+   * `(a, b) IN ((…), (…))` or few arguments; absent where that is how it is spelled. It answers
+   * nothing where one equality after the other is the only way. `isNative` says that the columns
+   * compare as their database compares them.
    */
   readonly oneOf?: (
     columns: readonly Sql[],
     rows: readonly (readonly Sql[])[],
-  ) => Sql;
+    isNative: boolean,
+  ) => Sql | undefined;
   /**
    * Brings in a subselect that answers at most one row, correlated to the row it is read for, at
    * `alias`; `column` is the one column it selects. A row it answers nothing for reads SQL NULL.

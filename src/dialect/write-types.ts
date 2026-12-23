@@ -81,10 +81,10 @@ export interface ConflictSyntax {
  * each other.
  */
 interface TurnSyntax {
-  /** The rows, for a statement that fails as a lock wait soon after another writer holds it up. */
-  readonly first: (rows: TargetedRows) => TargetedRows;
-  /** The rows, for a statement that locks them all in the order of their key, then changes them. */
-  readonly again: (rows: TargetedRows) => TargetedRows;
+  /** The write as one that fails as a lock wait soon after another writer holds it up. */
+  first(rows: TargetedRows, write: (rows: TargetedRows) => Sql): Sql;
+  /** The write as one that does not meet the others that run again in a deadlock. */
+  again(rows: TargetedRows, write: (rows: TargetedRows) => Sql): Sql;
 }
 
 /** How an engine changes the rows a read of the same table selects. */

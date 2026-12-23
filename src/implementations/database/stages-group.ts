@@ -1,7 +1,6 @@
 import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
-import type { Dialect } from "../../dialect";
 import type { Sql } from "../../statement";
 import { IsOpaque, type SqlType } from "./types";
 import { type Compiled, LeavesOf, OverMembers } from "./sql";
@@ -50,22 +49,19 @@ const SPLITS_ZERO_BESIDE: ReadonlySet<SqlType["kind"]> = new Set([
 ]);
 
 /**
- * The parts of the group key as the `GROUP BY` compares them, with a negative zero read as 0
- * wherever an engine would keep it apart: an opaque JSON part, whose text MariaDB groups as is, and
- * a declared number beside a text or JSON part, which MySQL groups by sign. Any other part stays
- * bare, so a key of declared numbers, booleans and timestamps is still one an index can serve.
+ * Whether an engine would keep a negative zero of a part of the group key apart from 0: an opaque
+ * JSON part, whose text MariaDB groups as is, and a declared number beside a text or JSON part, which
+ * MySQL groups by sign. The `GROUP BY` reads such a part as 0, and any other bare, so a key of
+ * declared numbers, booleans and timestamps is still one an index can serve.
  */
-function GroupTerms(
-  dialect: Dialect,
+function SplitsZero(
   members: readonly IndexedMember[],
-): Compiled[] {
+): (part: Compiled) => boolean {
   const values = members.flatMap(({ value }) => LeavesOf(value));
-  const mixed = values.some(({ type }) => SPLITS_ZERO_BESIDE.has(type.kind));
-  return values.map((value) =>
-    IsOpaque(value.type) || (mixed && values.length > 1)
-      ? Deduplicable(dialect, value)
-      : value,
-  );
+  const isMixed =
+    values.length > 1 &&
+    values.some(({ type }) => SPLITS_ZERO_BESIDE.has(type.kind));
+  return ({ type }) => IsOpaque(type) || isMixed;
 }
 
 /** Each value the key is built from, read another way. */
@@ -124,19 +120,25 @@ const GroupStage: PipelineStage = (relation, stage, context) => {
     context.nextAlias(),
   );
   const read = IndexColumns(prepared, name);
+  const splits = SplitsZero(read);
+  const whole = (part: Compiled) => Deduplicable(context.dialect, part);
+  const term = (part: Compiled) => (splits(part) ? whole(part) : part);
   const columns = lift
-    ? OverKey(read, ({ sql: value, type }) => ({ sql: lift(value), type }))
+    ? OverKey(read, (part) => ({ sql: lift(term(part).sql), type: part.type }))
     : read;
-  const parts = OverKey(columns, (part) => Deduplicable(context.dialect, part));
-  const aggregated = OverKey(parts, ({ sql: term, type }) => ({
-    sql: rows.termOfGroup(term),
+  const parts = OverKey(columns, (part) =>
+    lift && splits(part) ? part : whole(part),
+  );
+  const aggregated = OverKey(parts, ({ sql: part, type }) => ({
+    sql: rows.termOfGroup(part),
     type,
   }));
   const value = context.groupKey(
     GroupValue(parts, context),
     GroupValue(rows.aggregatesGroupTerms ? aggregated : parts, context),
   );
-  prepared.groupBy.push(...GroupTerms(context.dialect, columns));
+  const leaves = columns.flatMap(({ value: part }) => LeavesOf(part));
+  prepared.groupBy.push(...(lift ? leaves : leaves.map(term)));
   const joins: Sql[] = [];
   const mapped = context.mappingGroup(value, () =>
     DecodeFunction(mapper, context, [

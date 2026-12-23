@@ -168,7 +168,10 @@ const ON_KEY = join(
   sql` AND `,
 );
 
-/** The trigger of each operation, from its first statement to its end; each logs every row of its statement at once. */
+/**
+ * The trigger of each operation, from its first statement to its end. Each logs every row of its
+ * statement at once, in the order of their keys: the server keeps them in none of its own.
+ */
 function Bodies(
   table: string,
   columns: readonly CapturedColumn[],
@@ -183,7 +186,7 @@ function Bodies(
     const values = images.map(([, image]) => image);
     return {
       operation,
-      body: sql`BEGIN SET NOCOUNT ON; IF SESSION_CONTEXT(${MOVING}) IS NOT NULL RETURN; INSERT INTO ${LOG} (${join([TABLE, INSTANCE, OPERATION, ...named], COMMA)}) SELECT ${join([lit(table), sql`${row}.${ident(INSTANCE_COLUMN)}`, lit(operation), ...values], COMMA)} FROM ${from}; END`,
+      body: sql`BEGIN SET NOCOUNT ON; IF SESSION_CONTEXT(${MOVING}) IS NOT NULL RETURN; INSERT INTO ${LOG} (${join([TABLE, INSTANCE, OPERATION, ...named], COMMA)}) SELECT ${join([lit(table), sql`${row}.${ident(INSTANCE_COLUMN)}`, lit(operation), ...values], COMMA)} FROM ${from} ORDER BY ${row}.${ident(INSTANCE_COLUMN)}, ${row}.${ident(ID_COLUMN)}; END`,
     };
   };
   const before = [OLD_IMAGE, Image(OLD, columns)] as const;

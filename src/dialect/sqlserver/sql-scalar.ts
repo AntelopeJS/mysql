@@ -8,6 +8,7 @@ import type {
 import { type Sql, int, join, param, sql } from "../../statement";
 import {
   BooleanConstant,
+  ConstantOf,
   FloatConstant,
   InstantConstant,
   TextConstant,
@@ -18,7 +19,8 @@ import { LOGIC } from "./logic";
 import { JsonConstant } from "./sql-json-read";
 import { NumberText } from "./sql-numbers";
 import { IsoText } from "./sql-time";
-import { BINARY, Characters, WholeText } from "./text";
+import { BINARY, Characters, TextSize, WholeText } from "./text";
+import { IsString } from "../../implementations/database/guards";
 
 /** The text of each kind, as JavaScript writes it. */
 const TEXTS: Record<ScalarKind, (value: Sql) => Sql> = {
@@ -114,17 +116,13 @@ function ParseNumber(text: Sql): Sql {
   return sql`(CASE WHEN ${text} LIKE N'%[0-9]%' AND ${text} NOT LIKE N'%[^-+.0-9eE ]%' THEN TRY_CAST(${text} AS float) END)`;
 }
 
+/** Null where either of the two is, which the server's own aggregates leave out. */
 function Larger(left: Sql, right: Sql): Sql {
-  return sql`(CASE WHEN ${left} >= ${right} THEN ${left} WHEN ${left} < ${right} THEN ${right} END)`;
+  return sql`(SELECT CASE WHEN r.[a] >= r.[b] THEN r.[a] WHEN r.[a] < r.[b] THEN r.[b] END FROM ${HeldRow({ a: left, b: right })} AS r)`;
 }
 
 function Smaller(left: Sql, right: Sql): Sql {
-  return sql`(CASE WHEN ${left} <= ${right} THEN ${left} WHEN ${left} > ${right} THEN ${right} END)`;
-}
-
-/** The byte lengths are compared after the texts, whose equality an index over them serves. */
-function SameText(left: Sql, right: Sql): Sql {
-  return sql`(${left} = ${right} AND DATALENGTH(${left}) = DATALENGTH(${right}))`;
+  return sql`(SELECT CASE WHEN r.[a] <= r.[b] THEN r.[a] WHEN r.[a] > r.[b] THEN r.[b] END FROM ${HeldRow({ a: left, b: right })} AS r)`;
 }
 
 /** The type `ISNULL` gives its answer, which is that of its first operand. */
@@ -133,6 +131,13 @@ const WIDEST: Record<Exclude<ScalarKind, "text">, Sql> = {
   bool: sql`bit`,
   timestamp: sql`datetime2(7)`,
 };
+
+/** A constant stays one, so a list of them is still one argument. */
+function Left(text: Sql, width: number): Sql {
+  const cut = sql`CAST(${text} AS nvarchar(${int(width)}))`;
+  const carried = ConstantOf(text)?.carried;
+  return IsString(carried) ? TextConstant(cut, carried.slice(0, width)) : cut;
+}
 
 export const SCALAR: ScalarSyntax = {
   cast: (value, kind, from) => CASTS[kind](value, from),
@@ -144,7 +149,7 @@ export const SCALAR: ScalarSyntax = {
     sql`(CASE WHEN ${value} = 0 THEN 0e0 ELSE ${value} END)`,
   documentFloat: (value) => value,
   exactText: (value) => sql`(${value} ${BINARY})`,
-  sameText: SameText,
+  textSize: TextSize,
   orElse: (value, other, kind) => {
     const whole =
       kind === "json" || kind === "text"
@@ -161,7 +166,7 @@ export const SCALAR: ScalarSyntax = {
   lower: (text) => sql`LOWER(${text})`,
   concat: ([first, ...rest]) =>
     sql`(${join([WholeText(first), ...rest], sql` + `)})`,
-  left: (text, width) => sql`CAST(${text} AS nvarchar(${int(width)}))`,
+  left: Left,
   logic: LOGIC,
   int32: INT32,
   regex: LIKE,

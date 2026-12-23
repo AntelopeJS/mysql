@@ -1,5 +1,6 @@
 import type { BoundClauses, RowBounds, RowSyntax } from "../sql-row-types";
 import { HeldRow } from "./held-row";
+import { AmongConstants } from "./rows-source";
 import { type Sql, ident, join, param, sql } from "../../statement";
 
 const HELD = ident("value");
@@ -14,9 +15,9 @@ function AnyOrder(distinct: boolean): Sql {
   return distinct ? sql`ORDER BY 1` : sql`ORDER BY (SELECT NULL)`;
 }
 
-/** `TOP` bounds a select whether it sorts or not. `OFFSET` belongs to an `ORDER BY`, which a derived table takes only with one of the two. */
+/** `TOP` bounds a select whether it sorts or not, and to no row too, which `FETCH` refuses. `OFFSET` belongs to an `ORDER BY`, which a derived table takes only with one of the two. */
 function Limit({ count, offset, ordered, distinct }: RowBounds): BoundClauses {
-  if (offset === undefined) {
+  if (offset === undefined || count === 0) {
     if (count !== undefined) {
       return { head: sql`TOP (${Count(count)})` };
     }
@@ -44,27 +45,24 @@ function Applied(select: Sql, alias: string, column: string) {
   };
 }
 
-const AND = sql` AND `;
-
-/** One equality per column and row. The server looks each row of them up in an index the columns lead. */
+/**
+ * A column of another owner compares by its collation, which a list read out of an argument does not
+ * take, and by its type, which each value is converted to.
+ */
 function OneOf(
   columns: readonly Sql[],
   rows: readonly (readonly Sql[])[],
-): Sql {
-  if (columns.length === 1) {
-    return sql`${columns[0]} IN (${join(
-      rows.map(([value]) => value),
-      sql`, `,
-    )})`;
+  isNative: boolean,
+): Sql | undefined {
+  if (!isNative) {
+    return rows.length === 1 ? undefined : AmongConstants(columns, rows);
   }
-  const tests = rows.map(
-    (values) =>
-      sql`(${join(
-        values.map((value, index) => sql`${columns[index]} = ${value}`),
-        AND,
-      )})`,
-  );
-  return sql`(${join(tests, sql` OR `)})`;
+  return columns.length === 1
+    ? sql`${columns[0]} IN (${join(
+        rows.map(([value]) => value),
+        sql`, `,
+      )})`
+    : undefined;
 }
 
 /** SQL Server picks between loop, hash and merge joins, and reads the outer row in a derived table. */

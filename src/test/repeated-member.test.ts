@@ -3,7 +3,7 @@ import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect } from "../connection";
-import { ListsShallowOnly } from "./native-sql";
+import { ListsShallowOnly, OnSqlServer } from "./native-sql";
 import { ident, param, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Run, StoredTable } from "./tables";
@@ -80,8 +80,31 @@ const FIRST: Filtered = {
   unequalG: IDS,
 };
 
-/** What each read answers, as `docs/mariadb-repeated-keys.md` and `docs/sqlite.md` state it. */
-const EXPECTED: Readonly<Record<"mysql" | "mariadb" | "sqlite", Reads>> = {
+/** A filter reads the first member the object spells without an escape. */
+const FIRST_UNESCAPED: Filtered = {
+  ...FIRST,
+  equalsX: ["escapedLast", "plain"],
+};
+
+/** What each read answers, as `docs/mariadb-repeated-keys.md`, `docs/sqlite.md` and `docs/sqlserver.md` state it. */
+const EXPECTED: Readonly<
+  Record<"mysql" | "mariadb" | "sqlite" | "sqlserver", Reads>
+> = {
+  sqlserver: {
+    member: { plain: "x", escapedFirst: "x", escapedLast: "x" },
+    merged: { plain: "x", escapedFirst: "x", escapedLast: "x" },
+    keys: {
+      plain: ["é", "é"],
+      escapedFirst: ["é", "é"],
+      escapedLast: ["é", "é"],
+    },
+    values: ["x", "g"],
+    indexedG: [],
+    filtered: { bare: FIRST_UNESCAPED, indexed: FIRST },
+    joined: { g: [], x: IDS },
+    equalsObject: [],
+    distinctObjects: 3,
+  },
   sqlite: {
     member: { plain: "x", escapedFirst: "x", escapedLast: "x" },
     merged: { plain: "g", escapedFirst: "g", escapedLast: "g" },
@@ -256,7 +279,9 @@ describe("an object that names one key twice", function () {
   it("reads each member as the engine's page of the docs states", async () => {
     const { id } = GetDialect();
     const expected =
-      EXPECTED[id === "mariadb" || id === "sqlite" ? id : "mysql"];
+      EXPECTED[
+        id === "mariadb" || id === "sqlite" || id === "sqlserver" ? id : "mysql"
+      ];
     const rows = await Table("bare")
       .orderBy("_id")
       .map((row) => ({
@@ -294,7 +319,7 @@ describe("an object that names one key twice", function () {
     }).to.deep.equal({ ...expected, values: IDS.map(() => expected.values) });
   });
 
-  it("pairs whole objects by their text on MariaDB 11.8 and as MySQL does on 12.3", async () => {
+  it("pairs whole objects by their text on MariaDB 11.8 and SQL Server, and as MySQL does on MariaDB 12.3", async () => {
     const pairs = await Table("bare")
       .joinInner(
         Table("bare"),
@@ -305,10 +330,10 @@ describe("an object that names one key twice", function () {
     const groups = await Table("bare")
       .group("o", (stream) => stream.count())
       .run();
-    const sameTextOnly = await ListsShallowOnly();
+    const sameTextOnly = OnSqlServer() || (await ListsShallowOnly());
     expect({ pairs: pairs.length, groups: groups.length }).to.deep.equal({
       pairs: sameTextOnly ? IDS.length : IDS.length * IDS.length,
-      groups: GetDialect().id === "mariadb" ? IDS.length : 1,
+      groups: OnSqlServer() || GetDialect().id === "mariadb" ? IDS.length : 1,
     });
   });
 
@@ -319,7 +344,7 @@ describe("an object that names one key twice", function () {
     expect(await KeysAfterMerges()).to.deep.equal(["_id", 'a"b', "b", "c"]);
   });
 
-  it("writes back the last member, once, where an update merges the object", async () => {
+  it("writes back the last member, once, where an update merges the object, and every member on SQL Server", async () => {
     await Table("bare")
       .update((row) => ({ o: row.key("o").merge({ k: "1" }) }))
       .run();
@@ -328,7 +353,7 @@ describe("an object that names one key twice", function () {
       .map((row) => row.key("o").values())
       .run();
     expect(rows.map((values) => [...values].sort())).to.deep.equal(
-      IDS.map(() => ["1", "g"]),
+      IDS.map(() => (OnSqlServer() ? ["1", "g", "x"] : ["1", "g"])),
     );
   });
 

@@ -26,7 +26,7 @@ function Names(names: readonly string[]): Sql {
 
 /** The names a select answers under `n`, in the order of `o`, as the text of a JSON list. */
 function NameList(query: Sql): Sql {
-  return sql`(SELECT N'[' + COALESCE(STRING_AGG(N'"' + STRING_ESCAPE(CAST(l.n AS nvarchar(max)), 'json') + N'"', N',') WITHIN GROUP (ORDER BY l.o), N'') + N']' FROM (${query}) AS l)`;
+  return sql`(SELECT N'[' + ISNULL(STRING_AGG(N'"' + STRING_ESCAPE(CAST(l.n AS nvarchar(max)), 'json') + N'"', N',') WITHIN GROUP (ORDER BY l.o), N'') + N']' FROM (${query}) AS l)`;
 }
 
 const OBJECT = sql`QUOTENAME(s.name) + N'.' + QUOTENAME(o.name)`;
@@ -35,9 +35,10 @@ function MayDo(permission: Sql): Sql {
   return sql`HAS_PERMS_BY_NAME(${OBJECT}, 'OBJECT', ${permission})`;
 }
 
-/** The columns of a relation the account may do something with, and how many it has. */
+/** How many columns of a relation the account may do something with. An aggregate mixes no column of its own with one from outside. */
 function MayDoOver(permission: Sql): Sql {
-  return sql`(SELECT SUM(HAS_PERMS_BY_NAME(${OBJECT}, 'OBJECT', ${permission}, c.name, 'COLUMN')) FROM sys.columns AS c WHERE c.object_id = o.object_id)`;
+  const may = sql`HAS_PERMS_BY_NAME(${OBJECT}, 'OBJECT', ${permission}, c.name, 'COLUMN')`;
+  return sql`(SELECT SUM(a.may) FROM sys.columns AS c CROSS APPLY (SELECT ${may} AS may) AS a WHERE c.object_id = o.object_id)`;
 }
 
 /** What the account may do with a relation, however the privileges reached it, as {@link ParseAccess} reads it. */
@@ -147,7 +148,6 @@ function NativeType(dataType: string, row: Row): string {
 function ParseColumn(row: Row): CatalogColumn {
   const dataType = Text(row, "data_type").toLowerCase();
   const collation = OptionalText(row, "collation");
-  const defaultExpression = OptionalText(row, "default_value");
   return {
     name: Text(row, "name"),
     native: NativeType(dataType, row),
@@ -156,8 +156,8 @@ function ParseColumn(row: Row): CatalogColumn {
     compared: [dataType, collation].filter(IsString).join(" "),
     element: null,
     notNull: !Flag(row, "nullable"),
-    hasDefault: defaultExpression !== null,
-    defaultExpression,
+    hasDefault: Flag(row, "has_default"),
+    defaultExpression: OptionalText(row, "default_value"),
     generated: Flag(row, "generated"),
     identity: Flag(row, "is_identity") ? "always" : null,
     comment: OptionalText(row, "comment"),
@@ -214,7 +214,8 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
   columns: (schema, table) =>
     sql`SELECT c.name AS name, CASE WHEN t.is_assembly_type = 1 THEN t.name ELSE COALESCE(TYPE_NAME(c.system_type_id), t.name) END AS data_type,
       c.max_length AS max_length, c.precision AS precision, c.scale AS scale, c.collation_name AS collation,
-      c.is_nullable AS nullable, c.is_identity AS is_identity, d.definition AS default_value,
+      c.is_nullable AS nullable, c.is_identity AS is_identity,
+      CASE WHEN c.default_object_id <> 0 THEN 1 ELSE 0 END AS has_default, d.definition AS default_value,
       CASE WHEN c.is_computed = 1 OR c.generated_always_type > 0 OR TYPE_NAME(c.system_type_id) = 'timestamp' THEN 1 ELSE 0 END AS generated,
       ${CommentOn(sql`c.object_id`, sql`c.column_id`)} AS comment
     FROM sys.columns AS c

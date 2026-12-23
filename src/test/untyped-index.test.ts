@@ -4,13 +4,13 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnMysql, OnSqlite, PerFamily } from "./native-sql";
+import { OnMysql, OnSqlServer, OnSqlite, PerFamily } from "./native-sql";
 import { IndexesRead, IndexName } from "./plans";
 import { Analyze } from "./tables";
 
 const SCHEMA_ID = "untyped_index";
 const INSTANCE = "one";
-const FILLER_ROWS = 600;
+const FILLER_ROWS = 3000;
 
 type Stored =
   | string
@@ -325,7 +325,7 @@ describe("a unique index over a value of no declared type", function () {
     expect(Ids(await Unique().run())).to.include("absent2");
   });
 
-  it("takes a second null on MySQL and MariaDB, and refuses it on PostgreSQL and SQLite, whose index holds a JSON null", async () => {
+  it("takes a second null on MySQL, MariaDB and SQL Server, and refuses it on PostgreSQL and SQLite, whose index holds a JSON null", async () => {
     const failure = await Unique()
       .insert({ _id: "null2", sku: null })
       .run()
@@ -333,6 +333,6 @@ describe("a unique index over a value of no declared type", function () {
         () => undefined,
         (err: unknown) => err,
       );
-    expect(IsDuplicateKeyError(failure)).to.equal(!OnMysql());
+    expect(IsDuplicateKeyError(failure)).to.equal(!OnMysql() && !OnSqlServer());
   });
 });

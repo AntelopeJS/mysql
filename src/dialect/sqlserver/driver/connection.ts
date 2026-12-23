@@ -1,6 +1,6 @@
 import type { HeldConnection, Row, RowStream } from "../../../driver";
 import { Bind, type Bound, type Sql } from "../../../statement";
-import { ServerNumberOf } from "../errors";
+import { DEADLOCK_VICTIM, ServerNumberOf } from "../errors";
 import { SPELLING } from "../spelling";
 import type { Client } from "./client";
 import { type Answer, RequestedRows, Run } from "./requests";
@@ -34,19 +34,25 @@ const ROLLBACK: Bound = {
   args: [],
 };
 
-/** The server refuses a snapshot of a table whose definition changed after the snapshot began. */
-const REDEFINED = 3961;
-const MOST_SNAPSHOTS = 5;
+/**
+ * What the server fails a statement with for a table that convergence is changing: a snapshot older
+ * than its definition, and a wait for its definition that closes a circle with the build of an index.
+ */
+const UNSETTLED: ReadonlySet<number | undefined> = new Set([
+  3961,
+  DEADLOCK_VICTIM,
+]);
+const MOST_ATTEMPTS = 5;
 
-/** Runs a read again while a table it reads is being changed by convergence. */
-async function OfSettledTables<T>(read: () => Promise<T>): Promise<T> {
-  for (let left = MOST_SNAPSHOTS; ; left -= 1) {
+/** Runs a read again that the server ended while a table was being changed. */
+async function OnSettledTables<T>(run: () => Promise<T>): Promise<T> {
+  for (let left = MOST_ATTEMPTS; ; left -= 1) {
     try {
-      return await read();
+      return await run();
     } catch (error) {
-      const isRedefined =
-        error instanceof Error && ServerNumberOf(error) === REDEFINED;
-      if (left === 1 || !isRedefined) {
+      const isUnsettled =
+        error instanceof Error && UNSETTLED.has(ServerNumberOf(error));
+      if (left === 1 || !isUnsettled) {
         throw error;
       }
     }
@@ -76,15 +82,14 @@ export class SqlServerConnection implements HeldConnection {
   public async read(statement: Sql): Promise<Row[]> {
     const bound = Bind(statement, SPELLING);
     const { rows } = READS.test(bound.sql)
-      ? await OfSettledTables(() => this.#run(this.#snapshot(bound)))
+      ? await this.#reading(() => this.#run(this.#snapshot(bound)))
       : await this.#changing(this.#run(bound));
     return rows;
   }
 
   public async write(statement: Sql): Promise<number> {
-    const { count } = await this.#changing(
-      this.#run(Bind(statement, SPELLING)),
-    );
+    const bound = Bind(statement, SPELLING);
+    const { count } = await this.#changing(this.#run(bound));
     return count;
   }
 
@@ -124,7 +129,7 @@ export class SqlServerConnection implements HeldConnection {
   public async stream(statement: Sql, batchSize: number): Promise<RowStream> {
     const bound = this.#snapshot(Bind(statement, SPELLING));
     try {
-      const rows = await OfSettledTables(async () => {
+      const rows = await this.#reading(async () => {
         const asked = new RequestedRows(this.client.native, bound, batchSize);
         await asked.open();
         return asked;
@@ -164,6 +169,11 @@ export class SqlServerConnection implements HeldConnection {
         }
       },
     };
+  }
+
+  /** Runs a read, again where it was one transaction by itself and a table it reads was being changed. */
+  #reading<T>(run: () => Promise<T>): Promise<T> {
+    return this.#isInTransaction ? run() : OnSettledTables(run);
   }
 
   /** The read as of one moment, where it is the only statement of its transaction. */

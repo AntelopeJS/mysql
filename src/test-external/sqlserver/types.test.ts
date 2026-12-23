@@ -107,7 +107,7 @@ const CASES: ReadonlyMap<string, TypeCase> = new Map(
       declared: "number",
       read: Math.fround(0.1),
     },
-    double: {
+    precise: {
       native: "float",
       written: "0.1e0",
       declared: "number",

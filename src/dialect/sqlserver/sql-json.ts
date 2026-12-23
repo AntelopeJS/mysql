@@ -5,9 +5,11 @@ import type {
   Walk,
   WalkKind,
 } from "../sql-types";
+import { IsString } from "../../implementations/database/guards";
 import type { Ordering } from "../../implementations/database/json";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
-import { TextConstant } from "./constants";
+import { ConstantOf, TextConstant } from "./constants";
+import { IsNull } from "./rows-source";
 import { HeldRow } from "./held-row";
 import { KEY_COLUMNS } from "./sql-key-columns";
 import { MayBeEscaped } from "./spelled-keys";
@@ -18,6 +20,7 @@ import {
   Guarded,
   Is,
   JSON_NULL,
+  JsonConstant,
   JsonText,
   Keyed,
   Member,
@@ -67,16 +70,31 @@ function InOrder<T>(
   );
 }
 
-function BuiltObject(entries: readonly (readonly [string, Sql])[]): Sql {
-  if (entries.length === 0) {
-    return EMPTY_OBJECT;
-  }
-  const items = InOrder(entries, ([name]) => name).flatMap(
-    ([name, value], position) => [
-      lit(`${position === 0 ? "{" : ","}${JSON.stringify(name)}:`),
-      Item(value),
-    ],
+/** The JSON texts of values that are all constants, or nothing where one is computed. */
+function ConstantTexts(values: readonly Sql[]): string[] | undefined {
+  const texts = values.map((value) =>
+    IsNull(value) ? "null" : ConstantOf(value)?.carried,
   );
+  return texts.every(IsString) ? texts : undefined;
+}
+
+/** A document of constants is one itself, so the rows of an insert are still one argument. */
+function BuiltObject(entries: readonly (readonly [string, Sql])[]): Sql {
+  const ordered = InOrder(entries, ([name]) => name);
+  const constant = ConstantTexts(ordered.map(([, value]) => value));
+  if (constant) {
+    const members = ordered.map(
+      ([name], index) => `${JSON.stringify(name)}:${constant[index]}`,
+    );
+    const text = `{${members.join(",")}}`;
+    return members.length === 0
+      ? EMPTY_OBJECT
+      : TextConstant(param(text), text);
+  }
+  const items = ordered.flatMap(([name, value], position) => [
+    lit(`${position === 0 ? "{" : ","}${JSON.stringify(name)}:`),
+    Item(value),
+  ]);
   return Concatenated([...items, sql`N'}'`]);
 }
 
@@ -114,18 +132,21 @@ function Document(parts: readonly DocumentMember[], overflow?: Sql): Sql {
     : Enclosed(sql`N'{'`, texts, sql`N'}'`);
 }
 
-/** The keys of an object and the text of each member, as the rows of a select. */
+/** Where a member stands in its object. `OPENJSON` answers the members in that order, and does not number them. */
+const PLACE = sql`ROW_NUMBER() OVER (ORDER BY (SELECT NULL))`;
+
+/** The keys of an object, the text of each member and its place, as the rows of a select. */
 function MembersOf(object: Sql, kept?: Sql): Sql {
   const read = { type: TYPE, value: sql`${VALUE} ${BINARY}` };
   const name = sql`${KEY} ${BINARY}`;
   const where = kept ? sql` WHERE ${kept}` : sql``;
-  return sql`SELECT ${name} AS ${KEY}, ${Quoted(name)} + N':' + ${JsonText(read, JSON_NULL)} AS ${VALUE} FROM OPENJSON(${Guarded(object, "object")})${where}`;
+  return sql`SELECT ${name} AS ${KEY}, ${Quoted(name)} + N':' + ${JsonText(read, JSON_NULL)} AS ${VALUE}, ${PLACE} AS ${ORDINAL} FROM OPENJSON(${Guarded(object, "object")})${where}`;
 }
 
-/** An object of members given as the rows of selects, its keys in order. */
+/** An object of members given as the rows of selects, its keys in order. The last of a repeated key stays the last. */
 function ObjectOf(members: readonly Sql[]): Sql {
   const rows = join(members, sql` UNION ALL `);
-  return sql`(SELECT CONCAT(N'{', STRING_AGG(m.${VALUE}, N',') WITHIN GROUP (ORDER BY m.${KEY}), N'}') FROM (${rows}) AS m)`;
+  return sql`(SELECT CONCAT(N'{', STRING_AGG(m.${VALUE}, N',') WITHIN GROUP (ORDER BY m.${KEY}, m.${ORDINAL}), N'}') FROM (${rows}) AS m)`;
 }
 
 function SetKeys(
@@ -142,7 +163,7 @@ function SetKeys(
   );
   const set = entries.map(
     ([key, value]) =>
-      sql`SELECT ${lit(key)}, ${WholeText(sql`${lit(`${JSON.stringify(key)}:`)} + ${Item(value)}`)}`,
+      sql`SELECT ${lit(key)}, ${WholeText(sql`${lit(`${JSON.stringify(key)}:`)} + ${Item(value)}`)}, 0`,
   );
   const built = ObjectOf([
     MembersOf(held, sql`${KEY} NOT IN (${names})`),
@@ -203,12 +224,13 @@ function CollectDistinct(element: Sql, kept?: Sql): Sql {
   const one = sql`CASE WHEN ${whole} = ${EMPTY_ARRAY} THEN ${JSON_NULL} ELSE SUBSTRING(${whole}, 2, LEN(${whole}) - 2) END`;
   const text = sql`${VALUE} ${BINARY}`;
   const each = sql`SELECT ${text} AS ${VALUE}, MIN(CAST(${KEY} AS int)) AS ${ORDINAL} FROM OPENJSON(${Listed(sql`STRING_AGG(${taken}, N',')`)}) GROUP BY ${text}`;
-  return sql`(SELECT COALESCE(${Listed(sql`STRING_AGG(${one}, N',') WITHIN GROUP (ORDER BY d.${ORDINAL})`)}, ${EMPTY_ARRAY}) FROM (${each}) AS d)`;
+  return sql`(SELECT ISNULL(${Listed(sql`STRING_AGG(${one}, N',') WITHIN GROUP (ORDER BY d.${ORDINAL})`)}, ${EMPTY_ARRAY}) FROM (${each}) AS d)`;
 }
 
 /**
  * `STRING_AGG` skips SQL NULL and answers it over no row; a list holds the first and is empty for
- * the second.
+ * the second. `COALESCE` would spell the aggregate twice, and the server refuses two that sort by
+ * expressions.
  */
 function Collect(
   element: Sql,
@@ -222,7 +244,7 @@ function Collect(
   const item = WholeText(Item(element));
   const taken = kept ? sql`CASE WHEN ${kept} THEN ${item} END` : item;
   const order = ordinal ? sql` WITHIN GROUP (ORDER BY ${ordinal})` : sql``;
-  return sql`COALESCE(${Listed(sql`STRING_AGG(${taken}, N',')${order}`)}, ${EMPTY_ARRAY})`;
+  return sql`ISNULL(${Listed(sql`STRING_AGG(${taken}, N',')${order}`)}, ${EMPTY_ARRAY})`;
 }
 
 /**
@@ -234,9 +256,7 @@ function WalkRows(kind: WalkKind, source: Sql, alias: string): Walk {
   const relation = ident(alias);
   const held = sql`s.${VALUE}`;
   const isList = kind === "elements";
-  const ordinal = isList
-    ? sql`CAST(j.${KEY} AS int) + 1`
-    : sql`ROW_NUMBER() OVER (ORDER BY (SELECT NULL))`;
+  const ordinal = isList ? sql`CAST(j.${KEY} AS int) + 1` : PLACE;
   const from = sql`(SELECT j.${KEY} ${BINARY} AS ${KEY}, j.${TYPE}, j.${VALUE} ${BINARY} AS ${VALUE}, ${ordinal} AS ${ORDINAL} FROM ${HeldRow({ value: source })} AS s CROSS APPLY OPENJSON(${Guarded(held, isList ? "array" : "object")}) AS j)`;
   const read = {
     type: sql`${relation}.${TYPE}`,
@@ -282,8 +302,20 @@ const WRITTEN: Record<ScalarKind, (value: Sql) => Sql> = {
   timestamp: (value) => sql`(N'"' + ${IsoText(value)} + N'"')`,
 };
 
+/** A constant is written here, so a document of constants is one. */
 function Of(value: Sql, kind: ScalarKind): Sql {
-  return Keyed(WRITTEN[kind](value), value, kind);
+  const carried = ConstantOf(value)?.carried ?? null;
+  if (carried === null) {
+    return Keyed(WRITTEN[kind](value), value, kind);
+  }
+  switch (kind) {
+    case "float":
+      return JsonConstant(Number(carried));
+    case "timestamp":
+      return JsonConstant(`${carried}Z`);
+    default:
+      return JsonConstant(carried);
+  }
 }
 
 /** The element at a place, counted from the end where it is negative. */
@@ -324,7 +356,7 @@ function Split(
   }
   const relation = ident(alias);
   const piece = Quoted(sql`${relation}.${VALUE} ${BINARY}`);
-  const first = sql`SELECT COALESCE(${Listed(sql`STRING_AGG(${piece}, N',') WITHIN GROUP (ORDER BY CAST(${relation}.${KEY} AS int))`)}, ${EMPTY_ARRAY}) FROM OPENJSON(${pieces}) AS ${relation} WHERE CAST(${relation}.${KEY} AS int) < ${int(limit)}`;
+  const first = sql`SELECT ISNULL(${Listed(sql`STRING_AGG(${piece}, N',') WITHIN GROUP (ORDER BY CAST(${relation}.${KEY} AS int))`)}, ${EMPTY_ARRAY}) FROM OPENJSON(${pieces}) AS ${relation} WHERE CAST(${relation}.${KEY} AS int) < ${int(limit)}`;
   return sql`(CASE WHEN ${text} IS NOT NULL THEN (${first}) END)`;
 }
 

@@ -3,10 +3,11 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { Logger } from "../logger";
 import { AcquireConnection } from "../connection";
-import { sql } from "../statement";
+import { type Sql, sql } from "../statement";
 import { Schemas } from "../implementations/database/schema";
 import { Prepare, RegisterHere } from "./contention";
 import { type Exit, RegisterElsewhere } from "./elsewhere";
+import { NativeSql, OnSqlServer } from "./native-sql";
 import { IsInMemory } from "./sqlite/file";
 import { PhysicalName, Snapshot, StoredTable } from "./tables";
 
@@ -14,6 +15,11 @@ const OTHER_PROCESSES = 2;
 /** Longer than the five seconds a DDL statement waits for a metadata lock. */
 const HELD_MS = 6000;
 const IN_THIS_PROCESS = 2;
+
+/** Has a read keep its lock on the table until its transaction ends, as one does unasked elsewhere. */
+function HoldingLocks(): Sql {
+  return OnSqlServer() ? sql` WITH (HOLDLOCK)` : sql``;
+}
 
 /** Runs `work` with the module's information lines recorded, and answers them. */
 async function CaptureInfo(work: () => Promise<void>): Promise<string[]> {
@@ -88,7 +94,9 @@ describe("a convergence step that meets another session", function () {
     await Prepare(schemaId);
     const holder = await AcquireConnection();
     await holder.begin("session");
-    await holder.read(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`);
+    await holder.read(
+      sql`SELECT _id FROM ${StoredTable(schemaId)}${HoldingLocks()} ORDER BY _id ${NativeSql().first(1)}`,
+    );
     const started = Date.now();
     const released = delay(HELD_MS).then(async () => {
       await holder.commit();

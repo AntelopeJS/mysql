@@ -44,18 +44,19 @@ function Targeted(rows: TargetedRows): Sql {
  */
 const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
 
-/** Locking each row first costs a bulk write up to half its time, so only a write held up does it. */
+/**
+ * A write that runs again locks its rows in the order of their key, then changes them. Locking each
+ * row first costs a bulk write up to half its time, so only a write held up does it.
+ */
 const TURNS: WriteSyntax["turns"] = {
-  first: (rows) => ({
-    ...rows,
-    read: sql`${Selected(rows)} WHERE ${GIVES_UP}`,
-  }),
-  again: (rows) => {
+  first: (rows, write) =>
+    write({ ...rows, read: sql`${Selected(rows)} WHERE ${GIVES_UP}` }),
+  again: (rows, write) => {
     const keys = Keys(rows.on, "written");
-    return {
+    return write({
       ...rows,
       read: sql`SELECT ${keys} FROM ${rows.table} WHERE ${Targeted(rows)} ORDER BY ${keys} FOR UPDATE`,
-    };
+    });
   },
 };
 

@@ -82,6 +82,7 @@ describe("a cursor under statementTimeoutMs", function () {
       this.skip();
     }
     restore = GetOptions();
+    items = (await Seeded()).instance().table("items");
     await Reconnect({
       ...restore,
       statementTimeoutMs: CAP_MS,
@@ -89,7 +90,6 @@ describe("a cursor under statementTimeoutMs", function () {
       maxOpenCursors: 1,
       pool: PoolOf(CONNECTIONS),
     });
-    items = (await Seeded()).instance().table("items");
   });
 
   after(async () => {
