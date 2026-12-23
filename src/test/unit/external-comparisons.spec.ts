@@ -61,6 +61,7 @@ function External(table: string, key?: CatalogColumn[]): ExternalRelation {
     label: `\`sales\`.\`${table}\``,
     key: key && Key(key),
     lookupColumns: [],
+    uniqueColumns: [],
   };
 }
 

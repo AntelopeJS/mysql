@@ -68,7 +68,8 @@ type ClauseBuilder = (relation: Relation) => Sql | undefined;
 
 function Select(relation: Relation, selected: Sql): Sql {
   const modifier = relation.distinct ? sql`DISTINCT ` : sql``;
-  return sql`SELECT ${modifier}${selected}`;
+  const hint = relation.readThrough ? sql`${relation.readThrough} ` : sql``;
+  return sql`SELECT ${hint}${modifier}${selected}`;
 }
 
 function SelectClause(relation: Relation): Sql {
@@ -119,6 +120,23 @@ export function IdentityColumns(relation: Relation): Sql[] {
   );
 }
 
+/**
+ * The columns that tell each row of a row-mode relation from every other: `_id` and then `_instance`,
+ * or the key columns of an external relation, which may have none.
+ */
+export function RowKeyOf(relation: Relation): readonly Sql[] | undefined {
+  const { external } = RequireOrigin(relation).model;
+  if (!external) {
+    const [instance, id] = IdentityColumns(relation);
+    return [id, instance];
+  }
+  if (!external.key) {
+    return undefined;
+  }
+  const id = relation.source.field(ID_COLUMN);
+  return id.native?.order ?? [id.sql];
+}
+
 function JoinClauses(relation: Relation): Sql | undefined {
   if (relation.joins.length === 0) {
     return undefined;
@@ -148,7 +166,10 @@ export function OrderTerms(relation: Relation): Sql | undefined {
   if (relation.orderBy.length === 0) {
     return undefined;
   }
-  const terms = relation.orderBy.map((term) =>
+  const sorted = relation.orderBy.filter(
+    (term) => !(relation.readThrough && term.breaksTie),
+  );
+  const terms = sorted.map((term) =>
     term.descending ? sql`${term.sql} DESC` : sql`${term.sql} ASC`,
   );
   return join(terms, COMMA);
@@ -269,7 +290,16 @@ export function Fenced(
  * list holds the stored columns only. `single` and `absent` carry through; `aggregated` does not.
  */
 export function Nested(relation: Relation, context: DecodingContext): Relation {
-  return Wrapped(relation, sql`(${Render(relation)})`, context);
+  return NestedBeside(relation, [], "", context).relation;
+}
+
+function KeyBeside(relation: Relation): readonly Sql[] {
+  const { projection, distinct, aggregated, table, rowKey } = relation;
+  if (!projection || !rowKey || distinct || aggregated) {
+    return [];
+  }
+  const [id, ...rest] = rowKey;
+  return table ? [relation.dialect.sql.rows.tieKey(id), ...rest] : rowKey;
 }
 
 /** A fresh relation over a subselect of `relation`, addressing its output as {@link Nested} does. */
@@ -292,6 +322,8 @@ function Wrapped(
   wrapped.single = relation.single;
   wrapped.absent = relation.absent;
   wrapped.overUnmerged = IsUnmerged(relation) || undefined;
+  wrapped.rowKey =
+    relation.rowKey && !projection ? RowKeyOf(wrapped) : undefined;
   return wrapped;
 }
 
@@ -342,7 +374,8 @@ export interface RowsBeside {
 
 /**
  * Wraps the relation as {@link Nested} does, with each of `terms` selected beside the row under a
- * free name starting with `base`, and answers the columns of the fresh relation that hold them.
+ * free name starting with `base`, and answers the columns of the fresh relation that hold them. The
+ * row key a value would lose is selected beside it as well.
  */
 export function NestedBeside(
   relation: Relation,
@@ -350,19 +383,26 @@ export function NestedBeside(
   base: string,
   context: DecodingContext,
 ): RowsBeside {
-  const names = terms.map((_, index) =>
-    FreeColumn(relation, `${base}${index}`),
+  const beside = [
+    ...terms.map((term, index) => ({ term, name: `${base}${index}` })),
+    ...KeyBeside(relation).map((term, index) => ({
+      term,
+      name: `_key${index}`,
+    })),
+  ].map(({ term, name }) => ({ term, name: FreeColumn(relation, name) }));
+  const selected = beside.map(
+    ({ term, name }) => sql`${term} AS ${ident(name)}`,
   );
-  const selected = terms.map(
-    (term, index) => sql`${term} AS ${ident(names[index])}`,
-  );
-  const select = sql`${SelectClause(relation)}, ${join(selected, COMMA)}`;
+  const select = join([SelectClause(relation), ...selected], COMMA);
   const rest = RenderClauses(relation, TAIL);
   const wrapped = Wrapped(relation, sql`(${select} ${rest})`, context);
-  return {
-    relation: wrapped,
-    columns: names.map((name) => QualifiedColumn(wrapped.alias, name)),
-  };
+  const columns = beside.map(({ name }) =>
+    QualifiedColumn(wrapped.alias, name),
+  );
+  if (columns.length > terms.length) {
+    wrapped.rowKey = columns.slice(terms.length);
+  }
+  return { relation: wrapped, columns: columns.slice(0, terms.length) };
 }
 
 /** A relation whose rows are numbered in the order they had, and the column holding the number. */

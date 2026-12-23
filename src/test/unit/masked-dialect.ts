@@ -134,6 +134,7 @@ const MASKED_TIME: TimeSyntax = {
 };
 
 const MASKED_ROWS: RowSyntax = {
+  tieKey: (id) => id,
   nullSafeEqual: (left, right) => Marked(left, right),
   alwaysReading: (value) => Marked(value),
   concatenated: (left, right) => Marked(left, right),

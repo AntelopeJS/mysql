@@ -33,9 +33,7 @@ export function IndexStatistic({ name, parts, unique }: IndexPlan): Statistic {
   const rows = keys.map((_, position) =>
     Math.min(KEY_ROWS ** (keys.length - position), INSTANCE_ROWS / KEY_ROWS),
   );
-  if (unique) {
-    rows.splice(-1, 1, 1);
-  }
+  rows.splice(unique ? -1 : rows.length, 1, 1);
   return { index: name, rows: isScoped ? [INSTANCE_ROWS, ...rows] : rows };
 }
 

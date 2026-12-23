@@ -59,6 +59,21 @@ interface FenceSyntax {
   readonly streams: boolean;
 }
 
+/**
+ * How the engine cuts a page from the rows an index sorts, where ending the sort with the row key
+ * costs it that index.
+ *
+ * - `apart`: a unique index serves no sort that ends with the row key. `through` spells the hint that
+ *   reads an index which holds the row key last, though the optimizer does not count on it.
+ * - `value`: the index does not hold the row key.
+ */
+export type SortedPageSyntax =
+  | {
+      readonly kind: "apart";
+      readonly through?: (alias: string, index: string) => Sql;
+    }
+  | { readonly kind: "value" };
+
 /** Row-level constructs that differ between engines in algorithm, not only in spelling. */
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
@@ -78,6 +93,10 @@ export interface RowSyntax {
    */
   lookup(subselect: Sql, alias: string, column: string): CorrelatedRead;
   readonly among: AmongSyntax;
+  /** Absent where the optimizer reads an index that ends with the row key in the order of both. */
+  readonly sortedPage?: SortedPageSyntax;
+  /** An `_id` as a derived table hands it to a sort, in the collation that sort compares it by. */
+  tieKey(id: Sql): Sql;
   /**
    * Restricts a table joined as itself to the rows whose `column`, the one every index of the table
    * leads with, holds `value`, as part of the join's condition. `lookup` says whether an index can

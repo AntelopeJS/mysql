@@ -48,6 +48,8 @@ export interface ExternalRelation {
   key?: ColumnDescriptor[];
   /** The columns an index of the relation leads with, by which it looks a row up. */
   lookupColumns: readonly string[];
+  /** The columns whose values a unique index of the relation keeps apart, SQL NULL aside. */
+  uniqueColumns: readonly string[];
 }
 
 export interface TableModel {
