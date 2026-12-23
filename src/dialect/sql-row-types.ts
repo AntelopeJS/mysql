@@ -42,6 +42,12 @@ interface AmongSyntax {
    * promises none, and takes up to a quarter longer to sort them.
    */
   readonly ordersById: boolean;
+  /**
+   * A table, without its alias, whose rows are read in the order of `keys`, an ordered subselect
+   * held at `alias` that a condition of the statement ties to them. MySQL reads the documents of
+   * many rows faster this way than it sorts them. Absent where the engine sorts the rows themselves.
+   */
+  readonly inKeyOrder?: (keys: Sql, alias: string, table: Sql) => Sql;
 }
 
 /** The clause that keeps a derived table from being merged into the statement that reads it. */

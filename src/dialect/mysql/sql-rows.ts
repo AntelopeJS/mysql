@@ -50,6 +50,11 @@ function Lookup(flavour: Flavour): RowSyntax["lookup"] {
  */
 const EVERY_ROW = sql`LIMIT ${NO_LIMIT}`;
 
+/** MySQL drops the order of a derived table with no row bound, and `STRAIGHT_JOIN` reads that table first. */
+function InKeyOrder(keys: Sql, alias: string, table: Sql): Sql {
+  return sql`(${keys} ${EVERY_ROW}) AS ${ident(alias)} STRAIGHT_JOIN ${table}`;
+}
+
 /** MariaDB keys a derived table on an equality that reads its column bare, and on nothing else. */
 function Unindexed(column: Sql): Sql {
   return sql`(${column} + 0)`;
@@ -66,6 +71,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
       test: (value, rows) => sql`(${value} IN ${rows})`,
       needsIndex: true,
       ordersById: true,
+      ...(flavour.lateral && { inKeyOrder: InKeyOrder }),
     },
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,

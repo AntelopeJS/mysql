@@ -307,3 +307,34 @@ describe("what a refused external write means", () => {
     expect(mysql.external.failure(hungUp, false)).to.equal(undefined);
   });
 });
+
+describe("the indexes of an external relation", () => {
+  it("counts only a visible index of whole or leading characters as serving a read by its first column", () => {
+    const rows = [
+      ["whole", null, "YES", "BTREE"],
+      ["leading", 10, "YES", "BTREE"],
+      ["hidden", null, "NO", "BTREE"],
+      ["words", null, "YES", "FULLTEXT"],
+    ].map(
+      ([name, subPart, visible, type]) =>
+        new Map<string, string | number | null>(
+          Object.entries({
+            name,
+            sub_part: subPart,
+            visible,
+            type,
+            column_name: "c",
+            non_unique: 1,
+            nullable: "",
+          }),
+        ),
+    );
+    const serving = mysql.external.catalog
+      .parseIndexes(rows)
+      .filter((index) => index.serves);
+    expect(serving.map((index) => index.name)).to.deep.equal([
+      "whole",
+      "leading",
+    ]);
+  });
+});

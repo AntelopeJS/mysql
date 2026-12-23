@@ -16,6 +16,7 @@ const BASE_TABLE = "BASE TABLE";
 const PARTITIONED = "partitioned";
 const PRIMARY = "PRIMARY";
 const VISIBLE = "YES";
+const FULLTEXT = "FULLTEXT";
 const NULLABLE = "YES";
 const VIEW_COMMENT = "VIEW";
 const DEFAULT_GENERATED = "DEFAULT_GENERATED";
@@ -183,6 +184,7 @@ interface IndexParts {
   unique: boolean;
   total: boolean;
   notNull: boolean;
+  serves: boolean;
   columns: (string | null)[];
 }
 
@@ -192,15 +194,14 @@ function ParseIndexes(rows: readonly Row[]): CatalogIndex[] {
   for (const row of rows) {
     const name = Text(row, "name");
     const column = OptionalText(row, "column_name");
-    const whole =
-      column !== null &&
-      row.get("sub_part") === null &&
-      Text(row, "visible") === VISIBLE;
+    const visible = Text(row, "visible") === VISIBLE;
+    const whole = column !== null && row.get("sub_part") === null && visible;
     const index = byName.get(name) ?? {
       name,
       unique: Number(row.get("non_unique")) === 0,
       total: true,
       notNull: true,
+      serves: visible && Text(row, "type") !== FULLTEXT,
       columns: [],
     };
     index.total &&= whole;
@@ -214,7 +215,7 @@ function ParseIndexes(rows: readonly Row[]): CatalogIndex[] {
     unique: index.unique,
     total: index.total,
     notNull: index.notNull,
-    serves: index.columns.every((column) => column !== null),
+    serves: index.serves && index.columns.every((column) => column !== null),
     columns: index.columns.every((column) => column !== null)
       ? index.columns.filter((column) => column !== null)
       : [],
@@ -290,7 +291,7 @@ export function ExternalCatalogOf(flavour: Flavour): ExternalCatalogSyntax {
     jsonColumns: flavour.jsonColumns,
     indexes: (schema, table) =>
       sql`SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS column_name, SUB_PART AS sub_part,
-      ${flavour.indexVisible} AS visible, NULLABLE AS nullable
+      ${flavour.indexVisible} AS visible, NULLABLE AS nullable, INDEX_TYPE AS type
       FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ${param(schema)} AND TABLE_NAME = ${param(table)}
       ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
     parseIndexes: ParseIndexes,
