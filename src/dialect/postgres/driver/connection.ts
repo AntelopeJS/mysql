@@ -1,4 +1,10 @@
-import type { Pool, PoolClient, QueryResult, QueryResultRow } from "pg";
+import {
+  DatabaseError,
+  type Pool,
+  type PoolClient,
+  type QueryResult,
+  type QueryResultRow,
+} from "pg";
 
 import { Logger } from "../../../logger";
 import {
@@ -23,6 +29,13 @@ declare module "pg" {
 
 const CONNECTION_ERROR = "error";
 
+const DISK_FULL = "53100";
+
+const SHARED_MEMORY_SOURCE = "dsm_impl.c";
+
+/** A plan the session cached, as a function's is, keeps the workers it was made with until discarded. */
+const WITHOUT_WORKERS = sql`SET LOCAL max_parallel_workers_per_gather = 0; DISCARD PLANS`;
+
 const BEGIN: Record<Isolation, Sql> = {
   "read-committed": sql`BEGIN ISOLATION LEVEL READ COMMITTED`,
   session: sql`BEGIN`,
@@ -33,6 +46,14 @@ function ReportHeldFailure(err: Error): void {
     "a pooled PostgreSQL connection failed while it was checked out",
     err,
   );
+}
+
+/**
+ * Whether the server had no shared memory left for a statement's parallel workers. A full disk has
+ * the same SQLSTATE; the source file tells them apart, as `lc_messages` translates the message.
+ */
+function IsSharedMemoryFull(err: DatabaseError): boolean {
+  return err.code === DISK_FULL && err.file === SHARED_MEMORY_SOURCE;
 }
 
 /**
@@ -53,8 +74,36 @@ export class PostgresConnection implements HeldConnection {
     return this.native.processID ?? 0;
   }
 
-  public read(statement: Sql): Promise<Row[]> {
-    return ReadRows(this.native, statement);
+  /**
+   * Reads a statement, and once more without parallel workers where the server had no shared memory
+   * for them. Inside a transaction the error stands: it has already aborted the transaction.
+   */
+  public async read(statement: Sql): Promise<Row[]> {
+    try {
+      return await ReadRows(this.native, statement);
+    } catch (err) {
+      if (
+        this.native.getTransactionStatus() !== "I" ||
+        !(err instanceof DatabaseError && IsSharedMemoryFull(err))
+      ) {
+        throw err;
+      }
+      return this.readWithoutWorkers(statement);
+    }
+  }
+
+  /**
+   * Reads a statement in a transaction of its own that takes no parallel worker. Ending the
+   * transaction puts the server's setting back, whether the statement answered or not.
+   */
+  public async readWithoutWorkers(statement: Sql): Promise<Row[]> {
+    try {
+      await this.begin("session");
+      await this.apply(WITHOUT_WORKERS);
+      return await ReadRows(this.native, statement);
+    } finally {
+      await this.commit().catch(() => undefined);
+    }
   }
 
   public async write(statement: Sql): Promise<number> {
@@ -130,7 +179,17 @@ export function IdleClients(pool: Pool): () => StatementRunner | undefined {
     read: (statement) =>
       OnNextClient(pool, statement, ({ rows }) =>
         rows.map((row) => new ClientRow(row)),
-      ),
+      ).catch(async (err: unknown) => {
+        if (!(err instanceof DatabaseError && IsSharedMemoryFull(err))) {
+          throw err;
+        }
+        const connection = new PostgresConnection(await pool.connect());
+        try {
+          return await connection.readWithoutWorkers(statement);
+        } finally {
+          connection.release();
+        }
+      }),
     write: (statement) =>
       OnNextClient(pool, statement, ({ rowCount }) => rowCount ?? 0),
   };
