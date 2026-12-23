@@ -1,11 +1,5 @@
-import {
-  HoldsSubselect,
-  IsOneTerm,
-  type Sql,
-  ident,
-  join,
-  sql,
-} from "../../statement";
+import type { SqlType } from "../../implementations/database/types";
+import { IsOneTerm, type Sql, ident, join, sql } from "../../statement";
 
 const COMMA = sql`, `;
 
@@ -50,13 +44,14 @@ export function HeldRow(
   return sql`(SELECT ${join(held, COMMA)} FROM ${row} AS o)`;
 }
 
-/**
- * Computes with a value that a query of its own may answer. The optimizer runs such a query for
- * each row of the table the result is compared with, and scans that table. It does not once an
- * aggregate answers the value, since one row always comes out of it.
- */
-export function WithHeld(value: Sql, compute: (value: Sql) => Sql): Sql {
-  return HoldsSubselect(value)
-    ? sql`(SELECT ${compute(sql`h.[value]`)} FROM ${HeldRow({ value })} AS h)`
-    : compute(value);
+/** What a statement makes of a value held in a row of its own. No aggregate that holds one takes a `bit`. */
+export function WithHeld(
+  value: Sql,
+  { kind }: SqlType,
+  compute: (value: Sql) => Sql,
+): Sql {
+  const held = sql`h.[value]`;
+  return kind === "bool"
+    ? sql`(SELECT ${compute(sql`CAST(${held} AS bit)`)} FROM ${HeldRow({ value: sql`CAST(${value} AS tinyint)` })} AS h)`
+    : sql`(SELECT ${compute(held)} FROM ${HeldRow({ value })} AS h)`;
 }

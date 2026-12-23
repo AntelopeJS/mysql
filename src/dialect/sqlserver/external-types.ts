@@ -5,7 +5,7 @@ import type {
   ExternalTypeSyntax,
   NativeFamily,
 } from "../external";
-import { type Sql, join, lit, sql } from "../../statement";
+import { HoldsSubselect, type Sql, join, lit, sql } from "../../statement";
 import {
   BOOL,
   FLOAT,
@@ -298,12 +298,21 @@ function UnchangedOf(
         sql`EXISTS (SELECT ${before} INTERSECT SELECT ${incoming})`;
 }
 
-/** A conversion that keeps an index serving a comparison with a value read from a document. */
-function Held(conversion: Conversion | undefined): Conversion | undefined {
+/**
+ * A conversion that keeps an index serving a comparison with a value a query of its own answers,
+ * such as one read from a document. The optimizer runs that query for each row of the column's
+ * table, and so scans the table, unless an aggregate answers it: one row always comes out of that.
+ */
+function Held(
+  conversion: Conversion | undefined,
+  kind: SqlType,
+): Conversion | undefined {
   return (
     conversion &&
     ((other, operator) =>
-      WithHeld(other, (value) => conversion(value, operator)))
+      HoldsSubselect(other)
+        ? WithHeld(other, kind, (value) => conversion(value, operator))
+        : conversion(other, operator))
   );
 }
 
@@ -319,7 +328,7 @@ function Described(
     value: reading.value(column),
     unchanged: UnchangedOf(kind, family),
     lossy: reading.lossy?.(column),
-    conversion: Held(reading.conversion?.(column)),
+    conversion: Held(reading.conversion?.(column), kind),
     numeric: kind.kind === "float" && EXACT_TYPES.has(column.dataType),
     writing: readOnly ? undefined : reading.writing(column),
     readOnly,
