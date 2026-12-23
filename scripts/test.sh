@@ -169,7 +169,7 @@ run_server() {
     echo "$label.$bin.server" >>"$logs/failed"
     return
   fi
-  run_bin "$url" "$label" "$bin"
+  SQL_TEST_OWNS_SERVER=1 run_bin "$url" "$label" "$bin"
   docker rm -f "$name" >/dev/null 2>&1
 }
 

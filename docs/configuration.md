@@ -69,6 +69,7 @@ The module reads the engine from the scheme of `url`:
 - Every connection is pinned to `TimeZone = 'UTC'` and `DateStyle = 'ISO, MDY'` before its first use.
 - `statementTimeoutMs` becomes the connection's `statement_timeout`, which bounds reads and writes. On a cursor, it bounds each batch. Schema convergence runs without it, because one `CREATE INDEX` can take longer than a query should.
 - `changePollIntervalMs` is a fallback. The server [announces each change](./change-feeds-postgres.md#delivery) to the feeds.
+- When PostgreSQL refuses a read because it has no shared memory left for parallel workers, the module sends that read once more without them, so it answers but takes longer. This does not apply to a write, a cursor or a read inside a transaction. Docker gives a container 64 MB of `/dev/shm`. A larger `shm_size` keeps the parallel plan.
 
 ## Options on MySQL and MariaDB
 
