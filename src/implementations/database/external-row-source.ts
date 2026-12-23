@@ -110,6 +110,14 @@ export class ExternalRowSource implements RowSource {
     };
   }
 
+  /** The key's columns, where an index leads with `column`, as {@link NativeOperand} holds them. */
+  private lookup(column: string): Sql[] | undefined {
+    const { lookupColumns = [], key = [] } = this.table.external ?? {};
+    return lookupColumns.includes(column)
+      ? key.map((part) => this.column(part.column))
+      : undefined;
+  }
+
   /** A column read through its descriptor, carrying the bare column for comparisons that can use it. */
   private native(descriptor: ColumnDescriptor): Compiled {
     const column = this.column(descriptor.column);
@@ -127,6 +135,7 @@ export class ExternalRowSource implements RowSource {
       numeric: descriptor.numeric,
       type: descriptor.compared,
       present: descriptor.present?.(column),
+      lookup: this.lookup(descriptor.column),
     };
     return { ...value, native };
   }

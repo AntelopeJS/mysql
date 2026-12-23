@@ -168,7 +168,8 @@ interface StoredColumn {
  * which an exact type such as `DECIMAL` or `BIGINT` needs to sum without drifting. `type` is the
  * column's native type: two operands of one type compare bare. `present` is where the column holds
  * a value a read answers, for a column that may hold one a read answers as absent, such as a zero
- * date: a comparison through the bare column holds only there.
+ * date: a comparison through the bare column holds only there. `lookup` is set where an index of the
+ * database leads with the column: the bare columns of the relation's key, none where it has no key.
  */
 export interface NativeOperand {
   readonly sql: Sql;
@@ -177,6 +178,7 @@ export interface NativeOperand {
   readonly numeric: boolean;
   readonly type: string;
   readonly present?: Sql;
+  readonly lookup?: readonly Sql[];
 }
 
 /** References a column of an aliased relation; the single spelling every compiled fragment uses. */

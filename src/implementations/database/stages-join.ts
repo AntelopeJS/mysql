@@ -4,7 +4,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
-import { Identity, type Sql, sql } from "../../statement";
+import { Identity, type Sql, ident, join, sql } from "../../statement";
 import { Compare, EqualityKey, SortTerms } from "./json";
 import { Cast, UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
@@ -14,7 +14,12 @@ import type { DecodingContext } from "./context";
 import { NamedField, type RowSource } from "./row-source";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import { FIRST_OPERAND, RequireOperand, SECOND_OPERAND } from "./stage";
-import { type Compiled, QualifiedColumn, ReadsColumn } from "./sql";
+import {
+  type Compiled,
+  type Equality,
+  QualifiedColumn,
+  ReadsColumn,
+} from "./sql";
 import {
   ArrayOf,
   IsArray,
@@ -361,31 +366,34 @@ function ElementList(dialect: Dialect, local: Sql): Sql {
   return sql`(CASE WHEN ${json.is(local, ["array"])} THEN ${local} WHEN ${json.is(local, ["object"])} THEN ${json.emptyArray} ELSE ${json.array([local])} END)`;
 }
 
+/** Where a list key's elements are looked up, and the columns of the key that orders the rows found. */
+interface Sought extends Equality {
+  readonly key: readonly Sql[];
+}
+
 /**
- * Narrows a looked-up table to the rows an index finds by the elements of a list key. The
- * correlation still decides the rows, so an element longer than `_id` is cut to its width where it
- * has one. A key of a JSON type is left alone: it also equals a null or a container, which its key
- * columns do not tell apart. So is a column of an external relation whose type the elements would
- * have to be converted to.
+ * The column a list key's elements are looked up in, and one element as that column holds it, cut to
+ * the width of `_id` where that is the column. Nothing where the engine has no index over the
+ * column and needs one, or where it needs none and the elements would have to be converted to the
+ * type of an external relation's column.
  */
-function NarrowToElements(
+function SoughtIn(
   right: Relation,
   other: Compiled,
-  local: Compiled,
-  context: DecodingContext,
-): void {
+  element: Sql,
+): Sought | undefined {
   const { table, alias, dialect } = right;
-  if (IsJsonBacked(other.type)) {
-    return;
+  const { needsIndex } = dialect.sql.rows.among;
+  const { native } = other;
+  if (native && needsIndex) {
+    const { sql: column, bind, lookup } = native;
+    return lookup && { column, value: bind(element, "="), key: lookup };
   }
-  const list = ElementList(dialect, local.sql);
-  const walk = dialect.sql.json.walk("elements", list, context.nextAlias());
-  const element = Cast(dialect, { sql: walk.value, type: OPAQUE }, other.type);
-  if (other.native && other.native.bind(element.sql, "=") !== element.sql) {
-    return;
+  if (native && native.bind(element, "=") !== element) {
+    return undefined;
   }
-  const [{ column, value }] = EqualityKey(dialect, other, element.sql) ?? [
-    { column: other.sql, value: element.sql },
+  const [{ column, value }] = EqualityKey(dialect, other, element) ?? [
+    { column: other.sql, value: element },
   ];
   const spelled = Identity(column);
   const indexed =
@@ -393,24 +401,93 @@ function NarrowToElements(
   const lookedUp = indexed.find(
     (name) => spelled === Identity(QualifiedColumn(alias, name)),
   );
-  const { among } = dialect.sql.rows;
-  if (among.needsIndex && !lookedUp) {
-    return;
+  if (needsIndex && !lookedUp) {
+    return undefined;
   }
   const { limits } = dialect.names;
-  const sought =
-    lookedUp === ID_COLUMN && limits
-      ? dialect.sql.scalar.left(value, limits.id)
-      : value;
+  const key = [QualifiedColumn(alias, ID_COLUMN)];
+  return lookedUp === ID_COLUMN && limits
+    ? { column, value: dialect.sql.scalar.left(value, limits.id), key }
+    : { column, value, key };
+}
+
+/** The relation read through the keys of the rows `found` holds on, sorted alone. */
+function ReadByKey(
+  right: Relation,
+  found: Sql,
+  key: readonly Sql[],
+  inKeyOrder: (keys: Sql, alias: string, table: Sql) => Sql,
+  context: DecodingContext,
+): void {
+  const keys = context.nextAlias();
+  const parts = key.map((column, part) => ({ column, name: `_key${part}` }));
+  const selected = parts.map(
+    ({ column, name }) => sql`${column} AS ${ident(name)}`,
+  );
+  const table = FromItem(right.from, right.alias);
+  right.from = inKeyOrder(
+    sql`SELECT ${join(selected, sql`, `)} FROM ${table} WHERE ${found} ORDER BY ${join(key, sql`, `)}`,
+    keys,
+    right.from,
+  );
+  right.where.push(
+    ...parts.map(
+      ({ column, name }) => sql`(${column} = ${QualifiedColumn(keys, name)})`,
+    ),
+  );
+}
+
+/** Keeps the rows `found` holds on, in the order of `key` after the terms they have. */
+function KeepByKey(
+  right: Relation,
+  found: Sql,
+  key: readonly Sql[],
+  context: DecodingContext,
+): void {
+  const { json, rows } = right.dialect.sql;
+  const { inKeyOrder } = rows.among;
+  const isOrdered = right.orderBy.length > 0;
+  if (inKeyOrder && !right.table && !isOrdered && key.length > 0) {
+    ReadByKey(right, found, key, inKeyOrder, context);
+    return;
+  }
+  const descending = isOrdered && json.inPlace?.reversesTies === true;
+  right.where.push(found);
+  right.orderBy.push(...key.map((column) => ({ sql: column, descending })));
+}
+
+/**
+ * Narrows a looked-up table to the rows an index finds by the elements of a list key. The
+ * correlation still decides the rows. A key of a JSON type is left alone: it also equals a null or
+ * a container, which its key columns do not tell apart.
+ */
+function NarrowToElements(
+  right: Relation,
+  other: Compiled,
+  local: Compiled,
+  context: DecodingContext,
+): void {
+  const { dialect } = right;
+  if (IsJsonBacked(other.type)) {
+    return;
+  }
+  const list = ElementList(dialect, local.sql);
+  const walk = dialect.sql.json.walk("elements", list, context.nextAlias());
+  const element = Cast(dialect, { sql: walk.value, type: OPAQUE }, other.type);
+  const sought = SoughtIn(right, other, element.sql);
+  if (!sought) {
+    return;
+  }
+  const { among } = dialect.sql.rows;
   const texts = other.type.kind === "text" ? among.texts?.(list) : undefined;
-  right.where.push(among.test(column, texts ?? walk.aggregate(sought)));
+  const found = among.test(
+    sought.column,
+    texts ?? walk.aggregate(sought.value),
+  );
   if (among.ordersById) {
-    right.orderBy.push({
-      sql: QualifiedColumn(alias, ID_COLUMN),
-      descending:
-        right.orderBy.length > 0 &&
-        dialect.sql.json.inPlace?.reversesTies === true,
-    });
+    KeepByKey(right, found, sought.key, context);
+  } else {
+    right.where.push(found);
   }
 }
 

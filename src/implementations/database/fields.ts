@@ -46,6 +46,8 @@ export interface ExternalRelation {
   /** The relation as a message names it, quoted as the engine quotes it. */
   label: string;
   key?: ColumnDescriptor[];
+  /** The columns an index of the relation leads with, by which it looks a row up. */
+  lookupColumns: readonly string[];
 }
 
 export interface TableModel {

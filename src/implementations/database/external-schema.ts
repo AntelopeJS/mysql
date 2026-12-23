@@ -171,6 +171,7 @@ async function DescribeTable(declared: DeclaredTable): Promise<TableModel> {
     table: declared.tableId,
     label: NativeName(declared),
     key: KeyFor(declared, relation, columns),
+    lookupColumns: relation.indexes.map(([leading]) => leading),
   };
   WarnUnservedIndexes(declared, relation);
   return { fields, external };
