@@ -4,7 +4,7 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { sql } from "../statement";
+import { sql, stored } from "../statement";
 import { Compiled } from "../test/compiled";
 import { OnPostgres, OnSqlite } from "../test/native-sql";
 import { IndexesRead } from "../test/plans";
@@ -38,6 +38,9 @@ const COLUMNS: readonly (readonly [Column, readonly Finds[]])[] = [
 
 const NAN_ROW = "3";
 
+/** On SQLite a number column also holds text, which a read takes the leading number of. */
+const TEXT_ROW = "3";
+
 let sales: Schema<SalesTables>;
 
 function Roundings() {
@@ -70,17 +73,25 @@ async function FindsOf(id: string, column: Column): Promise<Finds> {
 describe("a row found by the value a read answers, through an index of an external relation", function () {
   this.timeout(30_000);
 
-  before(async function () {
-    if (OnSqlite()) {
-      this.skip();
-    }
+  before(async () => {
     sales = await RegisterSales();
   });
 
   for (const [column, finds] of COLUMNS) {
     it(`compares '${column}' in the column's own type, in a list as in a filter`, async () => {
       const found = [await FindsOf("1", column), await FindsOf("2", column)];
-      expect(found).to.deep.equal(finds);
+      expect(found).to.deep.equal(
+        OnSqlite() && column === "at" ? [WHOLE, WHOLE] : finds,
+      );
+    });
+  }
+
+  for (const column of ["big", "amount", "ratio"] as const) {
+    it(`finds the text '${column}' holds by no list and by no filter on SQLite`, async function () {
+      if (!OnSqlite()) {
+        this.skip();
+      }
+      expect(await FindsOf(TEXT_ROW, column)).to.deep.equal(ROUNDED);
     });
   }
 
@@ -97,6 +108,18 @@ describe("a row found by the value a read answers, through an index of an extern
   }
 });
 
+/** One row whose list of keys is looked up in `w_big`. */
+function Listing(keys: string[]) {
+  const db = sales.instance();
+  return db
+    .table("flags")
+    .slice(0, 1)
+    .map((flag: ValueProxy<SalesRow>) => ({
+      found: [...keys, flag.key("ref")],
+    }))
+    .lookup(db.table("w_big").without("id"), "found", "_id");
+}
+
 describe("a bigint beyond 2^53 declared string, looked up in a table read through a without", function () {
   this.timeout(30_000);
 
@@ -105,6 +128,11 @@ describe("a bigint beyond 2^53 declared string, looked up in a table read throug
     await Reset();
     await NativeWrite(
       sql`INSERT INTO sales.w_big VALUES (9007199254740995, 'odd'), (9007199254740996, 'even')`,
+    );
+    await NativeWrite(
+      stored(
+        `INSERT INTO sales.w_big VALUES ${Array.from({ length: 200 }, (_, n) => `(${n + 1}, 'filler')`).join(", ")}`,
+      ),
     );
   });
 
@@ -121,5 +149,23 @@ describe("a bigint beyond 2^53 declared string, looked up in a table read throug
       { big_counter: { _id: "9007199254740995", label: "odd" } },
     ]);
     expect(await IndexesRead(Compiled(lookedUp))).to.include(KeyIndex("w_big"));
+  });
+
+  it("finds its row by a list, through the key's index", async () => {
+    const lookedUp = Listing(["9007199254740995"]);
+    expect(await lookedUp.run()).to.deep.equal([
+      { found: [{ _id: "9007199254740995", label: "odd" }] },
+    ]);
+    expect(await IndexesRead(Compiled(lookedUp))).to.include(KeyIndex("w_big"));
+  });
+
+  it("finds by a list the row whose integer key holds a text on SQLite", async function () {
+    if (!OnSqlite()) {
+      this.skip();
+    }
+    await NativeWrite(sql`INSERT INTO sales.w_big VALUES ('abc', 'text')`);
+    expect(await Listing(["abc"]).run()).to.deep.equal([
+      { found: [{ _id: "abc", label: "text" }] },
+    ]);
   });
 });

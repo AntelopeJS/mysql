@@ -36,7 +36,10 @@ interface AmongSyntax {
   texts?(array: Sql): Sql;
   /** Whether a test no index serves costs far more than reading the value, so it is asked only where one does. */
   readonly needsIndex: boolean;
-  /** Whether an index of an external relation finds the elements, each converted to its column's own type. */
+  /**
+   * Whether the index of an external relation's column finds an element only once it is converted to
+   * the column's type. SQLite converts it by the column's affinity as it compares.
+   */
   readonly converts: boolean;
   /**
    * Whether the rows a list key finds end in `_id` order. An index finds them in the order of the

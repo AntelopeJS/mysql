@@ -151,6 +151,17 @@ const STATEMENTS: readonly string[] = [
     order_id INT NOT NULL, line_no INT NOT NULL, qty INT, PRIMARY KEY (order_id, line_no)
   ) STRICT`,
   "CREATE TABLE w_pairs (a VARCHAR(20) NOT NULL, b INT NOT NULL, v INT, PRIMARY KEY (a, b))",
+  `CREATE TABLE roundings (
+    id INTEGER PRIMARY KEY, big BIGINT, amount DECIMAL(40,20), ratio FLOAT, at DATETIME
+  )`,
+  "CREATE INDEX roundings_big ON roundings (big)",
+  "CREATE INDEX roundings_amount ON roundings (amount)",
+  "CREATE INDEX roundings_ratio ON roundings (ratio)",
+  "CREATE INDEX roundings_at ON roundings (at)",
+  `INSERT INTO roundings VALUES
+    (1, 42, 0.3333333333333333, 0.1, '2026-01-01 00:00:01.123'),
+    (2, 9007199254740993, 9007199254740993, 16777217, '2026-01-01 00:00:02.123456'),
+    (3, '12abc', '12abc', '12abc', NULL)`,
   "ANALYZE",
 ];
 
