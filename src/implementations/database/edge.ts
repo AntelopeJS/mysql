@@ -48,11 +48,15 @@ function IsSorted(term: OrderTerm): term is SortedTerm {
   return term.sortedBy?.whole === true;
 }
 
+function SortTermsOf(relation: Relation): OrderTerm[] {
+  return relation.orderBy.filter((term) => !term.breaksTie);
+}
+
 /**
  * Whether the relation's bounds keep a row by its place among the table's own rows alone: the
  * rows are the table's, with no join, group, dedup or aggregate ahead of the bounds.
  */
-function SlicesTableRows(relation: Relation): boolean {
+export function SlicesTableRows(relation: Relation): boolean {
   return (
     relation.joins.length === 0 &&
     relation.groupBy.length === 0 &&
@@ -71,7 +75,7 @@ function TotallyOrdered(relation: Relation): Relation {
   return {
     ...relation,
     where: [...relation.where],
-    orderBy: [...relation.orderBy, ...identity],
+    orderBy: [...SortTermsOf(relation), ...identity],
     offset: undefined,
     limit: undefined,
     locked: false,
@@ -225,6 +229,8 @@ export function BoundedInPlace(
     ...relation,
     joins: [],
     where: [...relation.where],
+    orderBy:
+      relation.orderBy.length > 0 ? TotallyOrdered(relation).orderBy : [],
     offset: undefined,
     limit: undefined,
   };
@@ -236,10 +242,11 @@ export function BoundedInPlace(
     bounded.joins.push(HeldSlice(relation, offset, count, inPlace, context));
     return bounded;
   }
-  if (!relation.orderBy.every(IsSorted)) {
+  const sorted = SortTermsOf(relation);
+  if (!sorted.every(IsSorted)) {
     return relation;
   }
-  const terms = relation.orderBy.filter(IsSorted);
+  const terms = sorted.filter(IsSorted);
   if (offset > 0) {
     const lower = EdgeAt(relation, table, offset, inPlace, context);
     bounded.joins.push(...lower.joins);

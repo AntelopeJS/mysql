@@ -48,6 +48,8 @@ export interface OrderTerm {
   descending: boolean;
   /** The name `orderBy` sorted by, where it did, which reads the term again at another alias. */
   readonly sortedBy?: SortedBy;
+  /** Whether the term only settles the order of rows that tie on every term `orderBy` sorted by. */
+  readonly breaksTie?: true;
 }
 
 /** A term's name, and its place among the terms {@link SortedTerms} answers for that name. */
@@ -133,6 +135,13 @@ export interface Relation {
   takenAway?: readonly string[];
   /** The projection, where a `map` built it as a document whose members are known. */
   mappedRecord?: Compiled;
+  /** The columns that tell each of the rows from every other, set where the query pages sorted rows. */
+  rowKey?: readonly Sql[];
+  /**
+   * The hint that has the engine read the table's rows through an index that holds them in the order
+   * of every term, the ones that break ties included, which the statement then leaves out.
+   */
+  readThrough?: Sql;
   /** Whether the block is kept apart from the statement that reads it, as {@link Fenced} decides. */
   fenced?: true;
   /**

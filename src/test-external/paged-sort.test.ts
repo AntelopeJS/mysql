@@ -2,7 +2,9 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { sql } from "../statement";
+import { ident, sql } from "../statement";
+import { Compiled } from "../test/compiled";
+import { IndexesRead } from "../test/plans";
 import {
   Native,
   RegisterSales,
@@ -12,13 +14,19 @@ import {
 
 const PAGE = 400;
 
+const INDEXED = {
+  status: /accounts_status/,
+  external_ref: /external_ref|accounts_1/,
+};
+const ACCOUNTS = 20_000;
+const ACCOUNTS_PAGE = 1_000;
+
 let sales: Schema<SalesTables>;
 
 function Lines() {
   return sales.instance().table("order_lines");
 }
 
-/** Every page of the lines, sorted on a value a seventh of them share. */
 async function EveryPage(
   read: (offset: number) => Promise<SalesRow[]>,
 ): Promise<unknown[]> {
@@ -71,4 +79,25 @@ describe("a sorted list of an external relation read page by page, where rows sh
     );
     expect(listed).to.deep.equal(expected);
   });
+
+  for (const [column, index] of Object.entries(INDEXED)) {
+    it(`answers each row once, and reads a page through the index, on ${column}`, async () => {
+      const page = (offset: number) =>
+        sales
+          .instance()
+          .table("accounts")
+          .orderBy(column)
+          .slice(offset, ACCOUNTS_PAGE);
+      const ids: unknown[] = [];
+      for (let offset = 0; offset < ACCOUNTS; offset += ACCOUNTS_PAGE) {
+        const accounts = await page(offset).run();
+        ids.push(...accounts.map((account) => Number(account._id)));
+      }
+      const ordered = await Native(
+        sql`SELECT id FROM sales.accounts ORDER BY ${ident(column)}, id`,
+      );
+      expect(ids).to.deep.equal(ordered.map(({ id }) => Number(id)));
+      expect((await IndexesRead(Compiled(page(0)))).join()).to.match(index);
+    });
+  }
 });

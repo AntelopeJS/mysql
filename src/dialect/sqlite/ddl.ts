@@ -73,6 +73,9 @@ function CreateIndex(table: TableName, index: IndexPlan): readonly Sql[] {
   const kind = index.unique ? sql`UNIQUE INDEX` : sql`INDEX`;
   const signature = sql`/* ${lit(encodeURIComponent(index.signature))} */`;
   const keys = index.parts.flatMap((part) => KeysOf(part, index.unique));
+  if (!index.unique) {
+    keys.push(ident(ID_COLUMN));
+  }
   const create = sql`CREATE ${kind} ${ident(index.name)} ON ${TableReference(table)} (${signature} ${join(keys, COMMA)})`;
   return WithStatistics(table, IndexStatistic(index), create);
 }

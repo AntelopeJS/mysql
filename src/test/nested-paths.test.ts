@@ -250,9 +250,9 @@ describe("dotted names read nested paths", function () {
     await Table("booksIndexed").insert(MORE_BOOKS).run();
     await Analyze(SCHEMA_ID, "booksIndexed");
     const sorted = Table("booksIndexed").orderBy("titleFr").slice(0, 1);
-    expect(await IndexesRead(Compiled(sorted))).to.deep.equal([
+    expect(await IndexesRead(Compiled(sorted))).to.include(
       IndexName("booksIndexed", "titleFr"),
-    ]);
+    );
     const matched = Table("booksIndexed").getAll("charlie", "internalTitleFr");
     expect(await IndexesRead(Compiled(matched))).to.deep.equal([
       IndexName("booksIndexed", "internalTitleFr"),

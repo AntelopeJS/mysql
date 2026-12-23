@@ -128,9 +128,9 @@ async function ReadThroughIndex(): Promise<void> {
     ...(OnSqlite() ? [] : [keyed.filter((row) => row.key("sku").eq("zz0007"))]),
   ];
   for (const read of reads) {
-    expect(await IndexesRead(Compiled(read))).to.deep.equal([
+    expect(await IndexesRead(Compiled(read))).to.include(
       IndexName("keyed", "sku"),
-    ]);
+    );
   }
 }
 

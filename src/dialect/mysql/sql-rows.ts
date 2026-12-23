@@ -1,4 +1,4 @@
-import type { RowSyntax } from "../sql-row-types";
+import type { RowSyntax, SortedPageSyntax } from "../sql-row-types";
 import { type Sql, ident, param, sql } from "../../statement";
 import { type Flavour, type Held, HeldRead } from "./flavour";
 
@@ -60,6 +60,16 @@ function Unindexed(column: Sql): Sql {
   return sql`(${column} + 0)`;
 }
 
+/**
+ * MySQL drops the primary key from the end of an index whose key would then pass its longest one, as
+ * an index on a text does, and sorts every row for a term on `_id`. MariaDB keeps it. A hint, unlike
+ * `FORCE INDEX`, names an index that is not built yet without failing the statement.
+ */
+const THROUGH_INDEX: SortedPageSyntax = {
+  kind: "apart",
+  through: (alias, index) => sql`/*+ INDEX(${ident(alias)} ${ident(index)}) */`,
+};
+
 export function RowsOf(flavour: Flavour): RowSyntax {
   const rows: RowSyntax = {
     nullSafeEqual: (left, right) => sql`(${left} <=> ${right})`,
@@ -74,6 +84,8 @@ export function RowsOf(flavour: Flavour): RowSyntax {
       ordersById: true,
       ...(flavour.lateral && { inKeyOrder: InKeyOrder }),
     },
+    sortedPage: flavour.lateral ? THROUGH_INDEX : { kind: "apart" },
+    tieKey: (id) => id,
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
     nullFields: "absent",

@@ -37,6 +37,8 @@ export const ROWS: RowSyntax = {
     converts: true,
     ordersById: false,
   },
+  sortedPage: { kind: "value" },
+  tieKey: (id) => sql`${id} COLLATE "C"`,
   joinScope: (column, value) => sql`(${column} = ${value})`,
   nestedLoopJoin: false,
   hold: Hold,

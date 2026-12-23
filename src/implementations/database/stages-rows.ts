@@ -26,6 +26,7 @@ import { ConcatenatedInPlace, InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";
 import { ClassifyMember, StageOperand } from "./member";
 import { OptionsOf } from "./utils";
+import { SortedPage, TieBreak } from "./paging";
 import { ComparesIdWithOneValue } from "./join-key";
 
 /** An `ORDER BY` runs before the row bounds, so those and an aggregate are what block it. */
@@ -134,7 +135,7 @@ function Bounded(
     const prepared = Prepare(relation, BOUND_BLOCKERS, context);
     prepared.offset = offset.count;
     prepared.limit = count.count;
-    return prepared;
+    return SortedPage(prepared, context);
   }
   const inPlace = InPlaceFor(context, readsOuterRow);
   const numbered = inPlace
@@ -185,9 +186,9 @@ const OrderByStage: PipelineStage = (relation, stage, context) => {
   const prepared = Prepare(relation, ORDER_BLOCKERS, context);
   const descending = OptionsOf(stage)?.direction === DESCENDING;
   const name = SortName(stage);
-  prepared.orderBy.unshift(
-    ...SortedTerms(ScanColumns(prepared, name), name, descending),
-  );
+  const sorted = SortedTerms(ScanColumns(prepared, name), name, descending);
+  prepared.orderBy.push(...TieBreak(prepared, sorted));
+  prepared.orderBy.unshift(...sorted);
   return prepared;
 };
 

@@ -80,7 +80,7 @@ A program that is not AntelopeJS can read and write the tables. No index and no 
 
 An index keys on the column, or on the expression that a read of the field compiles to. There are no generated columns.
 
-- An index leads with `_instance`. `crossInstance: true` adds an unprefixed twin, `<table>__<index>__g`.
+- An index leads with `_instance`. `crossInstance: true` adds an unprefixed twin, `<table>__<index>__g`. One that is not unique ends with `_id`, which puts the tied rows of a page in order.
 - `unique: true` makes the first one `UNIQUE`. Rows that lack a field of the key never conflict. A JSON null under an undeclared field is a value, so the index refuses a second one in the same instance.
 - An index over a field of no declared type tells numbers, texts, booleans and nulls apart. It keys every list alike, and every object, so a `getAll` by a list tests each list of the instance. A `unique` index compares two lists, or two objects, by their stored text. Two objects that hold the same keys in another order do not conflict.
 - `getAll`, `between` and `orderBy` reach an index over such a field. A `filter` that compares the field with a string does not, unless the schema declares the field.

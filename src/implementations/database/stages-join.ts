@@ -249,6 +249,7 @@ const JoinStage: PipelineStage = (relation, stage, context) => {
   const { lookupJoin } = context.dialect.sql.rows;
   const kind = side.looksUp && !flavour.nullable ? lookupJoin : undefined;
   prepared.joins.push(JoinOn(kind ?? flavour.kind, side.item, side.on));
+  prepared.rowKey = undefined;
   prepared.idBound = false;
   const mapped = DecodeFunction(
     RecordedLambda(stage, MAPPER_OPERAND),

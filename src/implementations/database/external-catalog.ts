@@ -14,13 +14,15 @@ import { Confirmed } from "./relation-access";
  *
  * `key` is the primary key's columns, else those of the unique index that identifies a row as one
  * would; absent when neither exists, which is every view. `indexes` lists each usable index's
- * leading columns, for the declared-index warning.
+ * leading columns, for the declared-index warning. `uniqueColumns` lists the columns a unique index
+ * is over alone.
  */
 export interface CatalogRelation {
   row: RelationRow;
   columns: CatalogColumn[];
   key?: readonly string[];
   indexes: (readonly string[])[];
+  uniqueColumns: readonly string[];
 }
 
 /** A unique index that names a row as a primary key does: over whole, `NOT NULL` columns. */
@@ -132,5 +134,10 @@ export async function ReadRelation(
     indexes: indexes
       .filter((index) => index.serves)
       .map((index) => index.columns),
+    uniqueColumns: indexes
+      .filter(
+        ({ unique, total, columns }) => unique && total && columns.length === 1,
+      )
+      .map(({ columns: [column] }) => column),
   };
 }

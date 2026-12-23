@@ -54,6 +54,7 @@ export const ROWS: RowSyntax = {
     converts: false,
     ordersById: false,
   },
+  tieKey: (id) => id,
   joinScope: (column, value) => sql`(${column} = ${value})`,
   nestedLoopJoin: true,
   lookupJoin: "CROSS JOIN",
