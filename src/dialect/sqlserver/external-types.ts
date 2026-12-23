@@ -45,6 +45,7 @@ import {
   TypeOf,
   UNCOMPARED,
   type Value,
+  WrittenDecimal,
   WrittenInstant,
 } from "./external-conversions";
 import { AsFloat, WithHeld } from "./held-row";
@@ -206,7 +207,7 @@ const READINGS: Record<
       value: Always(AsFloat),
       lossy: Always(LOSSY_DECIMAL),
       conversion: DecimalNumber,
-      writing: DecimalNumber,
+      writing: WrittenDecimal,
       valid: Takes,
     },
     float: {

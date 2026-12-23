@@ -95,6 +95,24 @@ const CASES: ReadonlyMap<string, TypeCase> = new Map(
       declared: "string",
       read: "-922337203685477.5808",
     },
+    turnover: {
+      native: "decimal(12,2)",
+      written: "1234567890.12",
+      declared: "number",
+      read: 1_234_567_890.12,
+    },
+    share: {
+      native: "decimal(38,20)",
+      written: "0.1",
+      declared: "number",
+      read: 0.1,
+    },
+    digits: {
+      native: "decimal(20,17)",
+      written: "-1.7976931348623157",
+      declared: "number",
+      read: -1.797_693_134_862_315_7,
+    },
     exact: {
       native: "decimal(38,10)",
       written: "1234567890123456789012345678.0123456789",
@@ -240,6 +258,18 @@ describe("the types of SQL Server", function () {
         .run();
       expect(
         from.map(({ _id }) => _id),
+        name,
+      ).to.deep.equal(["1"]);
+    }
+  });
+
+  it("are all below a number no decimal reaches, and above the same one below 0", async () => {
+    for (const name of ["price", "turnover", "share", "digits"]) {
+      const within = await rows()
+        .filter((row) => row.key(name).lt(1e40).and(row.key(name).gt(-1e40)))
+        .run();
+      expect(
+        within.map(({ _id }) => _id),
         name,
       ).to.deep.equal(["1"]);
     }

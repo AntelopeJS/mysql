@@ -7,7 +7,7 @@ import {
 
 import { WaitForSchemaReady } from "../../implementations/database/schema";
 import { Compiled } from "../../test/compiled";
-import { IndexesRead } from "../../test/plans";
+import { IndexesSought } from "../../test/plans";
 import { RegisterSales, type SalesRow } from "../sales";
 import { RunAsOwner } from "./owner";
 
@@ -36,6 +36,7 @@ const CASES = {
   whole: { native: "int", declared: "number", value: "n" },
   large: { native: "bigint", declared: "string", value: "n" },
   price: { native: "money", declared: "number", value: "n" },
+  exact: { native: "decimal(12,2)", declared: "number", value: "n + 0.12" },
   moment: {
     native: "datetime",
     declared: "date",
@@ -44,7 +45,7 @@ const CASES = {
 } satisfies Record<string, KeyCase>;
 
 const NAMES = Object.keys(CASES);
-const ROWS = 2_000;
+const ROWS = 5_000;
 
 const DEFINITION: SchemaDefinition = {
   t_keys: {
@@ -66,6 +67,7 @@ describe("an index of SQL Server, by a key read from a document the statement bu
   const lastRows = (name: string) =>
     rows()
       .filter((row) => row.key("id").gt(ROWS - 2))
+      .orderBy("id")
       .pluck(name);
 
   before(async () => {
@@ -73,7 +75,7 @@ describe("an index of SQL Server, by a key read from a document the statement bu
     await RunAsOwner(
       "DROP TABLE IF EXISTS sales.t_keys",
       `CREATE TABLE sales.t_keys (id int PRIMARY KEY, ${columns.map(([name, { native }]) => `${name} ${native}`).join(", ")})`,
-      `INSERT INTO sales.t_keys SELECT n, ${columns.map(([, { value }]) => value).join(", ")} FROM (SELECT TOP (${ROWS}) CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS int) AS n FROM sys.all_columns) AS s`,
+      `INSERT INTO sales.t_keys SELECT n, ${columns.map(([, { value }]) => value).join(", ")} FROM (SELECT TOP (${ROWS}) CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS int) AS n FROM sys.all_columns AS a CROSS JOIN sys.all_columns AS b) AS s`,
       ...NAMES.map(
         (name) => `CREATE INDEX keys_${name} ON sales.t_keys (${name})`,
       ),
@@ -102,8 +104,23 @@ describe("an index of SQL Server, by a key read from a document the statement bu
           `${ROWS - 1}`,
           `${ROWS}`,
         ]);
-        expect(await IndexesRead(Compiled(query))).to.include(`keys_${name}`);
+        expect(await IndexesSought(Compiled(query))).to.include(`keys_${name}`);
       }
+    });
+
+    it(`finds the rows of '${name}' a list names`, async () => {
+      const lookedUp = lastRows(name)
+        .map((row: ValueProxy<SalesRow>) => ({
+          found: [row.key(name), null, "none"],
+        }))
+        .lookup(rows().pluck("_id", name), "found", name);
+      const found = await lookedUp.run();
+      expect(
+        found.map((row) => row.found.map(({ _id }: SalesRow) => _id)),
+      ).to.deep.equal([[`${ROWS - 1}`], [`${ROWS}`]]);
+      expect(await IndexesSought(Compiled(lookedUp))).to.include(
+        `keys_${name}`,
+      );
     });
   }
 });

@@ -1,5 +1,13 @@
 import type { CatalogColumn, Conversion } from "../external";
-import { type Sql, int, join, sql, stored } from "../../statement";
+import {
+  HoldsSubselect,
+  type Sql,
+  int,
+  join,
+  sql,
+  stored,
+} from "../../statement";
+import { HeldRow } from "./held-row";
 import { BINARY, InCollation } from "./text";
 
 /** The types that compare with nothing, being older than text of any length or having no order. */
@@ -100,7 +108,7 @@ export const IntegerNumber: Conversion = (other, operator) => {
 
 const MOST_DIGITS = 38;
 const MONEY_SCALE = 4;
-/** The digits a comparison keeps beside the column's own, below which a `float` is its decimal again. */
+/** The decimals a comparison keeps beside the column's own, so that a number with more of them equals none. */
 const MORE_DIGITS = 6;
 
 interface DecimalSize {
@@ -124,9 +132,64 @@ function WiderDecimal(column: CatalogColumn): Sql {
   return sql`decimal(${int(MOST_DIGITS)}, ${int(Math.min(most, scale + MORE_DIGITS))})`;
 }
 
-export const DecimalNumber: ForColumn<Value> = (column) => {
+/** The digits that spell a `float`: the fewest of these that read as the same number. */
+const SPELLING_DIGITS = [15, 16, 17];
+
+/**
+ * A number as the decimal it was written as, and as `rest` where no decimal of the type is it. The
+ * server converts a `float` by its binary digits, so `1234567890.12` would be `1234567890.11999989`
+ * and equal no decimal column. A number that no subselect computes is not held by an aggregate, past
+ * which the optimizer seeks no index.
+ */
+function AsDecimal(
+  number: Sql,
+  type: Sql,
+  rest: (value: Sql, cast: Sql) => Sql,
+): Sql {
+  const value = sql`h.[value]`;
+  const whole = sql`FLOOR(LOG10(NULLIF(ABS(${value}), 0)))`;
+  const cast = sql`TRY_CAST(${value} AS ${type})`;
+  const spellings = SPELLING_DIGITS.map(
+    (digits) =>
+      sql`TRY_CAST(STR(${value}, 38, CAST(${int(digits - 1)} - ${whole} AS int)) AS ${type})`,
+  );
+  const read = [...spellings, cast].map(
+    (spelled) => sql`WHEN CAST(${spelled} AS float) = ${value} THEN ${spelled}`,
+  );
+  const held = HeldRow(
+    { value: number },
+    HoldsSubselect(number) ? [number] : [],
+  );
+  return sql`(SELECT CASE ${join(read, sql` `)} ELSE ${rest(value, cast)} END FROM ${held} AS h)`;
+}
+
+/** A decimal past every one a column holds, on the side a number too large for any decimal is. */
+function PastAll(value: Sql): Sql {
+  const most = stored("9".repeat(MOST_DIGITS));
+  return sql`CASE WHEN ${value} > 0 THEN ${most} WHEN ${value} < 0 THEN -${most} END`;
+}
+
+/**
+ * A number as a decimal column compares with it. An equality takes the column's own type, which an
+ * index serves in any join, and equals nothing where that type does not hold the number.
+ */
+export const DecimalNumber: ForColumn<Conversion> = (column) => {
+  const own = TypeOf(column);
+  const wider = WiderDecimal(column);
+  return (other, operator) =>
+    operator === "="
+      ? AsDecimal(other, own, () => sql`NULL`)
+      : AsDecimal(
+          other,
+          wider,
+          (value, cast) => sql`COALESCE(${cast}, ${PastAll(value)})`,
+        );
+};
+
+/** A number a write gives a decimal column, which refuses one it does not hold. */
+export const WrittenDecimal: ForColumn<Value> = (column) => {
   const type = WiderDecimal(column);
-  return (other) => sql`TRY_CAST(${other} AS ${type})`;
+  return (value) => AsDecimal(value, type, (_, cast) => cast);
 };
 
 /** `real` equality: the number as the `real` the column stores, since 0.1 is not. */

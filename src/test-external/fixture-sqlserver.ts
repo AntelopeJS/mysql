@@ -165,6 +165,15 @@ const STATEMENTS: readonly string[] = [
     SELECT s.g, CASE WHEN s.g <= 4 THEN 7001 WHEN s.g <= 9 THEN 7002 WHEN s.g <= 14 THEN 7008 ELSE 7009 END FROM ${Series(18)}`,
   "CREATE TABLE sales.snowflakes (id int PRIMARY KEY, ref bigint NOT NULL)",
   `INSERT INTO sales.snowflakes SELECT s.g, 1500000000000000000 + s.g FROM ${Series(5)}`,
+  `CREATE TABLE sales.roundings (
+    id int PRIMARY KEY, big bigint, amount decimal(38,20), ratio float, at datetime2(6),
+    INDEX roundings_big (big), INDEX roundings_amount (amount), INDEX roundings_ratio (ratio), INDEX roundings_at (at)
+  )`,
+  `INSERT INTO sales.roundings VALUES
+    (1, 42, 0.3333333333333333, 0.1, '2026-01-01T00:00:01.123'),
+    (2, 9007199254740993, 1234567890123.4567890123, 16777217, '2026-01-01T00:00:02.123456')`,
+  `INSERT INTO sales.roundings
+    SELECT 100 + s.g, 100 + s.g, 100 + s.g, 100 + s.g, DATEADD(hour, s.g, CAST('2020-01-01T00:00:00' AS datetime2(6))) FROM ${Series(2000)}`,
   "CREATE TABLE sales.big_events (id bigint IDENTITY PRIMARY KEY, kind nvarchar(20) NOT NULL, at datetimeoffset(6) NOT NULL)",
   `INSERT INTO sales.big_events WITH (TABLOCK) (kind, at)
     SELECT CASE WHEN s.g % ${BIG_EVENTS_REFUND_EVERY} = 0 THEN 'refund' WHEN s.g % 3 = 0 THEN 'click' WHEN s.g % 3 = 1 THEN 'view' ELSE 'buy' END,

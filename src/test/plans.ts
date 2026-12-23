@@ -205,6 +205,13 @@ function LookupsOf(plan: string): string[] {
     .map(({ index }) => String(index));
 }
 
+/** The indexes SQL Server finds a statement's rows in by their key, one it reads whole left out. */
+export async function IndexesSought(statement: Sql): Promise<string[]> {
+  return ReadsOf(await SqlServerPlan(statement)).flatMap(({ index, sought }) =>
+    index !== null && sought.length > 0 ? [index] : [],
+  );
+}
+
 /** A step of SQL Server's plan that holds the inner rows of a join, so that it reads them once for every outer row. */
 const HELD_ROWS =
   /<RelOp\b[^>]*\bPhysicalOp="(?:(?:Hash Match|Merge Join)" LogicalOp="Inner Join"|(?:Table|Index) Spool")/;

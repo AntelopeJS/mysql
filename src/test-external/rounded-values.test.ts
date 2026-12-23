@@ -6,7 +6,7 @@ import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql, stored } from "../statement";
 import { Compiled } from "../test/compiled";
-import { OnPostgres, OnSqlServer, OnSqlite } from "../test/native-sql";
+import { OnPostgres, OnSqlite } from "../test/native-sql";
 import { IndexesRead } from "../test/plans";
 import {
   KeyIndex,
@@ -73,10 +73,7 @@ async function FindsOf(id: string, column: Column): Promise<Finds> {
 describe("a row found by the value a read answers, through an index of an external relation", function () {
   this.timeout(30_000);
 
-  before(async function () {
-    if (OnSqlServer()) {
-      this.skip();
-    }
+  before(async () => {
     sales = await RegisterSales();
   });
 
