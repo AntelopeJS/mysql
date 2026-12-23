@@ -7,6 +7,25 @@ import { First, ValueStageTable } from "./value-stage-table";
 
 const table = ValueStageTable("value-stages-scalar");
 
+/** Whole and fractional, on both sides of the digits a decimal, a bigint and a double each hold. */
+const WIDE_NUMBERS: readonly number[] = [
+  0.1,
+  1e-7,
+  -7.25,
+  1e15,
+  1e15 + 0.5,
+  -1234567890123456,
+  2 ** 53,
+  2 ** 53 + 4,
+  -(2 ** 53 + 4),
+  123456789012345680,
+  1e18,
+  2 ** 60,
+  2 ** 63,
+  1e21,
+  1.7976931348623157e308,
+];
+
 const INT32_OPERANDS: readonly (readonly [number, number])[] = [
   [5, 3],
   [-1, 5],
@@ -62,6 +81,20 @@ describe("The numeric stages", function () {
         await Bitwise(left, right),
         Expected(left, right),
         `${left} and ${right}`,
+      );
+    }
+  });
+
+  it("keep every digit of a number in a document the server builds", async () => {
+    for (const number of WIDE_NUMBERS) {
+      assert.deepEqual(
+        await First(
+          table
+            .rows()
+            .map(() => ({ number: ValueProxy.constant(number).mul(1) }))
+            .run(),
+        ),
+        { number },
       );
     }
   });

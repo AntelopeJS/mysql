@@ -16,7 +16,6 @@ import {
 } from "../../implementations/database/types";
 import {
   Always,
-  AsFloat,
   AsJson,
   Bare,
   DecimalAsText,
@@ -48,6 +47,7 @@ import {
   type Value,
   WrittenInstant,
 } from "./external-conversions";
+import { AsFloat, WithHeld } from "./held-row";
 import { SameDocument } from "./same-document";
 import { Quoted } from "./sql-json-read";
 import { BINARY } from "./text";
@@ -298,6 +298,15 @@ function UnchangedOf(
         sql`EXISTS (SELECT ${before} INTERSECT SELECT ${incoming})`;
 }
 
+/** A conversion that keeps an index serving a comparison with a value read from a document. */
+function Held(conversion: Conversion | undefined): Conversion | undefined {
+  return (
+    conversion &&
+    ((other, operator) =>
+      WithHeld(other, (value) => conversion(value, operator)))
+  );
+}
+
 function Described(
   kind: SqlType,
   family: SqlServerFamily,
@@ -310,7 +319,7 @@ function Described(
     value: reading.value(column),
     unchanged: UnchangedOf(kind, family),
     lossy: reading.lossy?.(column),
-    conversion: reading.conversion?.(column),
+    conversion: Held(reading.conversion?.(column)),
     numeric: kind.kind === "float" && EXACT_TYPES.has(column.dataType),
     writing: readOnly ? undefined : reading.writing(column),
     readOnly,

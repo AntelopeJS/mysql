@@ -192,8 +192,6 @@ export const DecimalAsText: ForColumn<Value> = ({ dataType }) =>
     ? (value) => sql`(CONVERT(nvarchar(60), ${value}, 2) ${BINARY})`
     : NumberAsText;
 
-export const AsFloat: Value = (value) => sql`CAST(${value} AS float)`;
-
 export const READ_FRACTION_DIGITS = 3;
 
 /** An instant in UTC, at the milliseconds a read answers, which a cast would round to. */

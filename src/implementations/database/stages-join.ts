@@ -4,7 +4,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
-import { Identity, type Sql, sql } from "../../statement";
+import { HoldsSubselect, Identity, type Sql, sql } from "../../statement";
 import { Compare, SortTerms } from "./json";
 import { UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
@@ -27,6 +27,7 @@ import {
 } from "./types";
 import {
   CurrentValue,
+  LiftInto,
   OUTPUT_COLUMN,
   type PlainProjection,
   type Relation,
@@ -426,6 +427,21 @@ function Replaced(
 }
 
 /**
+ * The local key as the looked-up query compares it: beside the left row, on an engine that reads a
+ * value of a document by a query. Inside the looked-up one, that query would run for each row there.
+ */
+function BesideLeft(
+  left: Relation,
+  local: Compiled,
+  context: DecodingContext,
+): Compiled {
+  const lift = HoldsSubselect(local.sql)
+    ? LiftInto(left.joins, context.dialect, () => context.nextAlias())
+    : undefined;
+  return lift ? { sql: lift(local.sql), type: local.type } : local;
+}
+
+/**
  * Replaces one key of each row with the row it points at, through a subselect correlated to the
  * row that the dialect brings in. `single` survives, because the relation is not wrapped on the
  * common path.
@@ -444,7 +460,8 @@ const LookupStage: PipelineStage = (relation, stage, context, later) => {
       ? WithFirstIds(prepared, right, key, keys.localKey, context)
       : undefined;
   if (!first) {
-    Correlate(right, key, local, form, context);
+    const beside = BesideLeft(prepared, local, context);
+    Correlate(right, key, beside, form, context);
   }
   const left = first ?? prepared;
   const answer = CurrentValue(right);
