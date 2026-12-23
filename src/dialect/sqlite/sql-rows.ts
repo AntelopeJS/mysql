@@ -51,6 +51,7 @@ export const ROWS: RowSyntax = {
   among: {
     test: (value, rows) => sql`(${value} IN ${rows})`,
     needsIndex: false,
+    converts: false,
     ordersById: false,
   },
   joinScope: (column, value) => sql`(${column} = ${value})`,

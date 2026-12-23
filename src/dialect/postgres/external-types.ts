@@ -168,6 +168,9 @@ const IntegerNumber: Conversion = (other, operator) => {
 const RealNumber: Conversion = (other, operator) =>
   operator === "=" ? AsReal(other) : other;
 
+/** Every digit that tells one double from the next, where a direct cast to `numeric` keeps 15. */
+const ExactNumber: Conversion = (other) => AsNumeric(AsText(other));
+
 /** Whether text is input the column takes, its length, precision or labels included. */
 const TakesText: ForColumn<Value> = ({ native }) => {
   const type = lit(native);
@@ -275,7 +278,7 @@ const FLOAT_READINGS: Partial<Record<Family, Reading>> = {
   numeric: {
     value: AsFloat,
     lossy: LOSSY_NUMERIC,
-    conversion: Always<Conversion>(AsNumeric),
+    conversion: Always(ExactNumber),
     writing: Always(AsNumeric),
     valid: TakesNumber,
   },

@@ -124,9 +124,25 @@ const SHARED_DEFINITION: SchemaDefinition = {
   },
 };
 
+/** The declaration on the engines with a server, whose column types hold values a read rounds. */
+const SERVER_DEFINITION: SchemaDefinition = {
+  ...SHARED_DEFINITION,
+  roundings: {
+    fields: {
+      _id: "string",
+      id: "number",
+      big: "number",
+      amount: "number",
+      ratio: "number",
+      at: "date",
+    },
+    indexes: {},
+  },
+};
+
 /** The declaration of the client's database on MySQL and MariaDB, with the types only they have. */
 const MYSQL_DEFINITION: SchemaDefinition = {
-  ...SHARED_DEFINITION,
+  ...SERVER_DEFINITION,
   w_accounts: {
     fields: { ...SHARED_DEFINITION.w_accounts.fields, perms: "string" },
     indexes: {},
@@ -188,7 +204,7 @@ export async function RegisterSales(): Promise<Schema<SalesTables>> {
     SALES,
     PerFamily({
       mysql: MYSQL_DEFINITION,
-      postgres: SHARED_DEFINITION,
+      postgres: SERVER_DEFINITION,
       sqlite: SHARED_DEFINITION,
     }),
   );
