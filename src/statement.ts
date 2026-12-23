@@ -29,7 +29,7 @@ const NUL = "\0";
  * writes it: an identifier, a string literal, a bound value, or text around other fragments.
  *
  * Only the constructors in this file make one: the `sql` tag over literal template text, `ident`,
- * `lit`, `int`, `param` and `join`. A string never type-checks where an `Sql` is expected, and lint
+ * `lit`, `int`, `stored`, `param` and `join`. A string never type-checks where an `Sql` is expected, and lint
  * refuses an `Sql` interpolated into a plain template literal, so caller data reaches a statement
  * only as a bound value. A fragment may be repeated anywhere, and is shared rather than copied.
  */
@@ -153,6 +153,15 @@ export function int(value: number): Sql {
     );
   }
   return new Template([String(value)], NOTHING);
+}
+
+/**
+ * SQL text as the engine's own catalog answers it, such as the default expression of a column the
+ * module did not create. Caller data is never such text.
+ */
+export function stored(text: string): Sql {
+  RefuseNul(text, "Stored SQL");
+  return new Template([text], NOTHING);
 }
 
 /** A bound value: it reaches the server as an argument, never as statement text. */

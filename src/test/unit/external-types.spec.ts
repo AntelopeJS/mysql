@@ -260,7 +260,8 @@ describe("what a written value is checked against before an external write runs"
 
 describe("what a refused external write means", () => {
   function Failed(errno: number, message: string) {
-    return mysql.external.failure(Object.assign(new Error(message), { errno }));
+    const refused = Object.assign(new Error(message), { errno });
+    return mysql.external.failure(refused, false);
   }
 
   it("reads the column, index and constraint the server's English messages name", () => {
@@ -302,8 +303,7 @@ describe("what a refused external write means", () => {
 
   it("leaves any other error as it is", () => {
     expect(Failed(1213, "Deadlock found")).to.equal(undefined);
-    expect(mysql.external.failure(new Error("socket hang up"))).to.equal(
-      undefined,
-    );
+    const hungUp = new Error("socket hang up");
+    expect(mysql.external.failure(hungUp, false)).to.equal(undefined);
   });
 });

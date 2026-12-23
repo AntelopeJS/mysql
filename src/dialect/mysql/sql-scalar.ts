@@ -393,6 +393,11 @@ export function ScalarOf(flavour: Flavour): ScalarSyntax {
     exactText: (value) =>
       sql`(CONVERT(${value} USING utf8mb4) COLLATE ${ident(flavour.binaryCollation)})`,
     truncate: (value) => sql`TRUNCATE(${value}, 0)`,
+    greatest: (left, right) => sql`GREATEST(${left}, ${right})`,
+    least: (left, right) => sql`LEAST(${left}, ${right})`,
+    characters: (text) => sql`CHAR_LENGTH(${text})`,
+    upper: (text) => sql`UPPER(${text})`,
+    lower: (text) => sql`LOWER(${text})`,
     concat: (parts) => sql`CONCAT(${join(parts, sql`, `)})`,
     left: (text, width) => sql`LEFT(${text}, ${int(width)})`,
     int32,

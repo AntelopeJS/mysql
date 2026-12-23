@@ -4,6 +4,7 @@ import { ValidateAtomicMutationTable } from "@antelopejs/interface-database/atom
 
 import { IsExternal } from "../../config";
 import { GetDialect, Read, type Row, Write } from "../../connection";
+import type { Sql } from "../../statement";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
 import { CompileExpression } from "./expression";
@@ -27,7 +28,7 @@ import {
 } from "./writes-shared";
 import { CompileWrite, SplitWrite, type WriteSplit, WriteRead } from "./writes";
 import { ATOMIC_MUTATION, ExecuteAtomicWrite } from "./writes-atomic";
-import { InTransaction, Rerunning } from "./transaction";
+import { Atomically, InTransaction, Rerunning } from "./transaction";
 import { ID_COLUMN, OptionsOf } from "./utils";
 import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
 import { CloseOneFeed, ReadFeedEvents } from "./feeds";
@@ -159,6 +160,21 @@ function LockedIds(rows: Row[]): Set<string> {
   return ids;
 }
 
+/** Runs statements that apply all or none: one on its own, several in one transaction. */
+async function WriteTogether(statements: readonly Sql[]): Promise<void> {
+  if (statements.length > 1) {
+    await Atomically(async (connection) => {
+      for (const statement of statements) {
+        await connection.write(statement);
+      }
+    });
+    return;
+  }
+  for (const statement of statements) {
+    await Write(statement);
+  }
+}
+
 /** Runs a compiled write and answers what its stage promised. */
 async function Execute(
   statement: WriteStatement,
@@ -179,11 +195,8 @@ async function Execute(
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
     case "insert": {
-      const insert = statement.statement;
-      if (insert) {
-        const run = () => Write(insert);
-        await (statement.settles ? Rerunning(run) : run());
-      }
+      const run = () => WriteTogether(statement.statements);
+      await (statement.settles ? Rerunning(run) : run());
       return statement.ids;
     }
     case "upsert":

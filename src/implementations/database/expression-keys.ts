@@ -43,6 +43,12 @@ function AssertPathHasMembers(
   }
 }
 
+/** What an index keys an undeclared name on, and whether that is a JSON value. */
+interface KeyExpression {
+  readonly sql: Sql;
+  readonly isJson: boolean;
+}
+
 /**
  * The expression an index keys an undeclared name on: the read the statements it serves make of the
  * same name, so `orderBy`, `getAll`, `between` and `lookup` compile to it.
@@ -57,7 +63,7 @@ function Expression(
   indexId: string,
   field: string,
   row: ColumnRowSource,
-): Sql {
+): KeyExpression {
   const [head] = field.split(PATH_SEPARATOR);
   if (RESERVED_COLUMNS.includes(head)) {
     throw new Error(
@@ -68,14 +74,15 @@ function Expression(
   const read = NamedField(dialect, row, field);
   const cut = field.lastIndexOf(PATH_SEPARATOR);
   if (read.type.kind !== TIMESTAMP.kind || cut < 0) {
-    return read.sql;
+    return { sql: read.sql, isJson: IsJsonBacked(read.type) };
   }
   const { json } = dialect.sql;
   const parent = NamedField(dialect, row, field.slice(0, cut));
   const document = IsJsonBacked(parent.type)
     ? parent.sql
     : json.of(parent.sql, parent.type.kind);
-  return json.present(json.member(document, field.slice(cut + 1)));
+  const member = json.member(document, field.slice(cut + 1));
+  return { sql: json.present(member), isJson: true };
 }
 
 /** The stored column a read of an undeclared name starts from. */
@@ -108,7 +115,7 @@ export function ExpressionKeyParts(
           kind: "expression",
           field,
           source: SourceColumn(field, model),
-          sql: Expression(dialect, indexId, field, row),
+          ...Expression(dialect, indexId, field, row),
         };
   });
 }

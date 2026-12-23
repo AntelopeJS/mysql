@@ -189,8 +189,11 @@ export interface JsonSyntax {
   setKeys(document: Sql, entries: readonly (readonly [string, Sql])[]): Sql;
   /** Whether a document holds the key, whatever its value. */
   hasKey(document: Sql, key: string): Sql;
-  /** Whether a JSON array holds the scalar or JSON element, as an index over its elements serves. */
-  includes(array: Sql, element: Sql): Sql;
+  /**
+   * Whether a JSON array holds the element, as an index over its elements serves: a scalar of
+   * `kind`, or a JSON value where no kind is named.
+   */
+  includes(array: Sql, element: Sql, kind?: ScalarKind): Sql;
   /** Whether a key that declares a list holds the JSON value, where the key may store a bare value instead. */
   keyHolds(key: Sql, value: Sql): Sql;
   /**
@@ -305,6 +308,14 @@ export interface ScalarSyntax {
   exactText(value: Sql): Sql;
   /** A number truncated toward zero. */
   truncate(value: Sql): Sql;
+  /** The larger of two numbers. */
+  greatest(left: Sql, right: Sql): Sql;
+  /** The smaller of two numbers. */
+  least(left: Sql, right: Sql): Sql;
+  /** The characters in a text. */
+  characters(text: Sql): Sql;
+  upper(text: Sql): Sql;
+  lower(text: Sql): Sql;
   /** Concatenated text; never an operator that reads as a boolean. */
   concat(parts: readonly Sql[]): Sql;
   /** The first `width` characters of a text. */

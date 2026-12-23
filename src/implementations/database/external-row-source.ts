@@ -44,14 +44,14 @@ function CompositeOperand(
 ): NativeOperand {
   const conversions = key.map((part) => part.conversion ?? Unconverted);
   return {
-    sql: sql`ROW(${join(columns, sql`, `)})`,
+    sql: sql`(${join(columns, sql`, `)})`,
     order: columns,
     bind: (other, operator) => {
       const parts = dialect.external.types.idParts(other, key.length);
       const converted = conversions.map((convert, position) =>
         convert(parts[position], operator),
       );
-      return sql`ROW(${join(converted, sql`, `)})`;
+      return sql`(${join(converted, sql`, `)})`;
     },
     numeric: false,
     type: `row(${key.map((part) => part.compared).join(", ")})`,

@@ -82,8 +82,9 @@ export function ExternalWriteFailure(
   dialect: Dialect,
   error: Error,
   external: ExternalRelation,
+  isDelete: boolean,
 ): Error {
-  const failure = dialect.external.failure(error);
+  const failure = dialect.external.failure(error, isDelete);
   if (!failure) {
     return error;
   }

@@ -435,9 +435,13 @@ function SubStreamProvider(
         return SubStreamAgain(relation, stages, context);
       }
       const folded = Folded(SeedOf(relation, value), stages, context);
-      return IsTerminal(folded)
+      const read = IsTerminal(folded)
         ? folded
         : CollectedRows(folded, relation, joins, context);
+      const { mapperAggregate } = context.dialect.sql.rows;
+      return mapperAggregate
+        ? { ...read, sql: mapperAggregate(read.sql) }
+        : read;
     });
   };
 }

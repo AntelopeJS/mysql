@@ -19,6 +19,7 @@ import {
 } from "./external-payload";
 import {
   AliasedTable,
+  Cleared,
   type ExternalInsertRow,
   type ExternalWrite,
   ExternalOf,
@@ -176,8 +177,7 @@ function UpsertSets(
         !keyColumns.has(descriptor.column) &&
         !IsReadOnly(descriptor)
       ) {
-        const cleared = descriptor.hasDefault ? sql`DEFAULT` : sql`NULL`;
-        sets.push(set(descriptor.column, cleared));
+        sets.push(set(descriptor.column, Cleared(descriptor)));
       }
     }
   }
@@ -324,7 +324,7 @@ export function ExternalInsert(
     );
     return {
       kind: "ids",
-      statement: syntax.answered(inserts, ID_COLUMN),
+      statements: syntax.answered(inserts, ID_COLUMN),
       check,
     };
   }

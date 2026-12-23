@@ -199,7 +199,7 @@ describe("comparisons against an external relation's own column types", () => {
 
   it("matches a composite _id as the row of its key columns", () => {
     expect(Sql(Table("order_lines").get('["4", "2"]'))).to.contain(
-      "(ROW(`t0`.`order_id`, `t0`.`line_no`) = ROW(",
+      "((`t0`.`order_id`, `t0`.`line_no`) = (",
     );
   });
 

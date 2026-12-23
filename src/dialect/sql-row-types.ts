@@ -57,6 +57,8 @@ export interface RowSyntax {
   nullSafeEqual(left: Sql, right: Sql): Sql;
   /** A condition that reads a value and always holds, which costs the engine the least per row. */
   alwaysReading(value: Sql): Sql;
+  /** The rows of two selects of the same columns, every one of both, as a derived table without its alias. */
+  concatenated(left: Sql, right: Sql): Sql;
   /**
    * The clause bounding a result to `count` rows after skipping `offset`, either of them absent;
    * nothing when both are. The counts are bound, so one statement serves every page.
@@ -86,6 +88,11 @@ export interface RowSyntax {
    * operand once per row already.
    */
   readonly keyedJoin?: KeyedJoinSyntax;
+  /**
+   * How an inner join is spelled where an index looks each row of the joined table up, on an engine
+   * that would else read that table first; absent where the engine is left to order the two.
+   */
+  readonly lookupJoin?: "CROSS JOIN";
   /**
    * A one-row table, without its alias, holding a JSON value the row it is read for computes, and
    * how that row reads the value back once the table is at `alias`. It stands where a derived table
@@ -122,6 +129,11 @@ export interface RowSyntax {
   readonly countsDistinct: boolean;
   /** A group's own term through an aggregate of the group, which answers it with the type it has. */
   termOfGroup(term: Sql): Sql;
+  /**
+   * An aggregate of a group's rows as the group's mapper reads it, wherever in the mapper that is.
+   * Absent where an aggregate may stand inside the aggregate of a subquery as it is.
+   */
+  readonly mapperAggregate?: (aggregate: Sql) => Sql;
   /** Whether a condition holds on any row of a group. */
   anyRow(condition: Sql): Sql;
   /** An aggregate that skips SQL NULL, applied by `call` to an operand of the rows that meet a condition. */

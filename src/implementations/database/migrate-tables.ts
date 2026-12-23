@@ -105,7 +105,9 @@ async function Run(
   switch (step.kind) {
     case "backfill":
       await Backfill(session, plan, step);
-      await session.apply(step.settle);
+      for (const statement of step.settle) {
+        await session.apply(statement);
+      }
       return;
     case "swapTriggers":
       await ApplyTriggerSwap(session, step.swap);

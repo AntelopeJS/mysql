@@ -129,7 +129,7 @@ function Text(step: TableStep | IndexStep | undefined): string {
   }
   switch (step.kind) {
     case "backfill":
-      return Bind(step.settle).sql;
+      return step.settle.map((one) => Bind(one).sql).join("; ");
     case "swapTriggers":
       return step.swap.statements.map((one) => Bind(one).sql).join("; ");
     default:

@@ -1,0 +1,67 @@
+import type { Handle } from "./handle";
+
+/** The connections cursors and transactions hold, at most `limit` at once, the idle ones kept open. */
+export class Connections {
+  readonly #idle: Handle[] = [];
+  readonly #waiting: ((handle: Handle | Promise<Handle>) => void)[] = [];
+  #open = 0;
+  #isClosed = false;
+
+  public constructor(
+    private readonly make: () => Promise<Handle>,
+    private readonly limit: number,
+  ) {}
+
+  public take(): Promise<Handle> {
+    const idle = this.#idle.pop();
+    if (idle) {
+      return Promise.resolve(idle);
+    }
+    if (this.#open < this.limit) {
+      this.#open += 1;
+      return this.#made();
+    }
+    const { promise, resolve } = Promise.withResolvers<Handle>();
+    this.#waiting.push(resolve);
+    return promise;
+  }
+
+  public give(handle: Handle, isUsable: boolean): void {
+    if (isUsable && !this.#isClosed) {
+      this.#passOn(handle);
+      return;
+    }
+    handle.close();
+    this.#passOn();
+  }
+
+  /** Closes the idle connections, and each held one as it is given back. */
+  public close(): void {
+    this.#isClosed = true;
+    for (const handle of this.#idle.splice(0)) {
+      handle.close();
+    }
+  }
+
+  /** Opens a connection, and gives its place to the next where it cannot be opened. */
+  async #made(): Promise<Handle> {
+    try {
+      return await this.make();
+    } catch (error) {
+      this.#passOn();
+      throw error;
+    }
+  }
+
+  /** Hands a place, and the connection in it if there is one, to who waits longest, or keeps it. */
+  #passOn(handle?: Handle): void {
+    const next = this.#waiting.shift();
+    if (next) {
+      next(handle ?? this.#made());
+    } else if (handle) {
+      this.#idle.push(handle);
+    } else {
+      this.#open -= 1;
+    }
+  }
+}

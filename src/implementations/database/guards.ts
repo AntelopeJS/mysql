@@ -17,6 +17,11 @@ export function IsNumber(value: unknown): value is number {
   return typeof value === "number";
 }
 
+/** Whether a value a client library answers is an integer of any size. */
+export function IsBigInt(value: unknown): value is bigint {
+  return typeof value === "bigint";
+}
+
 /** Whether a stage argument or caller value is an object other than `null`, arrays included. */
 export function IsObject(value: unknown): value is object {
   return typeof value === "object" && value !== null;

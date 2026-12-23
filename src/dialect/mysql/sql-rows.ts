@@ -59,6 +59,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
   const rows: RowSyntax = {
     nullSafeEqual: (left, right) => sql`(${left} <=> ${right})`,
     alwaysReading: (value) => sql`(${value} <=> ${value})`,
+    concatenated: (left, right) => sql`((${left}) UNION ALL (${right}))`,
     limit: Limit,
     lookup: Lookup(flavour),
     among: {

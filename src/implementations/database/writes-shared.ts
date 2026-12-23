@@ -73,7 +73,7 @@ type WriteExecution =
   | {
       readonly kind: "insert";
       readonly ids: string[];
-      readonly statement?: Sql;
+      readonly statements: readonly Sql[];
       readonly settles?: true;
     }
   | {

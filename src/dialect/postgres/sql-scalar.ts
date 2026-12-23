@@ -130,6 +130,11 @@ export const SCALAR: ScalarSyntax = {
   modulo: (left, right) =>
     sql`mod((${left})::numeric, NULLIF((${right})::numeric, 0))`,
   truncate: (value) => sql`trunc(${value})`,
+  greatest: (left, right) => sql`GREATEST(${left}, ${right})`,
+  least: (left, right) => sql`LEAST(${left}, ${right})`,
+  characters: (text) => sql`CHAR_LENGTH(${text})`,
+  upper: (text) => sql`UPPER(${text})`,
+  lower: (text) => sql`LOWER(${text})`,
   canonicalFloat: (value) => value,
   documentFloat: (value) =>
     sql`(CASE WHEN abs(${value}) < 'Infinity' THEN ${value} + 0 END)`,

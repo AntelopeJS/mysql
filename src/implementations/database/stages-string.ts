@@ -1,4 +1,5 @@
-import { type Sql, sql } from "../../statement";
+import type { ScalarSyntax } from "../../dialect/sql-types";
+import { sql } from "../../statement";
 import { TextParam } from "./sql";
 import { AsFloat } from "./readings";
 import { ArrayOf, BOOL, IsJsonBacked, TEXT } from "./types";
@@ -27,20 +28,24 @@ const DEFAULT_SEPARATOR = " ";
 /** The most pieces a split is asked for, which no text reaches. */
 const MAX_PIECES = 2147483647;
 
+/** The member of the engine's scalar syntax that each stage applies. */
 const CASE_FUNCTIONS = {
-  str_upcase: (text) => sql`UPPER(${text})`,
-  str_downcase: (text) => sql`LOWER(${text})`,
-} satisfies Record<string, (text: Sql) => Sql>;
+  str_upcase: "upper",
+  str_downcase: "lower",
+} satisfies Record<string, keyof ScalarSyntax>;
 
-function CaseStage(convert: (text: Sql) => Sql): StageHandler {
+function CaseStage(convert: "upper" | "lower"): StageHandler {
   return Lift((value, _args, _stage, context) => ({
-    sql: convert(TextOf(value, context).sql),
+    sql: context.dialect.sql.scalar[convert](TextOf(value, context).sql),
     type: TEXT,
   }));
 }
 
 const LengthStage = Lift((value, _args, _stage, context) =>
-  AsFloat(context.dialect, sql`CHAR_LENGTH(${TextOf(value, context).sql})`),
+  AsFloat(
+    context.dialect,
+    context.dialect.sql.scalar.characters(TextOf(value, context).sql),
+  ),
 );
 
 const ConcatStage = Lift((value, args, stage, context) => {

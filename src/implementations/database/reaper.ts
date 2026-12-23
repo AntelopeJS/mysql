@@ -1,7 +1,7 @@
 import { Logger } from "../../logger";
 import { GetOptions } from "../../config";
 import type { Dialect } from "../../dialect";
-import type { NumberingSyntax } from "../../dialect/capture";
+import type { AnnouncedCapture, NumberingSyntax } from "../../dialect/capture";
 import { OptionalUnsignedOf } from "../../dialect/log-cells";
 import type { Sql } from "../../statement";
 import {
@@ -76,6 +76,18 @@ async function ReapNumbered(
   }
 }
 
+/** Deletes what is past its retention, a batch at a time where the engine bounds one. */
+async function ReapAnnounced(
+  session: ConvergenceSession,
+  { reaper }: AnnouncedCapture,
+  retentionMs: number,
+): Promise<void> {
+  let deleted: number;
+  do {
+    deleted = await session.write(reaper.reap(retentionMs));
+  } while (reaper.batch !== undefined && deleted >= reaper.batch);
+}
+
 /** The lock every reaping process takes in turn: one the engine's log names, or a named lock of the database. */
 async function ReaperLock(
   session: ConvergenceSession,
@@ -116,7 +128,7 @@ export async function ReapOnce(
     if (capture.numbering) {
       await ReapNumbered(session, capture.numbering, retentionMs);
     } else {
-      await session.write(capture.reaper.reap(retentionMs));
+      await ReapAnnounced(session, capture, retentionMs);
     }
   } finally {
     await session.read(lock.release);

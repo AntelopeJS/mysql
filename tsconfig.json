@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "esnext",
     "module": "commonjs",
-    "lib": ["ES2022"],
+    "lib": ["ES2025"],
     "allowJs": true,
     "outDir": "dist",
     "rootDir": "src",

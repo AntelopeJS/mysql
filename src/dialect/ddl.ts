@@ -138,15 +138,15 @@ export interface DdlSyntax {
     table: TableName,
     column: DeclaredColumn,
     comment: string,
-  ) => Sql;
+  ) => readonly Sql[];
   /** Adds a generated key column, signed with its definition, where the engine keys an index on one. */
   readonly addKeyColumn?: (table: TableName, key: KeyColumn) => Sql;
-  /** Drops `indexes` and then `columns`, in one statement. */
+  /** Drops `indexes` and then `columns`, in one statement where the engine has one for both. */
   dropColumns(
     table: TableName,
     columns: readonly string[],
     indexes: readonly string[],
-  ): Sql;
+  ): readonly Sql[];
   /**
    * Drops indexes the plan no longer wants before a column they key on changes type, where the
    * server would otherwise build them again over the new one, and may refuse to.

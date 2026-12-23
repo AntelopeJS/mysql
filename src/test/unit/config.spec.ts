@@ -208,7 +208,7 @@ describe("SetOptions on the other options", () => {
 describe("GetOptions with no configuration set", () => {
   it("names every engine, since no dialect is configured", () => {
     expect(() => WithoutOptions(() => GetOptions())).to.throw(
-      "PostgreSQL, MySQL, or MariaDB adapter is not configured: construct() has not run yet",
+      "PostgreSQL, MySQL, MariaDB, or SQLite adapter is not configured: construct() has not run yet",
     );
   });
 });

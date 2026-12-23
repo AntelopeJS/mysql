@@ -255,7 +255,7 @@ function KeyParts(
 }
 
 function PlanIndex(
-  tableId: string,
+  { table, tableId }: { readonly table: TableName; readonly tableId: string },
   indexId: string,
   index: IndexDefinition,
   model: TableModel,
@@ -283,7 +283,7 @@ function PlanIndex(
   if (refusal !== undefined) {
     return { indexes: [], refusal };
   }
-  const name = names.index(tableId, indexId);
+  const name = names.index(table, tableId, indexId);
   if (elements && !indexes.elements.scoped) {
     return { indexes: [PhysicalIndex(indexes, indexId, name, parts)] };
   }
@@ -300,7 +300,7 @@ function PlanIndex(
   const twin = PhysicalIndex(
     indexes,
     indexId,
-    names.twin(tableId, indexId),
+    names.twin(table, tableId, indexId),
     parts,
   );
   return { indexes: [scoped, twin] };
@@ -392,10 +392,17 @@ export function BuildTablePlan(
       type: spec.type,
     }),
   );
+  const table = dialect.names.table(prefix, schemaId, tableId);
   const refusals: IndexRefusal[] = [];
   const indexes = Object.entries(definition.indexes ?? {}).flatMap(
     ([indexId, index]) => {
-      const planned = PlanIndex(tableId, indexId, index, model, dialect);
+      const planned = PlanIndex(
+        { table, tableId },
+        indexId,
+        index,
+        model,
+        dialect,
+      );
       if (planned.refusal !== undefined) {
         refusals.push({
           table: tableId,
@@ -409,7 +416,7 @@ export function BuildTablePlan(
   const plan: TablePlan = {
     schemaId,
     tableId,
-    ...dialect.names.table(prefix, schemaId, tableId),
+    ...table,
     columns: PhysicalOrder(ID_PLAN, INSTANCE_PLAN, declared, EXTRA_PLAN),
     keyColumns: DistinctKeyColumns(indexes),
     valueKeys: DistinctValueKeys(indexes),

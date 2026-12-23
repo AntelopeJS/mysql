@@ -318,11 +318,14 @@ export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
     addColumn: (table, column, comment) => [
       sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${ColumnDefinition(engine, column, comment)}`,
     ],
-    modifyColumn: (table, column, comment) =>
+    modifyColumn: (table, column, comment) => [
       sql`ALTER TABLE ${TableReference(table)} MODIFY COLUMN ${DeclaredDefinition(engine, column, comment)}`,
+    ],
     addKeyColumn: (table, key) =>
       sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${KeyColumnDefinition(engine, key)}`,
-    dropColumns: DropColumns,
+    dropColumns: (table, columns, indexes) => [
+      DropColumns(table, columns, indexes),
+    ],
     addIndex: (table, index) => [
       sql`ALTER TABLE ${TableReference(table)} ADD ${IndexDefinition(engine, index)}, ${Online(index)}`,
     ],

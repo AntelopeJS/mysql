@@ -16,9 +16,22 @@ function IndexedFields(index: IndexPlan): string[] {
   );
 }
 
+/** Whether an index keys on `columns` and nothing else, in that order. */
+function KeysOn(index: IndexPlan, columns: readonly string[]): boolean {
+  return (
+    index.parts.length === columns.length &&
+    index.parts.every(
+      (part, position) =>
+        (part.kind === "instance" || part.kind === "stored") &&
+        part.column === columns[position],
+    )
+  );
+}
+
 /**
- * The key a duplicate names: a declared unique index, by its own name or by the one its replacement
- * is built under, which is unique and checks writes meanwhile, or else the primary key.
+ * The key a duplicate names: a declared unique index, by its own name, by its columns or by the name
+ * its replacement is built under, which is unique and checks writes meanwhile, or else the primary
+ * key.
  */
 function DuplicateOf(
   origin: TableOrigin,
@@ -26,9 +39,13 @@ function DuplicateOf(
   err: Error,
 ): Error | undefined {
   const duplicated = errors.duplicated(err, origin.plan.table);
+  const { columns } = duplicated;
   const index = origin.plan.indexes.find(
-    ({ unique, name }) =>
-      unique && [name, names.replacement?.(name)].includes(duplicated.index),
+    (one) =>
+      one.unique &&
+      (columns
+        ? KeysOn(one, columns)
+        : [one.name, names.replacement?.(one.name)].includes(duplicated.index)),
   );
   if (index) {
     return new DuplicateKeyError(index.id, IndexedFields(index));

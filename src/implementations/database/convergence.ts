@@ -51,7 +51,7 @@ export type TableStep =
       readonly target: string;
       readonly column: DeclaredColumn;
       readonly moves: BackfillSyntax;
-      readonly settle: Sql;
+      readonly settle: readonly Sql[];
     }
   | {
       readonly kind: "swapTriggers";
@@ -208,11 +208,10 @@ function DropStaleKeys(view: TableView): TableStep | undefined {
     return undefined;
   }
   const indexes = IndexesOver(view, stale);
-  const drop = view.dialect.ddl.dropColumns(view.plan, stale, indexes);
   return {
     kind: "dropStaleKeys",
     target: stale.join(", "),
-    statements: [drop],
+    statements: view.dialect.ddl.dropColumns(view.plan, stale, indexes),
   };
 }
 
@@ -258,8 +257,8 @@ function RetypeColumn(view: TableView): TableStep | undefined {
     return undefined;
   }
   const { ddl } = view.dialect;
-  const retype = ddl.modifyColumn(view.plan, column, found.comment);
-  return { kind: "retypeColumn", target: column.name, statements: [retype] };
+  const statements = ddl.modifyColumn(view.plan, column, found.comment);
+  return { kind: "retypeColumn", target: column.name, statements };
 }
 
 function Backfill(view: TableView): TableStep | undefined {
@@ -285,8 +284,9 @@ function DropUndeclared(view: TableView): TableStep | undefined {
     return undefined;
   }
   const indexes = IndexesOver(view, [column.name]);
-  const drop = view.dialect.ddl.dropColumns(view.plan, [column.name], indexes);
-  return { kind: "dropColumn", target: column.name, statements: [drop] };
+  const { ddl } = view.dialect;
+  const statements = ddl.dropColumns(view.plan, [column.name], indexes);
+  return { kind: "dropColumn", target: column.name, statements };
 }
 
 /**
@@ -453,8 +453,8 @@ function DropKeyColumn(view: IndexView): IndexStep | undefined {
   if (!column) {
     return undefined;
   }
-  const drop = view.dialect.ddl.dropColumns(view.plan, [column.name], []);
-  return { kind: "dropKeyColumn", target: column.name, statements: [drop] };
+  const statements = view.dialect.ddl.dropColumns(view.plan, [column.name], []);
+  return { kind: "dropKeyColumn", target: column.name, statements };
 }
 
 /**
