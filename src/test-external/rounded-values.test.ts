@@ -1,0 +1,88 @@
+import { isDeepStrictEqual } from "node:util";
+
+import { expect } from "chai";
+import type { ValueProxy } from "@antelopejs/interface-database";
+import type { Schema } from "@antelopejs/interface-database/schema";
+
+import { OnPostgres, OnSqlite } from "../test/native-sql";
+import { RegisterSales, type SalesRow, type SalesTables } from "./sales";
+
+/** How a row is found by the value a read of its column answers: in a list a lookup takes, and by a filter. */
+interface Finds {
+  readonly lookup: boolean;
+  readonly filter: boolean;
+}
+
+type Column = "big" | "amount" | "ratio" | "at";
+
+const WHOLE: Finds = { lookup: true, filter: true };
+const ROUNDED: Finds = { lookup: false, filter: false };
+
+/** The first row's values are read whole, and the second's rounded where the column holds more than a read answers. */
+const COLUMNS: readonly (readonly [Column, readonly Finds[]])[] = [
+  ["big", [WHOLE, ROUNDED]],
+  ["amount", [WHOLE, ROUNDED]],
+  ["ratio", [WHOLE, WHOLE]],
+  ["at", [WHOLE, ROUNDED]],
+];
+
+const NAN_ROW = "3";
+
+let sales: Schema<SalesTables>;
+
+function Roundings() {
+  return sales.instance().table("roundings");
+}
+
+async function FindsOf(id: string, column: Column): Promise<Finds> {
+  const own = await Roundings()
+    .filter((row) => row.key("_id").eq(id))
+    .pluck("_id", column)
+    .run();
+  const read = own[0][column];
+  const [{ found }] = await sales
+    .instance()
+    .table("flags")
+    .slice(0, 1)
+    .map((flag: ValueProxy<SalesRow>) => ({ found: [read, flag.key("ref")] }))
+    .lookup(Roundings().pluck("_id", column), "found", column)
+    .run();
+  const filtered = await Roundings()
+    .filter((other) => other.key(column).eq(read))
+    .pluck("_id", column)
+    .run();
+  return {
+    lookup: isDeepStrictEqual(found, own),
+    filter: isDeepStrictEqual(filtered, own),
+  };
+}
+
+describe("a row found by the value a read answers, through an index of an external relation", function () {
+  this.timeout(30_000);
+
+  before(async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
+    sales = await RegisterSales();
+  });
+
+  for (const [column, finds] of COLUMNS) {
+    it(`compares '${column}' in the column's own type, in a list as in a filter`, async () => {
+      const found = [await FindsOf("1", column), await FindsOf("2", column)];
+      expect(found).to.deep.equal(finds);
+    });
+  }
+
+  for (const column of ["amount", "ratio"] as const) {
+    it(`finds the NaN of '${column}' by a filter and by no list`, async function () {
+      if (!OnPostgres()) {
+        this.skip();
+      }
+      expect(await FindsOf(NAN_ROW, column)).to.deep.equal({
+        lookup: false,
+        filter: true,
+      });
+    });
+  }
+});

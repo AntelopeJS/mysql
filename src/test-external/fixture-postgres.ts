@@ -158,6 +158,15 @@ const STATEMENTS: readonly string[] = [
     FROM generate_series(1, 19) g`,
   "CREATE TABLE sales.snowflakes (id int PRIMARY KEY, ref bigint NOT NULL)",
   "INSERT INTO sales.snowflakes SELECT g, 1500000000000000000 + g FROM generate_series(1, 5) g",
+  "CREATE TABLE sales.roundings (id int PRIMARY KEY, big bigint, amount numeric, ratio real, at timestamptz)",
+  "CREATE INDEX roundings_big ON sales.roundings (big)",
+  "CREATE INDEX roundings_amount ON sales.roundings (amount)",
+  "CREATE INDEX roundings_ratio ON sales.roundings (ratio)",
+  "CREATE INDEX roundings_at ON sales.roundings (at)",
+  `INSERT INTO sales.roundings VALUES
+    (1, 42, 0.3333333333333333, 0.1, '2026-01-01 00:00:01.123Z'),
+    (2, 9007199254740993, 1234567890123.4567890123, 16777217, '2026-01-01 00:00:02.123456Z'),
+    (3, NULL, 'NaN', 'NaN', NULL)`,
   "ANALYZE",
   `CREATE TABLE sales.big_events (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, kind text NOT NULL, at timestamptz NOT NULL

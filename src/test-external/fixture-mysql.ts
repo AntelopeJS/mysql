@@ -145,6 +145,15 @@ const READ_TABLES: readonly string[] = [
     FROM seq`,
   "CREATE TABLE sales.snowflakes (id INT PRIMARY KEY, ref BIGINT NOT NULL)",
   `INSERT INTO sales.snowflakes ${Series(5)} SELECT g, 1500000000000000000 + g FROM seq`,
+  `CREATE TABLE sales.roundings (
+    id INT PRIMARY KEY, big BIGINT, amount DECIMAL(40,20), ratio FLOAT, at TIMESTAMP(6),
+    INDEX roundings_big (big), INDEX roundings_amount (amount), INDEX roundings_ratio (ratio), INDEX roundings_at (at)
+  )`,
+  `INSERT INTO sales.roundings VALUES
+    (1, 42, 0.3333333333333333, 0.1, '2026-01-01 00:00:01.123'),
+    (2, 9007199254740993, 1234567890123.4567890123, 16777217, '2026-01-01 00:00:02.123456')`,
+  `INSERT INTO sales.roundings ${Series(2000)}
+    SELECT 100 + g, 100 + g, 100 + g, 100 + g, TIMESTAMP '2020-01-01 00:00:00' + INTERVAL g HOUR FROM seq`,
 ];
 
 /** The accent- and case-insensitive collation each engine's `w_names.name` is declared in. */
@@ -239,6 +248,7 @@ const READABLE: readonly string[] = [
   "tallies",
   "grades",
   "snowflakes",
+  "roundings",
   "w_accounts",
   "w_items",
   "w_serial",
