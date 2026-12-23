@@ -341,7 +341,7 @@ function Matching(
 /**
  * The parts compared against a list of key tuples, and the tuples: through the key columns or the
  * stored column where a part has one, so the index narrows the rows, and then through the values
- * themselves, which decide them.
+ * themselves, which decide them. Where every part is a stored column, those columns decide.
  */
 function InList(
   selection: KeySelection,
@@ -359,7 +359,9 @@ function InList(
     return plain;
   }
   const present = parts.flatMap((part) => part.value.stored?.present ?? []);
-  return join([...present, EqualitySets(selection, bounds), plain], AND);
+  const narrowed = [...present, EqualitySets(selection, bounds)];
+  const isDecided = present.length === parts.length;
+  return join(isDecided ? narrowed : [...narrowed, plain], AND);
 }
 
 /**
