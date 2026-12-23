@@ -26,11 +26,12 @@ import {
   Member,
   Opened,
   PathTo,
+  Present,
   Quoted,
-  ReadOf,
   SortKey,
   Walked,
 } from "./sql-json-read";
+import { JSON_TEXTS } from "./sql-json-texts";
 import { NumberText } from "./sql-numbers";
 import { IsoText } from "./sql-time";
 import { BINARY, Concatenated, WholeText } from "./text";
@@ -119,8 +120,22 @@ function Enclosed(opening: Sql, texts: readonly Sql[], closing: Sql): Sql {
   return sql`CONCAT(${opening}, STUFF(${Concatenated(texts)}, 1, 1, N''), ${closing})`;
 }
 
-/** A member that is SQL NULL leaves its text SQL NULL, which a concatenation skips. */
+/** What a document the statement builds is built from. */
+interface Building {
+  readonly parts: readonly DocumentMember[];
+  readonly overflow?: Sql;
+}
+
+const buildings = new WeakMap<Sql, Building>();
+
 function Document(parts: readonly DocumentMember[], overflow?: Sql): Sql {
+  const built = Built(parts, overflow);
+  buildings.set(built, { parts, overflow });
+  return built;
+}
+
+/** A member that is SQL NULL leaves its text SQL NULL, which a concatenation skips. */
+function Built(parts: readonly DocumentMember[], overflow?: Sql): Sql {
   const texts = InOrder(parts, ({ name }) => name).map(
     ({ name, value }) => sql`(${lit(`,${JSON.stringify(name)}:`)} + ${value})`,
   );
@@ -149,12 +164,34 @@ function ObjectOf(members: readonly Sql[]): Sql {
   return sql`(SELECT CONCAT(N'{', STRING_AGG(m.${VALUE}, N',') WITHIN GROUP (ORDER BY m.${KEY}, m.${ORDINAL}), N'}') FROM (${rows}) AS m)`;
 }
 
+/** A document the statement builds, with values of its own members replaced before it is built. */
+function Rebuilt(
+  document: Sql,
+  entries: readonly (readonly [string, Sql])[],
+): Sql | undefined {
+  const building = buildings.get(document);
+  const set = new Map(entries);
+  const replaced = building?.parts.filter(({ name }) => set.has(name));
+  if (!building || replaced?.length !== set.size) {
+    return undefined;
+  }
+  const parts = building.parts.map((part) => {
+    const value = set.get(part.name);
+    return value ? { ...part, value: Item(value) } : part;
+  });
+  return Document(parts, building.overflow);
+}
+
 function SetKeys(
   document: Sql,
   entries: readonly (readonly [string, Sql])[],
 ): Sql {
   if (entries.length === 0) {
     return document;
+  }
+  const rebuilt = Rebuilt(document, entries);
+  if (rebuilt) {
+    return rebuilt;
   }
   const held = sql`d.${VALUE}`;
   const names = join(
@@ -360,23 +397,13 @@ function Split(
   return sql`(CASE WHEN ${text} IS NOT NULL THEN (${first}) END)`;
 }
 
-/** A member's text in one read, which for one of more than 4,000 characters takes a second. */
-function MemberText(document: Sql, ...path: readonly string[]): Sql {
-  const read = ReadOf(document);
-  const whole = [...read.path, ...path];
-  return sql`COALESCE(JSON_VALUE(${Guarded(read.document, "object")}, ${lit(PathTo(whole))}) ${BINARY}, ${As(Member(document, ...path), "text")})`;
-}
-
 /**
  * JSON as minified text, the keys of each object in the order of their UTF-16 units. SQL Server had
  * no type for it before 2025, and its functions all take text.
  */
 export const JSON_SYNTAX: JsonSyntax = {
   member: Member,
-  texts: {
-    member: MemberText,
-    orDefault: (value, def) => [...value, ...def],
-  },
+  texts: JSON_TEXTS,
   dynamicMember: DynamicMember,
   is: Is,
   as: As,
@@ -389,7 +416,7 @@ export const JSON_SYNTAX: JsonSyntax = {
   parse: WholeText,
   text: (value) => value,
   null: JSON_NULL,
-  present: (value) => sql`NULLIF(${value}, ${JSON_NULL})`,
+  present: Present,
   absent: (value) => sql`(${Item(value)} = ${JSON_NULL})`,
   emptyObject: EMPTY_OBJECT,
   emptyArray: EMPTY_ARRAY,

@@ -10,6 +10,7 @@ import type { SqlType } from "./types";
 import type { DecodingContext } from "./context";
 import { SortTerms } from "./json";
 import { DecodeFunction, DecodeValue, RecordedLambda } from "./value";
+import { SortedRecord } from "./mapped-record";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import { Holds, Numeric } from "./readings";
 import { FIRST_OPERAND, RequireOperand, SECOND_OPERAND } from "./stage";
@@ -210,6 +211,10 @@ function SortName(stage: QueryStage): string {
 const OrderByStage: PipelineStage = (relation, stage, context, later) => {
   const descending = OptionsOf(stage)?.direction === DESCENDING;
   const name = SortName(stage);
+  const mapped = SortedRecord(relation, name, descending);
+  if (mapped) {
+    return mapped;
+  }
   const ahead = MemberSortedAhead(relation, name, context, later);
   const prepared = ahead
     ? relation

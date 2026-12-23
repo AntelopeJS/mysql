@@ -5,7 +5,7 @@ import { type Sql, sql } from "../../statement";
 import { Cast, WithDefault } from "./coerce";
 import { Defaulted } from "./readings";
 import { DocumentKeys, type TableModel } from "./fields";
-import type { KeyColumn, KeyPart, ValueKey } from "./paths";
+import type { KeyColumn, KeyPart, TypedRead, ValueKey } from "./paths";
 import { KeyAt, SortTerms, TypedKeyReference } from "./json";
 import { KeyColumnsIn, ValueReferenceOf } from "./value-key";
 import {
@@ -182,11 +182,6 @@ export interface IndexedValue {
   readonly ranked?: ValueReference;
 }
 
-type TypedRead = Extract<
-  KeyColumn["read"],
-  "text" | "string" | "double" | "bool"
->;
-
 /** The type each typed key column's read has. */
 function KeyReadType(read: TypedRead): SqlType {
   switch (read) {
@@ -251,8 +246,9 @@ export class ColumnRowSource implements RowSource {
   }
 
   private keyRead(read: TypedRead, value: Sql): Compiled {
+    const columns = KeyColumnsIn(this.dialect);
     return {
-      sql: KeyColumnsIn(this.dialect).held(read, value),
+      sql: (columns.read ?? columns.held)(read, value),
       type: KeyReadType(read),
     };
   }

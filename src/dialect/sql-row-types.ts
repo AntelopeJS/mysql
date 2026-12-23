@@ -122,6 +122,11 @@ export interface RowSyntax {
    * serves every page.
    */
   limit(bounds: RowBounds): BoundClauses;
+  /**
+   * The most rows of a sorted page that are chosen as ids and read once chosen, on an engine whose
+   * sort carries every column the statement selects. Absent where the rows are sorted whole.
+   */
+  readonly pageOfIds?: number;
   /** Set where an `ORDER BY` takes no term twice; the second settles nothing on any engine. */
   readonly sortsOnce?: true;
   /** What a window sorts by where the rows have no order, on an engine whose `ROW_NUMBER` needs one. */

@@ -19,7 +19,7 @@ import { HeldRow } from "./held-row";
 import { MayBeEscaped } from "./spelled-keys";
 import { NumberText } from "./sql-numbers";
 import { IsoText, ParseInstant } from "./sql-time";
-import { BINARY, TEXT_END } from "./text";
+import { BINARY, TEXT_END, WholeText } from "./text";
 
 const COMMA = sql`, `;
 
@@ -54,6 +54,16 @@ const members = new WeakMap<Sql, MemberRead>();
 
 /** What a walk already read of an element or a member it answers. */
 const walked = new WeakMap<Sql, ValueRead>();
+
+/** A member, and the JSON value that stands in for it where it is absent or null. */
+interface Fallback {
+  readonly member: Sql;
+  readonly other: Sql;
+}
+
+/** What {@link Present} was asked of, and what {@link OrElse} built each of its fragments from. */
+const presents = new WeakMap<Sql, Sql>();
+const fallbacks = new WeakMap<Sql, Fallback>();
 
 /** The {@link SortKey} of a JSON value the statement holds as a scalar, or that is a constant. */
 const keys = new WeakMap<Sql, Sql>();
@@ -162,6 +172,33 @@ function ReadRow(
   return sql`(SELECT TOP (1) ${select(READ)} FROM ${from}${kept})`;
 }
 
+/** What `select` answers of a row, SQL NULL where the value is of another kind than `kind`. */
+function OfKind(
+  read: ValueRead,
+  select: (read: ValueRead) => Sql,
+  kind?: JsonKind,
+): Sql {
+  return kind
+    ? sql`(CASE WHEN ${read.type} = ${int(TYPES[kind])} THEN ${select(read)} END)`
+    : select(read);
+}
+
+const MEMBER: ValueRead = {
+  type: sql`f.[type]`,
+  value: sql`f.[value] ${BINARY}`,
+};
+
+/** Reads a member once, and the other value only on the rows where the member is absent or null. */
+function ReadEither(
+  { member, other }: Fallback,
+  select: (read: ValueRead) => Sql,
+  kind?: JsonKind,
+): Sql {
+  const { from, where } = RowOf(ReadOf(member));
+  const row = sql`SELECT TOP (1) [type], [value] FROM ${from}${where ? sql` WHERE ${where}` : sql``}`;
+  return sql`(SELECT CASE WHEN ${MEMBER.type} <> 0 THEN ${OfKind(MEMBER, select, kind)} ELSE ${Read(other, select, kind)} END FROM (SELECT 1 AS [one]) AS o LEFT JOIN (${row}) AS f ON 1 = 1)`;
+}
+
 /** {@link ReadRow} of any value, off the row of a walk where it is one. */
 function Read(
   value: Sql,
@@ -169,12 +206,13 @@ function Read(
   kind?: JsonKind,
 ): Sql {
   const known = walked.get(value);
-  if (!known) {
-    return ReadRow(ReadOf(value), select, kind);
+  if (known) {
+    return OfKind(known, select, kind);
   }
-  return kind
-    ? sql`(CASE WHEN ${known.type} = ${int(TYPES[kind])} THEN ${select(known)} END)`
-    : select(known);
+  const fallback = fallbacks.get(value);
+  return fallback
+    ? ReadEither(fallback, select, kind)
+    : ReadRow(ReadOf(value), select, kind);
 }
 
 /** A text as a JSON string, spelled as `JSON.stringify` does: `STRING_ESCAPE` escapes a slash too. */
@@ -208,6 +246,38 @@ export function Member(document: Sql, ...path: readonly string[]): Sql {
   return value;
 }
 
+/** A JSON value, SQL NULL where it is a null. */
+export function Present(value: Sql): Sql {
+  const present = sql`NULLIF(${value}, ${JSON_NULL})`;
+  presents.set(present, value);
+  return present;
+}
+
+/** A JSON value, or `other` where it is SQL NULL. `ISNULL` would cut the second to the size of the first. */
+export function OrElse(value: Sql, other: Sql): Sql {
+  const either = sql`ISNULL(${WholeText(value)}, ${other})`;
+  const asked = other === JSON_NULL ? value : presents.get(value);
+  const fallback = asked && FallbackOf(asked, other);
+  if (fallback) {
+    fallbacks.set(either, fallback);
+  }
+  return either;
+}
+
+/** The member a value is read from first, and what stands in for it before `other` does. */
+function FallbackOf(value: Sql, other: Sql): Fallback | undefined {
+  if (members.has(value)) {
+    return { member: value, other };
+  }
+  const inner = fallbacks.get(value);
+  return (
+    inner && {
+      member: inner.member,
+      other: OrElse(Present(inner.other), other),
+    }
+  );
+}
+
 /** The value under a key the statement computes, of an object. */
 export function DynamicMember(document: Sql, key: Sql): Sql {
   return sql`(SELECT TOP (1) ${JsonText(READ, JSON_NULL)} FROM ${Opened(document, "object").from} WHERE [key] = ${key})`;
@@ -225,7 +295,7 @@ const STARTS: Record<JsonKind, string> = {
 
 /** Whether a value is of one of the kinds, off the first character of a text the statement holds. */
 export function Is(value: Sql, kinds: readonly JsonKind[]): Sql {
-  if (members.has(value) || walked.has(value)) {
+  if (members.has(value) || walked.has(value) || fallbacks.has(value)) {
     const numbers = kinds.map((kind) => int(TYPES[kind]));
     return sql`${Read(value, ({ type }) => type)} IN (${join(numbers, COMMA)})`;
   }

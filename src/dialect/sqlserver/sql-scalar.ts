@@ -16,7 +16,7 @@ import {
 import { HeldRow } from "./held-row";
 import { MatchesByLike } from "./like";
 import { LOGIC } from "./logic";
-import { JsonConstant } from "./sql-json-read";
+import { JsonConstant, OrElse } from "./sql-json-read";
 import { NumberText } from "./sql-numbers";
 import { IsoText } from "./sql-time";
 import { BINARY, Characters, InCollation, TextSize, WholeText } from "./text";
@@ -151,8 +151,11 @@ export const SCALAR: ScalarSyntax = {
   exactText: (value) => InCollation(value, BINARY),
   textSize: TextSize,
   orElse: (value, other, kind) => {
+    if (kind === "json") {
+      return OrElse(value, other);
+    }
     const whole =
-      kind === "json" || kind === "text"
+      kind === "text"
         ? WholeText(value)
         : sql`CAST(${value} AS ${WIDEST[kind]})`;
     return sql`ISNULL(${whole}, ${other})`;

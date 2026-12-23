@@ -3,7 +3,7 @@ import type { KeyColumn } from "../../implementations/database/paths";
 import { type Sql, lit, sql } from "../../statement";
 import { KeyColumnName } from "./names";
 import { Respelled } from "./spelled-keys";
-import { Guarded, PathTo, ReadOf } from "./sql-json-read";
+import { As, Guarded, PathTo, ReadOf } from "./sql-json-read";
 import { BINARY } from "./text";
 
 /** The most bytes the key of an index that is not clustered spans. */
@@ -99,12 +99,21 @@ const HELD: Record<KeyColumn["read"], (value: Sql) => Sql> = {
   "ranked-number": RankedNumber,
 };
 
+/** The scalar each read of a member answers. */
+const SCALAR_READS = {
+  string: "text",
+  double: "float",
+  bool: "bool",
+} as const;
+
 /** An index keys on computed columns, since SQL Server keys none on an expression or on text of any length. */
 export const KEY_COLUMNS: KeyColumnSyntax = {
   name: KeyColumnName,
   budgetBytes: KEY_BUDGET_BYTES,
   bytesPerChar: BYTES_PER_CHAR,
   held: (read, value) => HELD[read](value),
+  read: (read, value) =>
+    read === "text" ? value : As(value, SCALAR_READS[read]),
   ranks: RANKS,
   tagged: Tagged,
 };

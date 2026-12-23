@@ -125,14 +125,22 @@ function TextBound(
   if (type.kind !== "text" || left.key || right.key || pair.converted) {
     return undefined;
   }
-  const tests =
-    left.texts?.map((text) =>
-      Compared(dialect, { sql: text, type }, right, operator),
-    ) ??
-    right.texts?.map((text) =>
-      Compared(dialect, left, { sql: text, type }, operator),
-    );
-  return tests && sql`(${join(tests, sql` OR `)})`;
+  const texts = left.texts ?? right.texts;
+  if (!texts) {
+    return undefined;
+  }
+  const compare = (text: Sql) =>
+    left.texts
+      ? Compared(dialect, { sql: text, type }, right, operator)
+      : Compared(dialect, left, { sql: text, type }, operator);
+  const other = left.texts ? right : left;
+  return (
+    dialect.sql.json.texts?.mayHold?.(
+      texts,
+      compare,
+      operator === "=" ? other.sql : undefined,
+    ) ?? sql`(${join(texts.map(compare), sql` OR `)})`
+  );
 }
 
 /** The equality on the column a side is stored in, which an index of that column serves. */

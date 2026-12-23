@@ -1,13 +1,21 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 import { IsQueryStage } from "@antelopejs/interface-database/common";
 
-import { ident, sql } from "../../statement";
+import {
+  Bind,
+  HoldsSubselect,
+  IsQualifiedName,
+  type Sql,
+  ident,
+  sql,
+} from "../../statement";
 import type { DecodingContext } from "./context";
 import { OrElse, WithDefault } from "./coerce";
 import { ClassifyMember, type Member, StageOperand } from "./member";
+import { SortTerms } from "./json";
 import { ProjectedRelation, type Relation } from "./relation";
-import { Fenced, IsBounded, RenderColumns } from "./render";
-import { JsonRowSource } from "./row-source";
+import { Fenced, HasFlag, IsBounded, RenderColumns } from "./render";
+import { JsonRowSource, NamedField } from "./row-source";
 import { type Compiled, OverMembers, QualifiedColumn } from "./sql";
 import { FIRST_OPERAND } from "./stage";
 import { IsJsonBacked } from "./types";
@@ -133,6 +141,51 @@ function NestedRecord(
   wrapped.single = relation.single;
   wrapped.absent = relation.absent;
   return wrapped;
+}
+
+/** Whether a term may sort a select of the table itself: a column or a read of one, and nothing the caller bound. */
+function IsRowTerm({ dialect }: Relation, term: Sql): boolean {
+  return (
+    (IsQualifiedName(term) || HoldsSubselect(term)) &&
+    Bind(term, dialect.spelling).args.length === 0
+  );
+}
+
+/**
+ * The rows of a mapped record sorted by one of its members, which is read off the row rather than
+ * out of the document built from it. Nothing where the engine computes a selected document once
+ * already, or where the member is no plain read of the row.
+ */
+export function SortedRecord(
+  relation: Relation,
+  name: string,
+  descending: boolean,
+): Relation | undefined {
+  const { dialect, mappedRecord: record, table } = relation;
+  const { json, rows } = dialect.sql;
+  if (
+    !record ||
+    !table ||
+    table.model.external ||
+    !rows.computedOnce ||
+    HasFlag(relation, ["limit", "offset", "distinct", "aggregated"])
+  ) {
+    return undefined;
+  }
+  const source = new RecordRowSource(dialect, record);
+  const member = NamedField(dialect, source, name);
+  const value = IsJsonBacked(member.type)
+    ? {
+        ...member,
+        sql: OrElse(dialect, member.sql, json.null, member.type),
+      }
+    : member;
+  const terms = SortTerms(dialect, value);
+  if (!terms.every((term) => IsRowTerm(relation, term))) {
+    return undefined;
+  }
+  const orderBy = terms.map((term) => ({ sql: term, descending }));
+  return { ...relation, orderBy: [...orderBy, ...relation.orderBy] };
 }
 
 /**

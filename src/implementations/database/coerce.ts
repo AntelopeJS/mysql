@@ -261,8 +261,9 @@ function TextsOf(
     return value.texts;
   }
   const path = value.path;
-  const texts = dialect.sql.json.texts;
-  return path && texts && [texts.member(path.document, ...path.path)];
+  const text =
+    path && dialect.sql.json.texts?.member(path.document, ...path.path);
+  return text && [text];
 }
 
 /** A value of `type`, or `other` where it is SQL NULL. */

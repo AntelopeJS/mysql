@@ -45,7 +45,7 @@ type TextRead = Extract<KeyRead, "text" | "string" | "ranked-text">;
 type ScalarRead = Exclude<KeyRead, TextRead>;
 
 /** The reads a value of a declared scalar type is keyed by. */
-type TypedRead = Extract<KeyRead, "text" | "string" | "double" | "bool">;
+export type TypedRead = Extract<KeyRead, "text" | "string" | "double" | "bool">;
 
 /**
  * How much of a text key column's value it holds.
