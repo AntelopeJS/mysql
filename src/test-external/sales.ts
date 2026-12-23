@@ -175,7 +175,7 @@ const MYSQL_DEFINITION: SchemaDefinition = {
 };
 
 /** The tables whose key SQLite keeps in an index of its own rather than as the row's number. */
-const INDEXED_KEYS: readonly string[] = ["order_lines"];
+const INDEXED_KEYS: readonly string[] = ["order_lines", "w_big"];
 
 /** The name the live server gives the index of a table's primary key. */
 export function KeyIndex(table: string): string {

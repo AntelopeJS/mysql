@@ -4,8 +4,18 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
+import { sql } from "../statement";
+import { Compiled } from "../test/compiled";
 import { OnPostgres, OnSqlite } from "../test/native-sql";
-import { RegisterSales, type SalesRow, type SalesTables } from "./sales";
+import { IndexesRead } from "../test/plans";
+import {
+  KeyIndex,
+  NativeWrite,
+  RegisterSales,
+  type SalesRow,
+  type SalesTables,
+} from "./sales";
+import { Reset } from "./writes-fixture";
 
 /** How a row is found by the value a read of its column answers: in a list a lookup takes, and by a filter. */
 interface Finds {
@@ -85,4 +95,31 @@ describe("a row found by the value a read answers, through an index of an extern
       });
     });
   }
+});
+
+describe("a bigint beyond 2^53 declared string, looked up in a table read through a without", function () {
+  this.timeout(30_000);
+
+  before(async () => {
+    sales = await RegisterSales();
+    await Reset();
+    await NativeWrite(
+      sql`INSERT INTO sales.w_big VALUES (9007199254740995, 'odd'), (9007199254740996, 'even')`,
+    );
+  });
+
+  after(Reset);
+
+  it("finds its row and not the neighbour a double confuses it with, through the key's index", async () => {
+    const db = sales.instance();
+    const lookedUp = db
+      .table("accounts")
+      .filter((row) => row.key("name").eq("Acct 2"))
+      .pluck("big_counter")
+      .lookup(db.table("w_big").without("id"), "big_counter", "_id");
+    expect(await lookedUp.run()).to.deep.equal([
+      { big_counter: { _id: "9007199254740995", label: "odd" } },
+    ]);
+    expect(await IndexesRead(Compiled(lookedUp))).to.include(KeyIndex("w_big"));
+  });
 });
