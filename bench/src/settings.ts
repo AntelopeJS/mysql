@@ -1,7 +1,10 @@
 import path from "node:path";
 
-/** The family of the server one run measures. */
-export type Backend = "mysql" | "postgres";
+/** A family a module of its own served before `@antelopejs/sql`. */
+export type PublishedBackend = "mysql" | "postgres";
+
+/** The family of the engine one run measures. */
+export type Backend = PublishedBackend | "sqlite";
 
 /** What one `ajs` run of the measuring test does. */
 export type RunMode = "seed" | "capture" | "measure";
@@ -19,7 +22,7 @@ export interface RunSettings {
   readonly module: string;
 }
 
-const BACKENDS: readonly Backend[] = ["mysql", "postgres"];
+const BACKENDS: readonly Backend[] = ["mysql", "postgres", "sqlite"];
 const MODES: readonly RunMode[] = ["seed", "capture", "measure"];
 
 /** This repository, whose build is the code under test. */
@@ -79,7 +82,7 @@ export function ReadRunSettings(): RunSettings {
 }
 
 /** The folder of the published module that served a family before `@antelopejs/sql`. */
-export function PublishedModule(backend: Backend): string {
+export function PublishedModule(backend: PublishedBackend): string {
   return path.dirname(
     require.resolve(`@antelopejs/${backend}/package.json`, {
       paths: [REPOSITORY],

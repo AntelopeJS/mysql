@@ -6,7 +6,8 @@ export type EngineId =
   | "mysql-8.4"
   | "mysql-9.7"
   | "mariadb-11.8"
-  | "mariadb-12.3";
+  | "mariadb-12.3"
+  | "sqlite";
 
 /** A statement the server ran for one query, with the plan it explained it with. */
 export interface StatementPlan {
@@ -25,7 +26,7 @@ export interface CasePlan {
   readonly statements: readonly StatementPlan[];
   /** The server's time per run of the query, in ms: each statement of the run, summed. */
   readonly serverMs: readonly number[];
-  /** The rows the server examined per run, where the engine counts them. */
+  /** The rows the server examined per run, or none where the engine does not count them. */
   readonly rowsExamined: readonly number[];
   /** The statements logged in the query's window: a multiple of its runs, or the split above is empty. */
   readonly logged: number;
@@ -36,11 +37,13 @@ export interface Engine {
   readonly id: EngineId;
   readonly backend: Backend;
   readonly image: string;
+  /** What pins the exact engine a run measured. */
+  digest(): string;
   start(): Promise<void>;
   /** The URL the backend module connects with. */
   url(): string;
   version(): Promise<string>;
-  /** Refreshes the statistics of every table the module made, as a production server keeps them. */
+  /** Refreshes the statistics of every table the module made, where a production server keeps them. */
   analyze(): Promise<void>;
   /** The DDL of the indexed books table, as the server reports it. */
   indexedTableDdl(): Promise<string>;

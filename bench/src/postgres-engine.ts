@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { INDEXES } from "./dataset";
 import {
   Exec,
+  ImageDigest,
   PublishedPort,
   RemoveContainer,
   StartContainer,
@@ -239,6 +240,10 @@ export class PostgresEngine implements Engine {
       "-Atc",
       statement,
     ]).trim();
+  }
+
+  public digest(): string {
+    return ImageDigest(this.image);
   }
 
   public async start(): Promise<void> {

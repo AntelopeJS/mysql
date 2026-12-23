@@ -7,6 +7,7 @@ import {
   RecordOf,
   Fields,
 } from "./guard";
+import type { LoggedStatement } from "./engine";
 import type { Backend } from "./settings";
 
 /** What a seeding run wrote: the time each table took to fill, and the rows it then counted. */
@@ -41,6 +42,8 @@ export interface CaptureOutput {
   readonly mode: "capture";
   readonly backend: Backend;
   readonly cases: readonly CaseCapture[];
+  /** What the run's own process logged, for an engine that runs in it. */
+  readonly statements?: readonly LoggedStatement[];
 }
 
 export interface MeasureOutput {
@@ -54,6 +57,7 @@ export type RunOutput = SeedOutput | CaptureOutput | MeasureOutput;
 const BACKENDS: Readonly<Record<Backend, true>> = {
   mysql: true,
   postgres: true,
+  sqlite: true,
 };
 const IsBackend = Member(BACKENDS);
 
@@ -77,6 +81,16 @@ const IsCaptureOutput = Fields<CaptureOutput>({
       endedAt: IsNumber,
       error: Optional(IsString),
     }),
+  ),
+  statements: Optional(
+    ArrayOf(
+      Fields<LoggedStatement>({
+        at: IsNumber,
+        text: IsString,
+        serverMs: IsNumber,
+        rowsExamined: Optional(IsNumber),
+      }),
+    ),
   ),
 });
 

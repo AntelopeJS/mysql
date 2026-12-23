@@ -7,6 +7,7 @@ import {
 import { INDEXES } from "./dataset";
 import {
   Exec,
+  ImageDigest,
   PublishedPort,
   RemoveContainer,
   StartContainer,
@@ -170,6 +171,10 @@ export class MySqlEngine implements Engine {
     private readonly container: string,
     private readonly flavor: Flavor = MYSQL,
   ) {}
+
+  public digest(): string {
+    return ImageDigest(this.image);
+  }
 
   public async start(): Promise<void> {
     StartContainer(

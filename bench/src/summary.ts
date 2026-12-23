@@ -25,6 +25,13 @@ export function EnginesOf(record: BenchRecord): EngineId[] {
   return record.engines.map((engine) => engine.id);
 }
 
+/** The engines a run measured another module on, beside the code under test. */
+export function ComparedOf(record: BenchRecord): EngineId[] {
+  return record.engines
+    .filter((engine) => engine.base !== undefined)
+    .map((engine) => engine.id);
+}
+
 /** The engines a run measured beside PostgreSQL. */
 export function OthersOf(record: BenchRecord): EngineId[] {
   return EnginesOf(record).filter((engine) => engine !== POSTGRES);
