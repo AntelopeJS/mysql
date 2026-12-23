@@ -84,8 +84,9 @@ export interface Options {
   /**
    * How long a statement may run on a pooled connection: `statement_timeout` on PostgreSQL and the
    * client's own clock on SQL Server, which bound a write too, `max_execution_time` on MySQL and
-   * `max_statement_time` on MariaDB, which bound reads only. Refused on SQLite, which stops no statement. Unset or 0 leaves statements
-   * unbounded. At most 31536000000, one year, the longest MariaDB takes.
+   * `max_statement_time` on MariaDB, which bound reads only. Refused on SQLite, which stops no
+   * statement. Unset or 0 leaves statements unbounded. At most 31536000000, one year, the longest
+   * MariaDB takes.
    */
   statementTimeoutMs?: number;
   /**

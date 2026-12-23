@@ -82,8 +82,9 @@ CREATE TABLE [shop__items] (
 
 SQL Server keys an index on columns, and on no text of any length. So each part of an index that is not a declared number, boolean or date, or `_id`, is one or two computed columns named `__k_<field>_<digest>`, as [on MySQL](./indexes.md#key-columns). The extended property `antelopejs` of a column or an index holds its definition, and tells the module that it made it.
 
+- **Declare an index on a nested field that a query sorts, groups or joins by.** JSON is text here, so without an index the server parses the document of every row. A page of 20 rows out of 100,000, sorted by a nested field, takes 3 ms through an index and 250 to 550 ms without one.
 - An index entry spans at most 1,700 bytes, which is 850 characters. An index over a longer text keys on its first characters, and the query compares the whole text. A `unique` index refuses a value that is too long for it.
-- **A string of more than 4,000 characters under an indexed JSON path fails the write.** SQL Server cannot read a longer one in a computed column. A declared `string` field has no such limit.
+- **A string of more than 4,000 characters under an indexed JSON path fails the write.** SQL Server cannot read a longer one in a computed column, and answers `String value in the specified JSON path would be truncated`. A declared `string` field has no such limit.
 - A `unique` index ends in one more computed column, `__k_<index>_apart_<digest>`. It keeps rows that lack a field of the key apart, because SQL Server takes two NULLs for equal.
 - **Texts that differ only in the spaces at their end are one key**, in a `unique` index and in `_id`. SQL Server ignores those spaces when it compares keys. A query tells such texts apart.
 - **There is no `multi` index.** Registration logs a warning and leaves it out. An `includes` or a `getAll` on a list then reads every row of the instance.
