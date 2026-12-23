@@ -21,29 +21,29 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 6 | DEPENDENT DERIVED | NULL | NULL | NULL | NULL | NULL | NULL | NULL | No tables used
 
 EXPLAIN ANALYZE
--> Limit: 20 row(s)  (cost=140116 rows=20) (actual time=0.325..3.99 rows=20 loops=1)
-    -> Nested loop left join  (cost=140116 rows=99188) (actual time=0.324..3.99 rows=20 loops=1)
-        -> Invalidate materialized tables (row from t0)  (cost=4969 rows=49594) (actual time=0.0135..0.0355 rows=20 loops=1)
-            -> Index lookup on t0 using PRIMARY (_instance = 'bench')  (cost=4969 rows=49594) (actual time=0.0129..0.0329 rows=20 loops=1)
-        -> Table scan on t4  (cost=2.53 rows=1) (actual time=0.197..0.197 rows=1 loops=20)
-            -> Materialize (invalidate on row from t0)  (cost=-1e+12 rows=1) (actual time=0.196..0.196 rows=1 loops=20)
-                -> Aggregate: json_objectagg(lpad(t3._row,20,'0'),t3.`value`)  (cost=2.5..2.5 rows=1) (actual time=0.135..0.136 rows=1 loops=20)
-                    -> Table scan on t3  (cost=2.5..2.5 rows=0) (actual time=0.113..0.113 rows=6 loops=20)
-                        -> Materialize  (cost=0..0 rows=0) (actual time=0.112..0.112 rows=6 loops=20)
-                            -> Window aggregate: row_number() OVER (ORDER BY t1._id )   (actual time=0.104..0.107 rows=6 loops=20)
-                                -> Sort: t1._id  (actual time=0.104..0.104 rows=6 loops=20)
-                                    -> Stream results  (cost=0.85 rows=2) (actual time=0.0282..0.0895 rows=6 loops=20)
-                                        -> Nested loop inner join  (cost=0.85 rows=2) (actual time=0.0199..0.0505 rows=6 loops=20)
+-> Limit: 20 row(s)  (cost=140116 rows=20) (actual time=0.331..3.69 rows=20 loops=1)
+    -> Nested loop left join  (cost=140116 rows=99188) (actual time=0.33..3.68 rows=20 loops=1)
+        -> Invalidate materialized tables (row from t0)  (cost=4969 rows=49594) (actual time=0.0088..0.028 rows=20 loops=1)
+            -> Index lookup on t0 using PRIMARY (_instance = 'bench')  (cost=4969 rows=49594) (actual time=0.00811..0.0252 rows=20 loops=1)
+        -> Table scan on t4  (cost=2.53 rows=1) (actual time=0.182..0.182 rows=1 loops=20)
+            -> Materialize (invalidate on row from t0)  (cost=-1e+12 rows=1) (actual time=0.181..0.181 rows=1 loops=20)
+                -> Aggregate: json_objectagg(lpad(t3._row,20,'0'),t3.`value`)  (cost=2.5..2.5 rows=1) (actual time=0.119..0.119 rows=1 loops=20)
+                    -> Table scan on t3  (cost=2.5..2.5 rows=0) (actual time=0.0973..0.0994 rows=6 loops=20)
+                        -> Materialize  (cost=0..0 rows=0) (actual time=0.097..0.097 rows=6 loops=20)
+                            -> Window aggregate: row_number() OVER (ORDER BY t1._id )   (actual time=0.0918..0.0936 rows=6 loops=20)
+                                -> Sort: t1._id  (actual time=0.0911..0.0916 rows=6 loops=20)
+                                    -> Stream results  (cost=0.85 rows=2) (actual time=0.0247..0.0809 rows=6 loops=20)
+                                        -> Nested loop inner join  (cost=0.85 rows=2) (actual time=0.0181..0.0459 rows=6 loops=20)
                                             -> Filter: (`<subquery4>`.`LEFT((CASE WHEN (JSON_TYPE(``t2``.``value``) IN ('STRING' COLLATE utf8mb4_bin)) THEN CAST…
-                                                -> Table scan on <subquery4>  (cost=7.19..8.45 rows=2) (actual time=0.0135..0.0147 rows=6 loops=20)
-                                                    -> Materialize with deduplication  (cost=5.93..5.93 rows=2) (actual time=0.0132..0.0132 rows=6 loops=20)
+                                                -> Table scan on <subquery4>  (cost=7.19..8.45 rows=2) (actual time=0.0126..0.0137 rows=6 loops=20)
+                                                    -> Materialize with deduplication  (cost=5.93..5.93 rows=2) (actual time=0.0123..0.0123 rows=6 loops=20)
                                                         -> Filter: (left((case when (json_type(t2.`value`) = ('STRING' collate utf8mb4_bin)) then cast(json_unqu…
-                                                            -> Nested loop inner join  (cost=5.47 rows=2) (actual time=0.00551..0.00717 rows=6 loops=20)
-                                                                -> Table scan on t2_s  (cost=2.74..2.74 rows=1) (actual time=0.00216..0.0023 rows=1 loops=20)
-                                                                    -> Materialize  (cost=0.23..0.23 rows=1) (actual time=0.00185..0.00185 rows=1 loops=20)
-                                                                        -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=111e-6..173e-6 rows=1 …
-                                                                -> Materialize table function  (cost=1.36 rows=2) (actual time=0.00291..0.00387 rows=6 loops=20)
-                                            -> Filter: cast(json_quote(t1._id) as json) member of (t0.books)  (cost=0.35 rows=1) (actual time=0.00537..0.00551 r…
+                                                            -> Nested loop inner join  (cost=5.47 rows=2) (actual time=0.00512..0.00661 rows=6 loops=20)
+                                                                -> Table scan on t2_s  (cost=2.74..2.74 rows=1) (actual time=0.00198..0.00211 rows=1 loops=20)
+                                                                    -> Materialize  (cost=0.23..0.23 rows=1) (actual time=0.00168..0.00168 rows=1 loops=20)
+                                                                        -> Rows fetched before execution  (cost=0..0 rows=1) (actual time=105e-6..166e-6 rows=1 …
+                                                                -> Materialize table function  (cost=1.36 rows=2) (actual time=0.00272..0.00358 rows=6 loops=20)
+                                            -> Filter: cast(json_quote(t1._id) as json) member of (t0.books)  (cost=0.35 rows=1) (actual time=0.00459..0.00471 r…
                                                 -> Single-row index lookup on t1 using PRIMARY (_instance = 'bench', _id = `<subquery4>`.`LEFT((CASE WHEN (JSON_…
 
 ```

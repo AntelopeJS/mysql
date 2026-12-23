@@ -50,8 +50,8 @@ export const NAMES: NamingSyntax = {
     table: Fit(tableId),
   }),
   instances: { namespace: REGISTRY_NAMESPACE, table: "instances" },
-  index: IndexName,
-  twin: (tableId, indexId) =>
+  index: (_table, tableId, indexId) => IndexName(tableId, indexId),
+  twin: (_table, tableId, indexId) =>
     Fit(`${IndexName(tableId, indexId)}${CROSS_INSTANCE_INDEX_SUFFIX}`),
   replacement: (index) => Fit(`${index}${REPLACEMENT_INDEX_SUFFIX}`),
 };

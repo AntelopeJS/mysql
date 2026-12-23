@@ -83,10 +83,14 @@ function Bound(
   }
   const value = RequireOperand(DecodeValue(member, context), stage, index);
   const dialect = context.dialect;
-  const truncated = dialect.sql.scalar.truncate(Numeric(dialect, value).sql);
+  const { scalar } = dialect.sql;
+  const truncated = scalar.truncate(Numeric(dialect, value).sql);
   return {
     kind: "computed",
-    count: sql`LEAST(GREATEST(${truncated}, 0), ${int(Number.MAX_SAFE_INTEGER)})`,
+    count: scalar.least(
+      scalar.greatest(truncated, sql`0`),
+      int(Number.MAX_SAFE_INTEGER),
+    ),
   };
 }
 
@@ -252,7 +256,10 @@ const UnionStage: PipelineStage = (relation, stage, context) => {
   }
   return ValueRelation(
     context.dialect,
-    sql`((${Materialize(left, type)}) UNION ALL (${Materialize(right, type)}))`,
+    context.dialect.sql.rows.concatenated(
+      Materialize(left, type),
+      Materialize(right, type),
+    ),
     context.nextAlias(),
     type,
   );

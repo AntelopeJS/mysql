@@ -49,6 +49,7 @@ describe("An insert", () => {
     expect(Written(Root().insert([]))).to.deep.equal({
       kind: "insert",
       ids: [],
+      statements: [],
       sets: [],
     });
   });

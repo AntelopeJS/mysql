@@ -5,10 +5,10 @@ import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
 import { Identity, type Sql, sql } from "../../statement";
-import { Compare, EqualityKey } from "./json";
+import { Compare, EqualityKey, SortTerms } from "./json";
 import { Cast, UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
-import { type JoinedSide, KeyedSide } from "./join-key";
+import { IndexedReads, type JoinedSide, KeyedSide } from "./join-key";
 import { AsJson, Holds, Predicate } from "./readings";
 import type { DecodingContext } from "./context";
 import { NamedField, type RowSource } from "./row-source";
@@ -89,6 +89,14 @@ function LooksUp(root: RootSelection, condition: Sql): boolean {
   );
 }
 
+/** {@link LooksUp} on an engine whose index is built over an expression: one the condition spells. */
+function LooksUpExpression(table: Relation, condition: Sql): boolean {
+  const text = Identity(condition);
+  return IndexedReads(table)
+    .flatMap((read) => SortTerms(table.dialect, read))
+    .some((term) => text.includes(Identity(term)));
+}
+
 /**
  * A condition on a table joined as itself, restricted to the instance the table is read in. Where
  * no index looks each row up, the restriction leaves the server free to hash join the instance.
@@ -164,10 +172,12 @@ function JoinedSide(
       relation,
       item: FromItem(relation.from, relation.alias),
       on: Condition(stage, [left, relation.source], context),
+      looksUp: false,
     };
   }
   const condition = Condition(stage, [left, root.relation.source], context);
-  const keyed = LooksUp(root, condition)
+  const byColumn = LooksUp(root, condition);
+  const keyed = byColumn
     ? undefined
     : KeyedSide(
         RecordedLambda(stage, SECOND_OPERAND),
@@ -181,6 +191,9 @@ function JoinedSide(
       relation: root.relation,
       item: FromItem(root.relation.from, root.relation.alias),
       on: InstanceScoped(root, condition, context.dialect),
+      looksUp:
+        context.dialect.sql.rows.lookupJoin !== undefined &&
+        (byColumn || LooksUpExpression(root.relation, condition)),
     }
   );
 }
@@ -234,7 +247,9 @@ const JoinStage: PipelineStage = (relation, stage, context) => {
   const prepared = Prepare(relation, JOIN_BLOCKERS, context);
   const side = JoinedSide(stage, prepared.source, context, leftRows);
   const right = side.relation;
-  prepared.joins.push(JoinOn(flavour.kind, side.item, side.on));
+  const { lookupJoin } = context.dialect.sql.rows;
+  const kind = side.looksUp && !flavour.nullable ? lookupJoin : undefined;
+  prepared.joins.push(JoinOn(kind ?? flavour.kind, side.item, side.on));
   prepared.idBound = false;
   const mapped = DecodeFunction(
     RecordedLambda(stage, MAPPER_OPERAND),

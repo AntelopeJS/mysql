@@ -14,9 +14,9 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using temporary
 
 EXPLAIN ANALYZE
--> Table scan on <temporary>  (actual time=96.3..96.3 rows=40 loops=1)
-    -> Aggregate using temporary table  (actual time=96.3..96.3 rows=40 loops=1)
-        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4825 rows=48150) (actual time=0.0144..43.7 rows=100000 loops=1)
+-> Table scan on <temporary>  (actual time=92.3..92.3 rows=40 loops=1)
+    -> Aggregate using temporary table  (actual time=92.3..92.3 rows=40 loops=1)
+        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4825 rows=48150) (actual time=0.00749..41.3 rows=100000 loops=1)
 
 ```
 
@@ -34,9 +34,9 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using temporary
 
 EXPLAIN ANALYZE
--> Table scan on <temporary>  (actual time=94.7..94.7 rows=40 loops=1)
-    -> Aggregate using temporary table  (actual time=94.7..94.7 rows=40 loops=1)
-        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4825 rows=48150) (actual time=0.00759..43.3 rows=100000 loops=1)
+-> Table scan on <temporary>  (actual time=97.5..97.5 rows=40 loops=1)
+    -> Aggregate using temporary table  (actual time=97.5..97.5 rows=40 loops=1)
+        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4825 rows=48150) (actual time=0.0063..44.1 rows=100000 loops=1)
 
 ```
 
@@ -54,9 +54,9 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using temporary
 
 EXPLAIN ANALYZE
--> Table scan on <temporary>  (actual time=93.4..93.4 rows=40 loops=1)
-    -> Aggregate using temporary table  (actual time=93.4..93.4 rows=40 loops=1)
-        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4825 rows=48150) (actual time=0.00786..43.2 rows=100000 loops=1)
+-> Table scan on <temporary>  (actual time=92.2..92.3 rows=40 loops=1)
+    -> Aggregate using temporary table  (actual time=92.2..92.2 rows=40 loops=1)
+        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4825 rows=48150) (actual time=0.00751..42.3 rows=100000 loops=1)
 
 ```
 

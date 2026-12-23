@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { Exec, ImageDigest, RunningContainers } from "./docker";
+import { Exec, RunningContainers } from "./docker";
 import type { Engine } from "./engine";
 import { Fields, IsString } from "./guard";
 import { MARIADB, MySqlEngine } from "./mysql-engine";
@@ -17,6 +17,7 @@ import {
   type RoundRecord,
 } from "./record";
 import { WriteReport } from "./report";
+import { SqliteEngine } from "./sqlite-engine";
 import {
   IsRunOutput,
   type CaptureOutput,
@@ -29,6 +30,7 @@ import {
   PublishedModule,
   REPOSITORY,
   type Backend,
+  type PublishedBackend,
   type RunMode,
 } from "./settings";
 
@@ -93,6 +95,7 @@ function Engines(): Engine[] {
       `${prefix}-mariadb-123`,
       MARIADB,
     ),
+    new SqliteEngine(path.join(OUTPUT, "sqlite")),
   ];
   const wanted = process.env.BENCH_ENGINES?.split(",");
   const unknown = wanted?.find((id) =>
@@ -110,7 +113,7 @@ interface Module {
   readonly title: string;
 }
 
-const BASE_VARIABLES: Readonly<Record<Backend, string>> = {
+const BASE_VARIABLES: Readonly<Record<PublishedBackend, string>> = {
   mysql: "BENCH_BASE_MYSQL",
   postgres: "BENCH_BASE_POSTGRES",
 };
@@ -135,7 +138,7 @@ const IsManifest = Fields<{ name: string; version: string }>({
 });
 
 /** The base of a family: the checkout its variable names, else the published module it replaces. */
-function BaseOf(backend: Backend): Module {
+function BaseOf(backend: PublishedBackend): Module {
   const checkout = process.env[BASE_VARIABLES[backend]];
   const folder = checkout ? path.resolve(checkout) : PublishedModule(backend);
   if (!existsSync(path.join(folder, "dist", "index.js"))) {
@@ -274,7 +277,13 @@ async function Measured(
 }
 
 /** The modules a round measures back to back on an engine, alternating which goes first. */
-function Sides(base: Module, round: number): (Module | undefined)[] {
+function Sides(
+  base: Module | undefined,
+  round: number,
+): (Module | undefined)[] {
+  if (!base) {
+    return [undefined];
+  }
   return round % 2 === 0 ? [base, undefined] : [undefined, base];
 }
 
@@ -312,7 +321,10 @@ async function Main(): Promise<void> {
   const startedAt = new Date().toISOString();
   mkdirSync(OUTPUT, { recursive: true });
   const engines = Engines();
-  const bases = { mysql: BaseOf("mysql"), postgres: BaseOf("postgres") };
+  const bases: Partial<Record<Backend, Module>> = {
+    mysql: BaseOf("mysql"),
+    postgres: BaseOf("postgres"),
+  };
   try {
     Progress("starting servers");
     await Promise.all(engines.map((engine) => engine.start()));
@@ -322,18 +334,19 @@ async function Main(): Promise<void> {
     );
     const records: EngineRecord[] = [];
     for (const [at, engine] of engines.entries()) {
+      const base = bases[engine.backend];
       await engine.analyze();
       Progress(`capturing ${engine.id}`);
       records.push({
         id: engine.id,
         image: engine.image,
-        digest: ImageDigest(engine.image),
+        digest: engine.digest(),
         version: await engine.version(),
         indexedTableDdl: await engine.indexedTableDdl(),
         seed: seeds[at],
         plans: await Captured(engine, settings),
-        base: bases[engine.backend].title,
-        basePlans: await Captured(engine, settings, bases[engine.backend]),
+        base: base?.title,
+        basePlans: base ? await Captured(engine, settings, base) : [],
       });
     }
     const rounds: RoundRecord[] = [];

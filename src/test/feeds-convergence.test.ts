@@ -2,11 +2,9 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { Changes } from "@antelopejs/interface-database/common";
 
-import { param, sql } from "../statement";
-import { GetDialect, GetSchemaPrefix, Read } from "../connection";
 import { IsReaperRunning } from "../implementations/database/reaper";
 import { RegisterElsewhere } from "./elsewhere";
-import { LogsWholeRows } from "./tables";
+import { LogsWholeRows, NamesOn, PhysicalName } from "./tables";
 import { Delivered as Next, DeliveredRow, Opened, type Row } from "./watch";
 
 const SCHEMA_ID = "feeds-swap";
@@ -21,17 +19,8 @@ const WIDE = {
   others: { fields: { name: "string", size: "number" }, indexes: {} },
 } as const;
 
-async function Triggers(tableId: string): Promise<string[]> {
-  const { namespace, table } = GetDialect().names.table(
-    GetSchemaPrefix(),
-    SCHEMA_ID,
-    tableId,
-  );
-  const holder = namespace === undefined ? sql`DATABASE()` : param(namespace);
-  const rows = await Read(
-    sql`SELECT TRIGGER_NAME AS name FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = ${holder} AND EVENT_OBJECT_TABLE = ${param(table)} ORDER BY TRIGGER_NAME`,
-  );
-  return rows.map((row) => String(row.get("name")));
+function Triggers(tableId: string): Promise<string[]> {
+  return NamesOn(PhysicalName(SCHEMA_ID, tableId), "triggers");
 }
 
 /** Opens a feed on `items`, inserts `row`, and answers the event the feed delivers for it. */

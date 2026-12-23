@@ -130,7 +130,11 @@ export function PathReference(
  * through the index's own expression, which is what lets the server serve the test from the index;
  * any other array is named as it is.
  */
-export function Contains(dialect: Dialect, array: Compiled, element: Sql): Sql {
+export function Contains(
+  dialect: Dialect,
+  array: Compiled,
+  element: Compiled,
+): Sql {
   const path = array.path;
   const column = path?.column;
   const isIndexed =
@@ -141,7 +145,10 @@ export function Contains(dialect: Dialect, array: Compiled, element: Sql): Sql {
   const operand = isIndexed
     ? dialect.sql.json.indexedElements(array.sql)
     : array.sql;
-  return dialect.sql.json.includes(operand, element);
+  const { kind } = element.type;
+  return kind === "json" || kind === "array"
+    ? dialect.sql.json.includes(operand, element.sql)
+    : dialect.sql.json.includes(operand, element.sql, kind);
 }
 
 /** The comparisons a key column can serve, in the operand order they are written. */

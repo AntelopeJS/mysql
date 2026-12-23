@@ -5,8 +5,9 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
+import { AcquireConnection } from "../connection";
 import { Schemas } from "../implementations/database/schema";
-import { OnPostgres } from "./native-sql";
+import { OnSqlite, PerFamily } from "./native-sql";
 
 const FIELDS = { sku: "string", price: "number" } as const;
 
@@ -26,6 +27,24 @@ interface Tables {
 
 interface Waiting {
   answer: Promise<string>;
+  /** Lets the definitions made so far converge. */
+  release: () => Promise<void>;
+}
+
+/**
+ * Keeps every definition from converging until it is released, on SQLite, which else converges one
+ * before the next statement of a test runs. A transaction there holds up every other write.
+ */
+async function HoldDefinitions(): Promise<Waiting["release"]> {
+  if (!OnSqlite()) {
+    return () => Promise.resolve();
+  }
+  const held = await AcquireConnection();
+  await held.begin("session");
+  return async () => {
+    await held.commit();
+    held.release();
+  };
 }
 
 const ROUNDS = 5;
@@ -48,11 +67,12 @@ function Settle(query: PromiseLike<Item[]>): Promise<string> {
 
 /** Defines the schema, sends a query, and lets it reach the gate it waits at. */
 async function QueryFirstDefinition(schemaId: string): Promise<Waiting> {
+  const release = await HoldDefinitions();
   const schema = new Schema<Tables>(schemaId, UNINDEXED);
   const items = schema.instance().table("items");
   const answer = Settle(items.run());
   await nextTurn();
-  return { answer };
+  return { answer, release };
 }
 
 describe("a query sent before its schema is defined again", function () {
@@ -61,8 +81,9 @@ describe("a query sent before its schema is defined again", function () {
   it("runs once the last definition has converged", async () => {
     for (let round = 0; round < ROUNDS; round++) {
       const schemaId = `queries_replaced_${round}`;
-      const { answer } = await QueryFirstDefinition(schemaId);
+      const { answer, release } = await QueryFirstDefinition(schemaId);
       const schema = new Schema<Tables>(schemaId, LABELLED);
+      await release();
       const labelled = schema
         .instance()
         .table("items")
@@ -77,18 +98,20 @@ describe("a query sent before its schema is defined again", function () {
     const schemaId = "queries_replacement_fails";
     await Schemas.register(schemaId, UNINDEXED);
     Schemas.unregister(schemaId);
-    const { answer } = await QueryFirstDefinition(schemaId);
+    const { answer, release } = await QueryFirstDefinition(schemaId);
     new Schema(schemaId, RETYPED);
+    await release();
 
     expect(await answer).to.contain(
-      `the schema declares ${OnPostgres() ? "double precision" : "double"}`,
+      `the schema declares ${PerFamily({ mysql: "double", postgres: "double precision", sqlite: "real" })}`,
     );
   });
 
   it("is refused when the schema is unregistered", async () => {
     const schemaId = "queries_unregistered";
-    const { answer } = await QueryFirstDefinition(schemaId);
+    const { answer, release } = await QueryFirstDefinition(schemaId);
     Schemas.unregister(schemaId);
+    await release();
 
     expect(await answer).to.contain(`Unknown schema '${schemaId}'`);
   });

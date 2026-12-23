@@ -14,8 +14,8 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | t0 | ref | PRIMARY | PRIMARY | 514 | 100 | 100 | Using where
 
 EXPLAIN ANALYZE
--> Filter: (nullif(t0._instance,'') = 'small')  (cost=10.3 rows=100) (actual time=0.0108..0.0809 rows=100 loops=1)
-    -> Index lookup on t0 using PRIMARY (_instance = 'small')  (cost=10.3 rows=100) (actual time=0.00913..0.067 rows=100 loops=1)
+-> Filter: (nullif(t0._instance,'') = 'small')  (cost=10.3 rows=100) (actual time=0.0105..0.068 rows=100 loops=1)
+    -> Index lookup on t0 using PRIMARY (_instance = 'small')  (cost=10.3 rows=100) (actual time=0.00894..0.0568 rows=100 loops=1)
 
 ```
 
@@ -33,8 +33,8 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 1 | SIMPLE | t0 | range | PRIMARY | PRIMARY | 514 | 100 | 100 | Using where
 
 EXPLAIN ANALYZE
--> Filter: ((t0._instance > '') and (t0._instance in ('','small')) and (nullif(t0._instance,'') in ('','small')))  (cost=20.3 rows=100) (actual time=0.0133..0.0…
-    -> Index range scan on t0 using PRIMARY over (_instance = 'small')  (cost=20.3 rows=100) (actual time=0.0106..0.0604 rows=100 loops=1)
+-> Filter: ((t0._instance > '') and (t0._instance in ('','small')) and (nullif(t0._instance,'') in ('','small')))  (cost=20.3 rows=100) (actual time=0.0165..0.0…
+    -> Index range scan on t0 using PRIMARY over (_instance = 'small')  (cost=20.3 rows=100) (actual time=0.0134..0.0652 rows=100 loops=1)
 
 ```
 

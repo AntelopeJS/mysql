@@ -27,6 +27,8 @@ export type Failure =
 export interface DuplicatedKey {
   /** The index's name, as the catalog holds it. */
   readonly index: string;
+  /** The columns of the key, on an engine that names them rather than an index over nothing else. */
+  readonly columns?: readonly string[];
   /** Whether it is the table's primary key, where no declared index has that name. */
   readonly isPrimary: boolean;
 }

@@ -1,7 +1,7 @@
 import { type Sql, sql } from "../statement";
 import { AcquireConnection, type HeldConnection, Read } from "../connection";
 import { IsDocument, IsString } from "../implementations/database/guards";
-import { NativeSql, OnPostgres } from "./native-sql";
+import { NativeSql, OnPostgres, OnSqlite } from "./native-sql";
 import { ReadOn } from "./tables";
 
 /**
@@ -113,14 +113,84 @@ export async function RowsDropped(
   );
 }
 
-/** How PostgreSQL's own plan joins: its outermost join, then the indexes under it. */
+/** The index SQLite builds for one statement, over rows it would else read again for each outer one. */
+const BUILT_INDEX = "automatic index";
+
+/**
+ * The steps of the plan SQLite picks. It explains a statement from the schema the connection last
+ * read, and only a statement that runs notices an index another connection built since.
+ */
+async function SqliteSteps(statement: Sql): Promise<string[]> {
+  await Read(sql`SELECT COUNT(*) FROM sqlite_schema`);
+  const steps = await Read(sql`EXPLAIN QUERY PLAN ${statement}`);
+  return steps.map((row) => String(row.get("detail")));
+}
+
+/** The terms of a read that takes every row of an instance, as the one of a join's outer rows does. */
+const ONE_INSTANCE = "_instance=?";
+
+/** How SQLite's plan looks the inner rows of a join up: through an index it builds, or the stored ones. */
+async function SqliteJoin(statement: Sql): Promise<string> {
+  const steps = await SqliteSteps(statement);
+  if (steps.some((detail) => / USING AUTOMATIC /.test(detail))) {
+    return BUILT_INDEX;
+  }
+  const reads = await SqliteReads(statement);
+  return reads
+    .flatMap(({ index, terms }) =>
+      index && !["", ONE_INSTANCE].includes(terms) ? [index] : [],
+    )
+    .join(" ");
+}
+
+/**
+ * How the plan PostgreSQL or SQLite picks joins: PostgreSQL's outermost join and then the indexes
+ * under it, and the index SQLite, which joins by nested loops alone, looks each row up through.
+ */
 export async function JoinRead(statement: Sql): Promise<string> {
+  if (OnSqlite()) {
+    return SqliteJoin(statement);
+  }
   const nodes = await PlanNodes(statement);
   const join = nodes.find((node) => JOINS.has(node["Node Type"]));
   const indexes = join
     ? [...NodesOf(join)].flatMap((node) => node["Index Name"] ?? [])
     : [];
   return [join?.["Node Type"], ...indexes].join(" ");
+}
+
+/** A step of SQLite's plan that reads a stored table: how, through which index, and by which terms of its key. */
+const TABLE_STEP =
+  /^(?:SCAN|SEARCH) (?!CONSTANT)(\S+)(?: USING (?:COVERING )?(?:INDEX (\S+)|INTEGER (PRIMARY KEY))(?: \((.*)\))?)?/;
+/** What SQLite calls the rows of a list or of an object, which no index could serve. */
+const EACH_ROW = /VIRTUAL TABLE INDEX/;
+
+/** An index SQLite reads a stored table through, by its table's id and its own, and the terms it looks rows up by. */
+interface SqliteRead {
+  readonly index: string | null;
+  readonly terms: string;
+}
+
+/** What SQLite calls the index of a key a table declares. */
+const KEY_INDEX = /^sqlite_autoindex_/;
+
+/** An index's name without its schema's, which the module puts before the table's. */
+function WithoutSchema(name: string): string {
+  const [, own = name] = /^.*?__(.*)$/s.exec(name) ?? [];
+  return own.replace(KEY_INDEX, "");
+}
+
+/** How SQLite reads each stored table of a statement, in the order it reaches them. */
+async function SqliteReads(statement: Sql): Promise<SqliteRead[]> {
+  const steps = await SqliteSteps(statement);
+  return steps.flatMap((detail) => {
+    const step = EACH_ROW.test(detail) ? null : TABLE_STEP.exec(detail);
+    if (!step) {
+      return [];
+    }
+    const [, , index, rowNumber = null, terms = ""] = step;
+    return [{ index: index ? WithoutSchema(index) : rowNumber, terms }];
+  });
 }
 
 /** What MySQL and MariaDB note beside a table function, which no index could serve. */
@@ -131,6 +201,9 @@ export async function IndexesRead(statement: Sql): Promise<string[]> {
   if (OnPostgres()) {
     const scans = await PostgresIndexes(statement);
     return scans.map((scan) => scan["Index Name"]);
+  }
+  if (OnSqlite()) {
+    return (await SqliteReads(statement)).map(({ index }) => String(index));
   }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
   return plan
@@ -149,6 +222,11 @@ export async function LookedUpThrough(statement: Sql): Promise<string[]> {
       .filter((scan) => PAST_INSTANCE.test(scan["Index Cond"] ?? ""))
       .map((scan) => scan["Index Name"]);
   }
+  if (OnSqlite()) {
+    return (await SqliteReads(statement))
+      .filter(({ terms }) => terms.startsWith(`${ONE_INSTANCE} AND `))
+      .map(({ index }) => String(index));
+  }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
   return plan
     .filter((row) => String(row.get("ref")).startsWith("const,"))
@@ -160,5 +238,5 @@ export function IndexName(tableId: string, index: string): string {
   if (index === "_id") {
     return NativeSql().primaryKey(tableId);
   }
-  return OnPostgres() ? `${tableId}_${index}` : index;
+  return NativeSql().index(tableId, index);
 }

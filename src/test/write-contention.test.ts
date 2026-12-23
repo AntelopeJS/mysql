@@ -4,7 +4,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { int, sql } from "../statement";
 import { AcquireConnection, Read } from "../connection";
 import { WaitForSchemaReady } from "../implementations/database/schema";
-import { OnPostgres, Padded } from "./native-sql";
+import { OnPostgres, OnSqlite, Padded } from "./native-sql";
 import { AsRead, Numbers, Run, StoredTable } from "./tables";
 import { Pause } from "./watch";
 
@@ -101,10 +101,13 @@ describe("writes that contend for rows", function () {
 
   beforeEach(() => Seeded("items"));
 
-  it("runs an update again when another transaction deadlocks it", async () => {
+  it("runs an update again when another transaction deadlocks it", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const other = await AcquireConnection();
     try {
-      await Run(sql`START TRANSACTION`, other);
+      await other.begin("session");
       await Run(
         sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id >= '0100'`,
         other,
@@ -122,7 +125,7 @@ describe("writes that contend for rows", function () {
         sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id = '0000'`,
         other,
       );
-      await Run(sql`COMMIT`, other);
+      await other.commit();
       expect(await update).to.equal(2);
     } finally {
       other.release();

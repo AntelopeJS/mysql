@@ -4,19 +4,12 @@ import { type Options, GetOptions } from "../config";
 import { AcquireConnection, Disconnect, Read } from "../connection";
 import { Logger } from "../logger";
 import { sql } from "../statement";
-import { EndSession, PoolOf } from "./native-sql";
+import { EndSession, OnSqlite, PoolOf, ServerEngine } from "./native-sql";
 import { Reconnect, Run } from "./tables";
 
 const SLOW_ACQUIRE_MS = 10_000;
 
 const SETTLE_MS = 200;
-
-async function ServerEngine(): Promise<string> {
-  const [row] = await Read(sql`SELECT VERSION() AS version`);
-  const [engine = "MySQL"] =
-    /MariaDB|PostgreSQL/.exec(String(row.get("version"))) ?? [];
-  return engine;
-}
 
 /** Collects the warnings logged until the answered function is called, which answers them. */
 function CollectWarnings(): () => string[] {
@@ -65,7 +58,10 @@ describe("the connection's warnings and refusals", function () {
     await Reconnect(original);
   });
 
-  it("names the connected engine when a pooled connection is killed", async () => {
+  it("names the connected engine when a pooled connection is killed", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const victim = await AcquireConnection();
     const stop = CollectWarnings();
     await Run(EndSession(victim.id));
@@ -90,7 +86,7 @@ describe("the connection's warnings and refusals", function () {
   it("names either engine when no server has been reached", async () => {
     await Disconnect();
     expect(await Refusal(() => Read(sql`SELECT 1`))).to.equal(
-      "PostgreSQL, MySQL, or MariaDB adapter is not connected: construct() has not run yet",
+      "PostgreSQL, MySQL, MariaDB, or SQLite adapter is not connected: construct() has not run yet",
     );
   });
 });

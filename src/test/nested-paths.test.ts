@@ -11,8 +11,7 @@ import {
 
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnPostgres } from "./native-sql";
-import { IndexesRead } from "./plans";
+import { IndexesRead, IndexName } from "./plans";
 import { Analyze } from "./tables";
 
 interface Localized {
@@ -113,11 +112,6 @@ async function LookedUp(
     .lookup(Table(table), "bookTitle", otherKey)
     .run();
   return reviews.map((review) => review.bookTitle?._id);
-}
-
-/** The physical name of an index the books declare. */
-function BooksIndex(index: string): string {
-  return OnPostgres() ? `booksIndexed_${index}` : index;
 }
 
 async function InsertRejected(book: Book): Promise<DuplicateKeyError> {
@@ -257,11 +251,11 @@ describe("dotted names read nested paths", function () {
     await Analyze(SCHEMA_ID, "booksIndexed");
     const sorted = Table("booksIndexed").orderBy("titleFr").slice(0, 1);
     expect(await IndexesRead(Compiled(sorted))).to.deep.equal([
-      BooksIndex("titleFr"),
+      IndexName("booksIndexed", "titleFr"),
     ]);
     const matched = Table("booksIndexed").getAll("charlie", "internalTitleFr");
     expect(await IndexesRead(Compiled(matched))).to.deep.equal([
-      BooksIndex("internalTitleFr"),
+      IndexName("booksIndexed", "internalTitleFr"),
     ]);
   });
 });

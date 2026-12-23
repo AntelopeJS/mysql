@@ -37,10 +37,10 @@ export interface NamingSyntax {
   table(prefix: string, schemaId: string, tableId: string): TableName;
   /** The table every schema's named instances are recorded in, shared by every prefix in the database. */
   readonly instances: TableName;
-  /** The physical name of a declared index. */
-  index(tableId: string, indexId: string): string;
+  /** The physical name of a declared index of a table. */
+  index(table: TableName, tableId: string, indexId: string): string;
   /** The physical name of the unprefixed twin a `crossInstance` index also gets. */
-  twin(tableId: string, indexId: string): string;
+  twin(table: TableName, tableId: string, indexId: string): string;
   /**
    * Where an index's replacement is built before it takes the index's name, on an engine that keeps
    * the index of a drifted definition serving meanwhile. Such an engine names its indexes among its

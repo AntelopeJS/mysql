@@ -216,6 +216,8 @@ interface ReaperSyntax {
   readonly release: Sql;
   /** Deletes the rows logged more than `retentionMs` ago, and records the highest `seq` that went. */
   reap(retentionMs: number): Sql;
+  /** The most rows one {@link ReaperSyntax.reap} deletes; absent where it deletes them all. */
+  readonly batch?: number;
 }
 
 /**

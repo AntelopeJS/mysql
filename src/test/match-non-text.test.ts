@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { OnPostgres } from "./native-sql";
+import { PerFamily } from "./native-sql";
 
 const INSTANCE = "one";
 
@@ -56,7 +56,7 @@ describe("match on a value that is not text", function () {
     );
   });
 
-  it("answers false on a declared number, boolean or date and on a constant number, whose text rendering PostgreSQL matches instead", async () => {
+  it("answers false on a declared number, boolean or date and on a constant number, whose text rendering PostgreSQL and SQLite match instead", async () => {
     const [row] = await cells()
       .filter((cell) => cell.key("label").eq("string"))
       .map((cell) => ({
@@ -66,7 +66,7 @@ describe("match on a value that is not text", function () {
         constant: ValueProxy.constant<unknown>(42).match("^4"),
       }))
       .run();
-    const matched = OnPostgres();
+    const matched = PerFamily({ mysql: false, postgres: true, sqlite: true });
     assert.deepEqual(row, {
       count: matched,
       flag: matched,

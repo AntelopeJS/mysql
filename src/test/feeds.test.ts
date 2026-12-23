@@ -10,6 +10,7 @@ import {
   OnDedicatedConnection,
 } from "../connection";
 import { ReapOnce } from "../implementations/database/reaper";
+import { OnSqlite } from "./native-sql";
 import {
   LogTable,
   LoggedBy,
@@ -73,8 +74,29 @@ describe("the order a change feed delivers in", function () {
     return sql`UPDATE ${table} SET label = ${param(label)} WHERE _instance = '' AND _id = ${param(id)}`;
   }
 
-  it("delivers a later commit first while an earlier transaction holds its row, then the held row once it commits", async () => {
-    await Run(sql`START TRANSACTION`, first);
+  it("delivers a write held up by an open transaction after that transaction's own, where one writes at a time", async function () {
+    if (!OnSqlite()) {
+      this.skip();
+    }
+    await first.begin("session");
+    await Run(Insert("held", "a"), first);
+    const waiting = Run(Insert("later", "b"), second);
+    await Pause(QUIET_MS);
+    await first.commit();
+    await waiting;
+    for (const id of ["held", "later"]) {
+      expect(await Delivered(feed.next())).to.have.nested.property(
+        "newValue._id",
+        id,
+      );
+    }
+  });
+
+  it("delivers a later commit first while an earlier transaction holds its row, then the held row once it commits", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
+    await first.begin("session");
     await Run(Insert("held", "a"), first);
     await Run(Insert("later", "b"), second);
     expect(await Delivered(feed.next())).to.have.nested.property(
@@ -86,7 +108,7 @@ describe("the order a change feed delivers in", function () {
       await SettlesWithin(held, QUIET_MS),
       "nothing is delivered while the held transaction is open",
     ).to.equal(false);
-    await Run(sql`COMMIT`, first);
+    await first.commit();
     expect(await Delivered(held)).to.deep.include({
       changeType: "added",
       newValue: { _id: "held", label: "a" },
@@ -94,11 +116,11 @@ describe("the order a change feed delivers in", function () {
   });
 
   it("keeps two writes of one row in the order they committed", async () => {
-    await Run(sql`START TRANSACTION`, first);
+    await first.begin("session");
     await Run(Relabel("held", "v1"), first);
     const waiting = Run(Relabel("held", "v2"), second);
     await Pause(QUIET_MS);
-    await Run(sql`COMMIT`, first);
+    await first.commit();
     await waiting;
     const one = await Delivered(feed.next());
     const two = await Delivered(feed.next());
@@ -137,7 +159,7 @@ describe("the order a change feed delivers in", function () {
       1,
     );
     await Run(Meta('{"b": [2], "a": 1}'));
-    if (LogsWholeRows()) {
+    if (LogsWholeRows() || OnSqlite()) {
       const reordered = await Delivered(feed.next());
       expect(reordered.newValue).to.deep.equal(reordered.oldValue);
     }

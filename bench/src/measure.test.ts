@@ -28,6 +28,7 @@ import type {
   SeedOutput,
 } from "./results";
 import { ReadRunSettings, type RunSettings } from "./settings";
+import { LogStatements } from "./sqlite-log";
 
 const BATCH = 1000;
 const WARMUPS = 2;
@@ -251,11 +252,18 @@ async function Execute(settings: RunSettings): Promise<RunOutput> {
   }
   const cases = QueryCases();
   if (settings.mode === "capture") {
+    const statements =
+      settings.backend === "sqlite" ? LogStatements() : undefined;
     const captures: CaseCapture[] = [];
     for (const query of cases) {
       captures.push(await Capture(query, settings));
     }
-    return { mode: "capture", backend: settings.backend, cases: captures };
+    return {
+      mode: "capture",
+      backend: settings.backend,
+      cases: captures,
+      statements,
+    };
   }
   const timed: CaseTimings[] = [];
   for (const query of cases) {

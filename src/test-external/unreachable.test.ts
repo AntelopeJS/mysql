@@ -4,7 +4,7 @@ import { type CatalogOptions, GetOptions } from "../config";
 import { Connect, Read } from "../connection";
 import { Logger } from "../logger";
 import { sql } from "../statement";
-import { OnPostgres } from "../test/native-sql";
+import { OnPostgres, OnSqlite } from "../test/native-sql";
 import { Info } from "../implementations/catalog";
 
 const EXTERNAL = "external";
@@ -75,14 +75,19 @@ describe("an external instance whose first connection fails", function () {
   let original: Restorable;
   let reasons: (typeof REASONS)[keyof typeof REASONS] = REASONS.mysql;
 
-  before(() => {
+  before(function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     reasons = OnPostgres() ? REASONS.postgres : REASONS.mysql;
     const { url, catalog } = GetOptions();
     original = { url, catalog };
   });
 
   after(async () => {
-    await Connect({ mode: EXTERNAL, ...original });
+    if (!OnSqlite()) {
+      await Connect({ mode: EXTERNAL, ...original });
+    }
   });
 
   function ConnectTo(url: string, catalog: CatalogOptions) {

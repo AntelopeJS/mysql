@@ -287,7 +287,7 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
   const instance = RequireInstance(target, stage);
   const documents = InsertedDocuments(stage);
   if (documents.length === 0) {
-    return { kind: "insert", ids: [], sets: [] };
+    return { kind: "insert", ids: [], statements: [], sets: [] };
   }
   const sets = target.origin.plan.columns.map((column) => column.name);
   const plan: InsertPlan = {
@@ -304,7 +304,7 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
     return {
       kind: "insert",
       ids,
-      statement: InsertStatement(plan, rows),
+      statements: [InsertStatement(plan, rows)],
       sets,
     };
   }
@@ -319,7 +319,7 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
     return {
       kind: "insert",
       ids,
-      statement: conflict.together(statements),
+      statements: conflict.together(statements),
       settles: true,
       sets,
     };

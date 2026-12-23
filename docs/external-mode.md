@@ -1,6 +1,6 @@
 ---
 title: External mode
-description: Reference for serving the existing tables of a MySQL, MariaDB or PostgreSQL database that the module does not own, from registration and values to writes, refusals and the catalog.
+description: Reference for serving the existing tables of a MySQL, MariaDB, PostgreSQL or SQLite database that the module does not own, from registration and values to writes, refusals and the catalog.
 mode: reference
 ---
 
@@ -13,7 +13,7 @@ mode: reference
 }
 ```
 
-The URL's scheme picks the engine, as in owned mode: `mysql://` or `mariadb://` for MySQL and MariaDB, `postgres://` or `postgresql://` for PostgreSQL.
+The URL's scheme picks the engine, as in owned mode: `mysql://` or `mariadb://` for MySQL and MariaDB, `postgres://` or `postgresql://` for PostgreSQL, `sqlite:` for SQLite.
 
 `url` is required. An external instance without one, or with an empty one, refuses to construct. It does not fall back to the default of the owned mode. Projects usually set it through `envOverrides`, so the credentials stay out of the repository:
 
@@ -23,13 +23,13 @@ envOverrides: { ERP_DATABASE_URL: "modules.sql-erp.config.url" },
 
 A project that needs both kinds of table runs two instances of this module, one owned and one external. It pins each consumer to one instance through `importOverrides`.
 
-[External mode on PostgreSQL](./external-mode-postgres.md) lists what is specific to PostgreSQL. This page names what is specific to MySQL and MariaDB.
+[External mode on PostgreSQL](./external-mode-postgres.md) lists what is specific to PostgreSQL, and [SQLite](./sqlite.md#external-mode) what is specific to SQLite. This page names what is specific to MySQL and MariaDB.
 
 ## The schema mirrors the database
 
 Nothing is mapped. The declaration uses the database's own names, verbatim:
 
-- The schema id is the MySQL or MariaDB database, or the PostgreSQL schema: `RegisterSchema("sales")`. On MySQL and MariaDB, this is the one place where a schema id names a database. An owned instance there keeps every table in the URL's database.
+- The schema id is the MySQL or MariaDB database, the PostgreSQL schema, or the name of the SQLite file without its extension: `RegisterSchema("sales")`. On MySQL and MariaDB, this is the one place where a schema id names a database. An owned instance there keeps every table in the URL's database.
 - The table id is the table or view: `@RegisterTable("accounts", "sales")`.
 - A field is a column: `@Field("string") declare first_name: string`.
 
@@ -146,7 +146,7 @@ GRANT INSERT, UPDATE, DELETE ON sales.customers TO 'dms_client'@'%';
 
 An external instance also implements `@antelopejs/interface-database-catalog`. The catalog describes and profiles the database for a generator: relations, columns, keys, references, row estimates, and aggregates over the data. It answers with this module's own registration rules. A relation that it calls mappable registers, and the declarations that it lists for a column are the ones that registration accepts.
 
-- `Info` answers the engine, `mysql`, `mariadb` or `postgresql`, and the URL's database. On MySQL and MariaDB, the role is the user part of `CURRENT_USER()`.
+- `Info` answers the engine, `mysql`, `mariadb`, `postgresql` or `sqlite`, and the URL's database. On MySQL and MariaDB, the role is the user part of `CURRENT_USER()`.
 - On MySQL and MariaDB, a relation's kind is `table`, `partitioned` or `view`. MySQL has no materialized views and no foreign tables.
 - On MySQL and MariaDB, a table's row estimate is `information_schema.TABLES.TABLE_ROWS`, an InnoDB estimate that the server caches. A view's estimate comes from its plan, which needs the `SHOW VIEW` privilege.
 - On MySQL and MariaDB, an `AUTO_INCREMENT` column is reported as an identity generated `by default`.

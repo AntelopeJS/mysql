@@ -7,6 +7,7 @@ import {
   IsString,
   Member,
   Fields,
+  Optional,
 } from "./guard";
 import type { QueryKind } from "./query";
 import {
@@ -44,8 +45,8 @@ export interface EngineRecord {
   readonly indexedTableDdl: string;
   readonly seed: SeedOutput;
   readonly plans: readonly CasePlan[];
-  /** The module the code under test is compared with on this server: its version or its commit. */
-  readonly base: string;
+  /** The module the code under test is compared with, by version or commit, where one served this engine before. */
+  readonly base?: string;
   readonly basePlans: readonly CasePlan[];
 }
 
@@ -121,7 +122,7 @@ const IsEngineRecord = Fields<EngineRecord>({
   indexedTableDdl: IsString,
   seed: IsSeedOutput,
   plans: AreCasePlans,
-  base: IsString,
+  base: Optional(IsString),
   basePlans: AreCasePlans,
 });
 

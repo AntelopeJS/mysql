@@ -84,7 +84,11 @@ function FromClause(relation: Relation): Sql {
   return sql`FROM ${FromItem(relation.from, relation.alias)}`;
 }
 
-const JOIN_KEYWORDS = { JOIN: sql`JOIN`, "LEFT JOIN": sql`LEFT JOIN` };
+const JOIN_KEYWORDS = {
+  JOIN: sql`JOIN`,
+  "LEFT JOIN": sql`LEFT JOIN`,
+  "CROSS JOIN": sql`CROSS JOIN`,
+};
 
 /** The joins every engine spells alike; a lookup's lateral is the dialect's to spell. */
 export type JoinKind = keyof typeof JOIN_KEYWORDS;

@@ -46,10 +46,10 @@ export interface ConflictSyntax {
   readonly incoming: (column: string) => Sql;
   /** A stored document with every member of an incoming one set. */
   readonly merged: (stored: Sql, incoming: Sql) => Sql;
-  /** Several inserts as one statement. */
-  together(statements: readonly Sql[]): Sql;
-  /** Several inserts that each answer one `column`, as one statement answering them in the order given. */
-  answered(inserts: readonly Sql[], column: string): Sql;
+  /** Several inserts as one statement, or as they are on an engine whose `WITH` holds no insert. */
+  together(statements: readonly Sql[]): readonly Sql[];
+  /** Several inserts that each answer one `column`, as statements that answer them in the order given. */
+  answered(inserts: readonly Sql[], column: string): readonly Sql[];
 }
 
 /**

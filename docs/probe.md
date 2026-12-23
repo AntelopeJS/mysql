@@ -1,6 +1,6 @@
 ---
 title: The connection probe
-description: Reference for the probe that signs in to a MySQL, MariaDB or PostgreSQL URL and reports what its account may do, outside the AntelopeJS runtime.
+description: Reference for the probe that signs in to a MySQL, MariaDB or PostgreSQL URL, or opens a SQLite file, and reports what its account may do, outside the AntelopeJS runtime.
 mode: reference
 ---
 
@@ -15,18 +15,19 @@ const answer = await probe({
 });
 ```
 
-The URL's scheme picks the engine: `mysql://` and `mariadb://` sign in with `mysql2`, and `postgres://`, `postgresql://` and `socket://` with `pg`. The probe loads only the client library of that engine. A URL of no known scheme answers `refused` with `other` and `The URL must start with one of postgres://, postgresql://, socket://, mysql://, mariadb://.`, and nothing connects.
+The URL's scheme picks the engine: `mysql://` and `mariadb://` sign in with `mysql2`, `postgres://`, `postgresql://` and `socket://` with `pg`, and `sqlite://` and `file://` open a file with `node:sqlite`. The probe loads only the client library of that engine. A URL of no known scheme answers `refused` with `other` and `The URL must start with one of postgres://, postgresql://, socket://, mysql://, mariadb://, sqlite://, file://.`, and nothing connects.
 
 The probe signs in on a connection of its own, runs no statement that writes, and never rejects. It answers one of three outcomes.
 
 ## `signed-in`
 
-`user` is the account the server reports: `CURRENT_USER()` on MySQL and MariaDB, such as `dms_client@%`, and `current_user` on PostgreSQL. `latencyMs` is the time the first query took, rounded up.
+`user` is the account the server reports: `CURRENT_USER()` on MySQL and MariaDB, such as `dms_client@%`, and `current_user` on PostgreSQL. SQLite has no accounts, so its answer has no `user`. `latencyMs` is the time the first query took, rounded up.
 
 `canRead` and `canWrite` come from the relations the catalog's `ListRelations` sees, each decided as the catalog decides it. The account reads when it may `SELECT` from any relation as a whole, or sees none. A relation it may read on some columns only does not count. It writes when it may `INSERT`, `UPDATE` or `DELETE` in any relation, or when it may create a table in the database, so an empty database it may build in is not read-only.
 
 - On MySQL and MariaDB, the probe asks the server to prepare a `CREATE TABLE` and never runs it. `INSERT` and `UPDATE` count only on a relation it may read. A URL with no database answers `unreadable: "no-database-named"`.
 - On PostgreSQL, creating counts through `CREATE` on the database, which lets the account create a schema, or through `CREATE` on a schema other than `information_schema` and the `pg_*` ones. The probe reads these privileges and creates nothing. A database whose `public` schema still grants `CREATE` to `PUBLIC`, as older PostgreSQL releases did by default, makes every account `canWrite` until `REVOKE CREATE ON SCHEMA public FROM PUBLIC`.
+- On SQLite, the account is the process: `canRead` is always `true`, and `canWrite` says whether the process may write the file. A database in memory answers both, with a `latencyMs` of 0.
 
 A server error after the sign-in answers `canRead: false`, `canWrite: false` and `unreadable: "cannot-list"`, with the account's `user` and `latencyMs`. On MySQL and MariaDB, that is an error that refuses or fails the listing, or that says the server could not take up a relation's check. On PostgreSQL, it is any server error.
 
@@ -45,9 +46,13 @@ The server turned the sign-in down, or the probe refused the URL before it conne
 
 On MySQL and MariaDB, `other` also covers a server that greets the probe and then asks for what it does not give: the password in clear, an authentication plugin `mysql2` lacks, TLS it does not offer, or a certificate that fails. A URL option the probe does not take answers `other` before the probe connects.
 
+On SQLite, `database` stands for a path with nothing at it and for a file that is not a database, and `other` for any other failure to open it. The probe never creates the file, though an owned instance would.
+
 ## `unreachable`
 
 No server answered. That covers a wrong host or port, a socket path nothing listens on, a connection cut after the sign-in, and a step that took longer than `timeoutMs`. `timeoutMs` bounds the connect and each statement.
+
+A SQLite URL never answers it, except for a `signal` that has already aborted: the probe opens the file and reads it in one step, which neither `timeoutMs` nor `signal` can stop.
 
 When `signal` aborts before the probe has answered, the probe shuts its sockets at once and answers `{ outcome: "unreachable", message: "The probe was aborted." }`, whatever the server has said so far. It opens nothing for a signal that has already aborted. Once the probe has answered, it says goodbye and shuts its socket, even when the server ignores the goodbye.
 

@@ -7,9 +7,14 @@ import { FAMILY as MYSQL } from "./mysql/family";
 import type { MysqlPoolSettings } from "./mysql/options";
 import { FAMILY as POSTGRES } from "./postgres/family";
 import type { PostgresPoolSettings } from "./postgres/options";
+import { FAMILY as SQLITE } from "./sqlite/family";
+import type { SqlitePoolSettings } from "./sqlite/options";
 
 /** The pool options of the engine's client library a project may set: connection limits, timeouts, TLS. */
-export type PoolSettings = MysqlPoolSettings | PostgresPoolSettings;
+export type PoolSettings =
+  | MysqlPoolSettings
+  | PostgresPoolSettings
+  | SqlitePoolSettings;
 
 /** What an engine's options are where a project leaves them out. */
 interface EngineDefaults {
@@ -42,6 +47,8 @@ export interface EngineFamily {
   /** The URL schemes that name the family, as `URL.protocol` spells them. */
   readonly schemes: readonly string[];
   readonly defaults: EngineDefaults;
+  /** Why no statement of the engine can be stopped once it runs, so `statementTimeoutMs` is refused; absent where one can. */
+  readonly neverStops?: string;
   /** Refuses connection settings the module sets itself or the client library cannot use. */
   assertSettings(url: string, pool: PoolSettings): void;
   /** Words a failed first connection for the person who configured `url`. */
@@ -52,7 +59,7 @@ export interface EngineFamily {
 }
 
 /** Every family. A new client library is one entry here and one directory beside this file. */
-const FAMILIES: readonly EngineFamily[] = [POSTGRES, MYSQL];
+const FAMILIES: readonly EngineFamily[] = [POSTGRES, MYSQL, SQLITE];
 
 /** The family of an instance that names neither a URL nor a dialect. */
 export const DEFAULT_FAMILY = MYSQL;

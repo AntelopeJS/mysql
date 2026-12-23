@@ -28,7 +28,7 @@ import {
   PlanTriggerSwap,
 } from "../implementations/database/change-log";
 import { Observe } from "../implementations/database/observe";
-import { BuiltObject, OnPostgres, Padded } from "./native-sql";
+import { BuiltObject, OnPostgres, OnSqlite, Padded } from "./native-sql";
 import { Numbers, Snapshot } from "./tables";
 
 /** What a session that dies mid-convergence throws in place of its next statement. */
@@ -258,11 +258,18 @@ async function Converge(
   await ConvergeIndexes(session, plan, NEVER);
 }
 
+/** SQLite refuses a rollback where the crash left no transaction open, as one in the index phase does. */
+function AssertNoTransaction(err: Error): void {
+  expect(String(err)).to.contain("no transaction is active");
+}
+
 /** Gives back what a session holds when it dies: its table locks, or its transaction and named locks. */
 async function Die(session: ConvergenceSession): Promise<void> {
   if (OnPostgres()) {
     await session.apply(sql`ROLLBACK`);
     await session.read(sql`SELECT pg_advisory_unlock_all()::text`);
+  } else if (OnSqlite()) {
+    await session.apply(sql`ROLLBACK`).catch(AssertNoTransaction);
   } else {
     await session.apply(sql`UNLOCK TABLES`);
   }

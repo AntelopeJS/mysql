@@ -1,10 +1,10 @@
 ---
 title: Storage and schema
-description: What a registered schema becomes in PostgreSQL, MySQL and MariaDB, the field-type table, and how registration converges.
+description: What a registered schema becomes in PostgreSQL, MySQL, MariaDB and SQLite, the field-type table, and how registration converges.
 mode: reference
 ---
 
-How a registered schema becomes tables, which field types map to which column types, and how registration reconciles the declared schema with the database. [Storage on PostgreSQL](./storage-postgres.md) lists what only that engine does.
+How a registered schema becomes tables, which field types map to which column types, and how registration reconciles the declared schema with the database. [Storage on PostgreSQL](./storage-postgres.md) and [SQLite](./sqlite.md#storage-layout) list what only those engines do.
 
 ## Storage layout
 
@@ -28,27 +28,27 @@ CREATE TABLE `shop__items` (
   COMMENT='antelopejs:1:table:["shop","items"]';
 ```
 
-MariaDB takes the same table with [a few other types](./mariadb.md). PostgreSQL takes [`"shop"."items"`](./storage-postgres.md#storage-layout), in a PostgreSQL schema named after the schema id.
+MariaDB takes the same table with [a few other types](./mariadb.md). PostgreSQL takes [`"shop"."items"`](./storage-postgres.md#storage-layout), in a PostgreSQL schema named after the schema id. SQLite takes [`"shop__items"`](./sqlite.md#storage-layout).
 
 These rules hold on every engine:
 
 - **When `_id` is absent, the module generates one** with `node:crypto.randomUUID` before the statement runs. That is why `insert` answers the keys it created without reading anything back. Callers may supply any string, such as `"user-123"`.
 - **`_instance` is the instance discriminator.** It holds `''` for the unnamed instance, and it leads the primary key, so the primary key serves `WHERE _instance = ?` with no extra index. `CROSS_INSTANCE` is the absence of that condition. Every document that a read answers carries the instance it came from under `_instance`. A document of the default instance carries no `_instance` key at all.
 - **`_extra` holds undeclared fields.** You may write a field that your schema does not declare, and it round-trips. It lives in `_extra`, not in a column of its own, with the consequences listed under [Behaviour worth knowing](./behaviour.md).
-- **`_id`, `_instance` and `_extra` are reserved.** Declaring `_instance` or `_extra` is an error at registration. MySQL and MariaDB compare these names without case. Declaring `_id` restates the key column, and the module accepts it as `string` and no other type. It adds no column, and the field is dropped from the shape.
+- **`_id`, `_instance` and `_extra` are reserved.** Declaring `_instance` or `_extra` is an error at registration. Every engine but PostgreSQL compares these names without case. Declaring `_id` restates the key column, and the module accepts it as `string` and no other type. It adds no column, and the field is dropped from the shape.
 - **A write payload may name `_id` and `_instance`, but not `_extra`.** A payload's `_id` is an assertion about which row is written, not an assignment. The module drops a payload's `_instance`, because no write moves a row between instances. Naming `_extra` is an error at query time.
 - **`destroyInstance` deletes rows and never drops a table.** It deletes the instance's rows from every table of the schema, and the registry row, in one transaction.
 
 The engines differ here:
 
-|                                 | PostgreSQL                                             | MySQL and MariaDB                                                              |
-| ------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Table                           | `<tableId>` in the schema `<schemaPrefix><schemaId>`   | `<schemaPrefix><schemaId>__<tableId>`                                          |
-| Longest name                    | 63 bytes                                               | 64 characters                                                                  |
-| Longest `_id` and instance id   | about 2,700 bytes together, what one index entry holds | 512 and 128 characters                                                         |
-| What marks a table              | an `_id` column                                        | the table comment, `antelopejs:1:table:` and the schema and table ids, as JSON |
-| Instance registry               | `__antelope.instances`                                 | `__antelope_instances`                                                         |
-| [Change log](./change-feeds.md) | `__antelope.changes`, `__antelope.changes_reaped`      | `__antelope_changes`, `__antelope_change_clock`, `__antelope_change_reaped`    |
+|                                 | PostgreSQL                                             | MySQL and MariaDB                                                              | SQLite                                                                       |
+| ------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Table                           | `<tableId>` in the schema `<schemaPrefix><schemaId>`   | `<schemaPrefix><schemaId>__<tableId>`                                          | `<schemaPrefix><schemaId>__<tableId>`                                        |
+| Longest name                    | 63 bytes                                               | 64 characters                                                                  | No limit                                                                     |
+| Longest `_id` and instance id   | about 2,700 bytes together, what one index entry holds | 512 and 128 characters                                                         | No limit                                                                     |
+| What marks a table              | an `_id` column                                        | the table comment, `antelopejs:1:table:` and the schema and table ids, as JSON | an `_id` column                                                              |
+| Instance registry               | `__antelope.instances`                                 | `__antelope_instances`                                                         | `__antelope_instances`                                                       |
+| [Change log](./change-feeds.md) | `__antelope.changes`, `__antelope.changes_reaped`      | `__antelope_changes`, `__antelope_change_clock`, `__antelope_change_reaped`    | `__antelope_changes`, `__antelope_change_reaped`, `__antelope_change_moving` |
 
 Registration refuses a table at the derived name that lacks the mark, so the module never converges a table it did not create.
 
@@ -66,27 +66,27 @@ Every table, every text column, `_id`, `_instance` and every key column is `utf8
 - **NO PAD.** Trailing spaces are significant. `utf8mb4_bin` is a PAD SPACE collation, so `"a"` and `"a "` would be one primary key there.
 - **One collation on both sides.** A literal in another collation than its column's stops the index from serving the comparison. The server default, `utf8mb4_0900_ai_ci`, never reaches a comparison.
 
-On PostgreSQL, text follows the collation of the database, so choose it when you create the database.
+On PostgreSQL, text follows the collation of the database, so choose it when you create the database. On SQLite, text compares by code point too, and trailing spaces are significant.
 
 ## Field types
 
 The set of accepted tokens is closed and case-insensitive. `"date"` and `"Date"` both work.
 
-| Declared                                 | PostgreSQL         | MySQL and MariaDB | Notes                                                                                           |
-| ---------------------------------------- | ------------------ | ----------------- | ----------------------------------------------------------------------------------------------- |
-| `string`                                 | `text`             | `LONGTEXT`        | On MySQL and MariaDB, an index reaches it through a key column                                  |
-| `number`                                 | `double precision` | `DOUBLE`          | JavaScript numbers are float64, so this type is exact                                           |
-| `boolean`                                | `boolean`          | `TINYINT(1)`      | Read back as a boolean                                                                          |
-| `date`                                   | `timestamptz`      | `DATETIME(6)`     | In UTC, since every connection is. Read back as a `Date`                                        |
-| `object` or `any`                        | `jsonb`            | `JSON`            | No declared shape                                                                               |
-| nested record, such as `{ a: "number" }` | `jsonb`            | `JSON`            | The shape is kept for type inference and for the indexes over paths below it                    |
-| `"string[]"` or `["string"]`             | `jsonb`            | `JSON`            |                                                                                                 |
-| io-ts codec at the field root            | `jsonb`            | `JSON`            | The module records the codec and never calls it. The field is a plain JSON column with no shape |
-| anything else                            | none               | none              | Error at registration, naming the field                                                         |
+| Declared                                 | PostgreSQL         | MySQL and MariaDB | SQLite         | Notes                                                                                           |
+| ---------------------------------------- | ------------------ | ----------------- | -------------- | ----------------------------------------------------------------------------------------------- |
+| `string`                                 | `text`             | `LONGTEXT`        | `text`         | On MySQL and MariaDB, an index reaches it through a key column                                  |
+| `number`                                 | `double precision` | `DOUBLE`          | `real`         | JavaScript numbers are float64, so this type is exact                                           |
+| `boolean`                                | `boolean`          | `TINYINT(1)`      | `boolean_int`  | Read back as a boolean                                                                          |
+| `date`                                   | `timestamptz`      | `DATETIME(6)`     | `epoch_ms_int` | In UTC, since every connection is. Read back as a `Date`                                        |
+| `object` or `any`                        | `jsonb`            | `JSON`            | `json_text`    | No declared shape                                                                               |
+| nested record, such as `{ a: "number" }` | `jsonb`            | `JSON`            | `json_text`    | The shape is kept for type inference and for the indexes over paths below it                    |
+| `"string[]"` or `["string"]`             | `jsonb`            | `JSON`            | `json_text`    |                                                                                                 |
+| io-ts codec at the field root            | `jsonb`            | `JSON`            | `json_text`    | The module records the codec and never calls it. The field is a plain JSON column with no shape |
+| anything else                            | none               | none              | none           | Error at registration, naming the field                                                         |
 
 A field name longer than the engine allows gets a shortened column name, as table names do. A column name is therefore not always the field name verbatim.
 
-**A number in a JSON column is the exact double you wrote**, in an array, in `_extra` or in a value the server computes. A negative zero stays negative on MySQL and MariaDB, and becomes `0` on PostgreSQL. The JSON parser of `mysql:8.4` reads some doubles of 17 significant digits as a neighbour, and JSON text spells -0 as `0`, so on MySQL and MariaDB a number never reaches the server as JSON text. Each one is bound as a `DOUBLE`, and an array a query computes, such as a `map` result, is assembled without printing its elements. A list or document that holds only strings, booleans, nulls and integers up to 2^53 is still bound as one JSON text, so a long list of keys stays one argument.
+**A number in a JSON column is the exact double you wrote**, in an array, in `_extra` or in a value the server computes. A negative zero stays negative on MySQL and MariaDB, and becomes `0` on PostgreSQL and SQLite. The JSON parser of `mysql:8.4` reads some doubles of 17 significant digits as a neighbour, and JSON text spells -0 as `0`, so on MySQL and MariaDB a number never reaches the server as JSON text. Each one is bound as a `DOUBLE`, and an array a query computes, such as a `map` result, is assembled without printing its elements. A list or document that holds only strings, booleans, nulls and integers up to 2^53 is still bound as one JSON text, so a long list of keys stays one argument.
 
 ## Indexes
 
@@ -117,7 +117,7 @@ A type mismatch is fatal under `safe` because it would otherwise be a failure at
 
 **Several processes may converge the same schema at once.** A lock per schema serializes the tables phase. The process that goes second waits for the first, reads the catalog again, and finds nothing left to do. The index phase takes a second lock. A process that finds it held waits for the holder to finish, then reads the catalog and builds what the holder's plan left out, such as an index only its own schema declares. It drops no index then, because the holder may run a newer definition.
 
-The rest of this section is about MySQL and MariaDB. [Storage on PostgreSQL](./storage-postgres.md#schema-convergence) says how that engine does the same work in one transaction.
+The rest of this section is about MySQL and MariaDB. [Storage on PostgreSQL](./storage-postgres.md#schema-convergence) and [SQLite](./sqlite.md#schema-convergence) say how those engines do the same work in one transaction.
 
 **The module moves a new column's values out of `_extra` in chunks.** The new column is added with the comment `antelopejs:1:pending`. The module then moves the existing values from `_extra` into it, 1000 rows per statement in key order, and clears the comment. Until it is cleared, the next registration moves values again, so a stop part way finishes on the next start. A value that the column cannot hold, such as a string under a declared `number`, a date string that names no real day, or a JSON `null`, stays in `_extra` and is not coerced. A read through the module does not answer it, because the declared column wins over an `_extra` key of the same name and the column is NULL. SQL still reads it in `_extra`.
 

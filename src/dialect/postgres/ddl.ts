@@ -160,18 +160,20 @@ export const DDL: DdlSyntax = {
   owns: (_comment, observed) =>
     observed.kind === "table" &&
     observed.columns.some((column) => column.name === ID_COLUMN),
-  createTable: CreateTable,
+  createTable: (plan) => [CreateTable(plan)],
   addColumn: (table, column) => [
     sql`ALTER TABLE ${TableReference(table)} ADD COLUMN IF NOT EXISTS ${ColumnDefinition(column)}`,
     ...(column.role === "declared" ? [Backfill(table, column)] : []),
   ],
-  modifyColumn: (table, { name, type }) =>
+  modifyColumn: (table, { name, type }) => [
     sql`ALTER TABLE ${TableReference(table)} ALTER COLUMN ${ident(name)} TYPE ${PhysicalType(type)} USING (${ident(name)}::text::${PhysicalType(type)})`,
-  dropColumns: (table, columns) =>
+  ],
+  dropColumns: (table, columns) => [
     sql`ALTER TABLE ${TableReference(table)} ${join(
       columns.map((name) => sql`DROP COLUMN ${ident(name)}`),
       COMMA,
     )}`,
+  ],
   dropBeforeRetype: (table, indexes) =>
     sql`DROP INDEX IF EXISTS ${join(
       indexes.map((name) => IndexReference(table, name)),

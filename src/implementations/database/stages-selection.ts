@@ -210,8 +210,7 @@ function Contained(selection: KeySelection, keys: readonly QueryValue[]): Sql {
   const dialect = selection.context.dialect;
   const tests = keys.map((key) => {
     const value = Decoded(selection, key, FIRST_OPERAND);
-    const element = StoredAs(dialect, value, elem).sql;
-    return Contains(dialect, column, element);
+    return Contains(dialect, column, StoredAs(dialect, value, elem));
   });
   return join(tests, sql` OR `);
 }

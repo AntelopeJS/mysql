@@ -205,6 +205,8 @@ export interface ColumnReading {
   readonly conversion?: Conversion;
   readonly numeric: boolean;
   readonly writing?: (value: Sql) => Sql;
+  /** The value of the column's default, on an engine whose `UPDATE` has no `DEFAULT` to name it by. */
+  readonly initial?: Sql;
   readonly readOnly?: string;
   readonly check?: ValueCheck;
   /** Whether the server can bring a value into the column's type, which it answers without failing. */
@@ -303,6 +305,9 @@ export interface ExternalSyntax {
   readonly catalog: ExternalCatalogSyntax;
   readonly types: ExternalTypeSyntax;
   readonly measures: ExternalMeasureSyntax;
-  /** A failed external write as what it means, or nothing for an error that means none of these. */
-  failure(error: Error): ExternalFailure | undefined;
+  /**
+   * A failed external write as what it means, or nothing for an error that means none of these.
+   * `isDelete` tells an engine whose errors do not say it which side of a foreign key failed.
+   */
+  failure(error: Error, isDelete: boolean): ExternalFailure | undefined;
 }

@@ -6,14 +6,15 @@ import { IsDocument, IsString } from "../../implementations/database/guards";
 const TEST_FILE = /\.(test|spec)\.(js|ts)$/;
 
 /** The engine families that have tests only they run, each in a directory of this name. */
-const FAMILIES = ["mysql", "postgres"] as const;
+const FAMILIES = ["mysql", "postgres", "sqlite"] as const;
 
-type Family = (typeof FAMILIES)[number];
+export type Family = (typeof FAMILIES)[number];
 
 /** The family of the server under test, by its URL, else by the image a run starts. */
 function FamilyUnderTest(): Family {
   const { MYSQL_TEST_URL: url, MYSQL_TEST_IMAGE: image = "" } = process.env;
-  return (url ?? image).startsWith("postgres") ? "postgres" : "mysql";
+  const server = url ?? image;
+  return FAMILIES.find((family) => server.startsWith(family)) ?? "mysql";
 }
 
 /** Whether a family runs a test file: any but one in a directory named for another family. */

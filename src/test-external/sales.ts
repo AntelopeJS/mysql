@@ -6,7 +6,7 @@ import {
 
 import { Read, Write } from "../connection";
 import type { Sql } from "../statement";
-import { OnPostgres } from "../test/native-sql";
+import { NativeSql, OnPostgres, PerFamily } from "../test/native-sql";
 import { WaitForSchemaReady } from "../implementations/database/schema";
 
 const SALES = "sales";
@@ -158,6 +158,19 @@ const MYSQL_DEFINITION: SchemaDefinition = {
   },
 };
 
+/** The tables whose key SQLite keeps in an index of its own rather than as the row's number. */
+const INDEXED_KEYS: readonly string[] = ["order_lines"];
+
+/** The name the live server gives the index of a table's primary key. */
+export function KeyIndex(table: string): string {
+  const name = NativeSql().primaryKey(table);
+  return PerFamily({
+    mysql: name,
+    postgres: name,
+    sqlite: INDEXED_KEYS.includes(table) ? name : "PRIMARY KEY",
+  });
+}
+
 type SalesScalar = string | number | boolean | Date | null;
 
 type SalesValue =
@@ -173,7 +186,11 @@ export type SalesTables = Record<string, SalesRow>;
 export async function RegisterSales(): Promise<Schema<SalesTables>> {
   const schema = new Schema<SalesTables>(
     SALES,
-    OnPostgres() ? SHARED_DEFINITION : MYSQL_DEFINITION,
+    PerFamily({
+      mysql: MYSQL_DEFINITION,
+      postgres: SHARED_DEFINITION,
+      sqlite: SHARED_DEFINITION,
+    }),
   );
   await WaitForSchemaReady(SALES);
   return schema;

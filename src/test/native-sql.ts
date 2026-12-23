@@ -1,5 +1,7 @@
+import type { Family } from "./helpers/test-files";
 import type { Options } from "../config";
-import { GetDialect } from "../connection";
+import { GetDialect, Read } from "../connection";
+import { type DialectId, IsDialectId } from "../dialect";
 import { type Sql, int, join, lit, param, sql } from "../statement";
 
 /**
@@ -21,8 +23,13 @@ interface NativeSql {
   /** Midnight of a day, and of the day after it. */
   readonly midnight: (day: string) => Sql;
   readonly nextMidnight: (day: string) => Sql;
-  /** The index of a table's primary key, as a plan names it. */
+  /** A whole number as text, padded with zeros to `places` digits. */
+  readonly padded: (value: Sql, places: number) => Sql;
+  /** A character repeated `times` times. */
+  readonly repeated: (character: string, times: number) => Sql;
+  /** The index of a table's primary key, and one it declares, as {@link IndexesRead} names them. */
   readonly primaryKey: (table: string) => string;
+  readonly index: (table: string, index: string) => string;
 }
 
 const MYSQL: NativeSql = {
@@ -34,7 +41,11 @@ const MYSQL: NativeSql = {
   naive: (value) => sql`CAST(${value} AS DATETIME(6))`,
   midnight: (day) => sql`CAST(${param(day)} AS DATETIME(6))`,
   nextMidnight: (day) => sql`DATE_ADD(${param(day)}, INTERVAL 1 DAY)`,
+  padded: (value, places) =>
+    sql`LPAD(CAST(${value} AS CHAR), ${int(places)}, '0')`,
+  repeated: (character, times) => sql`REPEAT(${lit(character)}, ${int(times)})`,
   primaryKey: () => "PRIMARY",
+  index: (_table, index) => index,
 };
 
 const POSTGRES: NativeSql = {
@@ -46,7 +57,34 @@ const POSTGRES: NativeSql = {
   naive: (value) => sql`(${value})::timestamp`,
   midnight: (day) => sql`${param(day)}::timestamp`,
   nextMidnight: (day) => sql`${param(day)}::timestamp + interval '1 day'`,
+  padded: (value, places) => sql`LPAD((${value})::text, ${int(places)}, '0')`,
+  repeated: (character, times) => sql`REPEAT(${lit(character)}, ${int(times)})`,
   primaryKey: (table) => `${table}_pkey`,
+  index: (table, index) => `${table}_${index}`,
+};
+
+const SQLITE: NativeSql = {
+  quote: '"',
+  text: (value) => sql`CAST(${value} AS TEXT)`,
+  double: (value) => sql`CAST(${value} AS REAL)`,
+  object: (members) => sql`json_object(${members})`,
+  matches: (value, pattern) =>
+    sql`ajs_matches(${value}, ${param(`(?i:${pattern})`)})`,
+  naive: (value) => sql`datetime(${value})`,
+  midnight: (day) => sql`datetime(${param(day)})`,
+  nextMidnight: (day) => sql`datetime(${param(day)}, '+1 day')`,
+  padded: (value, places) => sql`printf(${lit(`%0${places}d`)}, ${value})`,
+  repeated: (character, times) =>
+    sql`printf('%.*c', ${int(times)}, ${lit(character)})`,
+  primaryKey: (table) => `${table}_1`,
+  index: (table, index) => `${table}__${index}`,
+};
+
+const NATIVE: Record<DialectId, NativeSql> = {
+  mysql: MYSQL,
+  mariadb: MYSQL,
+  postgres: POSTGRES,
+  sqlite: SQLITE,
 };
 
 /** Whether the live server is a PostgreSQL one. */
@@ -54,9 +92,37 @@ export function OnPostgres(): boolean {
   return GetDialect().id === "postgres";
 }
 
+/** Whether the live database is a SQLite one, which this process runs itself. */
+export function OnSqlite(): boolean {
+  return GetDialect().id === "sqlite";
+}
+
+/** What a test expects of the live server's family of engines, where the engines rightly differ. */
+export function PerFamily<T>(expected: Readonly<Record<Family, T>>): T {
+  if (OnSqlite()) {
+    return expected.sqlite;
+  }
+  return OnPostgres() ? expected.postgres : expected.mysql;
+}
+
 /** The spellings of the live server's engine. */
 export function NativeSql(): NativeSql {
-  return OnPostgres() ? POSTGRES : MYSQL;
+  const { id } = GetDialect();
+  if (!IsDialectId(id)) {
+    throw new Error(`No test spells the SQL of '${id}'`);
+  }
+  return NATIVE[id];
+}
+
+/** The name of the engine under test, as its server reports it. */
+export async function ServerEngine(): Promise<string> {
+  if (OnSqlite()) {
+    return "SQLite";
+  }
+  const [row] = await Read(sql`SELECT VERSION() AS version`);
+  const [engine = "MySQL"] =
+    /MariaDB|PostgreSQL/.exec(String(row.get("version"))) ?? [];
+  return engine;
 }
 
 /** The statement that ends another session of the server, by its id. */
@@ -73,7 +139,7 @@ export function PoolOf(count: number): Options["pool"] {
 
 /** A whole number as text, padded with zeros to `places` digits. */
 export function Padded(value: Sql, places: number): Sql {
-  return sql`LPAD(${NativeSql().text(value)}, ${int(places)}, '0')`;
+  return NativeSql().padded(value, places);
 }
 
 /** A JSON object built of its members, by the server. */
@@ -88,4 +154,13 @@ export function BuiltObject(members: Record<string, Sql>): Sql {
 export function Quoted(...parts: string[]): string {
   const { quote } = NativeSql();
   return parts.map((part) => `${quote}${part}${quote}`).join(".");
+}
+
+/** Whether the server is MariaDB 11.8, which lists no member of an object deeper than 31. */
+export async function ListsShallowOnly(): Promise<boolean> {
+  if (OnSqlite()) {
+    return false;
+  }
+  const [version] = await Read(sql`SELECT VERSION() AS v`);
+  return String(version?.get("v")).startsWith("11.8.");
 }

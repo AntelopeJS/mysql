@@ -12,7 +12,7 @@ import {
   type Row,
   type HeldConnection,
 } from "../connection";
-import { OnPostgres, Quoted } from "./native-sql";
+import { OnPostgres, OnSqlite, Quoted } from "./native-sql";
 
 const DIGITS = sql`(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)`;
 
@@ -33,7 +33,7 @@ export function StoredTable(schemaId: string, tableId = "items"): Sql {
 
 /**
  * A document as a stored row reads back: a `declared` field that is null stays null on PostgreSQL
- * and is absent on MySQL and MariaDB.
+ * and is absent on every other engine.
  */
 export function AsRead<T extends object>(
   document: T,
@@ -71,10 +71,19 @@ export function ReadOn(statement: Sql, held?: HeldConnection): Promise<Row[]> {
   return held ? held.read(statement) : Read(statement);
 }
 
-/** Has the server read a table's statistics again, so its plans follow the rows just written. */
-export function Analyze(schemaId: string, tableId = "items"): Promise<void> {
+/**
+ * Has the server read a table's statistics again, so its plans follow the rows just written. On SQLite
+ * the module states them itself, whatever the rows.
+ */
+export async function Analyze(
+  schemaId: string,
+  tableId = "items",
+): Promise<void> {
+  if (OnSqlite()) {
+    return;
+  }
   const verb = OnPostgres() ? sql`ANALYZE` : sql`ANALYZE TABLE`;
-  return Run(sql`${verb} ${StoredTable(schemaId, tableId)}`);
+  await Run(sql`${verb} ${StoredTable(schemaId, tableId)}`);
 }
 
 /** Runs a statement that answers no rows, on `held` or else on a pooled connection of its own. */
@@ -159,17 +168,49 @@ function PostgresCatalog(name: TableName): CatalogReads {
   };
 }
 
+function SqliteCatalog({ table }: TableName): CatalogReads {
+  const entries = (kind: Sql) =>
+    sql`SELECT name, sql FROM sqlite_schema WHERE type = ${kind} AND tbl_name = ${param(table)} ORDER BY name`;
+  return {
+    columns: sql`SELECT name, type, "notnull", dflt_value FROM pragma_table_xinfo(${param(table)}) ORDER BY cid`,
+    indexes: entries(sql`'index'`),
+    triggers: sql`SELECT name, CASE WHEN sql LIKE '% AFTER INSERT ON %' THEN 'INSERT' WHEN sql LIKE '% AFTER UPDATE ON %' THEN 'UPDATE' ELSE 'DELETE' END AS event, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ${param(table)} ORDER BY name`,
+  };
+}
+
+/** Cells that name `table` as every table's do, for a catalog whose objects are named after their table. */
+function Unnamed(cells: string[][], { table }: TableName): string[][] {
+  return OnSqlite()
+    ? cells.map((row) => row.map((cell) => cell.replaceAll(table, "table")))
+    : cells;
+}
+
+function CatalogOf(table: TableName): CatalogReads {
+  if (OnSqlite()) {
+    return SqliteCatalog(table);
+  }
+  return OnPostgres() ? PostgresCatalog(table) : MysqlCatalog(table);
+}
+
+/** The names of what the catalog lists on a table: its columns in their order, or its triggers. */
+export async function NamesOn(
+  table: TableName,
+  kind: "columns" | "triggers",
+): Promise<string[]> {
+  return Cells(await Read(CatalogOf(table)[kind])).map(([name]) => name);
+}
+
 /** The table's columns, indexes, triggers and every row, read on `held` when given. */
 export async function Snapshot(
   table: TableName,
   held?: HeldConnection,
 ): Promise<TableSnapshot> {
   const read = async (statement: Sql) => Cells(await ReadOn(statement, held));
-  const catalog = OnPostgres() ? PostgresCatalog(table) : MysqlCatalog(table);
+  const catalog = CatalogOf(table);
   return {
     columns: await read(catalog.columns),
-    indexes: await read(catalog.indexes),
-    triggers: await read(catalog.triggers),
+    indexes: Unnamed(await read(catalog.indexes), table),
+    triggers: Unnamed(await read(catalog.triggers), table),
     rows: Sorted(await read(sql`SELECT * FROM ${TableReference(table)}`)),
   };
 }

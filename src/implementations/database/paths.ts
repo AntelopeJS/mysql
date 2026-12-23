@@ -118,6 +118,8 @@ export type KeyPart =
   | {
       /** The expression a read of the field compiles to, on an engine whose index is built over it. */
       readonly kind: "expression";
+      /** Whether the expression reads as JSON, which an engine with no JSON type keys by what it sorts by. */
+      readonly isJson: boolean;
       readonly field: string;
       /** The stored column the expression reads. */
       readonly source: string;

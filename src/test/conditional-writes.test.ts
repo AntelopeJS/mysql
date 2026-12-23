@@ -5,7 +5,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { type Sql, param, sql } from "../statement";
 import { AcquireConnection, Read } from "../connection";
 import { WaitForIndexes } from "../implementations/database/schema";
-import { BuiltObject, OnPostgres } from "./native-sql";
+import { BuiltObject, OnPostgres, OnSqlite } from "./native-sql";
 import { PhysicalTable, Run, StoredTable } from "./tables";
 import { Pause } from "./watch";
 
@@ -40,6 +40,9 @@ function Winner(tableId: keyof Tables, set: Sql): Sql {
   return sql`UPDATE ${StoredTable(SCHEMA_ID, tableId)} SET ${set} WHERE _instance = ${param(INSTANCE)} AND _id = ${param(ID)}`;
 }
 
+/** Long enough for a write to take its place behind the transaction that is open, which no catalog of SQLite shows. */
+const QUEUED_MS = 50;
+
 /** Whether a write of the table waits for a lock another transaction holds. */
 function Waits(tableId: keyof Tables): Sql {
   const pattern = `%${PhysicalTable(SCHEMA_ID, tableId)}%`;
@@ -49,6 +52,10 @@ function Waits(tableId: keyof Tables): Sql {
 }
 
 async function UntilWaiting(tableId: keyof Tables): Promise<void> {
+  if (OnSqlite()) {
+    await Pause(QUEUED_MS);
+    return;
+  }
   const deadline = Date.now() + WAIT_DEADLINE_MS;
   while ((await Read(Waits(tableId))).length === 0) {
     if (Date.now() > deadline) {

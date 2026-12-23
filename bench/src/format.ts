@@ -24,4 +24,5 @@ export const ENGINE_TITLES: Record<EngineId, string> = {
   "mysql-9.7": "9.7",
   "mariadb-11.8": "MariaDB 11.8",
   "mariadb-12.3": "MariaDB 12.3",
+  sqlite: "SQLite",
 };

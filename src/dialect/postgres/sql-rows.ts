@@ -24,6 +24,7 @@ function Hold(value: Sql, alias: string) {
 export const ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => sql`(${left} IS NOT DISTINCT FROM ${right})`,
   alwaysReading: (value) => sql`(${value} IS NULL OR true)`,
+  concatenated: (left, right) => sql`((${left}) UNION ALL (${right}))`,
   limit: Limit,
   lookup: (subselect, alias, column) => ({
     join: sql`LEFT JOIN LATERAL (${subselect}) AS ${ident(alias)} ON true`,

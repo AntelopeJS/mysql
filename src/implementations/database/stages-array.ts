@@ -95,7 +95,7 @@ const IncludesStage = Lift((value, args, stage, context) => {
     RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND),
   );
   return {
-    sql: Contains(dialect, AsJson(dialect, value), other.sql),
+    sql: Contains(dialect, AsJson(dialect, value), other),
     type: BOOL,
   };
 });
@@ -105,8 +105,12 @@ const IncludesStage = Lift((value, args, stage, context) => {
  * Truncation is what makes a fractional bound agree with `Array.prototype.slice`.
  */
 function FromEnd(dialect: Dialect, json: Sql, bound: Sql): Sql {
-  const truncated = dialect.sql.scalar.truncate(bound);
-  const counted = sql`GREATEST(${dialect.sql.json.length(json)} + ${truncated}, ${ARRAY_ORIGIN})`;
+  const { json: syntax, scalar } = dialect.sql;
+  const truncated = scalar.truncate(bound);
+  const counted = scalar.greatest(
+    sql`${syntax.length(json)} + ${truncated}`,
+    ARRAY_ORIGIN,
+  );
   return sql`(CASE WHEN ${truncated} < ${ARRAY_ORIGIN} THEN ${counted} ELSE ${truncated} END)`;
 }
 

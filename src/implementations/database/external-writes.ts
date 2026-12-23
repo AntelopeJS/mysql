@@ -26,6 +26,7 @@ import {
 } from "./external-payload";
 import {
   AliasedTable,
+  Cleared,
   type ExternalInsertRow,
   type ExternalWrite,
   ExternalOf,
@@ -69,7 +70,7 @@ function GuardedAssignment(
 ): Sql {
   const descriptor = assignment.descriptor;
   if (assignment.toDefault) {
-    return Assignment(dialect, descriptor.column, sql`DEFAULT`);
+    return Assignment(dialect, descriptor.column, Cleared(descriptor));
   }
   const same = SameRead(assignment);
   return Assignment(
@@ -308,10 +309,15 @@ async function Execute(write: ExternalWrite): Promise<string[] | number> {
       : 0;
   }
   if (write.kind === "ids") {
-    const rows = await Atomically((connection) =>
-      connection.read(write.statement),
-    );
-    return rows.map((row) => String(row.get(ID_COLUMN)));
+    return Atomically(async (connection) => {
+      const ids: string[] = [];
+      for (const statement of write.statements) {
+        for (const row of await connection.read(statement)) {
+          ids.push(String(row.get(ID_COLUMN)));
+        }
+      }
+      return ids;
+    });
   }
   if (write.rows.length === 0) {
     return [];
@@ -343,7 +349,12 @@ export async function RunExternalWrite(
     return await Execute(write);
   } catch (err) {
     throw err instanceof Error
-      ? ExternalWriteFailure(context.dialect, err, ExternalOf(target))
+      ? ExternalWriteFailure(
+          context.dialect,
+          err,
+          ExternalOf(target),
+          stage.stage === "delete",
+        )
       : err;
   }
 }

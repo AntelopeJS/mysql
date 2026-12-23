@@ -1,5 +1,7 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { Client } from "pg";
 import { type RowDataPacket, createConnection } from "mysql2/promise";
 import { defineConfig } from "@antelopejs/interface-core/config";
@@ -15,6 +17,7 @@ import {
 import { READER_PASSWORD } from "../test-external/fixture";
 import { MysqlClient } from "../test-external/fixture-mysql";
 import { POSTGRES_CLIENT } from "../test-external/fixture-postgres";
+import { FillSqliteClient } from "../test-external/fixture-sqlite";
 import { DetectDialect } from "../dialect";
 
 const DEFAULT_IMAGE = "mysql:8.4";
@@ -69,6 +72,7 @@ const SUITE_DATABASE_ENTROPY_BYTES = 6;
 let container: StartedMySqlContainer | StartedPostgreSqlContainer | undefined;
 let adminUrl: string | undefined;
 let suiteDatabase: string | undefined;
+let suiteFolder: string | undefined;
 
 interface ModuleSettings {
   url: string;
@@ -92,12 +96,35 @@ const PUBLIC_KEY_OPTIONS = [
   "allowPublicKeyRetrieval",
 ];
 
+/** What `MYSQL_TEST_IMAGE` or `MYSQL_TEST_URL` names for an engine that runs in this process. */
+const SQLITE_FILE = "sqlite:file";
+const SQLITE_MEMORY = "sqlite:memory";
+const MEMORY_URL = "sqlite::memory:";
+
+/** Whether a URL names a SQLite database, which the suite opens with no server. */
+function IsSqlite(url: string): boolean {
+  return url.startsWith("sqlite:");
+}
+
+/** The URL of a file no other suite opens, in a folder the cleanup removes. */
+function SuiteFile(name: string): string {
+  suiteFolder = mkdtempSync(path.join(tmpdir(), "ajs-sqlite-"));
+  return `sqlite:${path.join(suiteFolder, name)}`;
+}
+
 /** The root URL of the server under test: `MYSQL_TEST_URL`, or a container of `MYSQL_TEST_IMAGE`. */
 async function ServerUrl(): Promise<string> {
-  if (process.env.MYSQL_TEST_URL) {
-    return process.env.MYSQL_TEST_URL;
+  const { MYSQL_TEST_URL: url, MYSQL_TEST_IMAGE: image = DEFAULT_IMAGE } =
+    process.env;
+  switch (url ?? image) {
+    case SQLITE_FILE:
+      return SuiteFile("suite.db");
+    case SQLITE_MEMORY:
+      return MEMORY_URL;
   }
-  const image = process.env.MYSQL_TEST_IMAGE ?? DEFAULT_IMAGE;
+  if (url) {
+    return url;
+  }
   if (image.startsWith("postgres")) {
     const postgres = await new PostgreSqlContainer(image).start();
     container = postgres;
@@ -118,7 +145,11 @@ function IsPostgres(url: string): boolean {
  * fetches the server's public key, which `mysql2` refuses by default over a connection without TLS.
  */
 async function AdminUrl(): Promise<string> {
-  const url = new URL(await ServerUrl());
+  const server = await ServerUrl();
+  if (IsSqlite(server)) {
+    return server;
+  }
+  const url = new URL(server);
   if (
     !IsPostgres(url.toString()) &&
     !PUBLIC_KEY_OPTIONS.some((option) => url.searchParams.has(option))
@@ -192,6 +223,9 @@ function WithDatabase(url: string, database: string, user?: string): string {
 
 /** A database of the suite's own, so suites sharing one server never share state. */
 async function SuiteDatabase(url: string): Promise<string> {
+  if (IsSqlite(url)) {
+    return url;
+  }
   suiteDatabase = `${SUITE_DATABASE_PREFIX}${randomBytes(SUITE_DATABASE_ENTROPY_BYTES).toString("hex")}`;
   await Run(url, [`CREATE DATABASE ${suiteDatabase}`]);
   return WithDatabase(url, suiteDatabase);
@@ -203,6 +237,11 @@ async function SuiteDatabase(url: string): Promise<string> {
  * URL goes to `SQL_TEST_OWNER_URL`, for a test that acts as the client does.
  */
 async function ClientDatabase(url: string): Promise<string> {
+  if (IsSqlite(url)) {
+    const client = SuiteFile("sales.db");
+    FillSqliteClient(new URL(client).pathname);
+    return client;
+  }
   const client = IsPostgres(url)
     ? POSTGRES_CLIENT
     : MysqlClient(await EngineOf(url), await CaseSensitiveNames(url));
@@ -243,6 +282,9 @@ export default defineConfig({
         await Run(adminUrl, [
           `DROP DATABASE IF EXISTS ${suiteDatabase}${force}`,
         ]);
+      }
+      if (suiteFolder) {
+        rmSync(suiteFolder, { recursive: true, force: true });
       }
       await container?.stop();
     },

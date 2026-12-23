@@ -51,13 +51,13 @@ export interface Options {
   /** Whose tables this instance serves. Defaults to `owned`. */
   mode?: Mode;
   /**
-   * Connection string, such as `postgres://user:password@host:port/database`. Its scheme names the
-   * engine unless `dialect` does.
+   * Connection string, such as `postgres://user:password@host:port/database` or
+   * `sqlite:./data/app.db`. Its scheme names the engine unless `dialect` does.
    */
   url?: string;
   /**
-   * Additional pool options of the engine's client library, `pg` or `mysql2`. The URL wins over a
-   * connection setting given in both.
+   * Additional pool options of the engine's client library, `pg` or `mysql2`, or those of
+   * SQLite's connections. The URL wins over a connection setting given in both.
    */
   pool?: PoolSettings;
   /** Which engine's SQL to speak. Defaults to `auto`: the URL's scheme, and the version the server reports. */
@@ -66,7 +66,7 @@ export interface Options {
   schemaPrefix?: string;
   /** Schema convergence policy. Defaults to `safe`. */
   migrations?: MigrationMode;
-  /** The most rows one read of a cursor hands over. Defaults to 1000 on PostgreSQL, and to 100 on MySQL and MariaDB. */
+  /** The most rows one read of a cursor hands over. Defaults to 1000 on PostgreSQL and SQLite, and to 100 on MySQL and MariaDB. */
   cursorBatchSize?: number;
   /**
    * How long a cursor is kept open without a read before being reclaimed. Defaults to 60000. A read
@@ -78,14 +78,14 @@ export interface Options {
    * How many cursors may be open at once. An open cursor keeps one pooled connection for as long as
    * it is iterated, so a cursor past this number is refused instead of starving every other
    * statement. Defaults to half of the pool's connections on MySQL and MariaDB, and to at least 1.
-   * Unset on PostgreSQL, where a cursor past the pool waits for a connection.
+   * Unset on PostgreSQL and SQLite, where a cursor past the pool waits for a connection.
    */
   maxOpenCursors?: number;
   /**
    * How long a statement may run on a pooled connection: `statement_timeout` on PostgreSQL, which
    * bounds a write too, `max_execution_time` on MySQL and `max_statement_time` on MariaDB, which
-   * bound reads only. Unset or 0 leaves statements unbounded. At most 31536000000, one year, the
-   * longest MariaDB takes.
+   * bound reads only. Refused on SQLite, which stops no statement. Unset or 0 leaves statements
+   * unbounded. At most 31536000000, one year, the longest MariaDB takes.
    */
   statementTimeoutMs?: number;
   /**
@@ -100,8 +100,8 @@ export interface Options {
   changeBatchSize?: number;
   /**
    * How often a write from another process is looked for while a feed is open. Defaults to 5000 on
-   * PostgreSQL, where the server announces each write, and to 100 on MySQL and MariaDB. A write from
-   * this process wakes its feeds directly.
+   * PostgreSQL, where the server announces each write, and to 100 on MySQL, MariaDB and SQLite. A
+   * write from this process wakes its feeds directly.
    */
   changePollIntervalMs?: number;
   /** The catalog an external instance answers. See {@link CatalogOptions}. */
@@ -253,6 +253,29 @@ function ResolveDialect(supplied?: DialectSetting): DialectSetting {
   return supplied;
 }
 
+/** The bound on a statement, refused on an engine that has none rather than accepted and never applied. */
+function ResolveStatementTimeout(
+  family: EngineFamily,
+  supplied: number | undefined,
+): number | undefined {
+  if (supplied === undefined) {
+    return undefined;
+  }
+  const timeout = SafeInteger(
+    "statementTimeoutMs",
+    supplied,
+    SMALLEST_TIMEOUT,
+    SMALLEST_TIMEOUT,
+    LONGEST_STATEMENT_TIMEOUT_MS,
+  );
+  if (timeout > SMALLEST_TIMEOUT && family.neverStops) {
+    throw new Error(
+      `statementTimeoutMs cannot be set on ${family.name}: ${family.neverStops}`,
+    );
+  }
+  return timeout;
+}
+
 export function SetOptions(options?: Options): ResolvedOptions {
   const mode = ResolveMode(options);
   const configuredUrl = ConfiguredUrl(mode, options);
@@ -285,16 +308,10 @@ export function SetOptions(options?: Options): ResolvedOptions {
       options?.maxOpenCursors,
       defaults.maxOpenCursors?.(pool),
     ),
-    statementTimeoutMs:
-      options?.statementTimeoutMs === undefined
-        ? undefined
-        : SafeInteger(
-            "statementTimeoutMs",
-            options.statementTimeoutMs,
-            SMALLEST_TIMEOUT,
-            SMALLEST_TIMEOUT,
-            LONGEST_STATEMENT_TIMEOUT_MS,
-          ),
+    statementTimeoutMs: ResolveStatementTimeout(
+      family,
+      options?.statementTimeoutMs,
+    ),
     changeRetentionMs: SafeInteger(
       "changeRetentionMs",
       options?.changeRetentionMs,

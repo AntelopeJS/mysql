@@ -37,7 +37,7 @@ export interface ExternalInsertRow {
  */
 type ExternalStatement =
   | { readonly kind: "count"; readonly statement?: Sql }
-  | { readonly kind: "ids"; readonly statement: Sql }
+  | { readonly kind: "ids"; readonly statements: readonly Sql[] }
   | { readonly kind: "rows"; readonly rows: readonly ExternalInsertRow[] };
 
 /**
@@ -91,6 +91,11 @@ export function IdOfWrittenRow(
   return parts.length === 1
     ? parts[0]
     : dialect.external.types.compositeId(parts);
+}
+
+/** What a column a document leaves out is reset to: its default, or NULL where it has none. */
+export function Cleared({ hasDefault, initial }: ColumnDescriptor): Sql {
+  return hasDefault ? (initial ?? sql`DEFAULT`) : sql`NULL`;
 }
 
 /** A value brought into its column's type, for a column a write may assign. */

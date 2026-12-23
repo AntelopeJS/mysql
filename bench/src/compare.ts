@@ -1,7 +1,7 @@
 import type { EngineId } from "./engine";
 import { ENGINE_TITLES, Ms, Ratio } from "./format";
 import type { BenchRecord, CaseRecord, RoundRecord } from "./record";
-import { Cell, EnginesOf, type CellSummary } from "./summary";
+import { Cell, ComparedOf, EnginesOf, type CellSummary } from "./summary";
 
 /** The marks a pair carries in the tables. */
 const SLOWER = "▲";
@@ -23,10 +23,10 @@ function SameAccess(left: CellSummary, right: CellSummary): boolean {
   return [...left.access].sort().join() === [...right.access].sort().join();
 }
 
-/** Every query on every server of the run, both modules side by side. */
+/** Every query on every server two modules ran on, side by side. */
 export function Pairs(record: BenchRecord): Pair[] {
   return record.cases.flatMap((query) =>
-    EnginesOf(record).map((engine) => {
+    ComparedOf(record).map((engine) => {
       const base = Cell(record, query.id, engine, true);
       const head = Cell(record, query.id, engine);
       return {
@@ -56,7 +56,7 @@ function PairText({ base, head, slower, otherAccess }: Pair): string {
 }
 
 function PairTable(record: BenchRecord, pairs: readonly Pair[]): string[] {
-  const engines = EnginesOf(record);
+  const engines = ComparedOf(record);
   const rows = record.cases.map((query) => {
     const cells = pairs.filter((pair) => pair.query.id === query.id);
     return `| \`${query.call}\` | ${query.indexed ? "declared" : "none"} | ${cells.map(PairText).join(" | ")} |`;
@@ -91,8 +91,8 @@ export function Comparison(
   record: BenchRecord,
   pairs: readonly Pair[],
 ): string[] {
-  const bases = record.engines.map(
-    ({ id, base }) => `${ENGINE_TITLES[id]}: ${base}`,
+  const bases = record.engines.flatMap(({ id, base }) =>
+    base === undefined ? [] : [`${ENGINE_TITLES[id]}: ${base}`],
   );
   return [
     `Median client ms, base → head (head ÷ base). The head is this repository at ${record.revision}. The base is ${bases.join("; ")}. Each round measured both back to back on the same server and the same rows, which goes first alternating from round to round.`,
@@ -136,7 +136,7 @@ export function LoadTable(record: BenchRecord): string[] {
               one.round === round && one.engine === engine && one.base === base,
           )
           .map(Load)
-          .join(", ");
+          .join(", ") || "–";
       return `| ${round + 1} | ${ENGINE_TITLES[engine]} | ${side(true)} | ${side(false)} |`;
     }),
   );

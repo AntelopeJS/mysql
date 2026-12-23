@@ -5,8 +5,8 @@ import { GetDialect, Read } from "../connection";
 import { type Sql, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnPostgres } from "./native-sql";
-import { IndexesRead } from "./plans";
+import { OnPostgres, OnSqlite } from "./native-sql";
+import { IndexesRead, IndexName } from "./plans";
 import { Analyze } from "./tables";
 
 const SCHEMA_ID = "includes_index";
@@ -49,9 +49,10 @@ const ELEMENTS_PART = /as char\(512\) array/;
  * the rows are tested one by one.
  */
 async function ElementsRead(query: Parameters<typeof Compiled>[0]) {
-  if (OnPostgres()) {
+  if (OnPostgres() || OnSqlite()) {
     const indexes = await IndexesRead(Compiled(query));
-    return indexes.filter((index) => index === "items_tags").length;
+    return indexes.filter((index) => index === IndexName("items", "tags"))
+      .length;
   }
   const parts = await KeyPartsUsed(Compiled(query));
   return parts.filter((part) => ELEMENTS_PART.test(part)).length;

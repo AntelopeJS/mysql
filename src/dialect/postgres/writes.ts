@@ -114,8 +114,8 @@ const CONFLICT: ConflictSyntax = {
     )}) DO UPDATE SET ${set}`,
   incoming: (column) => sql`EXCLUDED.${ident(column)}`,
   merged: (stored, incoming) => sql`(${stored} || ${incoming})`,
-  together: Together,
-  answered: Answered,
+  together: (statements) => [Together(statements)],
+  answered: (inserts, column) => [Answered(inserts, column)],
 };
 
 export const WRITES: WriteSyntax = {

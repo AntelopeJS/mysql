@@ -28,7 +28,7 @@ Hash Join (actual rows=20 loops=1)
 <details><summary><code>lookup:ids:list:bare</code>: declared index not used</summary>
 
 ```sql
-SELECT ((jsonb_strip_nulls(jsonb_build_object('_id', "t0"."_id", '_instance', NULLIF("t0"."_instance", ($1::text)))) || (CASE WHEN "t0"."books" IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('books', "t0"."books") END) || COALESCE("t0"."_extra", '{}'::jsonb)) || jsonb_build_object('books', "t4"."value")) AS "value" FROM "nested-bench"."shelves" AS "t0" LEFT JOIN LATERAL ((SELECT COALESCE(jsonb_agg("t3"."value" ORDER BY "t3"."_row"), '[]'::jsonb) AS "value" FROM (SELECT (jsonb_strip_nulls(jsonb_build_object('_id', "t1"."_id", '_instance', NULLIF("t1"."_instance", ($2::text)), 'category', "t1"."category")) || (CASE WHEN "t1"."title" IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('title', "t1"."title") END) || COALESCE("t1"."_extra", '{}'::jsonb)) AS "value", ROW_NUMBER() OVER (ORDER BY "t1"."_id" ASC) AS "_row" FROM "nested-bench"."books_bare" AS "t1" WHERE ("t1"."_instance" = ($3::text)) AND ("t1"."_id" = ANY (ARRAY(SELECT (CASE WHEN jsonb_typeof("t2"."value") = 'string' THEN ("t2"."value" #>> '{}') END) FROM jsonb_array_elements((CASE WHEN jsonb_typeof("t0"."books") = 'array' THEN "t0"."books" WHEN jsonb_typeof("t0"."books") = 'object' THEN '[]'::jsonb ELSE jsonb_build_array("t0"."books") END)) WITH ORDINALITY AS "t2"("value", "ord")))) AND ("t0"."books" @> to_jsonb("t1"."_id"))) AS "t3")) AS "t4" ON true WHERE ("t0"."_instance" = ($4::text)) LIMIT $5 OFFSET $6
+SELECT ((jsonb_strip_nulls(jsonb_build_object('_id', "t0"."_id", '_instance', NULLIF("t0"."_instance", ($1::text)))) || (CASE WHEN "t0"."books" IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('books', "t0"."books") END) || COALESCE("t0"."_extra", '{}'::jsonb)) || jsonb_build_object('books', "t3"."value")) AS "value" FROM "nested-bench"."shelves" AS "t0" LEFT JOIN LATERAL ((SELECT COALESCE(jsonb_agg((jsonb_strip_nulls(jsonb_build_object('_id', "t1"."_id", '_instance', NULLIF("t1"."_instance", ($2::text)), 'category', "t1"."category")) || (CASE WHEN "t1"."title" IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('title', "t1"."title") END) || COALESCE("t1"."_extra", '{}'::jsonb))), '[]'::jsonb) AS "value" FROM "nested-bench"."books_bare" AS "t1" WHERE ("t1"."_instance" = ($3::text)) AND ("t1"."_id" = ANY (ARRAY(SELECT jsonb_array_elements_text((CASE WHEN jsonb_typeof("t0"."books") = 'array' THEN "t0"."books" WHEN jsonb_typeof("t0"."books") = 'object' THEN '[]'::jsonb ELSE jsonb_build_array("t0"."books") END))))) AND ("t0"."books" @> to_jsonb("t1"."_id")))) AS "t3" ON true WHERE ("t0"."_instance" = ($4::text)) LIMIT $5 OFFSET $6
 -- $1 = '', $2 = '', $3 = 'bench', $4 = 'bench', $5 = '20', $6 = '0'
 ```
 
@@ -41,16 +41,12 @@ Limit (actual rows=20 loops=1)
       Rows Removed by Filter: 0
     -> Memoize (actual rows=1 loops=20)
       -> Aggregate (actual rows=1 loops=20)
-        -> Sort (actual rows=6 loops=20)
-          Sort Key: t3._row
-          Sort Method: quicksort
-          -> Subquery Scan (actual rows=6 loops=20)
-            -> WindowAgg (actual rows=6 loops=20)
-              -> Function Scan (actual rows=6 loops=20)
-              -> Index Scan using books_bare_pkey on books_bare (actual rows=6 loops=20)
-                Index Cond: ((_instance = 'bench'::text) AND (_id = ANY ((InitPlan 1).col1)))
-                Filter: (t0.books @> to_jsonb(_id))
-                Rows Removed by Filter: 0
+        -> ProjectSet (actual rows=6 loops=20)
+          -> Result (actual rows=1 loops=20)
+        -> Index Scan using books_bare_pkey on books_bare (actual rows=6 loops=20)
+          Index Cond: ((_instance = 'bench'::text) AND (_id = ANY ((InitPlan 1).col1)))
+          Filter: (t0.books @> to_jsonb(_id))
+          Rows Removed by Filter: 0
 ```
 
 </details>

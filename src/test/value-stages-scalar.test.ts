@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 
 import { Mismatches, type PatternCase } from "./match-patterns";
-import { OnPostgres } from "./native-sql";
+import { OnPostgres, PerFamily } from "./native-sql";
 import { First, ValueStageTable } from "./value-stage-table";
 
 const table = ValueStageTable("value-stages-scalar");
@@ -185,7 +185,7 @@ describe("The date stages", function () {
     );
   });
 
-  it("read the offsets the engine's cast takes, MySQL's from -14:00 to +14:00 but not -00:00, and no instant for any other", async () => {
+  it("read the offsets the engine takes, MySQL's from -14:00 to +14:00 but not -00:00, and no instant for any other", async () => {
     const offsets = ["-14:00", "+14:00", "-00:00", "+14:01", "+05:60"];
     const read = await First(
       table
@@ -202,7 +202,7 @@ describe("The date stages", function () {
     assert.deepEqual(read, [
       Date.parse("2024-06-01T12:00:00-14:00") / 1000,
       Date.parse("2024-06-01T12:00:00+14:00") / 1000,
-      ...(OnPostgres()
+      ...(PerFamily({ mysql: false, postgres: true, sqlite: true })
         ? [
             Date.parse("2024-06-01T12:00:00Z") / 1000,
             Date.parse("2024-06-01T11:59:00+14:00") / 1000,

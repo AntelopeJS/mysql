@@ -4,7 +4,13 @@ import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect } from "../connection";
 import { ident, param, sql } from "../statement";
-import { NativeSql, OnPostgres, Quoted } from "../test/native-sql";
+import {
+  NativeSql,
+  OnPostgres,
+  OnSqlite,
+  PerFamily,
+  Quoted,
+} from "../test/native-sql";
 import { IndexesRead } from "../test/plans";
 import { BuildRoot } from "../implementations/database/selection";
 import { DecodingContext } from "../implementations/database/context";
@@ -26,6 +32,7 @@ import {
   WriteFailure,
 } from "./writes-fixture";
 import {
+  KeyIndex,
   Native,
   NativeCount,
   NativeWrite,
@@ -167,7 +174,10 @@ describe("what an insert into an external relation refuses or upserts", function
 
 describe("values an external column cannot hold", function () {
   this.timeout(30_000);
-  before(async () => {
+  before(async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     sales = await RegisterSales();
     await Reset();
   });
@@ -387,7 +397,7 @@ describe("selecting the rows an external write changes", function () {
       throw new Error("the update was expected to compile to one statement");
     }
     expect(await IndexesRead(statement.statement)).to.include(
-      NativeSql().primaryKey("w_accounts"),
+      KeyIndex("w_accounts"),
     );
   });
 
@@ -430,8 +440,14 @@ describe("what the database refuses on a write to an external relation", functio
       await Table("w_accounts").insert({ code: "e1" }).run();
     });
     expect(failure.kind).to.equal("duplicate");
-    expect(failure.constraint).to.equal("w_accounts_code_key");
-    expect(failure.message).to.contain("e1");
+    expect(failure.constraint).to.equal(
+      PerFamily({
+        mysql: "w_accounts_code_key",
+        postgres: "w_accounts_code_key",
+        sqlite: "code",
+      }),
+    );
+    expect(failure.message).to.contain(OnSqlite() ? "w_accounts.code" : "e1");
   });
 
   it("reports a missing required field, naming it", async () => {
@@ -453,7 +469,9 @@ describe("what the database refuses on a write to an external relation", functio
         .run();
     });
     expect(failure.kind).to.equal("reference");
-    expect(failure.constraint).to.equal("w_items_account_id_fkey");
+    expect(failure.constraint).to.equal(
+      OnSqlite() ? undefined : "w_items_account_id_fkey",
+    );
   });
 
   it("reports deleting a row that is still referenced", async () => {

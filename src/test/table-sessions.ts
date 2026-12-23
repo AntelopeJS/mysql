@@ -1,7 +1,8 @@
 import { type Sql, param, sql } from "../statement";
 import type { TableName } from "../dialect/names";
 import { type Row, Read } from "../connection";
-import { OnPostgres, Quoted } from "./native-sql";
+import { CountOpenCursors } from "../implementations/database/cursors";
+import { OnPostgres, OnSqlite, Quoted } from "./native-sql";
 
 function Ids(rows: readonly Row[]): number[] {
   return rows.map((row) => Number(row.get("id")));
@@ -11,8 +12,14 @@ function Relation({ namespace, table }: TableName): Sql {
   return sql`to_regclass(${param(Quoted(namespace ?? "", table))})`;
 }
 
-/** The sessions whose cursor holds a statement open over the table, the reader's own left out. */
+/**
+ * The sessions whose cursor holds a statement open over the table, the reader's own left out. SQLite
+ * has no session to ask, so its cursors are the ones the module counts.
+ */
 export async function StreamingSessions(name: TableName): Promise<number[]> {
+  if (OnSqlite()) {
+    return Array.from({ length: CountOpenCursors() }, (_, id) => id);
+  }
   if (OnPostgres()) {
     return Ids(
       await Read(

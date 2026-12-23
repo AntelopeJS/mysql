@@ -7,6 +7,7 @@ const NAMES = DIALECTS.mysql.names;
 const KeyColumnName = KeyColumnsIn(DIALECTS.mysql).name;
 
 const LONG = "a".repeat(100);
+const ORDERS = { table: "shop__orders" };
 
 describe("MySQL's fit", () => {
   it("passes a name that fits through untouched", () => {
@@ -42,15 +43,21 @@ describe("generated names", () => {
   });
 
   it("names an index after its id, since index names are per table", () => {
-    expect(NAMES.index("orders", "customerId")).to.equal("customerId");
-    expect(NAMES.twin("orders", "customerId")).to.equal("customerId__g");
+    expect(NAMES.index(ORDERS, "orders", "customerId")).to.equal("customerId");
+    expect(NAMES.twin(ORDERS, "orders", "customerId")).to.equal(
+      "customerId__g",
+    );
   });
 
   it("moves an index id off the name only the primary key may use", () => {
-    expect(NAMES.index("orders", "primary")).to.match(/^primary_[0-9a-f]{8}$/);
-    expect(NAMES.index("orders", "PRIMARY")).to.match(/^PRIMARY_[0-9a-f]{8}$/);
-    expect(NAMES.index("orders", "primary")).to.not.equal(
-      NAMES.index("orders", "PRIMARY"),
+    expect(NAMES.index(ORDERS, "orders", "primary")).to.match(
+      /^primary_[0-9a-f]{8}$/,
+    );
+    expect(NAMES.index(ORDERS, "orders", "PRIMARY")).to.match(
+      /^PRIMARY_[0-9a-f]{8}$/,
+    );
+    expect(NAMES.index(ORDERS, "orders", "primary")).to.not.equal(
+      NAMES.index(ORDERS, "orders", "PRIMARY"),
     );
   });
 
@@ -86,7 +93,11 @@ describe("PostgreSQL's names", () => {
   });
 
   it("starts an index's name with its table's, since they share a schema", () => {
-    expect(names.index("orders", "customerId")).to.equal("orders_customerId");
-    expect(names.twin("orders", "customerId")).to.equal("orders_customerId__g");
+    expect(names.index(ORDERS, "orders", "customerId")).to.equal(
+      "orders_customerId",
+    );
+    expect(names.twin(ORDERS, "orders", "customerId")).to.equal(
+      "orders_customerId__g",
+    );
   });
 });

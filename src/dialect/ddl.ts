@@ -123,7 +123,7 @@ export interface DdlSyntax {
   /** Whether the module created the table, as far as the catalog tells. */
   owns(comment: string, observed: ObservedTable): boolean;
   /** The table with every column of the plan, marked with `comment` where the engine tells it by one. */
-  createTable(plan: TablePlan, comment: string): Sql;
+  createTable(plan: TablePlan, comment: string): readonly Sql[];
   /**
    * Adds a column, a declared one nullable. An engine with a {@link BackfillSyntax} comments it
    * `comment`, which says its values still have to move; any other moves them here.
@@ -138,15 +138,15 @@ export interface DdlSyntax {
     table: TableName,
     column: DeclaredColumn,
     comment: string,
-  ) => Sql;
+  ) => readonly Sql[];
   /** Adds a generated key column, signed with its definition, where the engine keys an index on one. */
   readonly addKeyColumn?: (table: TableName, key: KeyColumn) => Sql;
-  /** Drops `indexes` and then `columns`, in one statement. */
+  /** Drops `indexes` and then `columns`, in one statement where the engine has one for both. */
   dropColumns(
     table: TableName,
     columns: readonly string[],
     indexes: readonly string[],
-  ): Sql;
+  ): readonly Sql[];
   /**
    * Drops indexes the plan no longer wants before a column they key on changes type, where the
    * server would otherwise build them again over the new one, and may refuse to.

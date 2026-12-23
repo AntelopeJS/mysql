@@ -40,6 +40,7 @@ const CAPTURE: CaptureOutput = {
   mode: "capture",
   backend: "postgres",
   cases: [{ id: "x", runs: 2, startedAt: 1, endedAt: 2, error: "boom" }],
+  statements: [{ at: 1, text: "SELECT 1", serverMs: 0.1, rowsExamined: 1 }],
 };
 
 const PLAN: CasePlan = {
@@ -177,7 +178,7 @@ describe("bench JSON guards", () => {
       ...CAPTURE,
       cases: [{ id: "x", runs: 2 }],
     },
-    "an unknown backend": { ...MEASURE, backend: "sqlite" },
+    "an unknown backend": { ...MEASURE, backend: "oracle" },
     "a seed whose fillMs holds a string": { ...SEED, fillMs: { books: "1" } },
   };
   for (const [name, value] of Object.entries(runOutputs)) {
@@ -197,11 +198,11 @@ describe("bench JSON guards", () => {
     },
     "an unknown engine id": {
       ...RECORD,
-      engines: [{ ...ENGINE, id: "sqlite-3" }],
+      engines: [{ ...ENGINE, id: "oracle-23" }],
     },
     "a round on an unknown engine": {
       ...RECORD,
-      rounds: [{ ...ROUND, engine: "sqlite-3" }],
+      rounds: [{ ...ROUND, engine: "oracle-23" }],
     },
     "a case of an unknown kind": {
       ...RECORD,
