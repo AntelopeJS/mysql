@@ -3,7 +3,7 @@ import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { AcquireConnection, GetDialect } from "../connection";
-import { type Sql, sql } from "../statement";
+import { Bind, type Sql, sql } from "../statement";
 import { GetTablePlan } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
 import { OnSqlServer } from "./native-sql";
@@ -17,6 +17,8 @@ const PAGE = 200;
 const SHORT_PAGE = 30;
 /** Few enough of the rows that SQL Server finds them through an index for less than it scans them all. */
 const SMALL_PAGE = 20;
+/** SQL Server chooses a page by its row keys, then reads the rows, and sorts in both selects. */
+const SELECTS_BY_KEY = 2;
 const STRIDE = 499;
 const STATES = ["closed", "open", "pending", null];
 
@@ -109,6 +111,28 @@ const MERGED = {
   "a merged field with a default": LabelledOrUnnamed,
 };
 
+type Labelable = ValueProxy<Ticket & { label: string | null }>;
+
+/** How many other tickets have the label of this one, which a query nested in the merge reads. */
+function SharingLabel(row: Labelable) {
+  const sharing = Tickets().filter((other) =>
+    other.key("state").eq(row.key("label").default("none")),
+  );
+  return { sharing: sharing.count() };
+}
+
+const NESTED = {
+  "of the row before": () =>
+    Tickets()
+      .map(Labelled)
+      .map((row) => row.merge(SharingLabel(row))),
+  "of its own row": () =>
+    Tickets().map((row) => {
+      const labelled = Labelled(row);
+      return labelled.merge(SharingLabel(labelled));
+    }),
+};
+
 function WithoutId(row: ValueProxy<Ticket>) {
   return { ticket: row.key("_id"), label: row.key("queue") };
 }
@@ -188,6 +212,40 @@ async function TemporaryRows(statement: Sql): Promise<number> {
   }
 }
 
+describe("a page sorted on what a nested query answers from a merged field", () => {
+  before(async () => {
+    await schema.createInstance(INSTANCE).run();
+  });
+
+  after(async () => {
+    await schema.destroyInstance(INSTANCE).run();
+  });
+
+  for (const [field, merged] of Object.entries(NESTED)) {
+    it(`spells the query as often as an unpaged sort, over a field ${field}`, () => {
+      const { spelling } = GetDialect();
+      const sorted = merged().orderBy("sharing");
+      const [page, unpaged] = [sorted.slice(0, PAGE), sorted].map(
+        (query) =>
+          Bind(Compiled(query), spelling).sql.split("COUNT(").length - 1,
+      );
+      const selects = OnSqlServer() ? SELECTS_BY_KEY : 1;
+
+      expect(page).to.be.within(1, selects * unpaged);
+    });
+  }
+});
+
+function TestSortedDefaults(): void {
+  it("sorts by the default a second merge lays over a merged field", async () => {
+    const lastNamed = ROWS / 2 - 1;
+
+    expect(await LabelsFrom(lastNamed)).to.deep.equal(
+      LABELS.slice(lastNamed, lastNamed + PAGE),
+    );
+  });
+}
+
 describe("a sorted list read page by page, where rows share the sorted value", function () {
   this.timeout(120_000);
 
@@ -254,14 +312,6 @@ describe("a sorted list read page by page, where rows share the sorted value", f
     );
   });
 
-  it("sorts by the default a second merge lays over a merged field", async () => {
-    const lastNamed = ROWS / 2 - 1;
-
-    expect(await LabelsFrom(lastNamed)).to.deep.equal(
-      LABELS.slice(lastNamed, lastNamed + PAGE),
-    );
-  });
-
   for (const [field, merged] of Object.entries(MERGED)) {
     it(`merges the rows of the page alone on MariaDB, sorted on ${field}`, async function () {
       if (GetDialect().id !== "mariadb") {
@@ -273,6 +323,8 @@ describe("a sorted list read page by page, where rows share the sorted value", f
       expect(await TemporaryRows(Compiled(page))).to.be.within(1, 2 * unsorted);
     });
   }
+
+  TestSortedDefaults();
 
   it("answers the page of a sort whose index is not built", async () => {
     const plan = GetTablePlan(SCHEMA_ID, "tickets");

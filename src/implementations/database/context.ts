@@ -2,7 +2,7 @@ import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { Dialect } from "../../dialect";
-import type { Sql } from "../../statement";
+import { Identity, type Sql } from "../../statement";
 import type { Compiled } from "./sql";
 import type { Relation } from "./relation";
 import type { RowSource } from "./row-source";
@@ -129,6 +129,8 @@ export class DecodingContext {
   private readonly open: OpenSubquery[] = [];
   /** Fragments built while the subquery they are in read no parameter bound outside it. */
   private readonly outerFree = new WeakSet<Sql>();
+  /** The objects, by their text, whose merged row a nested query read a merged field of. */
+  private readonly mergedInside = new Set<string>();
   private aliasCounter = 0;
   private undefinedAs?: Compiled;
 
@@ -156,6 +158,28 @@ export class DecodingContext {
 
   public nextAlias(): string {
     return `${ALIAS_PREFIX}${this.aliasCounter++}`;
+  }
+
+  /** Builds part of the statement; where that answers nothing, the next build takes the same aliases. */
+  public attempt<T>(build: () => T | undefined): T | undefined {
+    const first = this.aliasCounter;
+    const built = build();
+    if (built === undefined) {
+      this.aliasCounter = first;
+    }
+    return built;
+  }
+
+  /** Records a read of what a `merge` laid over the object `over`, where a nested query makes it. */
+  public readMerged(over: Sql): void {
+    if (this.open.length > 0) {
+      this.mergedInside.add(Identity(over));
+    }
+  }
+
+  /** Whether {@link DecodingContext.readMerged} saw a nested query read what was laid over `over`. */
+  public readsMergedInside(over: Sql): boolean {
+    return this.mergedInside.size > 0 && this.mergedInside.has(Identity(over));
   }
 
   /**
