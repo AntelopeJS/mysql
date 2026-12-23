@@ -4,16 +4,16 @@ import { ClientRow, type Row } from "../../../driver";
 import { Bind, type Sql } from "../../../statement";
 import type { Dialect } from "../../types";
 import { SPELLING } from "../spelling";
+import { SendWithoutMissingIndex } from "./missing-index";
 
 /** Runs a statement as written on `connection`, through the prepared-statement protocol, and answers its rows. */
 export async function ReadRows(
   connection: Connection,
   statement: Sql,
 ): Promise<Row[]> {
-  const bound = Bind(statement, SPELLING);
-  const [rows] = await connection.execute<RowDataPacket[]>(bound.sql, [
-    ...bound.args,
-  ]);
+  const [rows] = await SendWithoutMissingIndex(statement, (bound) =>
+    connection.execute<RowDataPacket[]>(bound.sql, [...bound.args]),
+  );
   return rows.map((row) => new ClientRow(row));
 }
 

@@ -161,7 +161,7 @@ describe("A read's order and bounds", () => {
   it("orders by an index's key column and binds the row bounds", () => {
     expect(Compile(Root().orderBy("byName", "desc").slice(1, 2))).to.deep.equal(
       {
-        sql: `SELECT /*+ INDEX(\`t0\` \`byName\`) */ ${ROW_COLUMNS} ${FROM_PEOPLE} WHERE ${DEFAULT_INSTANCE} ORDER BY ${NameKey()} DESC LIMIT ? OFFSET ?`,
+        sql: `SELECT ${ROW_COLUMNS} ${FROM_PEOPLE} FORCE INDEX (\`byName\`) WHERE ${DEFAULT_INSTANCE} ORDER BY ${NameKey()} DESC LIMIT ? OFFSET ?`,
         args: ["", 2, 1],
       },
     );

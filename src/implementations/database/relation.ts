@@ -136,8 +136,8 @@ export interface Relation {
   /** The columns that tell each of the rows from every other, set where the query pages sorted rows. */
   rowKey?: readonly Sql[];
   /**
-   * The hint that has the engine read the table's rows through an index that holds them in the order
-   * of every term, the ones that break ties included, which the statement then leaves out.
+   * What follows the table's alias to read its rows through an index that holds them in the order of
+   * every term, the ones that break ties included, which the statement leaves out where it has it.
    */
   readThrough?: Sql;
   /** Whether the block is kept apart from the statement that reads it, as {@link Fenced} decides. */

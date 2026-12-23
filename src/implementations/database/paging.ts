@@ -259,7 +259,7 @@ export function SortedPage(
   relation: Relation,
   context: DecodingContext,
 ): Relation {
-  const { rowKey, alias } = relation;
+  const { rowKey } = relation;
   const { sortedPage } = relation.dialect.sql.rows;
   if (!sortedPage || !rowKey || !SlicesTableRows(relation)) {
     return relation;
@@ -268,7 +268,7 @@ export function SortedPage(
   if (sortedPage.kind === "apart" && sortedPage.through && index) {
     return IsFoundOtherwise(relation, index)
       ? relation
-      : { ...relation, readThrough: sortedPage.through(alias, index.name) };
+      : { ...relation, readThrough: sortedPage.through(index.name) };
   }
   const keys = KeysOfPage(relation, rowKey, index, sortedPage);
   return keys ? ReadByKeys(relation, rowKey, keys, context) : relation;
