@@ -8,6 +8,7 @@ import type {
 
 import { Aborted } from "../../probe";
 import { DescribeConnectFailure, IsNoDatabase } from "../connect-failure";
+import { Unblocked } from "../driver/connection";
 import { LocationOf } from "../options";
 
 function IsWritable(file: string): boolean {
@@ -48,22 +49,24 @@ function Inspect(file: string): ProbeAnswer {
 
 /**
  * Says whether a file is a SQLite database this process can read and write. It never makes the file:
- * a path with nothing at it is refused, though the module would create a database there.
+ * a path with nothing at it is refused, though the module would create a database there. A file
+ * another program is writing is asked again until `timeoutMs` has passed.
  */
-export const probe: Probe = ({ url, signal }) => {
-  if (signal.aborted) {
-    return Promise.resolve(Aborted());
-  }
+export const probe: Probe = async ({ url, timeoutMs, signal }) => {
   try {
     const location = LocationOf(url);
-    return Promise.resolve(
-      location.kind === "memory"
+    return await Unblocked(() => {
+      if (signal.aborted) {
+        return Aborted();
+      }
+      return location.kind === "memory"
         ? { outcome: "signed-in", latencyMs: 0, canRead: true, canWrite: true }
-        : Inspect(location.file),
-    );
+        : Inspect(location.file);
+    }, timeoutMs);
   } catch (error) {
-    return Promise.resolve(
-      Refusal(error instanceof Error ? error : new Error(String(error)), url),
+    return Refusal(
+      error instanceof Error ? error : new Error(String(error)),
+      url,
     );
   }
 };

@@ -144,7 +144,7 @@ A database in memory has one connection, so only its own process writes it.
 }
 ```
 
-The schema id is the name of the file without its extension, here `sales`. The table id is a table or a view. The module leaves the journal mode of the file as it is. A file that is not in WAL mode makes readers and writers wait for each other.
+The schema id is the name of the file without its extension, here `sales`. A file called `temp.db` is refused, because SQLite keeps that name for itself. The table id is a table or a view. The module leaves the journal mode of the file as it is. A file that is not in WAL mode makes readers and writers wait for each other.
 
 SQLite takes any word as the type of a column, and stores a value of another type beside it. The module reads the declared type by the words in it, the first match in this table:
 

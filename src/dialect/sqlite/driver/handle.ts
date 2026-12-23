@@ -42,6 +42,11 @@ PRAGMA synchronous = NORMAL;
 
 const MEMORY = ":memory:";
 
+/** The schema SQLite gives the database a connection opens, whatever its file is called. */
+const OPENED_SCHEMA = "main";
+/** The other name SQLite keeps for itself, for the temporary tables of a connection. */
+const TEMPORARY_SCHEMA = "temp";
+
 type Argument = Exclude<FunctionValue, null>;
 
 /** An integer as a number, or as its digits where a number would round it. */
@@ -70,6 +75,55 @@ function Register(database: DatabaseSync): void {
   }
 }
 
+type Cells = Record<string, SQLOutputValue>;
+
+/**
+ * The rows of a statement, one read at a time. The first is read at once, since that is when SQLite
+ * takes the lock it may be refused. A read that fails resets the statement, which else keeps what it
+ * asked for.
+ */
+class SteppedRows implements Iterator<Row> {
+  #first?: IteratorResult<Cells>;
+
+  public constructor(private readonly steps: Iterator<Cells>) {
+    this.#first = this.#step();
+  }
+
+  public next(): IteratorResult<Row> {
+    const step = this.#first ?? this.#step();
+    this.#first = undefined;
+    return step.done
+      ? { done: true, value: undefined }
+      : { value: new ClientRow(step.value) };
+  }
+
+  public return(): IteratorResult<Row> {
+    this.steps.return?.();
+    return { done: true, value: undefined };
+  }
+
+  #step(): IteratorResult<Cells> {
+    try {
+      return this.steps.next();
+    } catch (error) {
+      this.return();
+      throw error;
+    }
+  }
+}
+
+/** Refuses the name of a file that external mode cannot give a schema. */
+function AssertSchema(schema: string): void {
+  const isKept = [OPENED_SCHEMA, TEMPORARY_SCHEMA].includes(
+    schema.toLowerCase(),
+  );
+  if (isKept && schema !== OPENED_SCHEMA) {
+    throw new Error(
+      `SQLite keeps the name '${schema}' for itself, and external mode names the schema after the file: rename the file, or name a link to it in the url`,
+    );
+  }
+}
+
 /** One connection to the database, and the statements it keeps prepared. */
 export class Handle {
   readonly #database: DatabaseSync;
@@ -79,15 +133,28 @@ export class Handle {
 
   /**
    * Opens a database the module owns, or attaches one it does not under the name its schema id
-   * gives, beside an empty database of the connection's own.
+   * gives, beside an empty database of the connection's own. One whose schema id is the name SQLite
+   * gives the database it opens is opened instead.
    */
   public constructor(location: Location, schema?: string) {
     const file = location.kind === "memory" ? MEMORY : location.file;
     this.#isInMemory = location.kind === "memory";
     this.#schema = schema;
-    this.#database = new DatabaseSync(schema === undefined ? file : MEMORY);
+    const isAttached = schema !== undefined && schema !== OPENED_SCHEMA;
+    if (isAttached) {
+      AssertSchema(schema);
+    }
+    this.#database = new DatabaseSync(isAttached ? MEMORY : file);
     try {
-      this.#prepare(file);
+      this.#database.exec(PRAGMAS);
+      if (schema === undefined) {
+        this.#database.exec(OWNED_PRAGMAS);
+      } else if (isAttached) {
+        this.#database
+          .prepare(`ATTACH DATABASE ? AS ${SPELLING.identifier(schema)}`)
+          .run(file);
+      }
+      Register(this.#database);
     } catch (error) {
       this.#database.close();
       throw error;
@@ -112,8 +179,7 @@ export class Handle {
 
   /** The rows of a statement one at a time, through a statement no other call can reset. */
   public iterate({ sql, args }: Bound): Iterator<Row> {
-    const rows = this.#database.prepare(sql).iterate(...args);
-    return Iterator.from(rows).map((row) => new ClientRow(row));
+    return new SteppedRows(this.#database.prepare(sql).iterate(...args));
   }
 
   /** Whether SQLite can prepare a statement, which it checks the names and the shape of. */
@@ -128,7 +194,7 @@ export class Handle {
 
   /** A number that changes once another connection, of any process, committed to the file. */
   public dataVersion(): number {
-    const schema = SPELLING.identifier(this.#schema ?? "main");
+    const schema = SPELLING.identifier(this.#schema ?? OPENED_SCHEMA);
     const [version] = Object.values(
       this.#statement(`PRAGMA ${schema}.data_version`).get() ?? {},
     );
@@ -141,18 +207,6 @@ export class Handle {
       this.#prepared.clear();
       this.#database.close();
     }
-  }
-
-  #prepare(file: string): void {
-    this.#database.exec(PRAGMAS);
-    if (this.#schema === undefined) {
-      this.#database.exec(OWNED_PRAGMAS);
-    } else {
-      this.#database
-        .prepare(`ATTACH DATABASE ? AS ${SPELLING.identifier(this.#schema)}`)
-        .run(file);
-    }
-    Register(this.#database);
   }
 
   #statement(text: string): StatementSync {

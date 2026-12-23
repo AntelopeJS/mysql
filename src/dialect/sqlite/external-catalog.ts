@@ -26,13 +26,13 @@ function Names(names: readonly string[]): Sql {
   return sql`(SELECT value FROM json_each(${param(JSON.stringify(names))}))`;
 }
 
-/** The schemas every connection has, neither of which is the file the module opened. */
-const OWN_SCHEMAS = sql`('main', 'temp')`;
+/** The file the module opened, which every other schema of the connection lacks. */
+const OPENED = sql`FROM pragma_database_list AS d WHERE d.file <> ''`;
 
 /** Every relation of the file but SQLite's own and the tables behind a virtual one, by its name. */
 function Relations(filter: Sql): Sql {
   return sql`SELECT t.schema AS rel_schema, t.name AS rel_name, t.type AS rel_type FROM pragma_table_list AS t
-    WHERE t.schema NOT IN ${OWN_SCHEMAS} AND t.type IN ('table', 'virtual', 'view') AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND ${filter}
+    WHERE t.schema IN (SELECT d.name ${OPENED}) AND t.type IN ('table', 'virtual', 'view') AND t.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND ${filter}
     ORDER BY t.schema, t.name`;
 }
 
@@ -224,7 +224,7 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
   references: References,
   parseReferences: ParseReferences,
   info: () =>
-    sql`SELECT ${VERSION} AS version, (SELECT d.file FROM pragma_database_list AS d WHERE d.name NOT IN ${OWN_SCHEMAS}) AS file`,
+    sql`SELECT ${VERSION} AS version, (SELECT d.file ${OPENED}) AS file`,
   parseInfo: (row) => ({
     version: Text(row, "version"),
     database: Text(row, "file"),

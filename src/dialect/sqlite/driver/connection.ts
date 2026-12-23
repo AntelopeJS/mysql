@@ -177,10 +177,12 @@ export class SqliteConnection implements HeldConnection {
   }
 
   public async stream(statement: Sql): Promise<RowStream> {
+    const { isSingle, lockTimeoutMs } = this.shared;
+    const bound = Bind(statement, SPELLING);
     try {
-      const rows = this.shared.isSingle
+      const rows = isSingle
         ? (await this.read(statement)).values()
-        : this.handle.iterate(Bind(statement, SPELLING));
+        : await Unblocked(() => this.handle.iterate(bound), lockTimeoutMs);
       return new IteratedRows(rows, () => this.give(true));
     } catch (error) {
       this.give(true);

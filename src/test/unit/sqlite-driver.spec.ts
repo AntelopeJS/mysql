@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect } from "chai";
 
 import { GetOptions } from "../../config";
@@ -95,5 +96,54 @@ describe("The connections to a SQLite file", () => {
     const handle = await connections.take();
     expect(handle.isInTransaction).to.equal(false);
     connections.give(handle, false);
+  });
+});
+
+describe("A SQLite file of another program, which is not in WAL mode", () => {
+  const LOCK_TIMEOUT_MS = 150;
+  const COUNTED = sql`SELECT id FROM "shared"."kept"`;
+  let folder: string;
+  let other: DatabaseSync;
+  let driver: Driver;
+
+  beforeEach(async () => {
+    folder = mkdtempSync(path.join(tmpdir(), "sqlite-driver-"));
+    const file = path.join(folder, "shared.db");
+    other = new DatabaseSync(file);
+    other.exec("CREATE TABLE kept (id integer); INSERT INTO kept VALUES (1)");
+    driver = await WithOptions(
+      { mode: "external", url: `sqlite:${file}` },
+      () => Open({ ...GetOptions(), pool: { lockTimeoutMs: LOCK_TIMEOUT_MS } }),
+    );
+    (await driver.acquire()).release();
+    other.exec("BEGIN EXCLUSIVE");
+  });
+
+  afterEach(async () => {
+    await driver.end();
+    other.close();
+    rmSync(folder, { recursive: true });
+  });
+
+  it("is read by a cursor once the program has written", async () => {
+    const reader = await driver.acquire();
+    const opening = reader.stream(COUNTED, 1);
+    setTimeout(() => other.exec("COMMIT"), LOCK_TIMEOUT_MS / 3);
+    const rows = await opening;
+    expect((await rows.next(2)).map((row) => row.get("id"))).to.deep.equal([1]);
+    await rows.close();
+  });
+
+  it("is left unlocked by a cursor that gave up on it", async () => {
+    const reader = await driver.acquire();
+    const refused = await reader
+      .stream(COUNTED, 1)
+      .catch((error: unknown) => error);
+    expect(String(refused)).to.match(/locked/);
+    other.exec("COMMIT");
+    const next = await driver.acquire();
+    expect(await next.read(COUNTED)).to.have.length(1);
+    other.exec("INSERT INTO kept VALUES (2)");
+    next.release();
   });
 });
