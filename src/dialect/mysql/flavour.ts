@@ -2,7 +2,8 @@ import assert from "node:assert";
 
 import { type Sql, ident, int, join, lit, sql } from "../../statement";
 import type { ExternalCatalogSyntax } from "../external";
-import type { JsonSyntax, KeyedJoinSyntax } from "../sql-types";
+import type { KeyedJoinSyntax } from "../sql-row-types";
+import type { JsonSyntax } from "../sql-types";
 
 /** A value a one-row table holds, which the row reads back as a JSON value or as text. */
 export interface Held {

@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import {
+  CROSS_INSTANCE,
   Schema,
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
@@ -13,6 +14,8 @@ import { Reset } from "./indexes-fixture";
 interface Person {
   _id: string;
   name: string;
+  city: string;
+  friends: string[];
 }
 
 interface Tables {
@@ -22,11 +25,15 @@ interface Tables {
 const SCHEMA_ID = "index_plan";
 const INSTANCE = "one";
 const ROW_COUNT = 20000;
+const ROWS_PER_INSERT = 5000;
 const DISTINCT_NAMES = 50;
 const SEED_TIMEOUT_MS = 60_000;
 
 const DEFINITION: SchemaDefinition = {
-  people: { fields: { name: "string" }, indexes: { name: {} } },
+  people: {
+    fields: { name: "string", city: "string", friends: "string[]" },
+    indexes: { name: { crossInstance: true } },
+  },
 };
 
 let schema: Schema<Tables>;
@@ -50,8 +57,14 @@ async function SeedPeople(): Promise<void> {
   const rows = Array.from({ length: ROW_COUNT }, (_, n) => ({
     _id: `person-${n}`,
     name: `name-${String(n % DISTINCT_NAMES).padStart(3, "0")}`,
+    city: `city-${n % DISTINCT_NAMES}`,
+    friends: [`name-${n}`],
   }));
-  await People().insert(rows).run();
+  for (let at = 0; at < ROW_COUNT; at += ROWS_PER_INSERT) {
+    await People()
+      .insert(rows.slice(at, at + ROWS_PER_INSERT))
+      .run();
+  }
   await Analyze(SCHEMA_ID, "people");
 }
 
@@ -92,5 +105,21 @@ describe("an aggregate over a mapped column", () => {
     );
     expect(nodes).to.include("Limit");
     expect(nodes).to.not.include("Seq Scan");
+  });
+
+  it("counts the distinct values of a column no index covers without sorting them", async () => {
+    const nodes = await NodeTypes(People().distinct("city").count());
+    expect(nodes).to.include("Seq Scan");
+    expect(nodes).to.not.include("Sort");
+  });
+
+  it("finds the rows a list names through the index that spans every instance", async () => {
+    const everyone = schema.instance(CROSS_INSTANCE).table("people");
+    const nodes = await PlanNodes(
+      Compiled(People().slice(0, 3).lookup(everyone, "friends", "name")),
+    );
+    expect(nodes.map((node) => node["Index Name"])).to.include(
+      "people_name__g",
+    );
   });
 });

@@ -89,17 +89,20 @@ function Applied(
 export const Total: Aggregation = (dialect, operand, rows) =>
   AsFloat(
     dialect,
-    sql`COALESCE(${Applied(dialect, SUM, Summand(dialect, operand), rows)}, 0)`,
+    sql`COALESCE(${Applied(dialect, SUM, Reduced(dialect, operand).sql, rows)}, 0)`,
   );
 
 export const Mean: Aggregation = (dialect, operand, rows) =>
-  AsFloat(dialect, Applied(dialect, AVG, Summand(dialect, operand), rows));
+  AsFloat(dialect, Applied(dialect, AVG, Reduced(dialect, operand).sql, rows));
 
-/** An external column of an exact numeric type is summed as itself, so the total stays exact. */
-function Summand(dialect: Dialect, operand: Compiled): Sql {
+/**
+ * The number an aggregate reduces. An external column of an exact numeric type is read as itself, so
+ * a total stays exact and the column's index answers an extremum.
+ */
+function Reduced(dialect: Dialect, operand: Compiled): Compiled {
   return operand.native?.numeric
-    ? operand.native.sql
-    : Numeric(dialect, operand).sql;
+    ? { sql: operand.native.sql, type: operand.type }
+    : Numeric(dialect, operand);
 }
 
 /** The kinds an extremum compares as themselves; any other operand is compared as a number. */
@@ -116,9 +119,9 @@ const ORDERED_KINDS: ReadonlySet<SqlType["kind"]> = new Set([
  */
 function Extremum(func: Sql): Aggregation {
   return (dialect, operand, rows) => {
-    const ordered = ORDERED_KINDS.has(operand.type.kind)
-      ? operand
-      : Numeric(dialect, operand);
+    const isOrdered =
+      ORDERED_KINDS.has(operand.type.kind) && !operand.native?.numeric;
+    const ordered = isOrdered ? operand : Reduced(dialect, operand);
     const applied = Applied(dialect, func, ordered.sql, rows);
     return ordered.type.kind === "float"
       ? AsFloat(dialect, applied)
@@ -180,6 +183,7 @@ const CountStage: PipelineStage = (relation, stage, context) => {
   const field = NamedField(stage);
   const deduped = relation.distinct ? relation.projection : undefined;
   if (
+    context.dialect.sql.rows.countsDistinct &&
     field === undefined &&
     deduped &&
     !HasFlag(relation, DEDUP_COUNT_BLOCKERS)

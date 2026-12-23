@@ -1,4 +1,4 @@
-import type { RowSyntax } from "../sql-types";
+import type { RowSyntax } from "../sql-row-types";
 import { type Sql, ident, param, sql } from "../../statement";
 import { type Flavour, type Held, HeldRead } from "./flavour";
 
@@ -64,12 +64,14 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     among: {
       test: (value, rows) => sql`(${value} IN ${rows})`,
       needsIndex: true,
+      ordersById: true,
     },
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
     nullFields: "absent",
     returning: flavour.returning,
     aggregatesGroupTerms: flavour.aggregatesGroupTerms,
+    countsDistinct: true,
     termOfGroup: (term) => sql`MIN(${term})`,
     anyRow: (condition) => sql`(MAX(${condition}) = 1)`,
     aggregateOf: (call, operand, kept) =>

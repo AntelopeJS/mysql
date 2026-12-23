@@ -1,4 +1,4 @@
-import type { RowSyntax } from "../sql-types";
+import type { RowSyntax } from "../sql-row-types";
 import { type Sql, ident, join, param, sql } from "../../statement";
 
 const HELD = "value";
@@ -32,6 +32,7 @@ export const ROWS: RowSyntax = {
   among: {
     test: (value, rows) => sql`(${value} = ANY (ARRAY${rows}))`,
     needsIndex: false,
+    ordersById: false,
   },
   joinScope: (column, value) => sql`(${column} = ${value})`,
   nestedLoopJoin: false,
@@ -41,6 +42,7 @@ export const ROWS: RowSyntax = {
   fence: { clause: sql`OFFSET 0`, streams: true },
   returning: true,
   aggregatesGroupTerms: false,
+  countsDistinct: false,
   termOfGroup: (term) => sql`(array_agg(${term}))[1]`,
   anyRow: (condition) => sql`bool_or(${condition})`,
   aggregateOf: (call, operand, kept) =>

@@ -1,5 +1,5 @@
 import type { Row } from "../../connection";
-import type { RowSyntax } from "../../dialect/sql-types";
+import type { RowSyntax } from "../../dialect/sql-row-types";
 import type { TableModel } from "./fields";
 import type { KeyTypes, SqlType } from "./types";
 import {

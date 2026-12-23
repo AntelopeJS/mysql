@@ -7,9 +7,9 @@ import type {
   Int32Syntax,
   JsonSyntax,
   RegexSyntax,
-  RowSyntax,
   ScalarSyntax,
 } from "../../dialect/sql-types";
+import type { RowSyntax } from "../../dialect/sql-row-types";
 import type { TimeSyntax } from "../../dialect/sql-time-types";
 import type { RowMatch, WriteSyntax } from "../../dialect/write-types";
 import { type Bound, type Sql, join, sql } from "../../statement";
@@ -150,10 +150,11 @@ const MASKED_ROWS: RowSyntax = {
   nestedLoopJoin: false,
   hold: (value) => ({ from: Marked(value), value: Marked() }),
   holdBare: (value) => ({ from: Marked(value), value: Marked() }),
-  among: { test: (value, rows) => Marked(value, rows), needsIndex: false },
+  among: { test: Marked, needsIndex: false, ordersById: false },
   nullFields: "absent",
   returning: false,
   aggregatesGroupTerms: false,
+  countsDistinct: false,
   termOfGroup: (term) => Marked(term),
   anyRow: (condition) => Marked(condition),
   aggregateOf: (call, operand, kept) => Marked(call(operand), kept),
@@ -527,9 +528,7 @@ describe("The dialect seam", () => {
     ];
     for (const spelling of SPELLINGS) {
       expect(real, `the real dialect spells ${spelling}`).to.include(spelling);
-      expect(masked, `a compiler file spells ${spelling}`).to.not.include(
-        spelling,
-      );
+      expect(masked, `compiler spells ${spelling}`).to.not.include(spelling);
     }
   });
 

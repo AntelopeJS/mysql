@@ -3,6 +3,7 @@ import type { KeyColumn } from "../implementations/database/paths";
 import type { Ordering } from "../implementations/database/json";
 import type { SqlType } from "../implementations/database/types";
 import type { InPlaceSyntax } from "./sql-in-place-types";
+import type { RowSyntax } from "./sql-row-types";
 import type { TimeSyntax } from "./sql-time-types";
 import type { WriteSyntax } from "./write-types";
 
@@ -309,118 +310,6 @@ export interface ScalarSyntax {
   left(text: Sql, width: number): Sql;
   readonly int32: Int32Syntax;
   readonly regex: RegexSyntax;
-}
-
-/**
- * A correlated subselect brought into the statement that reads it: the join clause that brings it
- * in, absent where the engine reads it inline instead, and how the row reads its one column.
- */
-interface CorrelatedRead {
-  readonly join?: Sql;
-  readonly value: Sql;
-}
-
-/** What {@link RowSyntax.keyedJoin} answers. */
-export interface KeyedJoinSyntax {
-  /**
-   * The select kept from being merged into the statement that reads it as a derived table, so each
-   * column it computes is computed once per row.
-   */
-  unmerged(select: Sql): Sql;
-  /**
-   * A number two values equal as JSON share, SQL NULL where the value is, which a derived table is
-   * keyed by where the JSON text it holds cannot be. Two unequal values may share it too.
-   */
-  jsonHash(value: Sql): Sql;
-  /** A column of a derived table read so the engine builds no index to look it up by. */
-  unindexed(column: Sql): Sql;
-}
-
-/** How a scalar is tested against the rows of a subselect of one column. */
-interface AmongSyntax {
-  /** Whether a value equals one of the rows, in the form an index over the value serves. */
-  test(value: Sql, rows: Sql): Sql;
-  /** Whether a test no index serves costs far more than reading the value, so it is asked only where one does. */
-  readonly needsIndex: boolean;
-}
-
-/** The clause that keeps a derived table from being merged into the statement that reads it. */
-interface FenceSyntax {
-  readonly clause: Sql;
-  /** Whether a fenced table is read row by row, rather than stored whole before its first row is. */
-  readonly streams: boolean;
-}
-
-/** Row-level constructs that differ between engines in algorithm, not only in spelling. */
-export interface RowSyntax {
-  /** Equality that holds between two SQL NULLs. */
-  nullSafeEqual(left: Sql, right: Sql): Sql;
-  /** A condition that reads a value and always holds, which costs the engine the least per row. */
-  alwaysReading(value: Sql): Sql;
-  /**
-   * The clause bounding a result to `count` rows after skipping `offset`, either of them absent;
-   * nothing when both are. The counts are bound, so one statement serves every page.
-   */
-  limit(count: number | undefined, offset: number | undefined): Sql | undefined;
-  /**
-   * Brings in a subselect that answers at most one row, correlated to the row it is read for, at
-   * `alias`; `column` is the one column it selects. A row it answers nothing for reads SQL NULL.
-   */
-  lookup(subselect: Sql, alias: string, column: string): CorrelatedRead;
-  readonly among: AmongSyntax;
-  /**
-   * Restricts a table joined as itself to the rows whose `column`, the one every index of the table
-   * leads with, holds `value`, as part of the join's condition. `lookup` says whether an index can
-   * look each row of the join up by a column the condition names after `column`; where none can,
-   * the restriction leaves the server free to read the rows once and hash join them.
-   */
-  joinScope(column: Sql, value: Sql, lookup: boolean): Sql;
-  /**
-   * Whether the engine joins on a condition no index serves by nested loop, evaluating it once per
-   * pair of rows. Where it hash joins, it computes each equality's operands once per row instead.
-   */
-  readonly nestedLoopJoin: boolean;
-  /**
-   * How a join computes an operand of its equality once per row, in a derived table. Present where
-   * {@link RowSyntax.nestedLoopJoin} holds; absent where the engine hash joins, which evaluates an
-   * operand once per row already.
-   */
-  readonly keyedJoin?: KeyedJoinSyntax;
-  /**
-   * A one-row table, without its alias, holding a JSON value the row it is read for computes, and
-   * how that row reads the value back once the table is at `alias`. It stands where a derived table
-   * selecting the value would, which MariaDB cannot correlate.
-   */
-  hold(value: Sql, alias: string): { readonly from: Sql; readonly value: Sql };
-  /**
-   * {@link RowSyntax.hold} of a value at the depth it has, nested no deeper by the table. It may
-   * have no row where the value is SQL NULL.
-   */
-  holdBare(
-    value: Sql,
-    alias: string,
-  ): { readonly from: Sql; readonly value: Sql };
-  /**
-   * How a stored row reads a declared field whose column is NULL: as a key it lacks, or as `null`,
-   * or else the value of that name its overflow document still holds, which the column could not.
-   */
-  readonly nullFields: "null" | "absent";
-  /** How a derived table is kept unmerged; absent where the engine is left to choose. */
-  readonly fence?: FenceSyntax;
-  /** Whether an `INSERT` can answer values of the row it wrote, by a `RETURNING` clause. */
-  readonly returning: boolean;
-  /**
-   * Whether a grouped select reads a group term through `MIN`, an aggregate of the group. MySQL
-   * reads a bare term inside a subquery of a grouped select off another group's row, once the
-   * select is read again for each row of an enclosing query.
-   */
-  readonly aggregatesGroupTerms: boolean;
-  /** A group's own term through an aggregate of the group, which answers it with the type it has. */
-  termOfGroup(term: Sql): Sql;
-  /** Whether a condition holds on any row of a group. */
-  anyRow(condition: Sql): Sql;
-  /** An aggregate that skips SQL NULL, applied by `call` to an operand of the rows that meet a condition. */
-  aggregateOf(call: (operand: Sql) => Sql, operand: Sql, kept: Sql): Sql;
 }
 
 /** The expression members the compiler and the writes reach. */

@@ -103,6 +103,11 @@ On every engine, these operations reach an index: `get`, `getAll` and `between` 
 
 On MySQL and MariaDB, a comparison whose operand reads an indexed field or path names the key column that holds it, so its index narrows the rows, and a test of the value itself decides them. Over a value key, a comparison as a string names the text column, and one as a number or a boolean names the number column. `orderBy` on a prefix key column sorts rows that share their first `w` characters in no defined order.
 
-A `lookup` whose local key is a list looks each element up in the other table's primary key when the other key is `_id`, or in an index that starts with the other key. The other key must be a declared string, number, boolean or date. On any other key, and on a query of the other table under `CROSS_INSTANCE`, the lookup tests every row it reads against each list. Rows found through an index come back in the looked-up query's own order, then by `_id`.
+A `lookup` whose local key is a list looks each element up in the other table's primary key when the other key is `_id`, or in an index that starts with the other key. The other key must be a declared string, number, boolean or date. On any other key, the lookup tests every row it reads against each list. Two cases depend on the engine:
+
+- **A query of the other table under `CROSS_INSTANCE`.** PostgreSQL uses an index declared `crossInstance: true`. MySQL and MariaDB test every row.
+- **External mode.** PostgreSQL uses the index of a text column, and tests every row when the other key has another type, such as `bigint` or `uuid`. MySQL and MariaDB test every row on any key.
+
+The rows come back in the looked-up query's own order. On MySQL and MariaDB, rows found through an index then come by `_id`. PostgreSQL gives rows tied on that order no order of their own.
 
 Declaring a field and an index on it is the most useful thing you can do for query performance. A path that no index names is read out of the JSON column on every row.

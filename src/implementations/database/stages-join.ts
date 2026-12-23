@@ -350,8 +350,8 @@ function ElementList(dialect: Dialect, local: Sql): Sql {
  * Narrows a looked-up table to the rows an index finds by the elements of a list key. The
  * correlation still decides the rows, so an element longer than `_id` is cut to its width where it
  * has one. A key of a JSON type is left alone: it also equals a null or a container, which its key
- * columns do not tell apart. An index finds the rows in the order of the elements, so `_id` ends the
- * order.
+ * columns do not tell apart. So is a column of an external relation whose type the elements would
+ * have to be converted to.
  */
 function NarrowToElements(
   right: Relation,
@@ -360,7 +360,7 @@ function NarrowToElements(
   context: DecodingContext,
 ): void {
   const { table, alias, dialect } = right;
-  if (!table || right.crossInstance || IsJsonBacked(other.type)) {
+  if (IsJsonBacked(other.type)) {
     return;
   }
   const walk = dialect.sql.json.walk(
@@ -369,11 +369,16 @@ function NarrowToElements(
     context.nextAlias(),
   );
   const element = Cast(dialect, { sql: walk.value, type: OPAQUE }, other.type);
+  if (other.native && other.native.bind(element.sql, "=") !== element.sql) {
+    return;
+  }
   const [{ column, value }] = EqualityKey(dialect, other, element.sql) ?? [
     { column: other.sql, value: element.sql },
   ];
   const spelled = Identity(column);
-  const lookedUp = InstanceLookupColumns(table.plan).find(
+  const indexed =
+    table && !right.crossInstance ? InstanceLookupColumns(table.plan) : [];
+  const lookedUp = indexed.find(
     (name) => spelled === Identity(QualifiedColumn(alias, name)),
   );
   const { among } = dialect.sql.rows;
@@ -386,12 +391,14 @@ function NarrowToElements(
       ? dialect.sql.scalar.left(value, limits.id)
       : value;
   right.where.push(among.test(column, walk.aggregate(sought)));
-  right.orderBy.push({
-    sql: QualifiedColumn(alias, ID_COLUMN),
-    descending:
-      right.orderBy.length > 0 &&
-      dialect.sql.json.inPlace?.reversesTies === true,
-  });
+  if (among.ordersById) {
+    right.orderBy.push({
+      sql: QualifiedColumn(alias, ID_COLUMN),
+      descending:
+        right.orderBy.length > 0 &&
+        dialect.sql.json.inPlace?.reversesTies === true,
+    });
+  }
 }
 
 /**
