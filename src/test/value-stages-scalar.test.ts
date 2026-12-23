@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 
-import { Mismatches, type PatternCase } from "./match-patterns";
+import { KnowsPatterns, Mismatches, type PatternCase } from "./match-patterns";
 import { OnMysql, OnPostgres, OnSqlServer } from "./native-sql";
 import { First, ValueStageTable } from "./value-stage-table";
 
@@ -230,6 +230,8 @@ describe("The date stages", function () {
   });
 });
 
+/** What the module refuses on a database that has no regular expressions. */
+const WORD_BOUNDARY = "\\b";
 const NEXT_LINE = String.fromCodePoint(0x85);
 const VERTICAL_TAB = String.fromCodePoint(0x0b);
 
@@ -268,19 +270,25 @@ describe("The string stages", function () {
   });
 
   it("match a JavaScript pattern the way JavaScript does: `.` stops at four line terminators, `$` at the end", async () => {
-    assert.deepEqual(await Mismatches(table, LINE_CASES), []);
+    const isRead = await KnowsPatterns();
+    const cases = LINE_CASES.filter(
+      ([, pattern]) => isRead || !pattern.includes(WORD_BOUNDARY),
+    );
+    assert.deepEqual(await Mismatches(table, cases), []);
   });
 
-  it("match against a pattern the statement computes, bound as it is", async () => {
-    assert.equal(
-      await First(
-        table
-          .rows()
-          .map((row) => row.key("name").match(row.key("name")))
-          .run(),
-      ),
-      true,
+  it("match against a pattern the statement computes, bound as it is, or refuse it where the database has no regular expressions", async () => {
+    const matched = First(
+      table
+        .rows()
+        .map((row) => row.key("name").match(row.key("name")))
+        .run(),
     );
+    if (await KnowsPatterns()) {
+      assert.equal(await matched, true);
+    } else {
+      await assert.rejects(matched, /on SQL Server 2025 only/);
+    }
   });
 
   it("concatenate with CONCAT, and answer NULL where an operand is NULL, never an OR", async () => {

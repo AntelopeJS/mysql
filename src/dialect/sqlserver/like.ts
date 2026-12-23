@@ -1,12 +1,13 @@
 import { type Sql, int, join, param, sql } from "../../statement";
 import { type CharSet, Complement, LINE_ENDS, Overlaps } from "./char-set";
 import { type Branch, IsAny, PatternOf, Unmatchable } from "./pattern";
+import { BINARY } from "./text";
 
 const ANY_TEXT = "%";
 const ESCAPE = "\\";
 /** What `LIKE` reads as more than itself, inside a class or outside one. */
 const SPECIAL = /[%_[\]^\\-]/g;
-const LINES = sql`N'%[' + NCHAR(10) + NCHAR(13) + NCHAR(8232) + NCHAR(8233) + N']%'`;
+const LINES = sql`N'%[' + NCHAR(10) + NCHAR(13) + NCHAR(8232) + NCHAR(8233) + N']%' ${BINARY}`;
 
 function Written(unit: number): string {
   return String.fromCharCode(unit).replace(SPECIAL, `${ESCAPE}$&`);
@@ -33,8 +34,9 @@ function OneOf(set: CharSet): string {
     : `[${Ranges(set)}]`;
 }
 
+/** The collation of the pattern settles the comparison, whichever the text has. */
 function Like(text: Sql, pattern: string): Sql {
-  return sql`${text} LIKE ${param(pattern)} ESCAPE N'\\'`;
+  return sql`${text} LIKE ${param(pattern)} ${BINARY} ESCAPE N'\\'`;
 }
 
 /** The whole pattern of a branch, any text standing for each run. */

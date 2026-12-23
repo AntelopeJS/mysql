@@ -5,7 +5,7 @@ import type {
   ExternalTypeSyntax,
   NativeFamily,
 } from "../external";
-import { type Sql, int, join, sql } from "../../statement";
+import { type Sql, join, lit, sql } from "../../statement";
 import {
   BOOL,
   FLOAT,
@@ -24,6 +24,7 @@ import {
   DecimalText,
   FlagText,
   type ForColumn,
+  GuidAsText,
   GuidText,
   InstantAsText,
   InstantConversion,
@@ -47,6 +48,7 @@ import {
   type Value,
   WrittenInstant,
 } from "./external-conversions";
+import { SameDocument } from "./same-document";
 import { Quoted } from "./sql-json-read";
 import { BINARY } from "./text";
 
@@ -134,7 +136,7 @@ const XML_READING: Reading = {
 };
 
 const RENDERED: ReadonlyMap<string, Reading> = new Map([
-  ["uniqueidentifier", Rendered(Always(NumberAsText), Always(GuidText))],
+  ["uniqueidentifier", Rendered(Always(GuidAsText), Always(GuidText))],
   ["time", Rendered(Always(NumberAsText), InstantText)],
   ["xml", XML_READING],
 ]);
@@ -146,7 +148,7 @@ const LOSSY_DECIMAL =
 const LOSSY_REAL =
   "a real widened to a number is not the decimal it was written as";
 const NAIVE = "SQL Server keeps no time zone with it, and it is read as UTC";
-const TRUNCATED = "a fraction finer than a millisecond is cut";
+const TRUNCATED = "microseconds are truncated to milliseconds";
 const LOSSY_JSON =
   "a list or an object compares by its text, so by the order of its keys and its spaces too";
 
@@ -276,13 +278,19 @@ function ReadOnlyReason({
   identity,
 }: CatalogColumn): string | undefined {
   if (generated) {
-    return "a column the server computes";
+    return "a generated column";
   }
   return identity === "always" ? "an identity column" : undefined;
 }
 
-/** NULL equal to NULL, and two texts equal only with the same spaces at their end. */
-function UnchangedOf(kind: SqlType): ColumnReading["unchanged"] {
+/** NULL equal to NULL, two texts equal only with the same spaces at their end, and two documents by value. */
+function UnchangedOf(
+  kind: SqlType,
+  family: SqlServerFamily,
+): ColumnReading["unchanged"] {
+  if (family === "json") {
+    return SameDocument;
+  }
   return kind.kind === "text"
     ? (before, incoming) =>
         sql`EXISTS (SELECT ${before}, DATALENGTH(${before}) INTERSECT SELECT ${incoming}, DATALENGTH(${incoming}))`
@@ -300,7 +308,7 @@ function Described(
   return {
     family,
     value: reading.value(column),
-    unchanged: UnchangedOf(kind),
+    unchanged: UnchangedOf(kind, family),
     lossy: reading.lossy?.(column),
     conversion: reading.conversion?.(column),
     numeric: kind.kind === "float" && EXACT_TYPES.has(column.dataType),
@@ -338,13 +346,20 @@ function KeyReading(column: CatalogColumn): ColumnReading | undefined {
   return reading && Described(TEXT, family, column, reading);
 }
 
-/** The parts of a composite `_id`, only from a list of exactly the key's width. */
+/**
+ * The parts of a composite `_id`, only from a list of exactly the key's width: nothing is at the
+ * place after the last part, and an element added to the list lands there. They are no subselects,
+ * which the server would not seek an index by.
+ */
 function IdParts(id: Sql, width: number): Sql[] {
-  const list = sql`OPENJSON(CASE WHEN ISJSON(${id}) = 1 AND LEFT(${id}, 1) = N'[' THEN ${id} END)`;
+  const list = sql`CASE WHEN ISJSON(${id}) = 1 AND LEFT(${id}, 1) = N'[' THEN ${id} END`;
+  const next = lit(`$[${width}]`);
+  const longer = sql`JSON_MODIFY(${list}, N'append $', N'.')`;
+  const exact = sql`JSON_VALUE(${list}, ${next}) IS NULL AND JSON_VALUE(${longer}, ${next}) = N'.'`;
   return Array.from(
     { length: width },
     (_, position) =>
-      sql`(SELECT CASE WHEN COUNT(*) = ${int(width)} THEN MAX(CASE WHEN CAST(p.[key] AS int) = ${int(position)} THEN p.[value] ${BINARY} END) END FROM ${list} AS p)`,
+      sql`(CASE WHEN ${exact} THEN JSON_VALUE(${list}, ${lit(`$[${position}]`)}) ${BINARY} END)`,
   );
 }
 

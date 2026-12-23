@@ -117,7 +117,7 @@ export const probe: Probe = async ({ url, timeoutMs, signal }) => {
     signal.throwIfAborted();
     client = await Client.Open(
       ConfigurationOf(url, { connectTimeout: timeoutMs }),
-      signal,
+      { signal },
     );
     const answer = await Inspect(client, timeoutMs);
     return signal.aborted ? Aborted() : answer;

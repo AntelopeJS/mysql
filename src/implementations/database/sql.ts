@@ -192,6 +192,19 @@ export interface NativeOperand {
   readonly lookup?: readonly Sql[];
 }
 
+const partsByRow = new WeakMap<Sql, readonly Sql[]>();
+
+/** Several values as one row, whose {@link PartsOf} an engine that compares no rows takes one by one. */
+export function RowOf(parts: readonly Sql[]): Sql {
+  const row = sql`(${join(parts, sql`, `)})`;
+  partsByRow.set(row, parts);
+  return row;
+}
+
+export function PartsOf(row: Sql): readonly Sql[] | undefined {
+  return partsByRow.get(row);
+}
+
 /** References a column of an aliased relation; the single spelling every compiled fragment uses. */
 export function QualifiedColumn(alias: string, column: string): Sql {
   return sql`${ident(alias)}.${ident(column)}`;

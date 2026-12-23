@@ -11,6 +11,7 @@ import {
   Equal,
   type Equality,
   type KeyReference,
+  PartsOf,
   QualifiedColumn,
   type ValuePath,
 } from "./sql";
@@ -255,6 +256,18 @@ function SizesOf(
     : undefined;
 }
 
+/** Two rows compared by their parts, where both are rows and the engine compares none whole. */
+function ComparedByPart(
+  { sql: { rows } }: Dialect,
+  left: Sql,
+  right: Sql,
+  operator: Ordering,
+): Sql | undefined {
+  const parts = PartsOf(left);
+  const others = PartsOf(right);
+  return parts && others && rows.compared?.(parts, others, operator);
+}
+
 /** Two operands of one type compared, as JSON where both are JSON values. */
 export function Compared(
   dialect: Dialect,
@@ -264,6 +277,10 @@ export function Compared(
 ): Sql {
   if (IsJsonBacked(left.type) && IsJsonBacked(right.type)) {
     return dialect.sql.json.compare(left.sql, right.sql, operator);
+  }
+  const byPart = ComparedByPart(dialect, left.sql, right.sql, operator);
+  if (byPart) {
+    return byPart;
   }
   const sizes = operator === "=" ? SizesOf(dialect, left, right) : undefined;
   const compared = sql`${left.sql} ${OPERATORS[operator]} ${right.sql}`;

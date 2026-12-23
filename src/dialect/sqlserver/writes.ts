@@ -173,12 +173,19 @@ function Insert(parts: InsertParts): Sql {
  */
 const GIVES_UP = sql`SET LOCK_TIMEOUT 250`;
 
-/** The writes of one table that run again go one after the other, and the server ends any other write they deadlock with. */
+/**
+ * The writes of one table that run again go one after the other. Of two transactions in a deadlock the
+ * server ends the one of the lower priority: a write's first run before one that runs again, and
+ * either before a transaction of someone else's, which has 0 and may not run again.
+ */
+const FIRST_RUN = sql`SET DEADLOCK_PRIORITY -2`;
+const LATER_RUN = sql`SET DEADLOCK_PRIORITY -1`;
+
 const TURNS: WriteSyntax["turns"] = {
-  first: (rows, write) => sql`${GIVES_UP}; ${write(rows)}`,
+  first: (rows, write) => sql`${GIVES_UP}; ${FIRST_RUN}; ${write(rows)}`,
   again: (rows, write) => {
     const name = LockName("turn", Bind(rows.table, SPELLING).sql);
-    return sql`SET DEADLOCK_PRIORITY HIGH; BEGIN TRANSACTION; ${WaitForLock(name, "Transaction")}; ${write(rows)}; COMMIT TRANSACTION`;
+    return sql`${LATER_RUN}; BEGIN TRANSACTION; ${WaitForLock(name, "Transaction")}; ${write(rows)}; COMMIT TRANSACTION`;
   },
 };
 

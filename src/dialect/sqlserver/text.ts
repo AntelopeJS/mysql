@@ -1,4 +1,4 @@
-import { type Sql, join, sql } from "../../statement";
+import { IsOneTerm, type Sql, join, sql } from "../../statement";
 
 /**
  * The collation every text of the module compares in: by its UTF-16 units, whatever the database's
@@ -8,6 +8,17 @@ export const BINARY = sql`COLLATE Latin1_General_100_BIN2`;
 
 /** A collation that counts a character outside the first 65,536 as one. */
 const BY_CODE_POINT = sql`COLLATE Latin1_General_100_CI_AS_SC`;
+
+/**
+ * A text in a collation, whichever it has. The server reads neither two collations in a row nor a
+ * parenthesis that holds a subselect and its collation alone, so a text that is no single term is
+ * made one that is neither.
+ */
+export function InCollation(text: Sql, collation: Sql): Sql {
+  return IsOneTerm(text)
+    ? sql`(${text} ${collation})`
+    : sql`((N'' + (${text})) ${collation})`;
+}
 
 /** The most arguments `CONCAT` takes. */
 const PARTS_A_CALL = 254;

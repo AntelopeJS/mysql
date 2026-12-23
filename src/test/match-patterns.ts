@@ -1,6 +1,23 @@
 import { ValueProxy } from "@antelopejs/interface-database";
 
+import { Read } from "../connection";
+import { sql } from "../statement";
+import { OnSqlServer } from "./native-sql";
 import { First, type ValueStageTable } from "./value-stage-table";
+
+/** The compatibility level of SQL Server 2025, whose databases know regular expressions. */
+const KNOWS_PATTERNS = 170;
+
+/** Whether the live database has regular expressions, as every engine but an earlier SQL Server does. */
+export async function KnowsPatterns(): Promise<boolean> {
+  if (!OnSqlServer()) {
+    return true;
+  }
+  const [row] = await Read(
+    sql`SELECT compatibility_level AS level FROM sys.databases WHERE database_id = DB_ID()`,
+  );
+  return Number(row.get("level")) >= KNOWS_PATTERNS;
+}
 
 /** A text and a literal pattern, whose match JavaScript's own `RegExp` decides. */
 export type PatternCase = readonly [string, string];

@@ -102,7 +102,11 @@ export async function Open({
   statementTimeoutMs = 0,
   changePollIntervalMs,
 }: ResolvedOptions<SqlServerPoolSettings>): Promise<Driver> {
-  const open = () => Client.Open(ConfigurationOf(url, settings));
+  const open = () =>
+    Client.Open(ConfigurationOf(url, settings), {
+      failed: (error) =>
+        Logger.Warn("a pooled SQL Server connection failed", error),
+    });
   const connections = new Connections(
     open,
     settings.connectionLimit ?? DEFAULT_CONNECTION_LIMIT,

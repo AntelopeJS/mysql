@@ -1,6 +1,6 @@
 import type { CatalogColumn, Conversion } from "../external";
 import { type Sql, int, join, sql, stored } from "../../statement";
-import { BINARY } from "./text";
+import { BINARY, InCollation } from "./text";
 
 /** The types that compare with nothing, being older than text of any length or having no order. */
 export const UNCOMPARED: ReadonlySet<string> = new Set([
@@ -46,6 +46,15 @@ export const TextOf: ForColumn<Value> = (column) => {
   };
 };
 
+/** A text in the collation of a column, where it has one. */
+const CollatedAs: ForColumn<Value> = ({ collation }) => {
+  if (collation === null) {
+    return Bare;
+  }
+  const collate = sql`COLLATE ${stored(collation)}`;
+  return (value) => InCollation(value, collate);
+};
+
 /**
  * Text as a text column compares it: in the column's collation, and in its code page where it has
  * one, which is what keeps the column's index serving the comparison. A value the code page cannot
@@ -55,18 +64,15 @@ export const TextIn: ForColumn<Conversion | undefined> = (column) => {
   if (UNCOMPARED.has(column.dataType)) {
     return undefined;
   }
-  const collate =
-    column.collation === null
-      ? sql``
-      : sql` COLLATE ${stored(column.collation)}`;
+  const collated = CollatedAs(column);
   if (!NARROW.test(column.dataType)) {
-    return (other) => sql`(${other}${collate})`;
+    return collated;
   }
   const type =
     LengthOf(column) === undefined ? sql`varchar(max)` : sql`varchar(8000)`;
   return (other) => {
-    const held = sql`CAST(${other}${collate} AS ${type})`;
-    return sql`(CASE WHEN CAST(${held} AS nvarchar(max)) ${BINARY} = ${other} ${BINARY} THEN ${held} END)`;
+    const held = sql`CAST(${collated(other)} AS ${type})`;
+    return sql`(CASE WHEN CAST(${held} AS nvarchar(max)) ${BINARY} = ${InCollation(other, BINARY)} THEN ${held} END)`;
   };
 };
 
@@ -132,7 +138,7 @@ function Spelled(digits: Sql, type: ForColumn<Sql>): ForColumn<Conversion> {
   return (column) => {
     const target = type(column);
     return (other) => {
-      const text = sql`${other} ${BINARY}`;
+      const text = InCollation(other, BINARY);
       return sql`TRY_CAST(CASE WHEN ${text} LIKE N'%[0-9]%' AND ${text} NOT LIKE ${digits} THEN ${other} END AS ${target})`;
     };
   };
@@ -177,6 +183,9 @@ export const InstantText: ForColumn<Conversion> = (column) => {
 
 export const NumberAsText: Value = (value) =>
   sql`(CONVERT(nvarchar(60), ${value}) ${BINARY})`;
+/** The server spells one in capitals, and JavaScript in small letters. */
+export const GuidAsText: Value = (value) => sql`LOWER(${NumberAsText(value)})`;
+
 /** `money` answers two of its four decimals as a text. */
 export const DecimalAsText: ForColumn<Value> = ({ dataType }) =>
   dataType.endsWith("money")
@@ -264,13 +273,10 @@ export const TakesText: ForColumn<Value | undefined> = (column) => {
   if (length === undefined && !isNarrow) {
     return undefined;
   }
-  const collate =
-    column.collation === null
-      ? sql``
-      : sql` COLLATE ${stored(column.collation)}`;
+  const collated = CollatedAs(column);
   return (value) => {
     const held = isNarrow
-      ? sql`CAST(${value}${collate} AS varchar(max))`
+      ? sql`CAST(${collated(value)} AS varchar(max))`
       : value;
     const bytes = (length ?? 0) * (isNarrow ? 1 : 2);
     const tests = [
@@ -278,7 +284,9 @@ export const TakesText: ForColumn<Value | undefined> = (column) => {
         ? []
         : [sql`DATALENGTH(${held}) <= ${int(bytes)}`]),
       ...(isNarrow
-        ? [sql`CAST(${held} AS nvarchar(max)) ${BINARY} = ${value} ${BINARY}`]
+        ? [
+            sql`CAST(${held} AS nvarchar(max)) ${BINARY} = ${InCollation(value, BINARY)}`,
+          ]
         : []),
     ];
     return sql`CASE WHEN ${join(tests, sql` AND `)} THEN 1 ELSE 0 END`;

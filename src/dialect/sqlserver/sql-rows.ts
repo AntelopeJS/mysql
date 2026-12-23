@@ -1,9 +1,11 @@
 import type { BoundClauses, RowBounds, RowSyntax } from "../sql-row-types";
+import type { Ordering } from "../../implementations/database/json";
 import { HeldRow } from "./held-row";
 import { AmongConstants } from "./rows-source";
 import { type Sql, ident, join, param, sql } from "../../statement";
 
 const HELD = ident("value");
+const AND = sql` AND `;
 
 /** An argument arrives as a `float`, and a row count is a whole number. */
 function Count(count: number): Sql {
@@ -65,14 +67,38 @@ function OneOf(
     : undefined;
 }
 
+/** One row of a key against another: equal in every part, or past it in the first part they differ in. */
+function ComparedRows(
+  left: readonly Sql[],
+  right: readonly Sql[],
+  operator: Ordering,
+): Sql {
+  const same = left.map((part, index) => sql`${part} = ${right[index]}`);
+  if (operator === "=") {
+    return sql`(${join(same, AND)})`;
+  }
+  const last = left.length - 1;
+  const strict = operator.startsWith("<") ? sql`<` : sql`>`;
+  const orEqual = operator.startsWith("<") ? sql`<=` : sql`>=`;
+  const past = left.map((part, index) => {
+    const compares =
+      index === last && operator.endsWith("=") ? orEqual : strict;
+    const test = sql`${part} ${compares} ${right[index]}`;
+    return sql`(${join([...same.slice(0, index), test], AND)})`;
+  });
+  return sql`(${join(past, sql` OR `)})`;
+}
+
 /** SQL Server picks between loop, hash and merge joins, and reads the outer row in a derived table. */
 export const ROWS: RowSyntax = {
+  compared: ComparedRows,
   nullSafeEqual: (left, right) =>
     sql`EXISTS (SELECT ${left} INTERSECT SELECT ${right})`,
   alwaysReading: (value) => sql`(${value} IS NULL OR 1 = 1)`,
   concatenated: (left, right) =>
     sql`(SELECT * FROM (${left}) AS l UNION ALL SELECT * FROM (${right}) AS r)`,
   limit: Limit,
+  sortsOnce: true,
   anyOrder: sql`(SELECT NULL)`,
   lock: { hint: sql`WITH (UPDLOCK, ROWLOCK)` },
   oneOf: OneOf,

@@ -14,8 +14,8 @@ const TEAM_ROLE = "dms_team";
 const READER_ROLE = "dms_reader";
 
 /**
- * One `big_events` row in this many is a `refund`: too many in the table for a value to be folded,
- * and too few in its sample to be named.
+ * One `big_events` row in this many starts as a `refund`, and the sample a profile reads keeps
+ * three of them: too many in the table for a value to be folded, and too few in the sample to be named.
  */
 const BIG_EVENTS_REFUND_EVERY = 20_000;
 
@@ -126,7 +126,7 @@ const STATEMENTS: readonly string[] = [
     rating real,
     seen datetime2(6),
     at datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET(),
-    raw nvarchar(max) CHECK (ISJSON(raw) = 1),
+    raw nvarchar(max) CHECK (ISJSON(raw) = 1 OR ISJSON(N'[' + raw + N']') = 1),
     tags nvarchar(max) CHECK (ISJSON(tags) = 1),
     upper_code AS UPPER(code) PERSISTED
   )`,
@@ -170,6 +170,9 @@ const STATEMENTS: readonly string[] = [
     SELECT CASE WHEN s.g % ${BIG_EVENTS_REFUND_EVERY} = 0 THEN 'refund' WHEN s.g % 3 = 0 THEN 'click' WHEN s.g % 3 = 1 THEN 'view' ELSE 'buy' END,
       DATEADD(second, s.g, CAST('2025-01-01T00:00:00+00:00' AS datetimeoffset(6)))
     FROM ${Series(BIG_EVENTS_ROWS)}`,
+  `UPDATE sales.big_events SET kind = 'view' WHERE id IN (SELECT id FROM (
+    SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS place FROM sales.big_events TABLESAMPLE SYSTEM (9.091 PERCENT) REPEATABLE (42) WHERE kind = 'refund'
+  ) AS sampled WHERE place > 3)`,
 ];
 
 /** The tables the external suite writes; every other relation stays readable only. */
@@ -192,6 +195,7 @@ const GRANTS: readonly string[] = [
   `ALTER ROLE ${TEAM_ROLE} ADD MEMBER ${CLIENT_USER}`,
   `GRANT SELECT, VIEW DEFINITION ON SCHEMA::sales TO ${READER_ROLE}`,
   `DENY SELECT ON sales.people (ssn) TO ${READER_ROLE}`,
+  `GRANT SHOWPLAN TO ${CLIENT_USER}`,
   ...WRITABLE_TABLES.map(
     (table) =>
       `GRANT INSERT, UPDATE, DELETE ON sales.${table} TO ${CLIENT_USER}`,

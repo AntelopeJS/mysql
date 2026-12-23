@@ -203,7 +203,9 @@ describe("reading an external row by key", function () {
     const rows = await Contacts()
       .getAll([String(known.id), "not-a-uuid"], "_id")
       .run();
-    expect(rows.map((row) => row._id)).to.deep.equal([known.id]);
+    expect(rows.map((row) => row._id)).to.deep.equal([
+      String(known.id).toLowerCase(),
+    ]);
   });
 });
 

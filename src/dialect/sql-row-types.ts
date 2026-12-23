@@ -1,3 +1,4 @@
+import type { Ordering } from "../implementations/database/json";
 import type { Sql } from "../statement";
 
 /**
@@ -104,6 +105,12 @@ export type SortedPageSyntax =
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
   nullSafeEqual(left: Sql, right: Sql): Sql;
+  /** Two rows compared part by part, on an engine that takes no `(a, b) = (c, d)`. */
+  readonly compared?: (
+    left: readonly Sql[],
+    right: readonly Sql[],
+    operator: Ordering,
+  ) => Sql;
   /** A condition that reads a value and always holds, which costs the engine the least per row. */
   alwaysReading(value: Sql): Sql;
   /** The rows of two selects of the same columns, every one of both, as a derived table without its alias. */
@@ -114,6 +121,8 @@ export interface RowSyntax {
    * serves every page.
    */
   limit(bounds: RowBounds): BoundClauses;
+  /** Set where an `ORDER BY` takes no term twice; the second settles nothing on any engine. */
+  readonly sortsOnce?: true;
   /** What a window sorts by where the rows have no order, on an engine whose `ROW_NUMBER` needs one. */
   readonly anyOrder?: Sql;
   readonly lock: LockSyntax;

@@ -81,12 +81,13 @@ export function WithMeasures<T>(
     const { measures } = GetDialect().external;
     const connection = await AcquireConnection();
     try {
-      connection.limit?.(statementTimeoutMs);
       for (const statement of measures.open(statementTimeoutMs)) {
         await connection.apply(statement);
       }
+      connection.limit?.(statementTimeoutMs);
       return await work(SessionOver(connection));
     } finally {
+      connection.limit?.(0);
       const closed = await connection.apply(measures.close).then(
         () => true,
         () => false,

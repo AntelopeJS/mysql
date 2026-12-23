@@ -13,6 +13,7 @@ import type { DecodingContext } from "./context";
 import {
   type Compiled,
   type Equality,
+  PartsOf,
   QualifiedColumn,
   type ValueReference,
 } from "./sql";
@@ -236,7 +237,10 @@ function OneOf(
   columns: readonly Sql[],
   rows: readonly (readonly Sql[])[],
 ): Sql | undefined {
-  const { oneOf } = context.dialect.sql.rows;
+  const { compared, oneOf } = context.dialect.sql.rows;
+  if (compared && columns.some(PartsOf)) {
+    return undefined;
+  }
   const isNative = parts.some(({ value }) => value.native || value.isNative);
   return oneOf
     ? oneOf(columns, rows, isNative)

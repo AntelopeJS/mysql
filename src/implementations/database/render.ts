@@ -3,6 +3,7 @@ import assert from "node:assert";
 import {
   Bind,
   HoldsSubselect,
+  Identity,
   IsQualifiedName,
   type Sql,
   ident,
@@ -215,17 +216,29 @@ function Terms(orderBy: readonly OrderTerm[]): Sql {
   return join(terms, COMMA);
 }
 
+/** The relation's sort terms, each once where the engine takes none twice. */
+function SortedOnce({ orderBy, dialect }: Relation): readonly OrderTerm[] {
+  if (!dialect.sql.rows.sortsOnce) {
+    return orderBy;
+  }
+  const seen = new Set<string>();
+  return orderBy.filter(({ sql: term }) => {
+    const text = Identity(term);
+    const isFirst = !seen.has(text);
+    seen.add(text);
+    return isFirst;
+  });
+}
+
 /** The relation's sort terms as an `ORDER BY` lists them, or nothing for an unordered relation. */
 export function OrderTerms(relation: Relation): Sql | undefined {
   if (relation.orderBy.length === 0) {
     return undefined;
   }
-  const all = Terms(relation.orderBy);
+  const sorted = SortedOnce(relation);
+  const all = Terms(sorted);
   return relation.readThrough
-    ? throughIndex(
-        Terms(relation.orderBy.filter((term) => !term.breaksTie)),
-        all,
-      )
+    ? throughIndex(Terms(sorted.filter((term) => !term.breaksTie)), all)
     : all;
 }
 

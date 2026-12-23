@@ -1,19 +1,15 @@
 import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 
-import { Read } from "../../connection";
-import { sql } from "../../statement";
 import {
   ClassFuzzCases,
+  KnowsPatterns,
   Mismatches,
   type PatternCase,
 } from "../match-patterns";
 import { First, ValueStageTable } from "../value-stage-table";
 
 const table = ValueStageTable("sqlserver-match-patterns");
-
-/** The compatibility level of SQL Server 2025, whose databases know regular expressions. */
-const KNOWS_PATTERNS = 170;
 
 const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
 const LINE_SEPARATOR = String.fromCodePoint(0x2028);
@@ -84,13 +80,6 @@ const BEYOND_LIKE: readonly PatternCase[] = [
   ["a word", "\\bword\\b"],
   ["a sword", "\\bword\\b"],
 ];
-
-async function KnowsPatterns(): Promise<boolean> {
-  const [row] = await Read(
-    sql`SELECT compatibility_level AS level FROM sys.databases WHERE database_id = DB_ID()`,
-  );
-  return Number(row.get("level")) >= KNOWS_PATTERNS;
-}
 
 /** What the row's text answers to a pattern, or why the module does not test it. */
 function Answer(

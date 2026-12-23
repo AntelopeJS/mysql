@@ -134,7 +134,7 @@ describe("the catalog of an external instance", function () {
         mysql: "statistics",
         postgres: "statistics",
         sqlite: "plan",
-        sqlserver: "statistics",
+        sqlserver: "live-tuples",
       }),
     );
     expect(accounts.estimatedRows).to.be.closeTo(

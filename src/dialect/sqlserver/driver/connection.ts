@@ -44,7 +44,7 @@ const UNSETTLED: ReadonlySet<number | undefined> = new Set([
 ]);
 const MOST_ATTEMPTS = 5;
 
-/** Runs a read again that the server ended while a table was being changed. */
+/** Runs a statement again that the server undid whole, which it does to one of two that deadlock. */
 async function OnSettledTables<T>(run: () => Promise<T>): Promise<T> {
   for (let left = MOST_ATTEMPTS; ; left -= 1) {
     try {
@@ -82,14 +82,14 @@ export class SqlServerConnection implements HeldConnection {
   public async read(statement: Sql): Promise<Row[]> {
     const bound = Bind(statement, SPELLING);
     const { rows } = READS.test(bound.sql)
-      ? await this.#reading(() => this.#run(this.#snapshot(bound)))
-      : await this.#changing(this.#run(bound));
+      ? await this.#alone(() => this.#run(this.#snapshot(bound)))
+      : await this.#changing(this.#alone(() => this.#run(bound)));
     return rows;
   }
 
   public async write(statement: Sql): Promise<number> {
     const bound = Bind(statement, SPELLING);
-    const { count } = await this.#changing(this.#run(bound));
+    const { count } = await this.#changing(this.#alone(() => this.#run(bound)));
     return count;
   }
 
@@ -129,7 +129,7 @@ export class SqlServerConnection implements HeldConnection {
   public async stream(statement: Sql, batchSize: number): Promise<RowStream> {
     const bound = this.#snapshot(Bind(statement, SPELLING));
     try {
-      const rows = await this.#reading(async () => {
+      const rows = await this.#alone(async () => {
         const asked = new RequestedRows(this.client.native, bound, batchSize);
         await asked.open();
         return asked;
@@ -171,8 +171,8 @@ export class SqlServerConnection implements HeldConnection {
     };
   }
 
-  /** Runs a read, again where it was one transaction by itself and a table it reads was being changed. */
-  #reading<T>(run: () => Promise<T>): Promise<T> {
+  /** Runs a statement, again where it was one transaction by itself and the server undid it. */
+  #alone<T>(run: () => Promise<T>): Promise<T> {
     return this.#isInTransaction ? run() : OnSettledTables(run);
   }
 

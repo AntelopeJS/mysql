@@ -50,7 +50,7 @@ const CASES: ReadonlyMap<string, TypeCase> = new Map(
       native: "uniqueidentifier",
       written: "'0e984725-c51c-4bf4-9960-e1c80e27aba0'",
       declared: "string",
-      read: "0E984725-C51C-4BF4-9960-E1C80E27ABA0",
+      read: "0e984725-c51c-4bf4-9960-e1c80e27aba0",
     },
     clock: {
       native: "time(3)",
@@ -207,6 +207,21 @@ describe("the types of SQL Server", function () {
     for (const name of NAMES) {
       const found = await rows()
         .filter((row) => row.key(name).eq(CaseOf(name).read))
+        .run();
+      const expected = FINER_THAN_READ.has(name) ? [] : ["1"];
+      expect(
+        found.map(({ _id }) => _id),
+        name,
+      ).to.deep.equal(expected);
+    }
+  });
+
+  it("match a filter for the value another query of the statement reads", async () => {
+    for (const name of NAMES) {
+      const found = await rows()
+        .filter((row) =>
+          row.key(name).eq(rows().pluck("_id", name).nth(0).key(name)),
+        )
         .run();
       const expected = FINER_THAN_READ.has(name) ? [] : ["1"];
       expect(

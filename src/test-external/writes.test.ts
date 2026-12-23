@@ -172,6 +172,9 @@ describe("what an insert into an external relation refuses or upserts", function
   });
 });
 
+/** SQL Server's schema lists no value of `status`, and its `id` is a number only the server gives. */
+const UNCHECKED_BY_SQL_SERVER: ReadonlySet<string> = new Set(["status", "id"]);
+
 describe("values an external column cannot hold", function () {
   this.timeout(30_000);
   before(async function () {
@@ -193,7 +196,7 @@ describe("values an external column cannot hold", function () {
 
   for (const [table, document, field] of INVALID_VALUES) {
     it(`refuses ${JSON.stringify(document[field])} for ${table}.${field} before writing, naming the field`, async function () {
-      if (OnSqlServer() && field === "status") {
+      if (OnSqlServer() && UNCHECKED_BY_SQL_SERVER.has(field)) {
         this.skip();
       }
       const failure = await WriteFailure(async () => {
