@@ -1,5 +1,6 @@
 import type { BoundClauses, RowBounds, RowSyntax } from "../sql-row-types";
 import type { Ordering } from "../../implementations/database/json";
+import { FirstOfKey } from "./first-of-key";
 import { HeldRow } from "./held-row";
 import { AmongConstants } from "./rows-source";
 import type { SqlType } from "../../implementations/database/types";
@@ -123,6 +124,7 @@ export const ROWS: RowSyntax = {
   lock: { hint: sql`WITH (UPDLOCK, ROWLOCK)` },
   oneOf: OneOf,
   lookup: Applied,
+  firstOfKey: FirstOfKey,
   lift: (value, alias) =>
     Applied(sql`SELECT ${value} AS ${HELD}`, alias, "value"),
   among: {

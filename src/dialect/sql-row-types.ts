@@ -1,6 +1,7 @@
 import type { Ordering } from "../implementations/database/json";
 import type { SqlType } from "../implementations/database/types";
 import type { Sql } from "../statement";
+import type { ScalarKind } from "./sql-types";
 
 /**
  * A correlated subselect brought into the statement that reads it: the join clause that brings it
@@ -9,6 +10,15 @@ import type { Sql } from "../statement";
 interface CorrelatedRead {
   readonly join?: Sql;
   readonly value: Sql;
+}
+
+/** A key looked up in a table for each row of a statement. */
+export interface KeyLookup {
+  /** A select of the table's rows, each its `id` and, as `value`, the scalar it is looked up by. */
+  readonly rows: Sql;
+  /** What the statement's row looks up. */
+  readonly sought: Sql;
+  readonly kind: ScalarKind;
 }
 
 /** What {@link RowSyntax.keyedJoin} answers. */
@@ -148,6 +158,15 @@ export interface RowSyntax {
    * `alias`; `column` is the one column it selects. A row it answers nothing for reads SQL NULL.
    */
   lookup(subselect: Sql, alias: string, column: string): CorrelatedRead;
+  /**
+   * The least id of the rows a key stands in, SQL NULL where it stands in none, as a join at `alias`
+   * that reads the table once for every row of the statement. Absent where a subselect of
+   * {@link RowSyntax.lookup} finds the row for no more.
+   */
+  readonly firstOfKey?: (
+    lookup: KeyLookup,
+    alias: string,
+  ) => Required<CorrelatedRead>;
   readonly among: AmongSyntax;
   /** Absent where the optimizer reads an index that ends with the row key in the order of both. */
   readonly sortedPage?: SortedPageSyntax;

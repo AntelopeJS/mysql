@@ -9,6 +9,7 @@ import { Compare, SortTerms } from "./json";
 import { UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
 import { IndexedReads, type JoinedSide, KeyedSide } from "./join-key";
+import { WithFirstIds } from "./first-ids";
 import { AsJson, ConditionOf, Holds } from "./readings";
 import type { DecodingContext } from "./context";
 import { NamedField, type RowSource } from "./row-source";
@@ -436,15 +437,16 @@ const LookupStage: PipelineStage = (relation, stage, context, later) => {
   const form = FormOf(local, keys.localKey);
   const other = LookedUp(stage, context);
   const under = Correlatable(other, keys.otherKey);
-  if (under) {
-    const key = NamedField(context.dialect, under, keys.otherKey);
-    Correlate(other, key, local, form, context);
-  }
   const right = under ? other : Prepare(other, WHERE_BLOCKERS, context);
-  if (!under) {
-    const key = NamedField(context.dialect, right.source, keys.otherKey);
+  const key = NamedField(context.dialect, under ?? right.source, keys.otherKey);
+  const first =
+    form === SINGLE_FORM
+      ? WithFirstIds(prepared, right, key, keys.localKey, context)
+      : undefined;
+  if (!first) {
     Correlate(right, key, local, form, context);
   }
+  const left = first ?? prepared;
   const answer = CurrentValue(right);
   const subselect = form.subselect(SetProjection(right, answer), context);
   const read = context.dialect.sql.rows.lookup(
@@ -453,15 +455,15 @@ const LookupStage: PipelineStage = (relation, stage, context, later) => {
     OUTPUT_COLUMN,
   );
   if (read.join) {
-    prepared.joins.push(read.join);
+    left.joins.push(read.join);
   }
   const looked: Compiled = {
     sql: read.value,
     type: form.replaced(answer.type),
   };
   return SetProjection(
-    prepared,
-    Replaced(context.dialect, CurrentValue(prepared), keys.localKey, looked),
+    left,
+    Replaced(context.dialect, CurrentValue(left), keys.localKey, looked),
   );
 };
 
