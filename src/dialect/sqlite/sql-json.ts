@@ -437,6 +437,13 @@ function Without(value: Sql, keys: readonly string[], alias: string): Sql {
  */
 export const JSON_SYNTAX: JsonSyntax = {
   member: Member,
+  texts: {
+    member: (document, ...keys) =>
+      sql`(${document} ->> ${lit(ROOT + keys.map(PathTo).join(""))})`,
+    orDefault: (value, def) => [
+      sql`COALESCE(${join([...value, ...def], COMMA)})`,
+    ],
+  },
   dynamicMember: (document, key) =>
     sql`(${document} -> ('$.' || json_quote(${key})))`,
   is: Is,
