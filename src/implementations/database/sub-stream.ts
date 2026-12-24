@@ -15,6 +15,7 @@ import {
   type Aggregation,
   Deduplicable,
   DISTINCT_VALUES,
+  DistinctTally,
   Maximum,
   Mean,
   Minimum,
@@ -38,6 +39,7 @@ import {
   Numbered,
   Render,
 } from "./render";
+import { ReadBack } from "./wrap";
 
 /**
  * What a sub-stream has reduced a group's rows to so far: what one row yields, how a field name
@@ -170,7 +172,15 @@ const CountSubStream: SubStreamStage = (state, stage, context) => {
     });
   }
   const row = Anchored(dialect, state.term, { sql: sql`1`, type: FLOAT });
-  return Tally(dialect, Deduped(state, context) ?? row, state);
+  const deduped = Deduped(state, context);
+  return deduped
+    ? DistinctTally(
+        dialect,
+        Lifted(state, deduped.sql),
+        KeptRows(state, dialect),
+        row.sql,
+      )
+    : Tally(dialect, row, state);
 };
 
 function AggregateSubStream(aggregate: Aggregation): SubStreamStage {
@@ -346,22 +356,92 @@ function StepSubStream(
   return handler(state, stage, context);
 }
 
-/** The group's rows as a sub-stream starts them, once the relation is grouped by its terms. */
-function SeedOf(rows: Relation, value: Compiled, lift?: Lift): SubStream {
+/** The first term of a group's rows, once the relation is grouped by its terms. */
+function TermOf(rows: Relation): Sql {
   const [first] = rows.groupBy;
   assert(first, "A group's sub-stream starts from rows grouped by a term");
-  return { source: rows.source, value, distinct: false, lift, term: first.sql };
+  return first.sql;
 }
 
+/** What the stages make of the group's `rows`, with the joins they need pushed to `joins`. */
 function Folded(
-  seed: SubStream,
-  stages: QueryStage[],
+  rows: Relation,
+  term: Sql,
+  stages: readonly QueryStage[],
+  joins: Sql[],
   context: DecodingContext,
-): SubStream | Compiled {
-  return stages.reduce<SubStream | Compiled>(
+): Compiled {
+  const seed: SubStream = {
+    source: rows.source,
+    value: CurrentValue(rows),
+    distinct: false,
+    lift: LiftInto(joins, context.dialect, () => context.nextAlias()),
+    term,
+  };
+  const folded = stages.reduce<SubStream | Compiled>(
     (state, stage) => StepSubStream(state, stage, context),
     seed,
   );
+  return IsTerminal(folded)
+    ? folded
+    : CollectedRows(folded, rows, joins, context);
+}
+
+/** The aggregates that answer the same whether or not a dedup ran ahead of them. */
+const EXTREMA: ReadonlySet<string> = new Set(["min", "max"]);
+
+/**
+ * The stages up to a `map` of the values a dedup leaves, and those from that `map` on. A `map` reads
+ * each distinct value once, so what follows the dedup reads the values rather than the group's rows,
+ * unless it is only an extremum of them.
+ */
+function SplitAtDedup(
+  stages: readonly QueryStage[],
+): [readonly QueryStage[], readonly QueryStage[]] {
+  const dedup = stages.findIndex(({ stage }) => stage === "distinct");
+  const after = stages.slice(dedup);
+  const map = after.findIndex(({ stage }) => stage === "map");
+  const isExtremum =
+    EXTREMA.has(stages.at(-1)?.stage ?? "") &&
+    after.every(({ stage }) => stage !== "filter");
+  return dedup < 0 || map < 0 || isExtremum
+    ? [stages, []]
+    : [stages.slice(0, dedup + map), after.slice(map)];
+}
+
+/** What the stages make of `rows`, in a subselect of its own. `term` is a column of the rows. */
+function FoldedApart(
+  rows: Relation,
+  term: Sql,
+  stages: readonly QueryStage[],
+  context: DecodingContext,
+): Compiled {
+  const [ahead, mapped] = SplitAtDedup(stages);
+  const joins: Sql[] = [];
+  const value = Folded(rows, term, ahead, joins, context);
+  rows.joins.push(...joins);
+  const read: Compiled = {
+    sql: sql`(${Render(SetProjection(rows, value))})`,
+    type: value.type,
+  };
+  return FoldedValues(read, mapped, context);
+}
+
+/** What the stages from a `map` on make of the distinct values collected in `list`, or the list itself. */
+function FoldedValues(
+  list: Compiled,
+  stages: readonly QueryStage[],
+  context: DecodingContext,
+): Compiled {
+  const [first] = stages;
+  if (!first) {
+    return list;
+  }
+  if (list.type.kind !== "array") {
+    RefuseSecondTerminal(first);
+  }
+  const values = ReadBack(list.sql, list.type.elem, context);
+  return FoldedApart(values.relation, values.rowNumber, stages, context);
 }
 
 /**
@@ -378,9 +458,14 @@ function Folded(
  * term that is not a column, over a group that aggregates in a temporary table, as the term of one
  * group for every group, and PostgreSQL refuses it. Every engine refuses that aggregate where the
  * group's select is itself inside the aggregate of an enclosing query, so a group two queries deep
- * fails rather than answer another group's rows.
+ * fails rather than answer another group's rows. `held` are the group's own terms where a select
+ * around the group's reads them as columns, which none of this concerns.
  */
-function GroupRowsAgain(grouped: Relation, context: DecodingContext): Relation {
+function GroupRowsAgain(
+  grouped: Relation,
+  held: readonly Sql[] | undefined,
+  context: DecodingContext,
+): Relation {
   const terms = grouped.groupBy.map((term) => term.sql);
   const { relation: rows, columns } = NestedBeside(
     RowsOf(grouped),
@@ -395,7 +480,7 @@ function GroupRowsAgain(grouped: Relation, context: DecodingContext): Relation {
   const syntax = context.dialect.sql.rows;
   const matching = (own: (term: Sql) => Sql) =>
     columns.map((column, index) =>
-      syntax.nullSafeEqual(column, own(terms[index])),
+      syntax.nullSafeEqual(column, held?.[index] ?? own(terms[index])),
     );
   if (syntax.anyRow) {
     rows.having = [
@@ -418,60 +503,83 @@ function GroupRowsAgain(grouped: Relation, context: DecodingContext): Relation {
  */
 function SubStreamAgain(
   grouped: Relation,
-  stages: QueryStage[],
+  held: readonly Sql[] | undefined,
+  stages: readonly QueryStage[],
   context: DecodingContext,
 ): Compiled {
-  const rows = GroupRowsAgain(grouped, context);
-  const joins: Sql[] = [];
-  const lift = LiftInto(joins, context.dialect, () => context.nextAlias());
-  const folded = Folded(
-    SeedOf(rows, CurrentValue(rows), lift),
-    stages,
-    context,
-  );
-  const value = IsTerminal(folded)
-    ? folded
-    : CollectedRows(folded, rows, joins, context);
-  rows.joins.push(...joins);
-  return {
-    sql: sql`(${Render(SetProjection(rows, value))})`,
-    type: value.type,
-  };
+  const rows = GroupRowsAgain(grouped, held, context);
+  return FoldedApart(rows, TermOf(rows), stages, context);
+}
+
+/** What a group's mapper read of the group's rows, in the order it read them. */
+export interface StreamReads {
+  readonly folds: Compiled[];
+  /** Whether a `map` read the distinct values of one of the folds. */
+  mapsValues: boolean;
 }
 
 /**
  * The subquery provider a `group` binds its stream parameter to, over the rows of one group.
  *
- * The rows' value is read off the relation once, before any of the mapper is decoded, and never
- * mutated, since one mapper binds this provider as many times as it names the parameter; the
- * group's term is read when the provider is called, once the relation is grouped. The joins a
- * collected dedup needs are pushed to `joins`, and left for the group's select to carry. A
- * sub-stream read inside a query nested in the mapper reads the group's rows again inside that
- * query instead, rather than an aggregate of the group's select from inside another aggregate.
+ * One mapper calls this provider as many times as it names the parameter, and no call changes the
+ * relation. The joins a collected dedup needs are pushed to `joins`, and left for the group's select
+ * to carry. A sub-stream read inside a query nested in the mapper reads the group's rows again inside
+ * that query instead, rather than an aggregate of the group's select from inside another aggregate.
+ *
+ * A fold whose distinct values a `map` reads is noted in `reads` with every other, for the mapper to
+ * be built again over a select of them all by {@link HeldStreamProvider}: MariaDB answers the
+ * `DISTINCT` of a long text wrong where a subselect of the group's select reads it in its `FROM`.
  */
 export function SubStreamProvider(
   relation: Relation,
   key: Compiled,
   joins: Sql[],
+  reads: StreamReads,
   context: DecodingContext,
 ): SubqueryProvider {
-  const lift = LiftInto(joins, context.dialect, () => context.nextAlias());
-  const value = CurrentValue(relation);
   const depth = context.depth;
   return (stages) => {
     RefuseStreamRead(key, context);
     return context.foldingGroupRows(key, () => {
       if (context.depth > depth) {
-        return SubStreamAgain(relation, stages, context);
+        return SubStreamAgain(relation, undefined, stages, context);
       }
-      const folded = Folded(SeedOf(relation, value, lift), stages, context);
-      const read = IsTerminal(folded)
-        ? folded
-        : CollectedRows(folded, relation, joins, context);
+      const [ahead, mapped] = SplitAtDedup(stages);
+      const fold = Folded(relation, TermOf(relation), ahead, joins, context);
       const { mapperAggregate } = context.dialect.sql.rows;
-      return mapperAggregate
-        ? { ...read, sql: mapperAggregate(read.sql) }
-        : read;
+      const read = mapperAggregate
+        ? { ...fold, sql: mapperAggregate(fold.sql) }
+        : fold;
+      reads.folds.push(read);
+      reads.mapsValues ||= mapped.length > 0;
+      return FoldedValues(read, mapped, context);
     });
+  };
+}
+
+/** A group's terms and folds as a select of them all answers them, read by the select around it. */
+export interface HeldGroup {
+  readonly grouped: Relation;
+  readonly terms: readonly Sql[];
+  readonly folds: readonly Compiled[];
+}
+
+/**
+ * The provider of a group's mapper built again over a select of the folds the first build read, in
+ * the same order.
+ */
+export function HeldStreamProvider(
+  { grouped, terms, folds }: HeldGroup,
+  context: DecodingContext,
+): SubqueryProvider {
+  const depth = context.depth;
+  const unread = [...folds];
+  return (stages) => {
+    if (context.depth > depth) {
+      return SubStreamAgain(grouped, terms, stages, context);
+    }
+    const fold = unread.shift();
+    assert(fold, "A group's mapper reads as many folds as it did before");
+    return FoldedValues(fold, SplitAtDedup(stages)[1], context);
   };
 }
