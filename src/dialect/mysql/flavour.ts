@@ -120,6 +120,8 @@ export interface Flavour {
   boolean(truth: Sql): Sql;
   /** Whether a JSON array holds an element, which a JSON value or a scalar can be. */
   includes(array: Sql, element: Sql): Sql;
+  /** The JSON syntax's `truthy`, which depends on how the engine compares two JSON values. */
+  truthy(value: Sql): Sql;
   /** The JSON syntax's `collect`, which depends on the order the engine's aggregates keep. */
   readonly collect: JsonSyntax["collect"];
   /** The JSON syntax's `collectsDistinct`, which depends on what the engine's aggregates take. */
@@ -234,6 +236,9 @@ const UTC_OFFSET = "+00:00";
  */
 const MAX_TEXT_CHARS = 4294967295;
 
+/** The JavaScript falsy values a JSON value can hold; `NaN` and `undefined` have no spelling. */
+const FALSY = sql`CAST('[null, false, 0, ""]' AS JSON)`;
+
 /** 2^63, the first magnitude a `SIGNED` cannot hold, as a double. */
 const SIGNED_BOUND = sql`9223372036854775808e0`;
 
@@ -307,6 +312,7 @@ export const MYSQL: Flavour = {
   keepsInText: (value) => Number.isSafeInteger(value) && !Object.is(value, -0),
   boolean: (truth) => sql`CAST(${truth} AS JSON)`,
   includes: (array, element) => sql`(${element} MEMBER OF (${array}))`,
+  truthy: (value) => sql`(NOT (${value} MEMBER OF (${FALSY})))`,
   collect: Collect,
   collectsDistinct: false,
   returning: false,

@@ -9,7 +9,13 @@ import { Bind, type Sql, ident, int, join, lit, sql } from "../../statement";
 import { CATALOG } from "./catalog";
 import { ESCAPED_KEYS } from "./escaped-keys";
 import { BINARY_COLLATION, Json } from "./json-text";
-import { CanonicalNumber, JsonEquals, JsonHash, JsonNumber } from "./numbers";
+import {
+  CanonicalNumber,
+  IsNumber,
+  JsonEquals,
+  JsonHash,
+  JsonNumber,
+} from "./numbers";
 
 /**
  * The largest `group_concat_max_len`, 1 GiB. MariaDB builds `JSON_ARRAYAGG` and `JSON_OBJECTAGG` on
@@ -99,6 +105,19 @@ function Includes(array: Sql, element: Sql): Sql {
   const found = sql`EXISTS (SELECT 1 FROM ${elements} WHERE ${JsonEquals(sql`${member}.${value}`, sought)})`;
   const itself = JsonEquals(array, sought);
   return sql`(CASE WHEN ${array} IS NULL OR ${element} IS NULL THEN NULL WHEN JSON_TYPE(${array}) = 'ARRAY' THEN ${found} ELSE ${itself} END)`;
+}
+
+/**
+ * MariaDB keeps every copy of a nested query a statement spells in memory, and {@link JsonEquals}
+ * spells its operands over a hundred times, so a one-row table holds the value. A number has many
+ * spellings of 0, where any other falsy value has one compact text.
+ */
+function Truthy(value: Sql): Sql {
+  const alias = ident("__truth");
+  const column = ident("value");
+  const held = Json(sql`${alias}.${column}`);
+  const truthy = sql`CASE WHEN ${IsNumber(held)} THEN NOT ${JsonEquals(held, lit("0"))} ELSE CAST(JSON_COMPACT(${held}) AS BINARY) NOT IN ('null', 'false', '""') END`;
+  return sql`(SELECT ${truthy} FROM JSON_TABLE(${value}, '$' COLUMNS (${column} JSON PATH '$')) AS ${alias})`;
 }
 
 /**
@@ -355,6 +374,7 @@ const MARIADB: Flavour = {
   boolean: (truth) =>
     sql`(CASE ${truth} WHEN TRUE THEN ${Json(lit("true"))} WHEN FALSE THEN ${Json(lit("false"))} END)`,
   includes: Includes,
+  truthy: Truthy,
   collect: Collect,
   collectsDistinct: true,
   inPlace: {

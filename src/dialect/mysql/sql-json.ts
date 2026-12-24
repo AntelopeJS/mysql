@@ -24,9 +24,6 @@ import { Is, Unquoted } from "./sql-json-kinds";
 const COMMA = sql`, `;
 const EMPTY_OBJECT = sql`JSON_OBJECT()`;
 
-/** The JavaScript falsy values a JSON value can hold; `NaN` and `undefined` have no spelling. */
-const FALSY = lit('[null, false, 0, ""]');
-
 /**
  * A path through keys. The server reads a quoted member as a JSON string, so each key is written
  * as one, with its control characters escaped.
@@ -431,8 +428,7 @@ export function JsonOf(flavour: Flavour): FamilyJson {
     includes: (array, element) => flavour.includes(array, element),
     keyHolds: (key, value) => flavour.includes(key, value),
     indexedElements: (column) => sql`JSON_EXTRACT(${column}, '$')`,
-    truthy: (value) =>
-      sql`(NOT ${flavour.includes(flavour.json(FALSY), value)})`,
+    truthy: (value) => flavour.truthy(value),
     collect: flavour.collect,
     collectsDistinct: flavour.collectsDistinct,
     inPlace: flavour.inPlace,
