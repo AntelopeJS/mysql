@@ -16,6 +16,7 @@ import {
 import {
   Fenced,
   HasFlag,
+  KeyBeside,
   Nested,
   NestedInOrder,
   type NumberedRows,
@@ -84,8 +85,10 @@ export function ReadBack(
  * Reads a relation's rows back through a walk of the array {@link CollectedInPlace} collects them
  * into, where the engine reads no outer column inside a derived table: the walk reads the outer
  * row at any depth. The rows come back as the values they yield, in value mode, numbered in their
- * order and ordered by that number only where they had an order. Rows that are still the table's
- * keep its origin, walked once or again, since every stage that reshapes them drops it.
+ * order and ordered by that number only where they had an order. Rows that had none and lose the key
+ * that settles their ties are collected in its order, so the number is their key from there on. Rows
+ * that are still the table's keep its origin, walked once or again, since every stage that reshapes
+ * them drops it.
  */
 export function Walked(
   relation: Relation,
@@ -96,6 +99,13 @@ export function Walked(
   const origin = relation.origin;
   const ordered = relation.orderBy.length > 0;
   const { single, absent, readsOuterRow } = relation;
+  const key = ordered ? [] : KeyBeside(relation);
+  if (key.length > 0) {
+    relation.orderBy = key.map((column) => ({
+      sql: column,
+      descending: false,
+    }));
+  }
   const collected = CollectedInPlace(
     relation,
     inPlace,
@@ -108,6 +118,9 @@ export function Walked(
   walked.single = single;
   walked.absent = absent;
   walked.readsOuterRow = readsOuterRow;
+  if (key.length > 0) {
+    walked.rowKey = [numbered.rowNumber];
+  }
   if (ordered) {
     walked.orderBy = [{ sql: numbered.rowNumber, descending: false }];
   }
