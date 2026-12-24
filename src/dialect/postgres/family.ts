@@ -1,6 +1,10 @@
 import type { EngineFamily } from "../families";
 import { DescribeConnectFailure } from "./connect-failure";
-import { AssertPoolSettings, type PostgresPoolSettings } from "./options";
+import {
+  AssertPoolSettings,
+  OnDatabase,
+  type PostgresPoolSettings,
+} from "./options";
 
 /** PostgreSQL, through `pg`. */
 export const FAMILY: EngineFamily = {
@@ -12,6 +16,7 @@ export const FAMILY: EngineFamily = {
     cursorBatchSize: 1000,
     changePollIntervalMs: 5000,
   },
+  databases: { kind: "apart", at: OnDatabase },
   assertSettings: (_url, pool: PostgresPoolSettings) =>
     AssertPoolSettings(pool),
   describeConnectFailure: DescribeConnectFailure,

@@ -22,6 +22,7 @@ export const FAMILY: EngineFamily = {
     changePollIntervalMs: 100,
     maxOpenCursors: HalfOfPool,
   },
+  databases: { kind: "together" },
   assertSettings: (_url, pool: MysqlPoolSettings) => AssertPoolSettings(pool),
   describeConnectFailure: DescribeConnectFailure,
   load: () => import("./driver/index.js"),

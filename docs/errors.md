@@ -162,6 +162,8 @@ See [External mode](./external-mode.md).
 | `changes()`                                                                     | `changes() needs the adapter's change log, which {relation} does not have: it is an external relation, and the adapter installs nothing on it`                             |
 | `createInstance` or `destroyInstance`                                           | `The '{stage}' stage manages instances, and an external instance's relations have none: read them through the default instance`                                            |
 
+With `instanceDatabases`, a named instance is a database, and [One database per instance](./instance-databases.md#what-is-refused) lists what is refused there.
+
 `{why}` is `a generated column`, `an identity column GENERATED ALWAYS` on PostgreSQL, or `a {type} column, read-only in this version`, as for `SET` on MySQL and MariaDB or an array on PostgreSQL.
 
 ### External write errors

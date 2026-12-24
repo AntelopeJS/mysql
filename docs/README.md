@@ -6,17 +6,18 @@ If you come from `@antelopejs/postgres` or `@antelopejs/mysql`, start with [the 
 
 ## Pages for every engine
 
-|                                           |                                                                                                              |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| [Storage and schema](./storage.md)        | What a registered schema becomes in the database, the field-type table, and how registration converges       |
-| [Indexes](./indexes.md)                   | How a declared index becomes an index of the database, the key columns behind it, and which queries reach it |
-| [Configuration](./configuration.md)       | Every option `construct` accepts, with its default on each engine                                            |
-| [External mode](./external-mode.md)       | Reading tables the module did not create, in a database it does not own                                      |
-| [Change feeds](./change-feeds.md)         | `changes()`, its ordering guarantee, its retention contract and its blind spots                              |
-| [Behaviour worth knowing](./behaviour.md) | Things that answer rather than throw, where the answer may surprise you                                      |
-| [Errors and refusals](./errors.md)        | Everything the module refuses, with the message it refuses by                                                |
-| [The connection probe](./probe.md)        | Checking a URL and what its account may do, outside the AntelopeJS runtime                                   |
-| [Migration](./migration.md)               | Replacing either older package, and every behaviour that differs afterwards                                  |
+|                                                      |                                                                                                              |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [Storage and schema](./storage.md)                   | What a registered schema becomes in the database, the field-type table, and how registration converges       |
+| [Indexes](./indexes.md)                              | How a declared index becomes an index of the database, the key columns behind it, and which queries reach it |
+| [Configuration](./configuration.md)                  | Every option `construct` accepts, with its default on each engine                                            |
+| [External mode](./external-mode.md)                  | Reading tables the module did not create, in a database it does not own                                      |
+| [One database per instance](./instance-databases.md) | Making each schema instance a database of the server, in external mode                                       |
+| [Change feeds](./change-feeds.md)                    | `changes()`, its ordering guarantee, its retention contract and its blind spots                              |
+| [Behaviour worth knowing](./behaviour.md)            | Things that answer rather than throw, where the answer may surprise you                                      |
+| [Errors and refusals](./errors.md)                   | Everything the module refuses, with the message it refuses by                                                |
+| [The connection probe](./probe.md)                   | Checking a URL and what its account may do, outside the AntelopeJS runtime                                   |
+| [Migration](./migration.md)                          | Replacing either older package, and every behaviour that differs afterwards                                  |
 
 ## Pages that cover only PostgreSQL
 

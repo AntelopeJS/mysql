@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { Logger } from "./logger";
 import type { Sql } from "./statement";
 import { ANY_ENGINE, DIALECTS, type Dialect } from "./dialect";
@@ -181,7 +183,49 @@ export async function Disconnect() {
   await SettleBeforeDisconnect(EndPool);
 }
 
+/** The driver the running statement uses in place of the pool of `url`; see {@link OnDriver}. */
+const elsewhere = new AsyncLocalStorage<Driver>();
+
+/** The driver a statement runs on here, or nothing while no pool is open. */
+function CurrentDriver(): Driver | undefined {
+  return elsewhere.getStore() ?? driver;
+}
+
+/**
+ * Runs `work` so that each statement it runs, and the dialect it is written in, are those of
+ * another database's driver.
+ */
+export function OnDriver<T>(other: Driver, work: () => Promise<T>): Promise<T> {
+  return elsewhere.run(other, work);
+}
+
+/**
+ * Opens a pool on another database of the server of `url`, with the account and the settings of the
+ * configured one. The caller ends it.
+ */
+export async function OpenDatabase(database: string): Promise<Driver> {
+  const options = GetOptions();
+  const { family } = options;
+  const { databases } = family;
+  if (databases?.kind !== "apart") {
+    throw new Error(`${family.name} opens no other database by its URL`);
+  }
+  const target = databases.at(options, database);
+  const client = await family.load();
+  try {
+    return await client.Open(target, family.name);
+  } catch (err) {
+    throw err instanceof Error
+      ? new Error(
+          `database '${database}' could not be opened: ${family.describeConnectFailure(err, target.url)}`,
+          { cause: err },
+        )
+      : err;
+  }
+}
+
 function GetDriver(): Driver {
+  const driver = CurrentDriver();
   if (!driver) {
     throw new Error(
       `${engineName} adapter is not connected: ${connectFailure ?? NOT_CONSTRUCTED}`,
@@ -275,7 +319,7 @@ export async function OnDedicatedConnection<T>(
 
 /** {@link HeldConnection.read} on a pooled connection. */
 export function Read(statement: Sql): Promise<Row[]> {
-  const idle = driver?.idle?.();
+  const idle = CurrentDriver()?.idle?.();
   return idle
     ? idle.read(statement)
     : OnPooled((connection) => connection.read(statement));
@@ -283,7 +327,7 @@ export function Read(statement: Sql): Promise<Row[]> {
 
 /** {@link HeldConnection.write} on a pooled connection. */
 export function Write(statement: Sql): Promise<number> {
-  const idle = driver?.idle?.();
+  const idle = CurrentDriver()?.idle?.();
   return idle
     ? idle.write(statement)
     : OnPooled((connection) => connection.write(statement));

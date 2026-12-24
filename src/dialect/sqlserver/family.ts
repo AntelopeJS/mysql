@@ -12,6 +12,14 @@ export const FAMILY: EngineFamily = {
     cursorBatchSize: 1000,
     changePollIntervalMs: 100,
   },
+  databases: {
+    kind: "apart",
+    at: (options, database) => {
+      const url = new URL(options.url);
+      url.pathname = `/${encodeURIComponent(database)}`;
+      return { ...options, url: url.toString() };
+    },
+  },
   assertSettings: (url, pool: SqlServerPoolSettings) =>
     AssertPoolSettings(url, pool),
   describeConnectFailure: DescribeConnectFailure,
