@@ -2,10 +2,11 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { AcquireConnection, GetDialect } from "../connection";
+import { GetDialect } from "../connection";
 import { Bind, lit, type Sql, sql } from "../statement";
 import { GetTablePlan } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
+import { OpenElsewhere } from "./elsewhere";
 import { OnPostgres, OnSqlServer } from "./native-sql";
 import { IndexesRead, IndexName } from "./plans";
 import { Analyze, Run } from "./tables";
@@ -242,12 +243,13 @@ function TiedIds(listed: readonly Listed[]): string[][] {
   return [...tied.values()];
 }
 
-/** One of MariaDB's counters of a session, once its counters start over and it runs a statement. */
+/** One of MariaDB's counters of a session that holds nothing another test left, once it runs a statement. */
 async function Counted(
   counter: "Handler_tmp_write" | "Handler_read_key" | "Max_memory_used",
   statement: Sql,
 ): Promise<number> {
-  const held = await AcquireConnection();
+  const elsewhere = await OpenElsewhere();
+  const held = await elsewhere.acquire();
   try {
     await held.apply(sql`FLUSH STATUS`);
     await held.read(statement);
@@ -257,6 +259,7 @@ async function Counted(
     return Number(row.get("Value"));
   } finally {
     held.release();
+    await elsewhere.end();
   }
 }
 
