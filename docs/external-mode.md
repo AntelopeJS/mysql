@@ -1,6 +1,6 @@
 ---
 title: External mode
-description: Reference for serving the existing tables of a database that the MySQL module does not own, from registration and values to writes, refusals and the catalog.
+description: Reference for serving the existing tables of a MySQL, MariaDB, PostgreSQL, SQLite or SQL Server database that the module does not own, from registration and values to writes, refusals and the catalog.
 mode: reference
 ---
 
@@ -13,36 +13,40 @@ mode: reference
 }
 ```
 
+The URL's scheme picks the engine, [as in owned mode](./configuration.md#which-engine-the-module-speaks-to).
+
 `url` is required. An external instance without one, or with an empty one, refuses to construct. It does not fall back to the default of the owned mode. Projects usually set it through `envOverrides`, so the credentials stay out of the repository:
 
 ```typescript fragment
-envOverrides: { ERP_DATABASE_URL: "modules.mysql-erp.config.url" },
+envOverrides: { ERP_DATABASE_URL: "modules.sql-erp.config.url" },
 ```
 
 A project that needs both kinds of table runs two instances of this module, one owned and one external. It pins each consumer to one instance through `importOverrides`.
+
+This page names what is specific to MySQL and MariaDB. [PostgreSQL](./external-mode-postgres.md), [SQLite](./sqlite.md#external-mode) and [SQL Server](./sqlserver.md#external-mode) have pages of their own.
 
 ## The schema mirrors the database
 
 Nothing is mapped. The declaration uses the database's own names, verbatim:
 
-- The schema id is the MySQL database: `RegisterSchema("sales")`. This is the one place where a schema id names a database. An owned instance keeps every table in the URL's database.
+- The schema id is the MySQL or MariaDB database, the PostgreSQL or SQL Server schema, or the name of the SQLite file without its extension: `RegisterSchema("sales")`. On MySQL and MariaDB, this is the one place where a schema id names a database. An owned instance there keeps every table in the URL's database.
 - The table id is the table or view: `@RegisterTable("accounts", "sales")`.
 - A field is a column: `@Field("string") declare first_name: string`.
 
-The module quotes names with backticks as they are, and never prefixes or shortens them. Messages name a relation the same way, as in `` `sales`.`accounts` ``.
+The module quotes names as they are, and never prefixes or shortens them. Messages name a relation the same way: `` `sales`.`accounts` `` on MySQL and MariaDB, `"sales"."accounts"` on PostgreSQL.
 
 ## What registration does
 
-Registration reads `information_schema` once per declared table and prepares a `SELECT *` of it without running it. It does nothing else. It runs no DDL, creates no bookkeeping table, installs no trigger, and keeps no change log. A failure here fails the schema's registration, so every query on the schema fails with the same message from startup. These declarations fail:
+Registration reads the engine's catalog once per declared table. On MySQL and MariaDB, it reads `information_schema` and prepares a `SELECT *` of the table without running it. It does nothing else. It runs no DDL, creates no bookkeeping table, installs no trigger, and keeps no change log. A refusal here fails the schema's registration, so every query on the schema fails with the same message from startup. These declarations fail:
 
 - A declared table that does not exist, or that the account cannot see.
 - A table the account may read only some columns of.
 - A declared field whose column does not exist.
-- A declared type that the column cannot be read as, such as `number` over a `VARCHAR`, and a column of a type no field type reads, such as `BLOB` or `GEOMETRY`.
+- A declared type that the column cannot be read as, such as `number` over a `VARCHAR`, and a column of a type no field type reads, such as `BLOB` or `GEOMETRY` on MySQL, or `bytea` on PostgreSQL.
 
-Registration reads privileges as the server works them out for the session. That covers grants made globally, on the database, on the table or on columns, both to the account and to the roles enabled for the session. A role a role holds counts too. A role counts only while it is enabled, so make it a default role of the account (`SET DEFAULT ROLE`). A table is readable when the server would prepare `SELECT *` on it.
+On MySQL and MariaDB, registration reads privileges as the server works them out for the session. That covers grants made globally, on the database, on the table or on columns, both to the account and to the roles enabled for the session. A role a role holds counts too. A role counts only while it is enabled, so make it a default role of the account (`SET DEFAULT ROLE`). A table is readable when the server would prepare `SELECT *` on it. On PostgreSQL, the module reads them with `has_table_privilege`, as [External mode on PostgreSQL](./external-mode-postgres.md#the-account-and-its-grants) describes.
 
-Registration accepts some pairings with a warning, because reading them loses something:
+Registration accepts some pairings with a warning, because reading them loses something. The warning reads `Field '{path}' over {native type} is read lossily: {reason}`. On MySQL and MariaDB, the pairings are these:
 
 | Declared | Column                     | Warning                                                                     |
 | -------- | -------------------------- | --------------------------------------------------------------------------- |
@@ -56,7 +60,7 @@ Registration also accepts, with a warning, a declared index that no index of the
 
 ## Values
 
-The module reads each column as the type that its field declares, the same way whatever the time zone of the server or of the Node.js process:
+The module reads each column as the type that its field declares, the same way whatever the time zone of the server or of the Node.js process. On MySQL and MariaDB, these are the columns each declaration reads:
 
 | Declared                | Columns it reads                                                                                    |
 | ----------------------- | --------------------------------------------------------------------------------------------------- |
@@ -66,21 +70,29 @@ The module reads each column as the type that its field declares, the same way w
 | `date`                  | `TIMESTAMP`, `DATETIME` and `DATE`                                                                  |
 | `object`, `any`, a list | `JSON`                                                                                              |
 
-- `DATETIME` reads as UTC, and `DATE` as midnight UTC.
+Every engine reads values these ways:
+
+- A column without a time zone reads as UTC, and a date as midnight UTC.
+- A 64-bit integer or an exact decimal declared `string` reads as its exact text.
+- Comparisons, `get`, `getAll`, `lookup` and `orderBy` compare the column in its own type, so the database's indexes serve them. A value that is not valid for the column, such as an unknown enum label or a fraction for an integer, matches nothing. It does not fail the query.
+- Sorting follows the column's own order, and an enum sorts in its declared order. A 64-bit integer declared `string` sorts numerically.
+- A text column compares in its own collation, as the column does, and so does each text part of a composite `_id`.
+
+These are specific to MySQL and MariaDB:
+
 - A zero date, `0000-00-00`, or one with a zero month or day, which a server without `NO_ZERO_DATE` may hold, reads as absent on every server version. It satisfies no comparison but `ne`, as an absent value does. `orderBy` sorts the column by its stored value, which keeps the column's index serving the sort. So `0000-00-00` sorts before every real date, while `2024-00-15` sorts between `2023-12-31` and `2024-01-01`, and `2024-05-00` between `2024-04-30` and `2024-05-01`, although each reads as absent. A profile leaves it out of the column's range and months.
-- A `BIGINT` or `DECIMAL` declared `string` reads as its exact text.
-- Comparisons, `get`, `getAll`, `lookup` and `orderBy` compare the column in its own type, so the database's indexes serve them. A value that is not valid for the column, such as an unknown `ENUM` label, a fraction for an integer, or text its character set cannot hold, such as an emoji against a `utf8mb3` or `latin1` column, matches nothing. It does not fail the query.
-- Sorting follows the column's own order. An `ENUM` sorts in its declared order but compares by its label, and a `BIGINT` declared `string` sorts numerically.
-- A text column compares in its own collation, as the column does, and so does each text part of a composite `_id`. One ending in `_ci` ignores case.
+- Text the column's character set cannot hold, such as an emoji against a `utf8mb3` or `latin1` column, matches nothing.
+- An `ENUM` sorts in its declared order but compares by its label.
+- A collation ending in `_ci` ignores case.
 - MySQL has no `uuid` type. A `CHAR(36)` key accepts any 36 characters.
 
 ## `_id`
 
 Every row of a table with a key answers `_id`, the key as a string, beside the key columns under their own names. Declare it as `@Field("string") declare _id: string`.
 
-- With a single-column primary key, `_id` is its value: `"42"`. A date or a time key reads as the server spells it in UTC, such as `"2026-01-01 10:00:00.123456"`.
+- With a single-column primary key, `_id` is its value: `"42"`. A date or a time key reads as the server spells it in UTC, such as `"2026-01-01 10:00:00.123456"` on MySQL and MariaDB.
 - With a composite primary key, `_id` is its parts as a JSON array of strings: `["42", "3"]`. It is read as JSON, so every escape JSON defines is understood in it, such as `\n` for a part that holds a newline. An `_id` that is not such an array names no row.
-- With no primary key but a unique index over `NOT NULL` columns, that index is the key. If several qualify, the one with the fewest columns wins, then the first by name. A prefix index and an invisible index never count. A `FLOAT`, `DOUBLE`, `SET` or `JSON` column is never part of a key.
+- With no primary key but a unique index over `NOT NULL` columns, that index is the key. If several qualify, the one with the fewest columns wins, then the first by name. On MySQL and MariaDB, a prefix index and an invisible index never count, and a `FLOAT`, `DOUBLE`, `SET` or `JSON` column is never part of a key.
 
 The module reads a relation with no key at all without `_id`: a table without a primary key or such an index, and every view. Queries, counts and aggregations work. `get`, `getAll` without an index, and `_id` itself are refused, and declaring `_id` on such a relation fails registration.
 
@@ -90,15 +102,15 @@ The module reads a relation with no key at all without `_id`: a table without a 
 
 - A payload names declared fields only. The module refuses any other key by name, `_internal` included.
 - `_id` and the key columns say which row is written, and the module never assigns them. An `update` whose `_id` names another row writes nothing and answers 0. On `insert`, they are the new row's key.
-- An `AUTO_INCREMENT` key may be left out of an `insert`, and the module answers the key the database generated. It also accepts an explicit value, as MySQL does. A key that only a `DEFAULT` expression such as `UUID()` fills must be given, because nothing answers it back.
-- The database fills generated columns, and the module treats `SET` columns as read-only. `update` and `replace` ignore a value for one of them, so writing back a whole row that you read works. `insert` refuses such a value.
+- A key the database generates may be left out of an `insert`, and the module answers it. It also accepts an explicit value where the database does. On MySQL and MariaDB, only an `AUTO_INCREMENT` key is answered back. A key that only a `DEFAULT` expression such as `UUID()` fills must be given there.
+- The database fills generated columns. On MySQL and MariaDB, the module also treats `SET` columns as read-only. `update` and `replace` ignore a value for such a column, so writing back a whole row that you read works. `insert` refuses such a value.
 - A field that an `insert` leaves out takes the column's `DEFAULT`. A field that `replace` leaves out takes its `DEFAULT` too, or NULL when it has none. `update` clears a field given as `undefined` or `null`.
-- The module checks every value it can against its column's exact type before it writes anything, because MySQL rounds silently where it could refuse: a string too long for `VARCHAR(n)`, a string an `ENUM` would read as a label's position, such as `"1"` or `" 2"`, unless it is a label itself, a fraction or an out-of-range number for an integer, too many integer digits for a `DECIMAL`, a date out of range for its column, and text the column's character set cannot hold, such as an emoji for a `utf8mb3` column or `日本` for a `latin1` one. A value that does not fit refuses the write and names the field. Strict mode refuses the rest, and that error is mapped the same way. That includes a string that names no `ENUM` label, which the column's collation decides: under `utf8mb4_0900_ai_ci`, `"red"` names the label `Réd` and `"id"` the label `ID`.
-- A column keeps its stored value when the written value equals what a read of it answers. A row that you read and write back whole therefore loses nothing that a read could not spell, such as a `BIGINT` beyond 2^53 read as a number, or microseconds. A write that changes nothing changes no row and answers 0. Text compares code point for code point here, whatever the column's collation equates, so writing `"ABC"` over `"Abc"`, `"café"` over `"cafe"` or `"b"` over `"b  "` changes the row. An `ENUM` is the exception, because it stores one of its labels and never the text written. Under a collation that ignores case, writing `"red"` over the label `Red` stores `Red` again, so it changes nothing and answers 0.
-- `insert` answers each new row's `_id` in input order, keys that the database generates included. Each document is one `INSERT`, all in one transaction.
+- The module checks every value it can against its column's exact type before it writes anything. A value that does not fit refuses the write and names the field. On MySQL and MariaDB, the module checks because the server rounds silently where it could refuse: a string too long for `VARCHAR(n)`, a string an `ENUM` would read as a label's position, such as `"1"` or `" 2"`, unless it is a label itself, a fraction or an out-of-range number for an integer, too many integer digits for a `DECIMAL`, a date out of range for its column, and text the column's character set cannot hold, such as an emoji for a `utf8mb3` column or `日本` for a `latin1` one. Strict mode refuses the rest, and that error is mapped the same way. That includes a string that names no `ENUM` label, which the column's collation decides: under `utf8mb4_0900_ai_ci`, `"red"` names the label `Réd` and `"id"` the label `ID`.
+- A column keeps its stored value when the written value equals what a read of it answers. A row that you read and write back whole therefore loses nothing that a read could not spell, such as a 64-bit integer beyond 2^53 read as a number, or microseconds. A write that changes nothing changes no row and answers 0. Text compares code point for code point here, whatever the column's collation equates, so writing `"ABC"` over `"Abc"`, `"café"` over `"cafe"` or `"b"` over `"b  "` changes the row. On MySQL and MariaDB, an `ENUM` is the exception, because it stores one of its labels and never the text written. Under a collation that ignores case, writing `"red"` over the label `Red` stores `Red` again, so it changes nothing and answers 0.
+- `insert` answers each new row's `_id` in input order, keys that the database generates included. On MySQL and MariaDB, each document is one `INSERT`, all in one transaction. On PostgreSQL, all the documents go in one statement.
 - `update` and `delete` run one statement in a transaction of its own, at the session's isolation level, once. A statement that fails after it wrote, such as one through a `merge()` that [MariaDB 11.8 refuses](./mariadb-repeated-keys.md), changes no row on a table whose engine rolls back. On a MyISAM table the rows it wrote stay written.
-- `insert` with a conflict mode locks the row by its key, then updates or inserts it. A clash on another unique index still fails, as `duplicate`.
-- A constraint that the database enforces surfaces as an `ExternalWriteError`. Its `kind` is `invalid`, `missing`, `duplicate`, `reference`, `referenced`, `check` or `forbidden`, and it names the field or the constraint concerned. [Errors and refusals](./errors.md#external-write-errors) lists the errno behind each kind.
+- `insert` with a conflict mode updates the row its key names, or inserts it. On MySQL and MariaDB, it locks the row by its key first. On PostgreSQL, it is one `INSERT … ON CONFLICT` on the key columns. A clash on another unique index still fails, as `duplicate`.
+- A constraint that the database enforces surfaces as an `ExternalWriteError`. Its `kind` is `invalid`, `missing`, `duplicate`, `reference`, `referenced`, `check` or `forbidden`, and it names the field or the constraint concerned. [Errors and refusals](./errors.md#external-write-errors) lists the server error behind each kind.
 
 Triggers, cascades and other writers on the client's side belong to the client. Nothing reports what they change.
 
@@ -109,13 +121,13 @@ Each of these fails with a message that names what was refused:
 - Writes to a relation without a key, and `atomicMutation`.
 - `update` with an expression mapper, such as `update(row => …)`.
 - `changes()`.
-- A named instance, `createInstance` and `destroyInstance`. `listInstances` answers an empty list. External tables have no instances, so the default instance and `CROSS_INSTANCE` both read every row.
+- A named instance, `createInstance` and `destroyInstance`. `listInstances` answers an empty list. External tables have no instances, so the default instance and `CROSS_INSTANCE` both read every row. With [`instanceDatabases`](./instance-databases.md), a named instance is a database of the server.
 
 A read does not refuse a field that the declaration does not name. The field is absent, as on any document that lacks it.
 
 ## The account to connect with
 
-Give the module an account that can read, can write the rows it should, and can do nothing else:
+Give the module an account that can read, can write the rows it should, and can do nothing else. On MySQL and MariaDB:
 
 ```sql
 CREATE USER 'dms_client'@'%' IDENTIFIED BY '…';
@@ -124,7 +136,7 @@ GRANT INSERT, UPDATE, DELETE ON sales.orders TO 'dms_client'@'%';
 GRANT INSERT, UPDATE, DELETE ON sales.customers TO 'dms_client'@'%';
 ```
 
-A write to a table that the account was not granted fails as `forbidden`. The module never needs more. With this account, a module wired by mistake to an owned instance on this URL fails at its first `CREATE` and does not change the client's database. Set `statementTimeoutMs` too, because these are someone else's production tables. It bounds `SELECT` statements only, as MySQL's `max_execution_time` does.
+[External mode on PostgreSQL](./external-mode-postgres.md#the-account-and-its-grants) gives the grants for PostgreSQL, and [SQL Server](./sqlserver.md#the-account-and-its-grants) those for SQL Server. A write to a table that the account was not granted fails as `forbidden`. The module never needs more. With such an account, a module wired by mistake to an owned instance on this URL fails at its first `CREATE` and does not change the client's database. Set `statementTimeoutMs` too, because these are someone else's production tables. On MySQL and MariaDB, it bounds reads only. On PostgreSQL it bounds every statement, and on SQL Server every statement but a cursor.
 
 ## Checking an account before you connect
 
@@ -134,10 +146,10 @@ A write to a table that the account was not granted fails as `forbidden`. The mo
 
 An external instance also implements `@antelopejs/interface-database-catalog`. The catalog describes and profiles the database for a generator: relations, columns, keys, references, row estimates, and aggregates over the data. It answers with this module's own registration rules. A relation that it calls mappable registers, and the declarations that it lists for a column are the ones that registration accepts.
 
-- `Info` answers the engine `mysql`, the URL's database and the user part of `CURRENT_USER()` as the role.
-- A relation's kind is `table`, `partitioned` or `view`. MySQL has no materialized views and no foreign tables.
-- A table's row estimate is `information_schema.TABLES.TABLE_ROWS`, an InnoDB estimate that the server caches. A view's estimate comes from its plan, which needs the `SHOW VIEW` privilege.
-- An `AUTO_INCREMENT` column is reported as an identity generated `by default`.
+- `Info` answers the engine, `mysql`, `mariadb`, `postgresql`, `sqlite` or `sqlserver`, and the URL's database. On MySQL and MariaDB, the role is the user part of `CURRENT_USER()`.
+- On MySQL and MariaDB, a relation's kind is `table`, `partitioned` or `view`. MySQL has no materialized views and no foreign tables.
+- On MySQL and MariaDB, a table's row estimate is `information_schema.TABLES.TABLE_ROWS`, an InnoDB estimate that the server caches. A view's estimate comes from its plan, which needs the `SHOW VIEW` privilege.
+- On MySQL and MariaDB, an `AUTO_INCREMENT` column is reported as an identity generated `by default`.
 - A relation with column-only grants is listed as unmappable, with the reason.
 
 The catalog is a development tool. It answers under `ajs project dev` and `ajs project run`. It refuses under `ajs project start` unless you turn it on:
@@ -154,18 +166,18 @@ An owned instance refuses it.
 
 ### A connection that fails at startup
 
-Wherever the catalog answers, an external instance whose first connection fails still starts. The catalog answers in development unless `catalog.enabled` says otherwise. The instance keeps the failure as the reason it has no connection, and every catalog and database call refuses with `<engine> adapter is not connected: <reason>`. The engine is the one `dialect` names, or `MySQL or MariaDB` under `auto`, since no server has answered `SELECT VERSION()`. The warning logged at startup names it the same way: `could not connect to <engine>; the instance starts without a connection and refuses every call until the project reloads`. A builder can then show the reason and let someone fix the URL, and a typo does not stop the whole project.
+Wherever the catalog answers, an external instance whose first connection fails still starts. The catalog answers in development unless `catalog.enabled` says otherwise. The instance keeps the failure as the reason it has no connection, and every catalog and database call refuses with `<engine> adapter is not connected: <reason>`. The engine is the one `dialect` names. Under `auto`, no server has answered yet, so the engine is `PostgreSQL` for a PostgreSQL URL and `MySQL or MariaDB` for a MySQL or MariaDB one. The warning logged at startup names it the same way: `could not connect to <engine>; the instance starts without a connection and refuses every call until the project reloads`.
 
-The module words the common reasons as a sentence and keeps the driver's code:
+The module words the common reasons as a sentence and keeps the driver's code after it, as in `wrong user or password (28P01)`:
 
-| Code                                     | Reason                                                                                                                                                                                                                                                |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ER_ACCESS_DENIED_ERROR`                 | wrong user or password                                                                                                                                                                                                                                |
-| `ER_BAD_DB_ERROR`                        | the database does not exist                                                                                                                                                                                                                           |
-| `ER_DBACCESS_DENIED_ERROR`               | the user may not use the database, or it does not exist                                                                                                                                                                                               |
-| `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT` | the server is not answering at `host:port`                                                                                                                                                                                                            |
-| `ER_SECURE_TRANSPORT_REQUIRED`           | the server requires SSL                                                                                                                                                                                                                               |
-| `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`       | the server encrypts the password with its RSA public key, which the driver does not fetch over a connection without TLS; set ssl, serverPublicKey with the server's public key in PEM, or allowPublicKeyRetrieval=true, in the url's query or in pool |
+| Code on MySQL and MariaDB                | Code on PostgreSQL                       | Reason                                                                                                                                                                                                                                                |
+| ---------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ER_ACCESS_DENIED_ERROR`                 | `28P01`                                  | wrong user or password                                                                                                                                                                                                                                |
+| `ER_BAD_DB_ERROR`                        | `3D000`                                  | the database does not exist                                                                                                                                                                                                                           |
+| `ER_DBACCESS_DENIED_ERROR`               |                                          | the user may not use the database, or it does not exist                                                                                                                                                                                               |
+| `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT` | `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT` | the server is not answering at `host:port`                                                                                                                                                                                                            |
+| `ER_SECURE_TRANSPORT_REQUIRED`           | `28000`, refused without encryption      | the server requires SSL                                                                                                                                                                                                                               |
+| `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED`       |                                          | the server encrypts the password with its RSA public key, which the driver does not fetch over a connection without TLS; set ssl, serverPublicKey with the server's public key in PEM, or allowPublicKeyRetrieval=true, in the url's query or in pool |
 
 MySQL answers `ER_DBACCESS_DENIED_ERROR` to an account that asks for a database it may not see, whether or not the database exists. Any other failure keeps the driver's message. Nothing retries in place. The instance connects again when the project reloads and constructs it again, for example after its URL changes in `.env`.
 
@@ -176,30 +188,30 @@ Each consumer reaches the catalog through a connection on its own module entry. 
 ```typescript fragment
 "dms": {
     importOverrides: [
-        { interface: "@antelopejs/interface-database-catalog", source: "mysql-erp", id: "erp" },
+        { interface: "@antelopejs/interface-database-catalog", source: "sql-erp", id: "erp" },
     ],
 },
 "dms-database": {
     importOverrides: [
-        { interface: "@antelopejs/interface-database-catalog", source: "mysql-erp", id: "erp" },
+        { interface: "@antelopejs/interface-database-catalog", source: "sql-erp", id: "erp" },
     ],
 },
 ```
 
 **Profiles never write and never wait long.**
 
-- Every profile runs in one `START TRANSACTION READ ONLY` on a connection of its own, whatever the connected account may write, and that connection is closed afterwards. Each measure has a 5 s `max_execution_time` and a 1 s lock wait.
+- Every profile runs in one read-only transaction, whatever the connected account may write. Each measure has a 5 s statement timeout and a 1 s lock wait. On MySQL and MariaDB, the transaction is a `START TRANSACTION READ ONLY` on a connection that is closed afterwards.
 - A measure that times out answers `{ status: "timeout" }`, and the rest of the profile stands.
-- MySQL has no block sampling. A table estimated above one million rows keeps the rows whose key's `CRC32` falls in one bucket of as many as it takes to read about 100,000, the same rows every time. A table without a key keeps a seeded random share. Either way the server still scans the table, within the measure's timeout. A view above that size is read up to its first 100,000 rows.
+- On MySQL and MariaDB, which have no block sampling, a table estimated above one million rows keeps the rows whose key's `CRC32` falls in one bucket of as many as it takes to read about 100,000, the same rows every time. A table without a key keeps a seeded random share. Either way the server still scans the table, within the measure's timeout. On every engine, a view above that size is read up to its first 100,000 rows.
 - Calls run one at a time.
 
 **Profiles answer aggregates, not rows.**
 
 - Text columns answer no minimum or maximum.
 - A profile names a value only as a category of a column with at most 25 distinct values, and only if the value is counted at least 5 times.
-- The range of an enum or integer column ends at the smallest and largest values counted at least 5 times, counted as stored. When no value is, the range answers `{ status: "error", code: "empty" }`. Decimal, floating-point and date columns answer their true minimum and maximum.
+- The range of an enum or integer column ends at the smallest and largest values counted at least 5 times. On MySQL and MariaDB, they are counted as stored. When no value is, the range answers `{ status: "error", code: "empty" }`. Decimal, floating-point and date columns answer their true minimum and maximum.
 
 **A sample of rows is for a person.** `SampleRows` is the one catalog function that answers row values. They are for a person to look at, never for a generator or a model.
 
 - It answers at most 20 rows, every value as text cut at 200 characters, and a binary value as its length.
-- It reads in the same `READ ONLY` transaction and with the same timeouts as a profile, and samples a relation above one million rows the same way.
+- It reads in the same read-only transaction and with the same timeouts as a profile, and samples a relation above one million rows the same way.

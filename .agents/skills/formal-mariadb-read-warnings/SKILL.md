@@ -1,6 +1,6 @@
 ---
 name: formal-mariadb-read-warnings
-description: Interleaving check, with fast-check over a fake MariaDB 11.8, that a read of @antelopejs/mysql (a plain read, a write, a cursor of one or more batches, a feed poll) never hands its caller a row MariaDB nulled for a document nested past its limit or cut at max_allowed_packet, and leaves no warning on the connection for its next statement (src/warnings.ts, the Read and Write of src/connection.ts, src/implementations/database/row-stream.ts, src/dialect/mysql/checked-rows.ts, the warnings syntax of src/dialect/mysql/capture.ts and the session pin of src/dialect/mariadb/index.ts). Use when a change touches any of those files or the way a read learns its statement's warnings, or needs proof that a MariaDB read never answers a wrong row.
+description: Interleaving check, with fast-check over a fake MariaDB 11.8, that a read of @antelopejs/sql (a plain read, a write, a cursor of one or more batches, a feed poll) never hands its caller a row MariaDB nulled for a document nested past its limit or cut at max_allowed_packet, and leaves no warning on the connection for its next statement (src/dialect/mysql/driver/connection.ts, src/dialect/mysql/driver/row-stream.ts, src/dialect/mysql/driver/warnings.ts, src/dialect/mysql/checked-rows.ts, the warnings syntax of src/dialect/mysql/capture.ts and the session pin of src/dialect/mariadb/index.ts). Use when a change touches any of those files or the way a read learns its statement's warnings, or needs proof that a MariaDB read never answers a wrong row.
 ---
 
 # Formal check: MariaDB reads never hand over a cut value
@@ -11,7 +11,7 @@ MariaDB 11.8 answers SQL NULL, with warning 4040 listed beside it, where a JSON 
 
 **The harm.** A break hands an order, a payment or an audit row over as `null` or short, or fails an unrelated later read with an old read's warning, and nothing in the answer says so.
 
-The check runs the real `Read`, `Write` and `OpenRowStream` of `src/`, compiled with this folder, over `driver.ts`, a `mysql2` pool of sessions of `engine.ts`, a model of the server. `driver.ts` replaces the one export `createPool` of `mysql2/promise` and hands the code a connection that is an instance of the callback driver's `PoolConnection`, so a cursor streams from it as it streams from the driver's. A statement the engine does not know stops the check with exit 2, so an edit to the SQL cannot pass unread.
+The check runs the real `Read`, `Write` and `OpenStream` of `src/`, compiled with this folder, over `driver.ts`, a `mysql2` pool of sessions of `engine.ts`, a model of the server. `driver.ts` replaces the one export `createPool` of `mysql2/promise` and hands the code a connection that is an instance of the callback driver's `PoolConnection`, so a cursor streams from it as it streams from the driver's. A statement the engine does not know stops the check with exit 2, so an edit to the SQL cannot pass unread.
 
 - `check.mjs` compiles this folder and the `src/` it imports into a scratch folder with the repository's `tsc`, runs `check.ts` there and deletes the folder. It copies no code of `src/`, so it has nothing to keep in step.
 - `check.ts` draws scenarios with a fixed seed and runs each once with no writer, then once per placement of its writers among the engine's statements: a writer commits before the n-th statement the engine runs, for every n. The pinned scenarios, one per fix of the escape chain, run beside the drawn ones.
@@ -20,7 +20,7 @@ The check runs the real `Read`, `Write` and `OpenRowStream` of `src/`, compiled 
 
 ## Run it
 
-From the repository root, with Node 22 or 24 and `pnpm install` done:
+From the repository root, with Node 24 and `pnpm install` done:
 
 ```sh
 node .agents/skills/formal-mariadb-read-warnings/check.mjs          # CI bounds, prints failures only
@@ -58,7 +58,7 @@ node .agents/skills/formal-mariadb-read-warnings/check.mjs --trace  # the pinned
 
 `BROKEN <rule>` or `finding <rule>` prints the scenario as JSON, the placement of its writers, one line per statement the engine ran (the session, the statement, what it answered and how many warnings it has raised), what each operation handed back, then `=>` lines naming what broke. The trace of the shortest counterexample is printed. Then decide whether the code or the model is wrong:
 
-1. Find the statement after which the run leaves the property: a row handed over before the failure, a warning left listed, a failure for a warning no read fails on. Find the function of `src/` that issued it: `ReadFailingTooDeep` and `WriteOn` in `connection.ts`, `WarnedFailure`, `CutBehind`, `CheckedBehind` and `Listed` in `warnings.ts`, `Settle` and `Take` in `row-stream.ts`.
+1. Find the statement after which the run leaves the property: a row handed over before the failure, a warning left listed, a failure for a warning no read fails on. Find the function of `src/` that issued it: `ReadRows` and the `write` of `MysqlConnection` in `connection.ts`, `WarnedFailure`, `CutBehind`, `CheckedBehind` and `Listed` in `warnings.ts`, `Settle` and `Take` in `row-stream.ts`.
 2. Ask whether MariaDB 11.8 would answer that statement as the trace says, in that state. "What the model assumes" lists each answer the engine gives and that each was read off a real server; replay the trace on `mariadb:11.8` when in doubt. If the server would answer otherwise, the model is wrong: fix `engine.ts` and rerun every row of "Confirm the check can fail".
 3. Ask whether the scenario could happen: another session commits between any two statements, and a connection goes back to the pool with the warnings it holds.
 4. Otherwise the code breaks the property. Report it with the trace, and do not weaken a rule or the model to make it pass. To record it as a known finding, add the rule to `FINDINGS` in `check.ts` and describe it under Findings.
@@ -69,9 +69,10 @@ What the check covers, at the sync commit:
 
 | File | What runs | Functions |
 | --- | --- | --- |
-| `src/connection.ts` | the real code | `Read`, `Write`, `ReadFailingTooDeep`, `WriteOn`, `AcquireConnection`, `AcquireUncapped`, `ReleaseCapped`, `Discard`, `Connect` |
-| `src/warnings.ts` | the real code | `WarnedFailure`, `CutBehind`, `CheckedBehind`, `Listed` |
-| `src/implementations/database/row-stream.ts` | the real code | `OpenRowStream` and its `Settle`, `Take`, `Snapshotted`, `Ended`, `close` |
+| `src/connection.ts` | the real code | `Read`, `Write`, `AcquireConnection`, `Connect` |
+| `src/dialect/mysql/driver/index.ts`, `src/dialect/mysql/driver/connection.ts` | the real code | `Open`, `Pin`, `ReadRows`, and the `read`, `write` and `stream` of `MysqlConnection` |
+| `src/dialect/mysql/driver/warnings.ts` | the real code | `WarnedFailure`, `CutBehind`, `CheckedBehind`, `Listed` |
+| `src/dialect/mysql/driver/row-stream.ts` | the real code | `OpenRowStream` and its `Settle`, `Take`, `Snapshotted`, `Ended`, `close` |
 | `src/dialect/mysql/checked-rows.ts` | the real code | `CheckedRows`, `CheckFailed` |
 | `src/dialect/mysql/capture.ts` | the real code, through `GetDialect()` | the `warnings` syntax, `tooDeep`, `cutAggregate` |
 | `src/dialect/mariadb/index.ts` | the real code | the session pin the first statement of every connection runs, which sets `max_error_count` |
@@ -92,7 +93,7 @@ Left out:
 
 - MySQL 8.4 and 9.7, which fail a too-deep statement themselves, and MariaDB 12.3, whose nesting limit is higher; the model has MariaDB 11.8's, the lower one that holds on both.
 - Lost connections, `statementTimeoutMs`, the sort-buffer retry of `Out of sort memory`, and a cursor closed before it was read: `row-stream-close.test.ts`, `cursors-timeout.test.ts` and the sort-buffer tests cover them.
-- `cursors.ts`'s batching and idle timeout, which sit above `OpenRowStream`: the scenarios drive `OpenRowStream` and its `next` directly.
+- `cursors.ts`'s batching and idle timeout, which sit above `OpenStream`: the scenarios drive `OpenStream` and its `next` directly.
 - A write committed while a result streams, which no statement of the model can see, and more than one open cursor.
 - The compiler's SQL, and the real size of a document: the model's documents are descriptors, and `max_allowed_packet` is 1,000 of them.
 
@@ -116,7 +117,7 @@ Each row was run under the CI bounds, in a scratch worktree of the commit named,
 | The session pin drops `max_error_count` (mariadb/index.ts) | `BROKEN HandsOverTheReferenceRows`, `BROKEN FailsOnlyOnALimit` |
 | `CheckedRows` leaves every statement unchecked (checked-rows.ts) | `BROKEN HandsOverTheReferenceRows` |
 | `WarnedFailure` lists no warning (warnings.ts) | `BROKEN HandsOverTheReferenceRows`, `BROKEN WriteStoresNoCutValue` |
-| `WriteOn` skips its warning check (connection.ts) | `BROKEN NextStatementAnswers`, `BROKEN WriteStoresNoCutValue` |
+| `write` skips its warning check (connection.ts) | `BROKEN NextStatementAnswers`, `BROKEN WriteStoresNoCutValue` |
 | `CheckedBehind` tolerates one warning too many (warnings.ts, `raised` for `raised - 1`) | `BROKEN FailsOnlyOnALimit` |
 
 Each `BROKEN` run exited 1. The rules a run reports depend on the first scenario that breaks one, so a row lists what the check reached.

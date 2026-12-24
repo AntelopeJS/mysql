@@ -2,11 +2,12 @@ import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { Dialect } from "../../dialect";
-import type { Sql } from "../../statement";
+import { Identity, type Sql } from "../../statement";
 import type { Compiled } from "./sql";
 import type { Relation } from "./relation";
 import type { RowSource } from "./row-source";
 import type { OriginResolver } from "./selection";
+import { Assert } from "./guards";
 
 /**
  * The key a lambda parameter is bound under. A `func` rebuilt from JSON may carry an id of any
@@ -128,7 +129,12 @@ export class DecodingContext {
   private readonly open: OpenSubquery[] = [];
   /** Fragments built while the subquery they are in read no parameter bound outside it. */
   private readonly outerFree = new WeakSet<Sql>();
+  /** The objects, by their text, whose merged row a nested query read a merged field of. */
+  private readonly mergedInside = new Set<string>();
   private aliasCounter = 0;
+  private undefinedAs?: Compiled;
+  /** What the whole statement ends with, which no query nested in it may. */
+  public ending?: Sql;
 
   /**
    * @param compilers The nested compilations this statement's layers reach back for.
@@ -154,6 +160,28 @@ export class DecodingContext {
 
   public nextAlias(): string {
     return `${ALIAS_PREFIX}${this.aliasCounter++}`;
+  }
+
+  /** Builds part of the statement; where that answers nothing, the next build takes the same aliases. */
+  public attempt<T>(build: () => T | undefined): T | undefined {
+    const first = this.aliasCounter;
+    const built = build();
+    if (built === undefined) {
+      this.aliasCounter = first;
+    }
+    return built;
+  }
+
+  /** Records a read of what a `merge` laid over the object `over`, where a nested query makes it. */
+  public readMerged(over: Sql): void {
+    if (this.open.length > 0) {
+      this.mergedInside.add(Identity(over));
+    }
+  }
+
+  /** Whether {@link DecodingContext.readMerged} saw a nested query read what was laid over `over`. */
+  public readsMergedInside(over: Sql): boolean {
+    return this.mergedInside.size > 0 && this.mergedInside.has(Identity(over));
   }
 
   /**
@@ -185,7 +213,7 @@ export class DecodingContext {
   public arg(id: ParameterId): ArgumentBinding {
     const key = String(id);
     const binding = this.bindings.get(key);
-    assert(binding, `Unbound lambda parameter ${id}`);
+    Assert(binding, () => `Unbound lambda parameter ${id}`);
     const depth = this.bindingDepths.get(key) ?? 0;
     for (const subquery of this.open.slice(depth)) {
       subquery.reads++;
@@ -253,6 +281,21 @@ export class DecodingContext {
       elementMap: this.elementMapDepth > group.elementMaps,
       window: this.windowDepth > group.windows,
     };
+  }
+
+  /** What a document builds a member set to `undefined` as, or nothing when it leaves it out. */
+  public get undefinedMember(): Compiled | undefined {
+    return this.undefinedAs;
+  }
+
+  /** Runs a compilation whose documents build a member set to `undefined` as the given value. */
+  public withUndefinedAs<T>(value: Compiled, compile: () => T): T {
+    this.undefinedAs = value;
+    try {
+      return compile();
+    } finally {
+      this.undefinedAs = undefined;
+    }
   }
 
   /** Builds a fold of the rows of the group whose key {@link DecodingContext.groupKey} bound. */

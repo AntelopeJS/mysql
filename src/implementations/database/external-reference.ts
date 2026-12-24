@@ -44,7 +44,7 @@ async function KeyOfSide(side: Side): Promise<readonly string[]> {
 function Equality(from: Side, to: Side): Sql {
   const left = QualifiedColumn("t", to.column.name);
   const right = QualifiedColumn("f", from.column.name);
-  if (from.column.native === to.column.native) {
+  if (from.column.compared === to.column.compared) {
     return sql`${left} = ${right}`;
   }
   const scalar = GetDialect().sql.scalar;
@@ -69,8 +69,9 @@ export async function CheckColumnReference(
   const targetKey = await KeyOfSide(to);
   const targetIsKey = targetKey.length === 1 && targetKey[0] === to.column.name;
   const found = sql`EXISTS (SELECT 1 FROM ${RelationTable(to.row)} AS t WHERE ${Equality(from, to)})`;
-  const statement = sql`SELECT COUNT(*) AS checked, SUM(CASE WHEN ${found} THEN 1 ELSE 0 END) AS found
+  const checks = sql`SELECT CASE WHEN ${found} THEN 1 ELSE 0 END AS found
     FROM ${source.from} WHERE ${QualifiedColumn("f", from.column.name)} IS NOT NULL`;
+  const statement = sql`SELECT COUNT(*) AS checked, SUM(c.found) AS found FROM (${checks}) AS c`;
   return WithMeasures(async (session) =>
     FirstRow(await session.measure(statement), (row) => {
       const checked = NumberOf(row, "checked") ?? 0;

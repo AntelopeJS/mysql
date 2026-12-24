@@ -4,13 +4,21 @@ import {
   type Schema,
 } from "@antelopejs/interface-database/schema";
 
-import { ident, param, sql } from "../statement";
+import { type Sql, ident, sql } from "../statement";
+import { NativeSql, OnMysql, PerFamily, Quoted } from "../test/native-sql";
 import { Native, NativeCount, RegisterSales, type SalesTables } from "./sales";
 
 const PARIS = "Europe/Paris";
 
-/** Paris's offset from UTC before the end of March, which the native query spells as an offset. */
-const PARIS_IN_MARCH = "+01:00";
+/** The day in Paris, before the end of March, of a naive moment read as UTC: `YYYYMMDD`. */
+function ParisDay(moment: Sql): Sql {
+  return PerFamily({
+    mysql: sql`DATE_FORMAT(CONVERT_TZ(${moment}, '+00:00', '+01:00'), '%Y%m%d')`,
+    postgres: sql`to_char(${moment} + interval '1 hour', 'YYYYMMDD')`,
+    sqlite: sql`strftime('%Y%m%d', ${moment}, '+1 hour')`,
+    sqlserver: sql`CONVERT(nvarchar(8), DATEADD(hour, 1, ${moment}), 112)`,
+  });
+}
 
 let sales: Schema<SalesTables>;
 
@@ -44,9 +52,10 @@ describe("listing an external relation as a TableView does", function () {
       .slice(0, 5)
       .pluck("_internal", "_id", "name", "status")
       .run();
+    const { text, matches, first } = NativeSql();
     const expected = await Native(
-      sql`SELECT CAST(id AS CHAR) AS _id, name, CAST(status AS CHAR) AS status FROM sales.accounts
-       WHERE status = 'active' AND name REGEXP '(?i)acct 1' ORDER BY name DESC LIMIT 5`,
+      sql`SELECT ${text(sql`id`)} AS _id, name, ${text(sql`status`)} AS status FROM sales.accounts
+       WHERE status = 'active' AND ${matches(sql`name`, "acct 1")} ORDER BY name DESC ${first(5)}`,
     );
     expect(rows).to.deep.equal(expected);
   });
@@ -59,7 +68,7 @@ describe("listing an external relation as a TableView does", function () {
       .run();
     expect(total).to.equal(
       await NativeCount(
-        sql`SELECT COUNT(*) FROM sales.accounts WHERE status = 'active' AND name REGEXP '(?i)acct 1'`,
+        sql`SELECT COUNT(*) FROM sales.accounts WHERE status = 'active' AND ${NativeSql().matches(sql`name`, "acct 1")}`,
       ),
     );
   });
@@ -96,26 +105,28 @@ describe("listing an external relation as a TableView does", function () {
         )
         .count()
         .run();
-      const native = sql`CAST(${ident(column)} AS DATETIME(6))`;
+      const { naive, midnight, nextMidnight } = NativeSql();
+      const native = naive(ident(column));
       expect(total).to.equal(
         await NativeCount(
           sql`SELECT COUNT(*) FROM ${ident("sales")}.${ident(table)}
-           WHERE ${native} >= CAST(${param(day)} AS DATETIME(6)) AND ${native} < DATE_ADD(${param(day)}, INTERVAL 1 DAY)`,
+           WHERE ${native} >= ${midnight(day)} AND ${native} < ${nextMidnight(day)}`,
         ),
       );
       expect(total).to.be.greaterThan(0);
     });
   }
 
-  it("answers false for match on a date column, rather than matching its ISO rendering", async () => {
+  it("matches a date column by its ISO rendering on every engine but MySQL and MariaDB", async () => {
     const total = await Accounts()
       .filter((row) => row.key("created_at").match("(?i)2026-01-02T0"))
       .count()
       .run();
-    expect(total).to.equal(0);
+    expect(total).to.equal(OnMysql() ? 0 : 10);
   });
 
-  it("searches enum and uuid-shaped columns through their text", async () => {
+  it("searches enum and uuid columns through their text", async () => {
+    const { text, matches } = NativeSql();
     const total = await Accounts()
       .filter((row) =>
         row
@@ -127,7 +138,7 @@ describe("listing an external relation as a TableView does", function () {
       .run();
     expect(total).to.equal(
       await NativeCount(
-        sql`SELECT COUNT(*) FROM sales.accounts WHERE CAST(status AS CHAR) REGEXP '(?i)churn' OR external_ref REGEXP '(?i)^0'`,
+        sql`SELECT COUNT(*) FROM sales.accounts WHERE ${matches(text(sql`status`), "churn")} OR ${matches(text(sql`external_ref`), "^0")}`,
       ),
     );
   });
@@ -187,12 +198,14 @@ describe("reading an external row by key", function () {
 
   it("answers getAll by _id with the rows whose key matches, and nothing for a key that cannot", async () => {
     const [known] = await Native(
-      sql`SELECT contact_id AS id FROM sales.contacts ORDER BY first_name LIMIT 1`,
+      sql`SELECT ${NativeSql().text(sql`contact_id`)} AS id FROM sales.contacts ORDER BY first_name ${NativeSql().first(1)}`,
     );
     const rows = await Contacts()
       .getAll([String(known.id), "not-a-uuid"], "_id")
       .run();
-    expect(rows.map((row) => row._id)).to.deep.equal([known.id]);
+    expect(rows.map((row) => row._id)).to.deep.equal([
+      String(known.id).toLowerCase(),
+    ]);
   });
 });
 
@@ -210,8 +223,8 @@ describe("reading across external relations", function () {
       .pluck("first_name", "account_id")
       .run();
     const expected = await Native(
-      sql`SELECT c.first_name, CAST(a.id AS CHAR) AS id, a.name FROM sales.contacts c
-       JOIN sales.accounts a ON a.id = c.account_id ORDER BY c.first_name LIMIT 3`,
+      sql`SELECT c.first_name, ${NativeSql().text(sql`a.id`)} AS id, a.name FROM sales.contacts c
+       JOIN sales.accounts a ON a.id = c.account_id ORDER BY c.first_name ${NativeSql().first(3)}`,
     );
     expect(rows).to.deep.equal(
       expected.map((row) => ({
@@ -221,7 +234,7 @@ describe("reading across external relations", function () {
     );
   });
 
-  it("buckets a builder series by day in Europe/Paris over a naive DATETIME read as UTC", async () => {
+  it("buckets a builder series by day in Europe/Paris over a naive moment read as UTC", async () => {
     const series = await Contacts()
       .filter((row) =>
         row.key("created_at").ge(new Date("2026-03-01T00:00:00Z")),
@@ -240,8 +253,8 @@ describe("reading across external relations", function () {
       .slice(0, 3)
       .run();
     const expected = await Native(
-      sql`SELECT DATE_FORMAT(CONVERT_TZ(created_at, '+00:00', ${param(PARIS_IN_MARCH)}), '%Y%m%d') AS x, COUNT(*) AS y
-       FROM sales.contacts GROUP BY 1 ORDER BY 1 LIMIT 3`,
+      sql`SELECT ${ParisDay(sql`created_at`)} AS x, COUNT(*) AS y
+       FROM sales.contacts GROUP BY ${ParisDay(sql`created_at`)} ORDER BY 1 ${NativeSql().first(3)}`,
     );
     expect(series).to.deep.equal(
       expected.map((bucket) => ({ x: Number(bucket.x), y: Number(bucket.y) })),
@@ -346,7 +359,7 @@ describe("instances over an external relation", function () {
       refusal = err;
     }
     expect(refusal?.message)
-      .to.contain("`sales`.`accounts`")
+      .to.contain(Quoted("sales", "accounts"))
       .and.to.contain("tenant-1");
   });
 });

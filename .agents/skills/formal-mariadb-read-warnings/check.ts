@@ -1,9 +1,9 @@
 import { parseArgs } from "node:util";
 import fc from "fast-check";
 
-import { Connect, Disconnect, AcquireConnection, GetDialect, Read, Write } from "../../../src/connection";
+import { Connect, Disconnect, AcquireConnection, GetDialect, Read, type Row, Write } from "../../../src/connection";
 import { IsNumber, IsString } from "../../../src/implementations/database/guards";
-import { OpenRowStream } from "../../../src/implementations/database/row-stream";
+import { OpenStream } from "../../../src/implementations/database/cursors";
 import { ident, lit, type Sql, sql } from "../../../src/statement";
 import { installDriver } from "./driver";
 import { type Cell, type DocRow, MariaDb, ModelError, type Out, type Payload, tagOf } from "./engine";
@@ -12,7 +12,7 @@ import { type Mutation, type Op, type Outcome, RULES, type Run, type Scenario, s
 /**
  * Checks that a MariaDB read never hands its caller a row the engine cut or nulled, and leaves no
  * warning behind on its connection (see SKILL.md). Drives the real `Read`, `Write` and
- * `OpenRowStream` of `src/`, compiled with this folder by `check.mjs`, over the fake driver and
+ * `OpenStream` of `src/`, compiled with this folder by `check.mjs`, over the fake driver and
  * MariaDB of `driver.ts` and `engine.ts`. fast-check draws the scenarios, and each one runs once
  * with no writer and then once per position of its writers among the engine's statements. Exits 0
  * when every rule matches the record in SKILL.md, 1 when a rule changed, and 2 when the check could
@@ -55,9 +55,9 @@ function withinHang<T>(work: Promise<T>): Promise<T | "hung"> {
   return Promise.race([work, hung]).finally(() => clearTimeout(timer));
 }
 
-function asOut(row: ReadonlyMap<string, unknown>): Out {
+function asOut(row: Row): Out {
   const out: Record<string, Cell> = {};
-  for (const [column, value] of row) {
+  for (const [column, value] of row.entries()) {
     if (!IsString(value) && !IsNumber(value) && value !== null) {
       throw new ModelError(`column ${column} arrived as a cell the engine never answers`);
     }
@@ -74,7 +74,7 @@ async function readOp(op: Extract<Op, { kind: "read" }>): Promise<Pick<Outcome, 
     if (op.isHeld) {
       const held = await AcquireConnection();
       try {
-        return { delivered: (await Read(statement, held)).map(asOut), error: undefined, isExhausted: true };
+        return { delivered: (await held.read(statement)).map(asOut), error: undefined, isExhausted: true };
       } finally {
         held.release();
       }
@@ -89,7 +89,7 @@ async function cursorOp(op: Extract<Op, { kind: "cursor" }>): Promise<Pick<Outco
   const delivered: Out[] = [];
   let error: Error | undefined;
   let isExhausted = false;
-  const source = await OpenRowStream(statementOf(op.payload), op.batch);
+  const source = await OpenStream(statementOf(op.payload), op.batch);
   try {
     for (let call = 0; call < op.calls && !isExhausted; call += 1) {
       const batch = await source.next(op.batch);
@@ -111,7 +111,7 @@ async function writeOp(op: Extract<Op, { kind: "write" }>): Promise<{ error: Err
     if (op.isHeld) {
       const held = await AcquireConnection();
       try {
-        return { error: undefined, affected: await Write(statement, held) };
+        return { error: undefined, affected: await held.write(statement) };
       } finally {
         held.release();
       }
@@ -127,7 +127,7 @@ async function nextStatement(limit: number): Promise<string | undefined> {
   const held = await Promise.all(Array.from({ length: limit }, () => AcquireConnection()));
   try {
     for (const connection of held) {
-      const answered = await Read(TABLELESS, connection).then(
+      const answered = await connection.read(TABLELESS).then(
         (rows) => rows.map(asOut),
         (error: unknown) => (error instanceof Error ? error : NOT_AN_ERROR),
       );

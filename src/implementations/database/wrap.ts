@@ -1,3 +1,5 @@
+import type { QueryStage } from "@antelopejs/interface-database/common";
+
 import type { InPlaceSyntax } from "../../dialect/sql-in-place-types";
 import { type Sql, sql } from "../../statement";
 import { Cast } from "./coerce";
@@ -12,7 +14,9 @@ import {
   ValueRelation,
 } from "./relation";
 import {
+  Fenced,
   HasFlag,
+  KeyBeside,
   Nested,
   NestedInOrder,
   type NumberedRows,
@@ -20,6 +24,7 @@ import {
   type RelationFlag,
   Render,
 } from "./render";
+import { RowsReadBy } from "./row-window";
 import type { Compiled } from "./sql";
 import { ArrayOf, OPAQUE, type SqlType } from "./types";
 
@@ -61,7 +66,7 @@ export function CollectedInPlace(
 }
 
 /** The elements of a JSON array as a value-mode relation, numbered in the array's order. */
-function ReadBack(
+export function ReadBack(
   array: Sql,
   type: SqlType,
   context: DecodingContext,
@@ -80,8 +85,10 @@ function ReadBack(
  * Reads a relation's rows back through a walk of the array {@link CollectedInPlace} collects them
  * into, where the engine reads no outer column inside a derived table: the walk reads the outer
  * row at any depth. The rows come back as the values they yield, in value mode, numbered in their
- * order and ordered by that number only where they had an order. Rows that are still the table's
- * keep its origin, walked once or again, since every stage that reshapes them drops it.
+ * order and ordered by that number only where they had an order. Rows that had none and lose the key
+ * that settles their ties are collected in its order, so the number is their key from there on. Rows
+ * that are still the table's keep its origin, walked once or again, since every stage that reshapes
+ * them drops it.
  */
 export function Walked(
   relation: Relation,
@@ -92,6 +99,13 @@ export function Walked(
   const origin = relation.origin;
   const ordered = relation.orderBy.length > 0;
   const { single, absent, readsOuterRow } = relation;
+  const key = ordered ? [] : KeyBeside(relation);
+  if (key.length > 0) {
+    relation.orderBy = key.map((column) => ({
+      sql: column,
+      descending: false,
+    }));
+  }
   const collected = CollectedInPlace(
     relation,
     inPlace,
@@ -104,6 +118,9 @@ export function Walked(
   walked.single = single;
   walked.absent = absent;
   walked.readsOuterRow = readsOuterRow;
+  if (key.length > 0) {
+    walked.rowKey = [numbered.rowNumber];
+  }
   if (ordered) {
     walked.orderBy = [{ sql: numbered.rowNumber, descending: false }];
   }
@@ -155,12 +172,14 @@ export function InPlaceFor(
  *
  * A stage blocked by `ordered`, such as `group` or `distinct`, drops the order ahead of it. Every
  * other stage keeps it across the wrap, since a derived table's own `ORDER BY` orders nothing the
- * statement around it reads.
+ * statement around it reads. A computed projection is {@link Fenced}, for a stage that answers one
+ * row per row by the rows its `later` stages read.
  */
 export function Prepare(
   relation: Relation,
   blockedBy: readonly RelationFlag[],
   context: DecodingContext,
+  later?: readonly QueryStage[],
 ): Relation {
   if (!HasFlag(relation, blockedBy)) {
     return relation;
@@ -175,7 +194,13 @@ export function Prepare(
       ? Walked(bounded, inPlace, context).relation
       : bounded;
   }
+  const { projection } = relation;
+  const read = Fenced(
+    relation,
+    projection ? [projection] : [],
+    later && RowsReadBy(later),
+  );
   return blockedBy.includes("ordered")
-    ? Nested(relation, context)
-    : NestedInOrder(relation, context);
+    ? Nested(read, context)
+    : NestedInOrder(read, context);
 }

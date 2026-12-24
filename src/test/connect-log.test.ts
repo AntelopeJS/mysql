@@ -1,17 +1,11 @@
 import { expect } from "chai";
 
-import { sql } from "../statement";
-import { Read } from "../connection";
 import { RegisterElsewhere } from "./elsewhere";
+import { ServerEngine } from "./native-sql";
 
 const SCHEMA_ID = "connect-log";
 
 const CONNECTION_LINE = /^(dis)?connected (to|from) /;
-
-async function ServerEngine(): Promise<string> {
-  const [row] = await Read(sql`SELECT VERSION() AS version`);
-  return /mariadb/i.test(String(row.get("version"))) ? "MariaDB" : "MySQL";
-}
 
 describe("the connection log", function () {
   this.timeout(60_000);

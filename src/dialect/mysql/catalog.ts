@@ -45,6 +45,7 @@ function ParseIndexes(rows: readonly Row[]): ObservedIndex[] {
       unique: Number(row.get("non_unique")) === 0,
       comment: Text(row, "comment"),
       columns: [part],
+      valid: true,
     });
   }
   return [...byName.values()];
@@ -55,13 +56,13 @@ const COLUMN = ident("c");
 export function CatalogOf(flavour: Flavour): CatalogSyntax {
   return {
     readDatabase: () => sql`SELECT DATABASE() AS name`,
-    readTable: (table) =>
+    readTable: ({ table }) =>
       sql`SELECT TABLE_TYPE AS kind, TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${param(table)}`,
-    readColumns: (table) =>
+    readColumns: ({ table }) =>
       sql`SELECT ${COLUMN}.COLUMN_NAME AS name, ${flavour.catalogType(COLUMN, table)} AS type, ${COLUMN}.EXTRA AS extra, ${COLUMN}.COLUMN_COMMENT AS comment FROM information_schema.COLUMNS AS ${COLUMN} WHERE ${COLUMN}.TABLE_SCHEMA = DATABASE() AND ${COLUMN}.TABLE_NAME = ${param(table)} ORDER BY ${COLUMN}.ORDINAL_POSITION`,
-    readIndexes: (table) =>
+    readIndexes: ({ table }) =>
       sql`SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, INDEX_COMMENT AS comment, COLUMN_NAME AS column_name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${param(table)} AND INDEX_NAME <> 'PRIMARY' ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
-    readTriggers: (table) =>
+    readTriggers: ({ table }) =>
       sql`SELECT TRIGGER_NAME AS name FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ${param(table)} ORDER BY TRIGGER_NAME`,
     parseTable: ([table], columns, indexes, triggers) => {
       if (!table) {

@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { Exec, ImageDigest, RunningContainers } from "./docker";
+import { Exec, RunningContainers } from "./docker";
 import type { Engine } from "./engine";
+import { Fields, IsString } from "./guard";
 import { MARIADB, MySqlEngine } from "./mysql-engine";
 import { PostgresEngine } from "./postgres-engine";
 import { QueryCases } from "./queries";
@@ -16,6 +17,8 @@ import {
   type RoundRecord,
 } from "./record";
 import { WriteReport } from "./report";
+import { SqliteEngine } from "./sqlite-engine";
+import { SqlServerEngine } from "./sqlserver-engine";
 import {
   IsRunOutput,
   type CaptureOutput,
@@ -23,7 +26,14 @@ import {
   type RunOutput,
   type SeedOutput,
 } from "./results";
-import { ENV, type RunMode } from "./settings";
+import {
+  ENV,
+  PublishedModule,
+  REPOSITORY,
+  type Backend,
+  type PublishedBackend,
+  type RunMode,
+} from "./settings";
 
 const BENCH_ROOT = path.resolve(__dirname, "..");
 const OUTPUT = path.join(BENCH_ROOT, "out");
@@ -63,9 +73,10 @@ function Progress(message: string): void {
   }
 }
 
+/** Every engine, or the ones `BENCH_ENGINES` lists by id, comma separated. */
 function Engines(): Engine[] {
-  const prefix = process.env.BENCH_CONTAINER_PREFIX ?? "ajs-mysql-bench";
-  return [
+  const prefix = process.env.BENCH_CONTAINER_PREFIX ?? "ajs-sql-bench";
+  const engines = [
     new PostgresEngine(
       "postgres-18",
       "postgres:18-alpine",
@@ -85,21 +96,79 @@ function Engines(): Engine[] {
       `${prefix}-mariadb-123`,
       MARIADB,
     ),
+    new SqliteEngine(path.join(OUTPUT, "sqlite")),
+    new SqlServerEngine(
+      "sqlserver-2022",
+      "mcr.microsoft.com/mssql/server:2022-latest",
+      `${prefix}-sqlserver-2022`,
+    ),
   ];
+  const wanted = process.env.BENCH_ENGINES?.split(",");
+  const unknown = wanted?.find((id) =>
+    engines.every((engine) => engine.id !== id),
+  );
+  if (unknown !== undefined) {
+    throw new Error(`BENCH_ENGINES names no engine ${unknown}`);
+  }
+  return engines.filter((engine) => wanted?.includes(engine.id) ?? true);
+}
+
+/** A built module that serves a family, and what the report calls it. */
+interface Module {
+  readonly folder: string;
+  readonly title: string;
+}
+
+const BASE_VARIABLES: Readonly<Record<PublishedBackend, string>> = {
+  mysql: "BENCH_BASE_MYSQL",
+  postgres: "BENCH_BASE_POSTGRES",
+};
+
+function Revision(folder: string): string {
+  return Exec("git", ["-C", folder, "rev-parse", "--short", "HEAD"]).trim();
+}
+
+function PackageVersion(folder: string): string {
+  const manifest: unknown = JSON.parse(
+    readFileSync(path.join(folder, "package.json"), "utf8"),
+  );
+  if (!IsManifest(manifest)) {
+    throw new Error(`${folder} holds no named, versioned package.json`);
+  }
+  return `${manifest.name} ${manifest.version}`;
+}
+
+const IsManifest = Fields<{ name: string; version: string }>({
+  name: IsString,
+  version: IsString,
+});
+
+/** The base of a family: the checkout its variable names, else the published module it replaces. */
+function BaseOf(backend: PublishedBackend): Module {
+  const checkout = process.env[BASE_VARIABLES[backend]];
+  const folder = checkout ? path.resolve(checkout) : PublishedModule(backend);
+  if (!existsSync(path.join(folder, "dist", "index.js"))) {
+    throw new Error(`the ${backend} base ${folder} holds no dist/index.js`);
+  }
+  const version = PackageVersion(folder);
+  return {
+    folder,
+    title: checkout ? `${version} at ${Revision(folder)}` : version,
+  };
 }
 
 let runCount = 0;
 
 /**
- * One `ajs module test` of the bench module against one engine, answering what it wrote. `base`
- * is a checkout the MySQL backend loads from in place of this repository.
+ * One `ajs module test` of the bench module against one engine, answering what it wrote, on this
+ * repository's module or on `base`.
  */
 async function RunAjs(
   engine: Engine,
   mode: RunMode,
   settings: BenchSettings,
   runs: number,
-  base?: string,
+  base?: Module,
 ): Promise<RunOutput> {
   runCount++;
   const label = `${String(runCount).padStart(3, "0")}-${engine.id}-${mode}${base ? "-base" : ""}`;
@@ -114,10 +183,8 @@ async function RunAjs(
     [ENV.rows]: String(settings.rows),
     [ENV.runs]: String(runs),
     [ENV.budgetMs]: String(settings.budgetMs),
+    [ENV.module]: base?.folder ?? REPOSITORY,
   };
-  if (base) {
-    env[ENV.module] = base;
-  }
   const failure = await new Promise<Error | undefined>((resolve) => {
     execFile(
       AJS,
@@ -173,13 +240,18 @@ async function Seeded(
   return output;
 }
 
-async function Captured(engine: Engine, settings: BenchSettings) {
+async function Captured(
+  engine: Engine,
+  settings: BenchSettings,
+  base?: Module,
+) {
   return engine.capture(async () => {
     const output = await RunAjs(
       engine,
       "capture",
       settings,
       settings.captureRuns,
+      base,
     );
     if (!IsCapture(output)) {
       throw new Error(`${engine.id} answered no capture`);
@@ -192,7 +264,7 @@ async function Measured(
   engine: Engine,
   settings: BenchSettings,
   round: number,
-  base?: string,
+  base?: Module,
 ): Promise<RoundRecord> {
   const loadAverage = readFileSync("/proc/loadavg", "utf8").trim();
   const containers = RunningContainers();
@@ -210,29 +282,12 @@ async function Measured(
   };
 }
 
-/**
- * `BENCH_BASE`, a built checkout of the code a run compares against: each round then measures it
- * on every MySQL-family server right beside this repository's code, so both share a load window.
- */
-function BaseCheckout(): string | undefined {
-  const raw = process.env.BENCH_BASE;
-  if (!raw) {
-    return undefined;
-  }
-  const base = path.resolve(raw);
-  if (!existsSync(path.join(base, "dist", "index.js"))) {
-    throw new Error(`BENCH_BASE ${base} holds no built dist/index.js`);
-  }
-  return base;
-}
-
-/** The checkouts a round measures on an engine, alternating which goes first from round to round. */
-function Checkouts(
-  engine: Engine,
-  base: string | undefined,
+/** The modules a round measures back to back on an engine, alternating which goes first. */
+function Sides(
+  base: Module | undefined,
   round: number,
-): (string | undefined)[] {
-  if (!base || engine.backend !== "mysql") {
+): (Module | undefined)[] {
+  if (!base) {
     return [undefined];
   }
   return round % 2 === 0 ? [base, undefined] : [undefined, base];
@@ -259,12 +314,23 @@ function Machine() {
   };
 }
 
+/** Where the report goes: a run of every engine against the published modules replaces the committed one. */
+function Destination(): string {
+  const partial =
+    process.env.BENCH_ENGINES !== undefined ||
+    Object.values(BASE_VARIABLES).some((name) => process.env[name]);
+  return partial ? OUTPUT : BENCH_ROOT;
+}
+
 async function Main(): Promise<void> {
   const settings = ReadSettings();
-  const base = BaseCheckout();
   const startedAt = new Date().toISOString();
   mkdirSync(OUTPUT, { recursive: true });
   const engines = Engines();
+  const bases: Partial<Record<Backend, Module>> = {
+    mysql: BaseOf("mysql"),
+    postgres: BaseOf("postgres"),
+  };
   try {
     Progress("starting servers");
     await Promise.all(engines.map((engine) => engine.start()));
@@ -274,26 +340,27 @@ async function Main(): Promise<void> {
     );
     const records: EngineRecord[] = [];
     for (const [at, engine] of engines.entries()) {
+      const base = bases[engine.backend];
       await engine.analyze();
       Progress(`capturing ${engine.id}`);
       records.push({
         id: engine.id,
         image: engine.image,
-        digest: ImageDigest(engine.image),
+        digest: engine.digest(),
         version: await engine.version(),
         indexedTableDdl: await engine.indexedTableDdl(),
         seed: seeds[at],
         plans: await Captured(engine, settings),
+        base: base?.title,
+        basePlans: base ? await Captured(engine, settings, base) : [],
       });
     }
     const rounds: RoundRecord[] = [];
     for (let round = 0; round < settings.rounds; round++) {
       for (const engine of RoundOrder(engines, round)) {
-        for (const checkout of Checkouts(engine, base, round)) {
-          Progress(
-            `round ${round + 1}: ${engine.id}${checkout ? " base" : ""}`,
-          );
-          rounds.push(await Measured(engine, settings, round, checkout));
+        for (const base of Sides(bases[engine.backend], round)) {
+          Progress(`round ${round + 1}: ${engine.id}${base ? " base" : ""}`);
+          rounds.push(await Measured(engine, settings, round, base));
         }
       }
     }
@@ -302,21 +369,22 @@ async function Main(): Promise<void> {
       finishedAt: new Date().toISOString(),
       machine: Machine(),
       settings,
-      cases: QueryCases().map(({ id, kind, field, form, indexed }) => ({
-        id,
-        kind,
-        field,
-        form,
-        indexed,
-      })),
+      cases: QueryCases().map(
+        ({ id, kind, question, form, call, indexed }) => ({
+          id,
+          kind,
+          question,
+          form,
+          call: call(indexed),
+          indexed,
+        }),
+      ),
       engines: records,
       rounds,
-      baseRevision: base
-        ? Exec("git", ["-C", base, "rev-parse", "--short", "HEAD"]).trim()
-        : undefined,
+      revision: Revision(REPOSITORY),
     };
     writeFileSync(path.join(OUTPUT, "record.json"), JSON.stringify(record));
-    WriteReport(record, BENCH_ROOT);
+    WriteReport(record, Destination());
   } finally {
     if (!process.env.BENCH_KEEP_SERVERS) {
       await Promise.all(engines.map((engine) => engine.stop()));
@@ -332,7 +400,7 @@ function ReportOnly(): void {
   if (!IsBenchRecord(parsed)) {
     throw new Error("out/record.json holds no benchmark record");
   }
-  WriteReport(parsed, BENCH_ROOT);
+  WriteReport(parsed, Destination());
 }
 
 const run = process.argv.includes("--report") ? async () => ReportOnly() : Main;

@@ -1,20 +1,32 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { Client } from "pg";
 import { type RowDataPacket, createConnection } from "mysql2/promise";
 import { defineConfig } from "@antelopejs/interface-core/config";
 import {
   MySqlContainer,
   type StartedMySqlContainer,
 } from "@testcontainers/mysql";
-
 import {
-  CLIENT_DATABASE,
-  CLIENT_USER,
-  ClientAccount,
-  Fixture,
-  READER_PASSWORD,
-} from "../test-external/fixture";
+  MSSQLServerContainer,
+  type StartedMSSQLServerContainer,
+} from "@testcontainers/mssqlserver";
+import {
+  PostgreSqlContainer,
+  type StartedPostgreSqlContainer,
+} from "@testcontainers/postgresql";
+
+import { type ClientDatabase, READER_PASSWORD } from "../test-external/fixture";
+import { MysqlClient } from "../test-external/fixture-mysql";
+import { POSTGRES_CLIENT } from "../test-external/fixture-postgres";
+import { FillSqliteClient } from "../test-external/fixture-sqlite";
+import { SQLSERVER_CLIENT } from "../test-external/fixture-sqlserver";
 import { DetectDialect } from "../dialect";
+import { Client as SqlServerClient } from "../dialect/sqlserver/driver/client";
+import { Run as RunRequest } from "../dialect/sqlserver/driver/requests";
+import { ConfigurationOf } from "../dialect/sqlserver/options";
 
 const DEFAULT_IMAGE = "mysql:8.4";
 const EXTERNAL_MODE = "external";
@@ -65,9 +77,14 @@ function ApiModule(): string {
 const SUITE_DATABASE_PREFIX = "ajs_";
 const SUITE_DATABASE_ENTROPY_BYTES = 6;
 
-let container: StartedMySqlContainer | undefined;
+let container:
+  | StartedMSSQLServerContainer
+  | StartedMySqlContainer
+  | StartedPostgreSqlContainer
+  | undefined;
 let adminUrl: string | undefined;
 let suiteDatabase: string | undefined;
+let suiteFolder: string | undefined;
 
 interface ModuleSettings {
   url: string;
@@ -91,15 +108,63 @@ const PUBLIC_KEY_OPTIONS = [
   "allowPublicKeyRetrieval",
 ];
 
+/** What `MYSQL_TEST_IMAGE` or `MYSQL_TEST_URL` names for an engine that runs in this process. */
+const SQLITE_FILE = "sqlite:file";
+const SQLITE_MEMORY = "sqlite:memory";
+const MEMORY_URL = "sqlite::memory:";
+
+/** What the images of SQL Server start with. */
+const SQL_SERVER_IMAGE = "mcr.microsoft.com/mssql/";
+
+/** Whether a URL names a SQLite database, which the suite opens with no server. */
+function IsSqlite(url: string): boolean {
+  return url.startsWith("sqlite:");
+}
+
+/** The URL of a file no other suite opens, in a folder the cleanup removes. */
+function SuiteFile(name: string): string {
+  suiteFolder = mkdtempSync(path.join(tmpdir(), "ajs-sqlite-"));
+  return `sqlite:${path.join(suiteFolder, name)}`;
+}
+
 /** The root URL of the server under test: `MYSQL_TEST_URL`, or a container of `MYSQL_TEST_IMAGE`. */
 async function ServerUrl(): Promise<string> {
-  if (process.env.MYSQL_TEST_URL) {
-    return process.env.MYSQL_TEST_URL;
+  const { MYSQL_TEST_URL: url, MYSQL_TEST_IMAGE: image = DEFAULT_IMAGE } =
+    process.env;
+  switch (url ?? image) {
+    case SQLITE_FILE:
+      return SuiteFile("suite.db");
+    case SQLITE_MEMORY:
+      return MEMORY_URL;
   }
-  container = await new MySqlContainer(
-    process.env.MYSQL_TEST_IMAGE ?? DEFAULT_IMAGE,
-  ).start();
-  return container.getConnectionUri(true);
+  if (url) {
+    return url;
+  }
+  if (image.startsWith("postgres")) {
+    const postgres = await new PostgreSqlContainer(image).start();
+    container = postgres;
+    return postgres.getConnectionUri();
+  }
+  if (image.startsWith(SQL_SERVER_IMAGE)) {
+    const sqlserver = await new MSSQLServerContainer(image)
+      .acceptLicense()
+      .start();
+    container = sqlserver;
+    return `sqlserver://${sqlserver.getUsername()}:${encodeURIComponent(sqlserver.getPassword())}@${sqlserver.getHost()}:${sqlserver.getPort()}/master?trustServerCertificate=true`;
+  }
+  const mysql = await new MySqlContainer(image).start();
+  container = mysql;
+  return mysql.getConnectionUri(true);
+}
+
+/** Whether a URL names a PostgreSQL server. */
+function IsPostgres(url: string): boolean {
+  return /^postgres(ql)?:/.test(url);
+}
+
+/** Whether a URL names a SQL Server. */
+function IsSqlServer(url: string): boolean {
+  return url.startsWith("sqlserver:");
 }
 
 /**
@@ -107,8 +172,15 @@ async function ServerUrl(): Promise<string> {
  * fetches the server's public key, which `mysql2` refuses by default over a connection without TLS.
  */
 async function AdminUrl(): Promise<string> {
-  const url = new URL(await ServerUrl());
-  if (!PUBLIC_KEY_OPTIONS.some((option) => url.searchParams.has(option))) {
+  const server = await ServerUrl();
+  if (IsSqlite(server) || IsSqlServer(server)) {
+    return server;
+  }
+  const url = new URL(server);
+  if (
+    !IsPostgres(url.toString()) &&
+    !PUBLIC_KEY_OPTIONS.some((option) => url.searchParams.has(option))
+  ) {
     url.searchParams.set("allowPublicKeyRetrieval", "true");
   }
   return url.toString();
@@ -140,7 +212,40 @@ async function CaseSensitiveNames(url: string): Promise<boolean> {
   }
 }
 
+async function RunOnPostgres(url: string, statements: readonly string[]) {
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  try {
+    for (const statement of statements) {
+      await client.query(statement);
+    }
+  } finally {
+    await client.end();
+  }
+}
+
+async function RunOnSqlServer(url: string, statements: readonly string[]) {
+  const client = await SqlServerClient.Open(ConfigurationOf(url, {}));
+  try {
+    for (const statement of statements) {
+      await RunRequest(
+        client.native,
+        { sql: statement, args: [] },
+        { isBatch: true, timeoutMs: 0 },
+      );
+    }
+  } finally {
+    client.close();
+  }
+}
+
 async function Run(url: string, statements: readonly string[]) {
+  if (IsSqlServer(url)) {
+    return RunOnSqlServer(url, statements);
+  }
+  if (IsPostgres(url)) {
+    return RunOnPostgres(url, statements);
+  }
   const connection = await createConnection(url);
   try {
     for (const statement of statements) {
@@ -163,25 +268,50 @@ function WithDatabase(url: string, database: string, user?: string): string {
 
 /** A database of the suite's own, so suites sharing one server never share state. */
 async function SuiteDatabase(url: string): Promise<string> {
+  if (IsSqlite(url)) {
+    return url;
+  }
   suiteDatabase = `${SUITE_DATABASE_PREFIX}${randomBytes(SUITE_DATABASE_ENTROPY_BYTES).toString("hex")}`;
-  await Run(url, [`CREATE DATABASE \`${suiteDatabase}\``]);
+  await Run(url, [`CREATE DATABASE ${suiteDatabase}`]);
   return WithDatabase(url, suiteDatabase);
+}
+
+/** The client's database, as the server a URL names spells it. */
+async function ClientOf(url: string): Promise<ClientDatabase> {
+  if (IsPostgres(url)) {
+    return POSTGRES_CLIENT;
+  }
+  return IsSqlServer(url)
+    ? SQLSERVER_CLIENT
+    : MysqlClient(await EngineOf(url), await CaseSensitiveNames(url));
+}
+
+/** Drops a suite's database, whatever is still connected to it. */
+function DropStatement(url: string, database: string): string {
+  if (IsSqlServer(url)) {
+    return `ALTER DATABASE ${database} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${database}`;
+  }
+  const force = IsPostgres(url) ? " WITH (FORCE)" : "";
+  return `DROP DATABASE IF EXISTS ${database}${force}`;
 }
 
 /**
  * Builds the client database as its owner would, and answers the URL of the account the module is
- * given: the database the external suite reads is one the adapter did not create.
+ * given: the database the external suite reads is one the adapter did not create. The owner's own
+ * URL goes to `SQL_TEST_OWNER_URL`, for a test that acts as the client does.
  */
-async function ClientDatabase(url: string): Promise<string> {
-  const engine = await EngineOf(url);
-  const caseSensitiveNames = await CaseSensitiveNames(url);
-  await Run(url, [
-    `DROP DATABASE IF EXISTS ${CLIENT_DATABASE}`,
-    `CREATE DATABASE ${CLIENT_DATABASE}`,
-    ...Fixture(engine, caseSensitiveNames),
-    ...ClientAccount(engine, caseSensitiveNames),
-  ]);
-  return WithDatabase(url, CLIENT_DATABASE, CLIENT_USER);
+async function ClientUrl(url: string): Promise<string> {
+  if (IsSqlite(url)) {
+    const client = SuiteFile("sales.db");
+    FillSqliteClient(new URL(client).pathname);
+    return client;
+  }
+  const client = await ClientOf(url);
+  const ownerUrl = WithDatabase(url, client.database);
+  await Run(url, client.create);
+  await Run(ownerUrl, client.fill);
+  process.env.SQL_TEST_OWNER_URL = ownerUrl;
+  return WithDatabase(url, client.database, client.user);
 }
 
 export default defineConfig({
@@ -203,14 +333,17 @@ export default defineConfig({
         return moduleConfig({ url: await SuiteDatabase(adminUrl) });
       }
       return moduleConfig({
-        url: await ClientDatabase(adminUrl),
+        url: await ClientUrl(adminUrl),
         mode: EXTERNAL_MODE,
         catalog: { enabled: true },
       });
     },
     async cleanup() {
       if (adminUrl && suiteDatabase) {
-        await Run(adminUrl, [`DROP DATABASE IF EXISTS \`${suiteDatabase}\``]);
+        await Run(adminUrl, [DropStatement(adminUrl, suiteDatabase)]);
+      }
+      if (suiteFolder) {
+        rmSync(suiteFolder, { recursive: true, force: true });
       }
       await container?.stop();
     },

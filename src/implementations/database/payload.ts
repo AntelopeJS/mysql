@@ -4,7 +4,7 @@ import { sql } from "../../statement";
 import type { Compiled } from "./sql";
 import { AsJson, WrittenAs } from "./readings";
 import { DecodeValue } from "./value";
-import type { DocumentView, Member } from "./member";
+import { ClassifyMember, type DocumentView, type Member } from "./member";
 import { IsJsonBacked, JsonOf, type SqlType, TEXT } from "./types";
 import type { DecodingContext } from "./context";
 import type { TableModel } from "./fields";
@@ -13,7 +13,7 @@ import { ID_COLUMN, INSTANCE_COLUMN, RESERVED_COLUMNS } from "./utils";
 /**
  * One column a payload writes, named by its column rather than by its field.
  *
- * The two differ whenever `MysqlIdentifier` cut the field name, and a member is
+ * The two differ whenever the engine's name limit cut the field name, and a member is
  * not always a declared field: `_id` is a member too when the stage is keyed by it, and `_id` is
  * never in `TableModel.fields`.
  */
@@ -102,6 +102,8 @@ export const ID_AS_ASSERTION: IdDisposition = (split, value) => {
  */
 export interface PayloadOptions {
   id: IdDisposition;
+  /** Whether a field set to `undefined` is written as null, rather than removed. */
+  undefinedIsNull?: true;
 }
 
 const ADAPTER_OWNED =
@@ -178,7 +180,11 @@ function KeySubject(name: string): string {
  * A declared field is written into its own typed column, read as that column's type. A null is SQL
  * NULL and never a stored JSON null, so the read, `pluck` and `hasfields` agree.
  */
-function TakeKey(walk: PayloadWalk, name: string, value: Member): void {
+function TakeKey(walk: PayloadWalk, name: string, given: Member): void {
+  const value =
+    walk.options.undefinedIsNull && given.kind === "absent"
+      ? ClassifyMember(null)
+      : given;
   if (RESERVED_COLUMNS.includes(name)) {
     if (name === INSTANCE_COLUMN) {
       return;
@@ -245,7 +251,7 @@ function TakeKey(walk: PayloadWalk, name: string, value: Member): void {
  * rather than its defined values, since a key present with an `undefined` value is still a key the
  * caller wrote. That rule holds for every declared field and every undeclared key; `_id` is its one
  * exception and {@link TakeKey} states why, since a null is neither a value it could store nor
- * a claim it could make.
+ * a claim it could make. A stage may state the other rule, {@link PayloadOptions.undefinedIsNull}.
  */
 export function SplitPayload(
   document: DocumentView,

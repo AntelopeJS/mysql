@@ -3,19 +3,26 @@ import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { ident, param, sql } from "../statement";
-import { PhysicalTable, Run } from "./tables";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "text_read";
 const INSTANCE = "one";
 const ESCAPED = 'été "cité" \\ fin';
 const LONG = `${"x".repeat(600)}7`;
+/** Longer than SQL Server's `JSON_VALUE` answers, as is every document that holds it. */
+const HUGE = `${"x".repeat(5000)}7`;
 /**
- * `keyed` as another writer may store it, its keys `fr` and `café` escaped. MariaDB's `JSON_VALUE`
- * decodes `"f\u0072"`, which its member read leaves unread, and both read `"caf\u00e9"`.
+ * Documents as another writer may store them, with escapes `JSON.stringify` does not write. MariaDB's
+ * `JSON_VALUE` decodes the key `"f\u0072"`, which its member read leaves unread, and both read
+ * `"caf\u00e9"`.
  */
-const ESCAPED_KEY_EXTRA = param(
-  '{"keyed": {"f\\u0072": "h", "en": "i", "caf\\u00e9": "j"}}',
-);
+const SPELLED = {
+  "k-escaped": param(
+    '{"keyed": {"f\\u0072": "h", "en": "i", "caf\\u00e9": "j"}}',
+  ),
+  "v-slash": param('{"v": "a\\/b"}'),
+  "v-unicode": param('{"v": "\\u0063d"}'),
+};
 
 /** A document with no declared field, whose `v` holds a value of each kind, and a title in two locales. */
 interface Doc {
@@ -35,6 +42,10 @@ const DOCS: Doc[] = [
   { _id: "v-object", v: { x: "7" } },
   { _id: "v-escaped", v: ESCAPED },
   { _id: "v-long", v: LONG },
+  { _id: "v-huge", v: HUGE },
+  { _id: "v-spaced", v: "7 " },
+  { _id: "v-slash", v: "a/b" },
+  { _id: "v-unicode", v: "cd" },
   { _id: "v-other", v: "8" },
   { _id: "t-fr", title: { fr: "a", en: "b" } },
   { _id: "t-null", title: { fr: null, en: "c" } },
@@ -42,6 +53,7 @@ const DOCS: Doc[] = [
   { _id: "t-number", title: { fr: 5, en: "e" } },
   { _id: "t-object", title: { fr: { x: 1 }, en: "f" } },
   { _id: "t-string-null", title: { fr: "null", en: "g" } },
+  { _id: "t-huge", title: { en: HUGE } },
   { _id: "k-escaped", keyed: { fr: "h", en: "i" } },
 ];
 
@@ -107,6 +119,7 @@ const AGREEING = {
   "v > 6": (row) => Value(row).gt("6"),
   "localized = g": (row) => Localized(row).eq("g"),
   "localized = null": (row) => Localized(row).eq("null"),
+  "localized = a long text": (row) => Localized(row).eq(HUGE),
   "localized <= g": (row) => Localized(row).le("g"),
   "escaped key = h": (row) => Keyed(row).eq("h"),
   "escaped key = i": (row) => Keyed(row).eq("i"),
@@ -120,12 +133,14 @@ describe("a comparison of a JSON read with a string, unindexed", function () {
   before(async () => {
     await schema.createInstance(INSTANCE).run();
     await Docs().insert(DOCS).run();
-    await Run(
-      sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "docs"))} SET ${ident("_extra")} = ${ESCAPED_KEY_EXTRA} WHERE ${ident("_id")} = 'k-escaped'`,
-    );
+    for (const [id, document] of Object.entries(SPELLED)) {
+      await Run(
+        sql`UPDATE ${StoredTable(SCHEMA_ID, "docs")} SET ${ident("_extra")} = ${document} WHERE ${ident("_id")} = ${param(id)}`,
+      );
+    }
     await Books().insert(BOOKS).run();
     await Run(
-      sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "books"))} SET ${ident("title")} = ${NUMBER_TITLE} WHERE ${ident("_id")} = 'b-number'`,
+      sql`UPDATE ${StoredTable(SCHEMA_ID, "books")} SET ${ident("title")} = ${NUMBER_TITLE} WHERE ${ident("_id")} = 'b-number'`,
     );
   });
 
@@ -144,12 +159,28 @@ describe("a comparison of a JSON read with a string, unindexed", function () {
     expect(await Ids((row) => Value(row).eq(LONG))).to.deep.equal(["v-long"]);
   });
 
+  it("matches a string of thousands of characters, one another writer escaped, and none by its trailing space", async () => {
+    expect(await Ids((row) => Value(row).eq(HUGE))).to.deep.equal(["v-huge"]);
+    expect(await Ids((row) => Localized(row).eq(HUGE))).to.deep.equal([
+      "t-huge",
+    ]);
+    expect(await Ids((row) => Value(row).eq("a/b"))).to.deep.equal(["v-slash"]);
+    expect(await Ids((row) => Value(row).eq("cd"))).to.deep.equal([
+      "v-unicode",
+    ]);
+    expect(await Ids((row) => Value(row).eq("7 "))).to.deep.equal(["v-spaced"]);
+  });
+
   it("orders strings only", async () => {
     expect(await Ids((row) => Value(row).gt("6"))).to.deep.equal([
       "v-escaped",
+      "v-huge",
       "v-long",
       "v-other",
+      "v-slash",
+      "v-spaced",
       "v-string",
+      "v-unicode",
     ]);
   });
 

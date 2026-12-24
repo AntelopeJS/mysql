@@ -1,14 +1,26 @@
 import { expect } from "chai";
-import type { PoolConnection } from "mysql2/promise";
 import { setTimeout as delay } from "node:timers/promises";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { ident, param, sql } from "../statement";
-import { AcquireConnection, GetDialect, Read, Write } from "../connection";
+import { type Sql, param, sql } from "../statement";
+import {
+  AcquireConnection,
+  GetDialect,
+  Write,
+  type HeldConnection,
+} from "../connection";
 import { GetOptions, type Options } from "../config";
 import { Schemas } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Reconnect, Run } from "./tables";
+import {
+  NativeSql,
+  OnMysql,
+  OnSqlServer,
+  OnSqlite,
+  Padded,
+  PoolOf,
+} from "./native-sql";
+import { Numbers, ReadOn, Reconnect, Run, StoredTable } from "./tables";
 
 interface Item {
   _id: string;
@@ -38,17 +50,25 @@ async function Seeded(): Promise<Schema<Tables>> {
   await schema.instance().table("items").get("absent").run();
   const places = String(ROWS).length;
   await Run(
-    sql`INSERT INTO ${ident(PhysicalTable(SCHEMA_ID, "items"))} (_id, _instance, n, pad, _extra) SELECT LPAD(n, ${param(places)}, '0'), '', n, REPEAT('x', ${param(PADDING)}), JSON_OBJECT() FROM ${Numbers(places)} AS numbers WHERE n < ${param(ROWS)}`,
+    sql`INSERT INTO ${StoredTable(SCHEMA_ID, "items")} (_id, _instance, n, pad, _extra) SELECT ${Padded(sql`n`, places)}, '', n, ${NativeSql().repeated("x", PADDING)}, '{}' FROM ${Numbers(places)} AS numbers WHERE n < ${param(ROWS)}`,
   );
   return schema;
 }
 
-async function Cap(connection?: PoolConnection) {
-  const statement =
-    GetDialect().id === "mysql"
-      ? sql`SELECT @@SESSION.max_execution_time AS cap`
-      : sql`SELECT @@SESSION.max_statement_time * 1000 AS cap`;
-  const [row] = await Read(statement, connection);
+/** The cap in milliseconds, as each engine's session holds it. */
+function ReadCap(): Sql {
+  switch (GetDialect().id) {
+    case "mysql":
+      return sql`SELECT @@SESSION.max_execution_time AS cap`;
+    case "mariadb":
+      return sql`SELECT @@SESSION.max_statement_time * 1000 AS cap`;
+    default:
+      return sql`SELECT setting AS cap FROM pg_settings WHERE name = 'statement_timeout'`;
+  }
+}
+
+async function Cap(connection?: HeldConnection) {
+  const [row] = await ReadOn(ReadCap(), connection);
   return Number(row.get("cap"));
 }
 
@@ -57,19 +77,25 @@ describe("a cursor under statementTimeoutMs", function () {
   let restore: Options;
   let items: ReturnType<ReturnType<Schema<Tables>["instance"]>["table"]>;
 
-  before(async () => {
+  before(async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     restore = GetOptions();
+    items = (await Seeded()).instance().table("items");
     await Reconnect({
       ...restore,
       statementTimeoutMs: CAP_MS,
       cursorBatchSize: BATCH,
       maxOpenCursors: 1,
-      pool: { ...restore.pool, connectionLimit: CONNECTIONS },
+      pool: PoolOf(CONNECTIONS),
     });
-    items = (await Seeded()).instance().table("items");
   });
 
   after(async () => {
+    if (OnSqlite()) {
+      return;
+    }
     Schemas.unregister(SCHEMA_ID);
     await Reconnect(restore);
   });
@@ -89,7 +115,10 @@ describe("a cursor under statementTimeoutMs", function () {
     expect(rows).to.equal(ROWS);
   });
 
-  it("gives its connection back to the pool with the cap restored", async () => {
+  it("gives its connection back to the pool with the cap restored", async function () {
+    if (OnSqlServer()) {
+      this.skip();
+    }
     const held = await Promise.all(
       Array.from({ length: CONNECTIONS }, () => AcquireConnection()),
     );
@@ -100,20 +129,29 @@ describe("a cursor under statementTimeoutMs", function () {
     expect(caps).to.deep.equal(Array(CONNECTIONS).fill(CAP_MS));
   });
 
-  it("keeps the cap on a pooled read", async () => {
+  it("keeps the cap on a pooled read", async function () {
+    if (OnSqlServer()) {
+      this.skip();
+    }
     expect(await Cap()).to.equal(CAP_MS);
   });
 
-  it("lets a write run past the cap, which bounds reads alone, through the module and through convergence", async () => {
-    const table = ident(PhysicalTable(SCHEMA_ID, "items"));
+  it("lets a write run past the cap, which bounds reads alone, through the module and through convergence", async function () {
+    if (!OnMysql()) {
+      this.skip();
+    }
+    const table = StoredTable(SCHEMA_ID, "items");
     const slow = sql`SLEEP(${param(SLOW_WRITE_SECONDS)})`;
     const update = sql`UPDATE ${table} SET n = n + ${slow} ORDER BY _id LIMIT 1`;
     expect(await Write(update)).to.equal(1);
     await Run(update);
   });
 
-  it("lets a table lock wait past the cap for a lock another session holds", async () => {
-    const table = ident(PhysicalTable(SCHEMA_ID, "items"));
+  it("lets a table lock wait past the cap for a lock another session holds", async function () {
+    if (!OnMysql()) {
+      this.skip();
+    }
+    const table = StoredTable(SCHEMA_ID, "items");
     const holder = await AcquireConnection();
     const waiter = await AcquireConnection();
     try {

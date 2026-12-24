@@ -16,8 +16,8 @@ import {
   JoinOn,
   OrderTerms,
   Render,
-  SINGLE_ROW,
 } from "./render";
+import { SINGLE_ROW } from "./row-window";
 import { OPAQUE } from "./types";
 import { MAX_INSTANCE_ID_CHARS, MAX_KEY_CHARS } from "./utils";
 
@@ -48,11 +48,15 @@ function IsSorted(term: OrderTerm): term is SortedTerm {
   return term.sortedBy?.whole === true;
 }
 
+function SortTermsOf(relation: Relation): OrderTerm[] {
+  return relation.orderBy.filter((term) => !term.breaksTie);
+}
+
 /**
  * Whether the relation's bounds keep a row by its place among the table's own rows alone: the
  * rows are the table's, with no join, group, dedup or aggregate ahead of the bounds.
  */
-function SlicesTableRows(relation: Relation): boolean {
+export function SlicesTableRows(relation: Relation): boolean {
   return (
     relation.joins.length === 0 &&
     relation.groupBy.length === 0 &&
@@ -62,16 +66,22 @@ function SlicesTableRows(relation: Relation): boolean {
   );
 }
 
+/** Whether the rows that tie are in descending order of their key, as a descending sort leaves them. */
+function TiesDescend(relation: Relation): boolean {
+  return relation.orderBy.some((term) => term.breaksTie && term.descending);
+}
+
 /** The relation's rows in their order made total by each row's identity, which no two rows share. */
 function TotallyOrdered(relation: Relation): Relation {
+  const descending = TiesDescend(relation);
   const identity = IdentityColumns(relation).map((column): OrderTerm => ({
     sql: column,
-    descending: false,
+    descending,
   }));
   return {
     ...relation,
     where: [...relation.where],
-    orderBy: [...relation.orderBy, ...identity],
+    orderBy: [...SortTermsOf(relation), ...identity],
     offset: undefined,
     limit: undefined,
     locked: false,
@@ -191,11 +201,13 @@ function Within(
   upper: boolean,
 ): Sql {
   const row = sql`(${join(IdentityColumns(relation), COMMA)})`;
-  const identity = sql`${row} ${upper ? sql`<=` : sql`>=`} ${edge.identity}`;
+  const isBelow = upper !== TiesDescend(relation);
+  const identity = sql`${row} ${isBelow ? sql`<=` : sql`>=`} ${edge.identity}`;
   return terms.reduceRight((later, term) => {
     const value = edge.value(term.sortedBy);
     const [first, second] = upper ? [term.sql, value] : [value, term.sql];
-    return sql`(${Precedes(first, second, term.descending)} OR (${term.sql} <=> ${value} AND ${later}))`;
+    const ties = relation.dialect.sql.rows.nullSafeEqual(term.sql, value);
+    return sql`(${Precedes(first, second, term.descending)} OR (${ties} AND ${later}))`;
   }, identity);
 }
 
@@ -224,6 +236,8 @@ export function BoundedInPlace(
     ...relation,
     joins: [],
     where: [...relation.where],
+    orderBy:
+      relation.orderBy.length > 0 ? TotallyOrdered(relation).orderBy : [],
     offset: undefined,
     limit: undefined,
   };
@@ -235,10 +249,11 @@ export function BoundedInPlace(
     bounded.joins.push(HeldSlice(relation, offset, count, inPlace, context));
     return bounded;
   }
-  if (!relation.orderBy.every(IsSorted)) {
+  const sorted = SortTermsOf(relation);
+  if (!sorted.every(IsSorted)) {
     return relation;
   }
-  const terms = relation.orderBy.filter(IsSorted);
+  const terms = sorted.filter(IsSorted);
   if (offset > 0) {
     const lower = EdgeAt(relation, table, offset, inPlace, context);
     bounded.joins.push(...lower.joins);

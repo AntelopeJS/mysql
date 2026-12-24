@@ -15,7 +15,8 @@ import {
   type Operand,
 } from "./json-keys";
 import { Random } from "./json-spell";
-import { PhysicalTable, Run } from "./tables";
+import { NativeSql, OnSqlServer } from "./native-sql";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "formal_key_merge";
 const RUNS = Number(process.env.FORMAL_RUNS ?? 150);
@@ -124,7 +125,7 @@ async function Store(scenario: Scenario, refuses: boolean): Promise<boolean> {
   const text = `{"o":${scenario.o.text},"p":${scenario.p.text},"pick":${JSON.stringify(scenario.pick)}}`;
   try {
     await Run(
-      sql`INSERT INTO ${ident(PhysicalTable(SCHEMA_ID, "docs"))} (_id, _instance, _extra) VALUES (${param(ID)}, '', ${param(text)})`,
+      sql`INSERT INTO ${StoredTable(SCHEMA_ID, "docs")} (_id, _instance, _extra) VALUES (${param(ID)}, '', ${param(text)})`,
     );
     return true;
   } catch (err) {
@@ -141,7 +142,7 @@ async function Store(scenario: Scenario, refuses: boolean): Promise<boolean> {
 
 async function StoredText(): Promise<string> {
   const [row] = await Read(
-    sql`SELECT CAST(${ident("_extra")} AS CHAR) AS text FROM ${ident(PhysicalTable(SCHEMA_ID, "docs"))} WHERE ${ident("_id")} = ${param(ID)}`,
+    sql`SELECT ${NativeSql().text(ident("_extra"))} AS text FROM ${StoredTable(SCHEMA_ID, "docs")} WHERE ${ident("_id")} = ${param(ID)}`,
   );
   return String(row?.get("text"));
 }
@@ -194,14 +195,10 @@ function MemberChecks(scenario: Scenario): Check[] {
   ];
 }
 
-/** Each read of `o`, `p` and their merge that the module answers, beside what a last-member-wins reader gives. */
-function Checks(scenario: Scenario, readsMembers: boolean): Check[] {
+/** Reads of `o`, `p` and their merge as whole objects. */
+function WholeChecks(scenario: Scenario): Check[] {
   const merged = Merged(scenario.o.value, scenario.p.value);
   const withOperand = Merged(scenario.o.value, scenario.operand);
-  const keys = [scenario.pick, ...Object.keys(merged), ABSENT_KEY].slice(
-    0,
-    MAX_KEY_READS,
-  );
   const readMerged = () =>
     Rows().map((row) => row.key("o").merge(row.key("p")).cast<KeyObject>());
   return [
@@ -230,6 +227,17 @@ function Checks(scenario: Scenario, readsMembers: boolean): Check[] {
         ),
       wanted: Canonical([withOperand]),
     },
+  ];
+}
+
+/** Reads of a key of the merge, which SQL Server takes from the first member of a key either object names twice. */
+function MergedKeyChecks(scenario: Scenario): Check[] {
+  const merged = Merged(scenario.o.value, scenario.p.value);
+  const keys = [scenario.pick, ...Object.keys(merged), ABSENT_KEY].slice(
+    0,
+    MAX_KEY_READS,
+  );
+  return [
     ...keys.map((key) => ({
       name: `key ${JSON.stringify(key)} of a merge`,
       read: async () =>
@@ -260,7 +268,20 @@ function Checks(scenario: Scenario, readsMembers: boolean): Check[] {
         Object.hasOwn(merged, scenario.pick) ? merged[scenario.pick] : null,
       ]),
     },
-    ...(readsMembers ? MemberChecks(scenario) : []),
+  ];
+}
+
+/** The reads the module answers as a reader that keeps the last member of a key does. */
+function Checks(scenario: Scenario): Check[] {
+  const { o, p } = scenario;
+  return [
+    ...WholeChecks(scenario),
+    ...(OnSqlServer() && (o.repeats || p.repeats)
+      ? []
+      : MergedKeyChecks(scenario)),
+    ...(GetDialect().id === "mysql" || !o.repeats
+      ? MemberChecks(scenario)
+      : []),
   ];
 }
 
@@ -282,8 +303,7 @@ async function Disagreement(scenario: Scenario): Promise<string | undefined> {
       ? undefined
       : "store: a refused document left a row";
   }
-  const readsMembers = GetDialect().id === "mysql" || !scenario.o.repeats;
-  for (const { name, read, wanted } of Checks(scenario, readsMembers)) {
+  for (const { name, read, wanted } of Checks(scenario)) {
     const got = await Answer(read());
     if (got !== wanted && !(got === "too deep" && refuses)) {
       return `${name}: read ${got.slice(0, TEXT_LIMIT)}, a last-member-wins reader gives ${wanted.slice(0, TEXT_LIMIT)}`;

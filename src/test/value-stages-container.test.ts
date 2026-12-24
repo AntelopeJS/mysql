@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 
+import { Compiled } from "./compiled";
+import { Bind } from "../statement";
+import { GetDialect } from "../connection";
+import { OnMysql, OnPostgres } from "./native-sql";
 import { First, ValueStageTable } from "./value-stage-table";
 
 const table = ValueStageTable("value-stages-container");
@@ -85,6 +89,32 @@ describe("The array stages", function () {
     );
   });
 
+  it("drop the named keys of an object, and answer NULL for a scalar", async () => {
+    assert.deepEqual(await First(table.rows().key("meta").without("b").run()), {
+      a: 1,
+      empty: null,
+    });
+    assert.equal(
+      await First(
+        table
+          .rows()
+          .key("name")
+          .cast<Record<string, string>>()
+          .without("a")
+          .run(),
+      ),
+      null,
+    );
+  });
+
+  it("drop the elements equal to a name from an array on PostgreSQL, and answer NULL on the other engines", async () => {
+    const tags = table.rows().key("tags").cast<Record<string, string>>();
+    assert.deepEqual(
+      await First(tags.without("a", "z").run()),
+      OnPostgres() ? ["b", "c"] : null,
+    );
+  });
+
   it("reduce an array, with the sum of none 0 and the rest of none NULL", async () => {
     assert.deepEqual(
       await First(
@@ -114,10 +144,56 @@ describe("The array stages", function () {
   });
 });
 
+type Members = Record<string, string | null>;
+
+/** The values of an object, without its nulls, dropped by as many filters in a row. */
+function Kept<Value>(object: ValueProxy<Value>, filters: number) {
+  let list = object.cast<Members>().values().cast<(string | null)[]>();
+  for (let at = 0; at < filters; at++) {
+    list = list.filter((value) => value.ne(null));
+  }
+  return list;
+}
+
+function StatementLength(query: Parameters<typeof Compiled>[0]): number {
+  return Bind(Compiled(query), GetDialect().spelling).sql.length;
+}
+
 describe("The array stages that read each element", function () {
   this.timeout(30_000);
   before(() => table.setup());
   after(() => table.teardown());
+
+  it("spell the list a stage answers once in the stage after it, however many are chained", () => {
+    const meta = table.rows().key("meta");
+    const one = StatementLength(meta.map((object) => Kept(object, 1)));
+    const eight = StatementLength(meta.map((object) => Kept(object, 8)));
+    const empty = StatementLength(
+      meta.map((object) => Kept(object, 1).isempty()),
+    );
+    assert.ok(eight < one * 8, `${eight} characters, and ${one} for one`);
+    assert.ok(empty < one * 1.5, `${empty} characters, and ${one} without`);
+  });
+
+  it("answer whether a filter left nothing of an object's values, and NULL for a value that is no object", async () => {
+    assert.deepEqual(
+      await First(
+        table
+          .rows()
+          .map((row) => ({
+            some: Kept(row.key("meta"), 2).isempty(),
+            left: Kept(row.key("meta"), 2).count(),
+            nothing: Kept(
+              row.key("meta").key("empty").default({}),
+              2,
+            ).isempty(),
+            list: Kept(row.key("tags"), 2).isempty(),
+          }))
+          .run(),
+      ),
+      { some: false, left: 2, nothing: true, list: null },
+    );
+  });
 
   it("map and filter in the array's own order, keeping a null a callback answers", async () => {
     assert.deepEqual(
@@ -169,7 +245,8 @@ describe("The array stages that read each element", function () {
     );
   });
 
-  it("find in a value that is not a list only that value itself, as MySQL's MEMBER OF does", async () => {
+  it("find in a value that is not a list only that value itself, as MySQL's MEMBER OF does, and nothing on PostgreSQL and SQLite", async () => {
+    const itself = OnMysql();
     assert.deepEqual(
       await First(
         table
@@ -185,7 +262,7 @@ describe("The array stages that read each element", function () {
           }))
           .run(),
       ),
-      { scalar: true, other: false, object: true },
+      { scalar: itself, other: false, object: itself },
     );
   });
 

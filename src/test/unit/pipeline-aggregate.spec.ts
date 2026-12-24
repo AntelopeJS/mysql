@@ -74,7 +74,7 @@ describe("the distinct stage", () => {
 
   it("counts the distinct values in the select that dedups them, a SQL NULL counted as one", () => {
     expect(Compile(Root().distinct("name").count()).sql).to.equal(
-      `SELECT CAST(COUNT(DISTINCT \`t0\`.\`name\`) + (COUNT(*) > COUNT(\`t0\`.\`name\`)) AS DOUBLE) AS \`value\` ${FROM_PEOPLE}`,
+      `SELECT CAST(COUNT(DISTINCT \`t0\`.\`name\`) + (CASE WHEN COUNT(*) > COUNT(\`t0\`.\`name\`) THEN 1 ELSE 0 END) AS DOUBLE) AS \`value\` ${FROM_PEOPLE}`,
     );
   });
 });

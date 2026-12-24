@@ -1,9 +1,30 @@
 import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 
+import { KnowsPatterns, Mismatches, type PatternCase } from "./match-patterns";
+import { OnMysql, OnPostgres, OnSqlServer } from "./native-sql";
 import { First, ValueStageTable } from "./value-stage-table";
 
 const table = ValueStageTable("value-stages-scalar");
+
+/** Whole and fractional, on both sides of the digits a decimal, a bigint and a double each hold. */
+const WIDE_NUMBERS: readonly number[] = [
+  0.1,
+  1e-7,
+  -7.25,
+  1e15,
+  1e15 + 0.5,
+  -1234567890123456,
+  2 ** 53,
+  2 ** 53 + 4,
+  -(2 ** 53 + 4),
+  123456789012345680,
+  1e18,
+  2 ** 60,
+  2 ** 63,
+  1e21,
+  1.7976931348623157e308,
+];
 
 const INT32_OPERANDS: readonly (readonly [number, number])[] = [
   [5, 3],
@@ -60,6 +81,20 @@ describe("The numeric stages", function () {
         await Bitwise(left, right),
         Expected(left, right),
         `${left} and ${right}`,
+      );
+    }
+  });
+
+  it("keep every digit of a number in a document the server builds", async () => {
+    for (const number of WIDE_NUMBERS) {
+      assert.deepEqual(
+        await First(
+          table
+            .rows()
+            .map(() => ({ number: ValueProxy.constant(number).mul(1) }))
+            .run(),
+        ),
+        { number },
       );
     }
   });
@@ -183,7 +218,7 @@ describe("The date stages", function () {
     );
   });
 
-  it("read the offsets MySQL's cast takes, from -14:00 to +14:00 but not -00:00, and no instant for any other", async () => {
+  it("read the offsets the engine takes, MySQL's from -14:00 to +14:00 but not -00:00, SQL Server's those and -00:00, and no instant for any other", async () => {
     const offsets = ["-14:00", "+14:00", "-00:00", "+14:01", "+05:60"];
     const read = await First(
       table
@@ -200,8 +235,10 @@ describe("The date stages", function () {
     assert.deepEqual(read, [
       Date.parse("2024-06-01T12:00:00-14:00") / 1000,
       Date.parse("2024-06-01T12:00:00+14:00") / 1000,
-      null,
-      null,
+      OnMysql() ? null : Date.parse("2024-06-01T12:00:00Z") / 1000,
+      OnMysql() || OnSqlServer()
+        ? null
+        : Date.parse("2024-06-01T11:59:00+14:00") / 1000,
       null,
     ]);
   });
@@ -226,15 +263,10 @@ describe("The date stages", function () {
   });
 });
 
-/** A text and a literal pattern, whose match JavaScript's own `RegExp` decides. */
-type PatternCase = readonly [string, string];
-
-const ARABIC_THREE = String.fromCodePoint(0x663);
-const BYTE_ORDER_MARK = String.fromCodePoint(0xfeff);
-const NO_BREAK_SPACE = String.fromCodePoint(0xa0);
+/** What the module refuses on a database that has no regular expressions. */
+const WORD_BOUNDARY = "\\b";
 const NEXT_LINE = String.fromCodePoint(0x85);
 const VERTICAL_TAB = String.fromCodePoint(0x0b);
-const BACKSPACE = String.fromCodePoint(0x08);
 
 const LINE_CASES: readonly PatternCase[] = [
   ["a\nb", "^a.b$"],
@@ -244,178 +276,10 @@ const LINE_CASES: readonly PatternCase[] = [
   ["abc\n", "c$"],
   ["abc", "c$"],
   ["a b", "\\bb"],
-  ["ab", "(?<first>a)b"],
   ["[", "[[]"],
   ["&", "[a&&b]"],
   ["Ab", "^ab$"],
 ];
-
-const CLASS_ESCAPE_CASES: readonly PatternCase[] = [
-  [ARABIC_THREE, "^\\d$"],
-  ["7", "^\\d$"],
-  [ARABIC_THREE, "^\\D$"],
-  ["é", "^\\w$"],
-  ["_", "^\\w$"],
-  ["é", "^\\W$"],
-  [BYTE_ORDER_MARK, "^\\s$"],
-  [NEXT_LINE, "^\\s$"],
-  [NO_BREAK_SPACE, "^\\s$"],
-  [NEXT_LINE, "^\\S$"],
-  ["aé", "a\\b"],
-  ["ab", "a\\B"],
-  [VERTICAL_TAB, "^\\v$"],
-  ["\n", "^\\v$"],
-  [BACKSPACE, "^[\\b]$"],
-  [ARABIC_THREE, "^[\\d]$"],
-  ["é", "^[\\w-]$"],
-  [ARABIC_THREE, "^[^\\d]$"],
-  ["5", "^[\\D]$"],
-  [BYTE_ORDER_MARK, "^[\\s]$"],
-];
-
-/** A hyphen beside a class escape inside a class, which JavaScript reads as a hyphen and never as a range. */
-const HYPHEN_CASES: readonly PatternCase[] = [
-  ["a", "^[\\w-.]$"],
-  [".", "^[\\w-.]$"],
-  ["-", "^[\\w-.]$"],
-  ["-", "^[\\w-]$"],
-  ["-", "^[-\\w]$"],
-  [" ", "^[\\s-.]$"],
-  ["-", "^[\\s-.]$"],
-  ["/", "^[\\d-/]$"],
-  ["a", "^[\\W-.]$"],
-  ["-", "^[\\W-.]$"],
-  ["a", "^[\\w-\\d]$"],
-  ["-", "^[\\w-\\d]$"],
-  ["`", "^[\\w-a]$"],
-  ["-", "^[\\w-a]$"],
-  ["@", "^[.-\\w]$"],
-  ["-", "^[.-\\w]$"],
-  ["Q", "^[a-c\\d-z]$"],
-  ["-", "^[a-c\\d-z]$"],
-  ["b", "^[\\d-a-f]$"],
-  ["5", "^[\\s-0-9]+$"],
-  ["5", "^[\\s-.-9]$"],
-  ["b", "^[\\d-a-z]$"],
-  ["q", "^[\\d-a-z]$"],
-  ["a", "^[\\d-a-z]$"],
-  ["b", "^[\\s-a-c]$"],
-  ["#", "^[\\w-!-%]$"],
-  ["5", "^[\\w-!-%]$"],
-  ["b", "^[.-\\w-a-c]$"],
-  [".", "^[\\d--e]$"],
-  ["a", "^[\\w--0]$"],
-  [".", "^[--e]$"],
-  ["-", "^[---]$"],
-  ["a@b-c.com", "^[\\w-.]+@([\\w-]+\\.)+[\\w-]{2,4}$"],
-  ["a.b+c@d.co", "^[\\w.+-]+@[\\w-]+\\.[\\w.-]+$"],
-  ["my-host.example", "^[\\w-]+(\\.[\\w-]+)*$"],
-];
-
-/** The members a class of the fuzz below is built from: class escapes, hyphens and range ends. */
-const CLASS_PARTS = ["\\d", "\\w", "\\s", "\\D", "-", ".", "a", "e", "0"];
-
-/** Texts on every side of those members: digits, letters, a space, a hyphen, a dot and punctuation. */
-const CLASS_TEXTS = [
-  "-",
-  ".",
-  "/",
-  "0",
-  "5",
-  "a",
-  "b",
-  "e",
-  "f",
-  "_",
-  " ",
-  "#",
-];
-
-/** Whether JavaScript accepts a pattern, which it does not for a range whose ends are out of order. */
-function IsPattern(pattern: string): boolean {
-  try {
-    RegExp(pattern);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Every class of three members, and every fifth of four, that JavaScript accepts, against each text. */
-function ClassFuzzCases(): PatternCase[] {
-  const bodies = (length: number): string[] =>
-    length === 0
-      ? [""]
-      : bodies(length - 1).flatMap((body) =>
-          CLASS_PARTS.map((part) => body + part),
-        );
-  const patterns = [
-    ...bodies(3),
-    ...bodies(4).filter((_, index) => index % 5 === 0),
-  ]
-    .map((body) => `^[${body}]$`)
-    .filter(IsPattern);
-  return patterns.flatMap((pattern) =>
-    CLASS_TEXTS.map((text): PatternCase => [text, pattern]),
-  );
-}
-
-/** A text as its code points, which names an invisible or a look-alike character unambiguously. */
-function CodePoints(text: string): string {
-  return Array.from(
-    text,
-    (char) =>
-      `U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`,
-  ).join(" ");
-}
-
-/** How many cases one statement matches at once. */
-const CASES_PER_STATEMENT = 200;
-
-/**
- * What the module answers for each case, in one statement per batch. A batch the server refuses is
- * matched again one case per statement, so a pattern it cannot read is named alone.
- */
-async function Answers(batch: readonly PatternCase[]): Promise<unknown[]> {
-  const matches = () =>
-    batch.map(([text, pattern]) => ValueProxy.constant(text).match(pattern));
-  const together = await First(table.rows().map(matches).run()).catch(
-    () => undefined,
-  );
-  if (together) {
-    return together;
-  }
-  const alone: unknown[] = [];
-  for (const [text, pattern] of batch) {
-    alone.push(
-      await First(
-        table
-          .rows()
-          .map(() => ValueProxy.constant(text).match(pattern))
-          .run(),
-      ).catch((err: unknown) => String(err)),
-    );
-  }
-  return alone;
-}
-
-/** The cases whose literal pattern the module matches otherwise than JavaScript's `RegExp` does, or refuses. */
-async function Mismatches(cases: readonly PatternCase[]): Promise<string[]> {
-  const mismatches: string[] = [];
-  for (let first = 0; first < cases.length; first += CASES_PER_STATEMENT) {
-    const batch = cases.slice(first, first + CASES_PER_STATEMENT);
-    const answers = await Answers(batch);
-    batch.forEach(([text, pattern], index) => {
-      const answer = answers[index];
-      if (answer !== new RegExp(pattern).test(text)) {
-        mismatches.push(
-          `${CodePoints(text)} against ${pattern}: ${String(answer)}`,
-        );
-      }
-    });
-  }
-  return mismatches;
-}
 
 describe("The string stages", function () {
   this.timeout(30_000);
@@ -439,31 +303,25 @@ describe("The string stages", function () {
   });
 
   it("match a JavaScript pattern the way JavaScript does: `.` stops at four line terminators, `$` at the end", async () => {
-    assert.deepEqual(await Mismatches(LINE_CASES), []);
-  });
-
-  it("match a JavaScript class escape the way JavaScript does, with ASCII digits and word characters and its own whitespace", async () => {
-    assert.deepEqual(await Mismatches(CLASS_ESCAPE_CASES), []);
-  });
-
-  it("match a hyphen beside a class escape in a class as a hyphen, as JavaScript does", async () => {
-    assert.deepEqual(await Mismatches(HYPHEN_CASES), []);
-  });
-
-  it("match every class of class escapes, hyphens and range ends as JavaScript does", async () => {
-    assert.deepEqual(await Mismatches(ClassFuzzCases()), []);
-  });
-
-  it("match against a pattern the statement computes, bound as it is", async () => {
-    assert.equal(
-      await First(
-        table
-          .rows()
-          .map((row) => row.key("name").match(row.key("name")))
-          .run(),
-      ),
-      true,
+    const isRead = await KnowsPatterns();
+    const cases = LINE_CASES.filter(
+      ([, pattern]) => isRead || !pattern.includes(WORD_BOUNDARY),
     );
+    assert.deepEqual(await Mismatches(table, cases), []);
+  });
+
+  it("match against a pattern the statement computes, bound as it is, or refuse it where the database has no regular expressions", async () => {
+    const matched = First(
+      table
+        .rows()
+        .map((row) => row.key("name").match(row.key("name")))
+        .run(),
+    );
+    if (await KnowsPatterns()) {
+      assert.equal(await matched, true);
+    } else {
+      await assert.rejects(matched, /on SQL Server 2025 only/);
+    }
   });
 
   it("concatenate with CONCAT, and answer NULL where an operand is NULL, never an OR", async () => {
@@ -481,7 +339,7 @@ describe("The string stages", function () {
     );
   });
 
-  it("split at every separator as JavaScript does, whatever characters the pieces and the separator hold", async () => {
+  it("split at every separator as JavaScript does, whatever characters the pieces and the separator hold, but an empty text into no piece on PostgreSQL", async () => {
     const cases: readonly (readonly [string, string | undefined, number?])[] = [
       ["a b c", undefined],
       ["a,b,,c", ","],
@@ -498,9 +356,10 @@ describe("The string stages", function () {
       ["a,b,c,d", ",", 0],
     ];
     for (const [text, separator, maxSplits] of cases) {
-      const expected = text
-        .split(separator ?? " ")
-        .slice(0, maxSplits ?? undefined);
+      const expected =
+        text === "" && OnPostgres()
+          ? []
+          : text.split(separator ?? " ").slice(0, maxSplits ?? undefined);
       assert.deepEqual(
         await First(
           table

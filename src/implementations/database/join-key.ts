@@ -3,7 +3,7 @@ import type {
   QueryValue,
 } from "@antelopejs/interface-database/common";
 
-import { Bind, type Sql, join, sql } from "../../statement";
+import { Identity, type Sql, join, sql } from "../../statement";
 import { Cast, Unify } from "./coerce";
 import type { DecodingContext } from "./context";
 import { CompileExpression } from "./expression";
@@ -12,7 +12,7 @@ import { ClassifyMember, StageOperand } from "./member";
 import { Holds } from "./readings";
 import { type Relation, RequireOrigin } from "./relation";
 import { FromItem, KeyedIdentities } from "./render";
-import type { RowSource } from "./row-source";
+import { NamedField, type RowSource } from "./row-source";
 import { type RootSelection, WalkStages } from "./selection";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { FIRST_OPERAND } from "./stage";
@@ -152,15 +152,32 @@ export interface JoinedSide {
   readonly relation: Relation;
   readonly item: Sql;
   readonly on: Sql;
+  /** Whether an index looks each of its rows up by what the condition names. */
+  readonly looksUp: boolean;
 }
 
 /** Whether a value is a column of the table read as stored, which costs no more read again. */
 function IsStoredColumn(table: Relation, value: Sql): boolean {
-  const text = Bind(value).sql;
+  const text = Identity(value);
   const columns = [ID_COLUMN, ...DeclaredColumns(RequireOrigin(table).model)];
   return columns.some(
-    (column) => Bind(QualifiedColumn(table.alias, column)).sql === text,
+    (column) => Identity(QualifiedColumn(table.alias, column)) === text,
   );
+}
+
+/** The reads an index looks a row of the table up by within an instance, where it is built over an expression. */
+export function IndexedReads(table: Relation): Compiled[] {
+  return RequireOrigin(table).plan.indexes.flatMap(({ parts }) => {
+    const part = parts.find((one) => one.kind !== "instance");
+    return part?.kind === "expression"
+      ? [NamedField(table.dialect, table.source, part.field)]
+      : [];
+  });
+}
+
+function IsIndexed(table: Relation, value: Sql): boolean {
+  const text = Identity(value);
+  return IndexedReads(table).some((read) => Identity(read.sql) === text);
 }
 
 const KEY_COLUMN = "_key";
@@ -173,8 +190,8 @@ const HASH_COLUMN = "_hash";
  * that compares as JSON is held as its JSON hash instead, which the join buffer compares with each
  * left row's, kept from an index whose build costs more than a few left rows save; the equality
  * reads the joined row's operand again only for the rows that share a hash. Answers nothing where
- * the engine computes the operand once per row already, where the operand is a stored column, or
- * where `leftRows`, the most rows the left side can hold where the compiler knows it, is one, since
+ * the engine computes the operand once per row already, where the operand is a stored column or an
+ * expression an index holds, or where `leftRows`, the most rows the left side can hold where the compiler knows it, is one, since
  * each pair is then one row.
  */
 export function KeyedSide(
@@ -202,7 +219,7 @@ export function KeyedSide(
   );
   const type = Unify(own.type, other.type);
   const key = Cast(dialect, own, type).sql;
-  if (IsStoredColumn(table, key)) {
+  if (IsStoredColumn(table, key) || IsIndexed(table, key)) {
     return undefined;
   }
   const hashed = IsJsonBacked(type);
@@ -231,5 +248,6 @@ export function KeyedSide(
     relation: table,
     item: sql`(${FromItem(sql`(${keyedJoin.unmerged(select)})`, keys)} JOIN ${FromItem(table.from, table.alias)} ON ${join(identity, sql` AND `)})`,
     on: hashed ? sql`(${lookup} AND ${on})` : sql`(${on})`,
+    looksUp: false,
   };
 }

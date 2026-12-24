@@ -1,8 +1,16 @@
 import type { Dialect } from "../../dialect";
-import type { JsonKind } from "../../dialect/sql-types";
+import type { JsonKind, KeyColumnSyntax } from "../../dialect/sql-types";
 import { sql } from "../../statement";
 import type { KeyColumn, ValueKey } from "./paths";
 import { type KeyReference, QualifiedColumn, type ValueReference } from "./sql";
+import { Assert } from "./guards";
+
+/** What the key columns of a table hold, which only an engine that keys an index on them is asked. */
+export function KeyColumnsIn(dialect: Dialect): KeyColumnSyntax {
+  const syntax = dialect.sql.json.keyColumns;
+  Assert(syntax, () => `${dialect.name} keys no index on a generated column`);
+  return syntax;
+}
 
 /** The typed reads a comparison makes of a value of no declared type. */
 type TypedRead = Extract<KeyColumn["read"], "string" | "double" | "bool">;
@@ -68,8 +76,8 @@ export function ValueKeyRead(
   reference: ValueReference,
   read: TypedRead,
 ): KeyReference {
-  const json = dialect.sql.json;
-  const rank = json.ranks[ReadKind(read)];
+  const { ranks, tagged } = KeyColumnsIn(dialect);
+  const rank = ranks[ReadKind(read)];
   const absent = sql`${reference.text} IS NULL`;
   if (read === "string") {
     return {
@@ -85,7 +93,7 @@ export function ValueKeyRead(
     column: reference.number,
     key: reference.key.number,
     rows: "every",
-    pins: [{ column: reference.text, value: json.tagged(rank) }],
+    pins: [{ column: reference.text, value: tagged(rank) }],
     absent,
   };
 }

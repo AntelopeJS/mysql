@@ -1,6 +1,6 @@
-# MariaDB 11.8: Lookup from a 20-review page of the reviews table
+# MariaDB 11.8: Lookup from a page of 20 rows
 
-The statements the module sent, from the server's own log, and their plans. Back to [RESULTS.md](../RESULTS.md).
+The statements the module sent, from the server's own log, and their plans. One sent again with other values is listed once. Back to [RESULTS.md](../RESULTS.md).
 
 <details><summary><code>lookup:title:path:bare</code>: declared index not used</summary>
 
@@ -12,15 +12,16 @@ SELECT JSON_SET(JSON_MERGE_PRESERVE(JSON_MERGE_PATCH(JSON_OBJECT(), JSON_OBJECT(
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
 1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | 99640 | 100 | Using where
-2 | DEPENDENT SUBQUERY | t1 | ref | PRIMARY | PRIMARY | 514 | 96444 | 100 | Using where
+2 | DEPENDENT SUBQUERY | t1 | ref | PRIMARY | PRIMARY | 514 | 96434 | 100 | Using where
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
 1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | const | 99640 | 20.00 | 100 | 100 | Using where
-2 | DEPENDENT SUBQUERY | t1 | ref | PRIMARY | PRIMARY | 514 | const | 96444 | 47491.50 | 100 | 0 | Using where
+2 | DEPENDENT SUBQUERY | t1 | ref | PRIMARY | PRIMARY | 514 | const | 96434 | 47491.50 | 100 | 0 | Using where
 ```
 
 </details>
+
 <details><summary><code>lookup:title:path:indexed</code>: declared index titleFr</summary>
 
 ```sql
@@ -40,6 +41,7 @@ id | select_type | table | type | possible_keys | key | key_len | ref | rows | r
 ```
 
 </details>
+
 <details><summary><code>lookup:title:keys:bare</code>: declared index not used</summary>
 
 ```sql
@@ -50,21 +52,22 @@ SELECT JSON_OBJECT('review', JSON_MERGE_PRESERVE(JSON_MERGE_PATCH(JSON_OBJECT(),
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
 1 | PRIMARY | <derived2> | ALL | NULL | NULL | NULL | 20 | 100 |
-1 | PRIMARY | <derived3> | ALL | NULL | NULL | NULL | 96444 | 100 | Using where; Using join buffer (flat, BNL join)
+1 | PRIMARY | <derived3> | ALL | NULL | NULL | NULL | 96434 | 100 | Using where; Using join buffer (flat, BNL join)
 1 | PRIMARY | t2 | eq_ref | PRIMARY | PRIMARY | 2564 | 1 | 100 |
-3 | DERIVED | t2 | ALL | PRIMARY | NULL | NULL | 96444 | 100 | Using where
+3 | DERIVED | t2 | ALL | PRIMARY | NULL | NULL | 96434 | 100 | Using where
 2 | DERIVED | t0 | ref | PRIMARY | PRIMARY | 514 | 99640 | 100 | Using where
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
 1 | PRIMARY | <derived2> | ALL | NULL | NULL | NULL | NULL | 20 | 20.00 | 100 | 100 |
-1 | PRIMARY | <derived3> | ALL | NULL | NULL | NULL | NULL | 96444 | 100000.00 | 100 | 0 | Using where; Using join buffer (flat, BNL join)
+1 | PRIMARY | <derived3> | ALL | NULL | NULL | NULL | NULL | 96434 | 100000.00 | 100 | 0 | Using where; Using join buffer (flat, BNL join)
 1 | PRIMARY | t2 | eq_ref | PRIMARY | PRIMARY | 2564 | t3._instance,t3._id | 1 | 1.00 | 100 | 100 |
-3 | DERIVED | t2 | ALL | PRIMARY | NULL | NULL | NULL | 96444 | 100000.00 | 100 | 100 | Using where
+3 | DERIVED | t2 | ALL | PRIMARY | NULL | NULL | NULL | 96434 | 100100.00 | 100 | 99.9 | Using where
 2 | DERIVED | t0 | ref | PRIMARY | PRIMARY | 514 | const | 99640 | 20.00 | 100 | 100 | Using where
 ```
 
 </details>
+
 <details><summary><code>lookup:title:keys:indexed</code>: declared index titleFr</summary>
 
 ```sql
@@ -86,6 +89,7 @@ id | select_type | table | type | possible_keys | key | key_len | ref | rows | r
 ```
 
 </details>
+
 <details><summary><code>lookup:heading:path:bare</code>: declared index not used</summary>
 
 ```sql
@@ -96,15 +100,16 @@ SELECT JSON_SET(JSON_MERGE_PRESERVE(JSON_MERGE_PATCH(JSON_OBJECT(), JSON_OBJECT(
 EXPLAIN EXTENDED
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
 1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | 99640 | 100 | Using where
-2 | DEPENDENT SUBQUERY | t1 | ref | PRIMARY | PRIMARY | 514 | 96444 | 100 | Using where
+2 | DEPENDENT SUBQUERY | t1 | ref | PRIMARY | PRIMARY | 514 | 96434 | 100 | Using where
 
 ANALYZE
 id | select_type | table | type | possible_keys | key | key_len | ref | rows | r_rows | filtered | r_filtered | Extra
 1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | const | 99640 | 20.00 | 100 | 100 | Using where
-2 | DEPENDENT SUBQUERY | t1 | ref | PRIMARY | PRIMARY | 514 | const | 96444 | 47434.50 | 100 | 0 | Using where
+2 | DEPENDENT SUBQUERY | t1 | ref | PRIMARY | PRIMARY | 514 | const | 96434 | 47434.50 | 100 | 0 | Using where
 ```
 
 </details>
+
 <details><summary><code>lookup:heading:path:indexed</code>: declared index internalTitleFr</summary>
 
 ```sql

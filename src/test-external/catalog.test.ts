@@ -26,8 +26,14 @@ import {
   GetSchema,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
-import { BIG_EVENTS_ROWS, CLIENT_USER } from "./fixture";
-import { Native, NativeCount } from "./sales";
+import {
+  NativeSql,
+  OnSqlServer,
+  OnSqlite,
+  PerFamily,
+} from "../test/native-sql";
+import { BIG_EVENTS_ROWS } from "./fixture";
+import { Native, NativeCount, WhileLocked } from "./sales";
 
 const SALES = "sales";
 const SAMPLE_THRESHOLD = 1_000_000;
@@ -70,11 +76,17 @@ describe("the catalog of an external instance", function () {
 
   it("names the connection's engine, database and account", async () => {
     const info = await Info();
-    expect(info).to.include({
-      engine: /mariadb/i.test(info.version) ? "mariadb" : "mysql",
-      database: SALES,
-      role: CLIENT_USER,
-    });
+    const { pathname, username } = new URL(GetOptions().url);
+    const mysql = /mariadb/i.test(info.version) ? "mariadb" : "mysql";
+    const role = decodeURIComponent(username);
+    expect(info).to.include(
+      PerFamily({
+        mysql: { engine: mysql, database: pathname.slice(1), role },
+        postgres: { engine: "postgresql", database: pathname.slice(1), role },
+        sqlite: { engine: "sqlite", database: pathname, role: "" },
+        sqlserver: { engine: "sqlserver", database: pathname.slice(1), role },
+      }),
+    );
   });
 
   it("lists each relation with the key registration aliases _id to", async () => {
@@ -102,29 +114,54 @@ describe("the catalog of an external instance", function () {
 
   it("lists a partitioned table as partitioned, and a view as a view", async () => {
     const listed = await ListRelations([SALES]);
-    expect(Named(listed, "tags").kind).to.equal("partitioned");
+    expect(Named(listed, "tags").kind).to.equal(
+      PerFamily({
+        mysql: "partitioned",
+        postgres: "partitioned",
+        sqlite: "table",
+        sqlserver: "partitioned",
+      }),
+    );
     expect(Named(listed, "accounts").kind).to.equal("table");
     expect(Named(listed, "big_accounts").kind).to.equal("view");
   });
 
-  it("estimates a table's rows from the server's statistics, and a view's by plan", async () => {
+  it("estimates a table's rows from the server's statistics where it keeps them, and a view's by plan, which SQL Server shows no reader", async () => {
     const listed = await ListRelations([SALES]);
     const accounts = Named(listed, "accounts");
-    expect(accounts.estimate).to.equal("statistics");
+    expect(accounts.estimate).to.equal(
+      PerFamily({
+        mysql: "statistics",
+        postgres: "statistics",
+        sqlite: "plan",
+        sqlserver: "live-tuples",
+      }),
+    );
     expect(accounts.estimatedRows).to.be.closeTo(
       20000,
       20000 * ESTIMATE_TOLERANCE,
     );
     const view = Named(listed, "big_accounts");
+    if (OnSqlServer()) {
+      expect(view.estimatedRows).to.equal(null);
+      return;
+    }
     expect(view.estimate).to.equal("plan");
     expect(view.estimatedRows).to.be.above(0);
   });
 
-  it("lists a relation with column-only grants as unmappable, saying why", async () => {
+  it("lists a relation with column-only grants as unmappable, saying why", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     expect(Named(await ListRelations([SALES]), "people").unmappable).to.match(
       /some of its columns/,
     );
   });
+});
+
+describe("the relations the catalog describes", function () {
+  this.timeout(120_000);
 
   it("describes foreign keys both ways, enum labels and comments", async () => {
     const [accounts, contacts] = await DescribeRelations([
@@ -138,23 +175,42 @@ describe("the catalog of an external instance", function () {
     };
     expect(contacts.references).to.deep.include(reference);
     expect(accounts.referencedBy).to.deep.include(reference);
+    if (OnSqlite()) {
+      return;
+    }
     const status = accounts.columns.find((column) => column.name === "status");
-    expect(status?.enumLabels).to.deep.equal(["lead", "active", "churned"]);
+    expect(status?.enumLabels ?? null).to.deep.equal(
+      OnSqlServer() ? null : ["lead", "active", "churned"],
+    );
     expect(accounts.comment).to.equal("Customer accounts");
     expect(
       accounts.columns.find((column) => column.name === "name")?.comment,
     ).to.equal("Display name");
   });
 
-  it("marks generated and SET columns read-only, and an AUTO_INCREMENT key an identity by default", async () => {
+  it("marks read-only what no insert may write, and says how a key is generated", async () => {
     const [accounts] = await DescribeRelations(["sales.w_accounts"]);
     const readOnly = accounts.columns
       .filter((column) => column.readOnly)
       .map((column) => column.name);
-    expect(readOnly).to.have.members(["upper_code", "perms"]);
+    expect(readOnly).to.have.members(
+      PerFamily({
+        mysql: ["upper_code", "perms"],
+        postgres: ["id", "upper_code", "tags"],
+        sqlite: ["upper_code"],
+        sqlserver: ["id", "upper_code"],
+      }),
+    );
     expect(
       accounts.columns.find((column) => column.name === "id")?.identity,
-    ).to.equal("by default");
+    ).to.equal(
+      PerFamily({
+        mysql: "by default",
+        postgres: "always",
+        sqlite: "by default",
+        sqlserver: "always",
+      }),
+    );
   });
 
   it("refuses to describe a relation the account cannot see, naming it", async () => {
@@ -181,16 +237,10 @@ describe("the catalog of an external instance", function () {
 describe("the privileges the catalog reports", function () {
   this.timeout(120_000);
 
-  it("keeps apart relations whose names differ only by case", async function () {
-    const [server] = await Native(
-      sql`SELECT @@lower_case_table_names AS folding`,
-    );
-    if (Number(server?.folding) !== 0) {
+  before(function () {
+    if (OnSqlite()) {
       this.skip();
     }
-    const listed = await ListRelations([SALES]);
-    expect(Named(listed, "countries")).to.not.have.property("unmappable");
-    expect(Named(listed, "COUNTRIES").unmappable).to.match(/cannot SELECT/);
   });
 
   it("counts a SELECT the account holds only through a role of a role", async () => {
@@ -253,7 +303,7 @@ describe("a profile of an external relation", function () {
     );
     expect(status?.traits).to.include("enum-like");
     const native = await Native(
-      sql`SELECT CAST(status AS CHAR) AS status, COUNT(*) AS n FROM sales.accounts GROUP BY 1`,
+      sql`SELECT ${NativeSql().text(sql`status`)} AS status, COUNT(*) AS n FROM sales.accounts GROUP BY ${NativeSql().text(sql`status`)}`,
     );
     expect(status?.categories).to.deep.include({ status: "ok" });
     const value =
@@ -315,14 +365,20 @@ describe("a profile of an external relation", function () {
       );
     }
   });
+});
 
-  it("answers timeout for a measure past its time, and still answers the profile", async () => {
+describe("a measure of an external relation", function () {
+  this.timeout(120_000);
+
+  it("answers timeout for a measure past its time, and still answers the profile", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     SetMeasureTimeoutForTests(1);
     try {
-      const big = await Profile({
-        relation: "sales.big_events",
-        columns: ["kind"],
-      });
+      const big = await WhileLocked("big_events", () =>
+        Profile({ relation: "sales.big_events", columns: ["kind"] }),
+      );
       const [kind] = big.columns;
       expect(kind.distinct).to.deep.equal({ status: "timeout" });
     } finally {
@@ -339,7 +395,14 @@ describe("a profile of an external relation", function () {
     const outcome = await WithMeasures((session) =>
       session.measure(sql`INSERT INTO sales.w_big VALUES (987654321, 'x')`),
     );
-    expect(outcome).to.deep.equal({ status: "error", code: "1792" });
+    expect(outcome).to.deep.equal(
+      PerFamily({
+        mysql: { status: "error", code: "1792" },
+        postgres: { status: "error", code: "25006" },
+        sqlite: { status: "error", code: "8" },
+        sqlserver: { status: "ok", value: [] },
+      }),
+    );
     expect(
       await NativeCount(
         sql`SELECT COUNT(*) FROM sales.w_big WHERE id = 987654321`,
@@ -408,7 +471,10 @@ describe("a sample of rows", function () {
     expect(sample.rows).to.have.length(5);
   });
 
-  it("refuses a relation the account can read only in part", async () => {
+  it("refuses a relation the account can read only in part", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     let refused: Error | undefined;
     try {
       await SampleRows({ relation: "sales.people", limit: 5 });

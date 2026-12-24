@@ -15,12 +15,12 @@ export type TimePart =
 /** Instants: stored in UTC, read and written in JavaScript's spellings. */
 export interface TimeSyntax {
   /**
-   * A reading of an instant as a number: the weekday runs from Monday 1 to Sunday 7, and `second`
-   * and `timeOfDay` (in seconds since midnight) carry the fraction.
+   * A reading of an instant as a number, off the wall clock of a named or offset zone, UTC where
+   * none is given: the weekday runs from Monday 1 to Sunday 7, and `second` and `timeOfDay` (in
+   * seconds since midnight) carry the fraction. A zone the engine does not know reads as SQL NULL
+   * or fails the statement, as the engine does.
    */
-  part(moment: Sql, part: TimePart): Sql;
-  /** The wall-clock reading of an instant in a named or offset zone; SQL NULL for a zone the engine does not know. */
-  inZone(moment: Sql, zone: Sql): Sql;
+  part(moment: Sql, part: TimePart, zone?: string): Sql;
   /** An instant as `Date.prototype.toISOString` spells it. */
   isoText(value: Sql): Sql;
   /** An instant as epoch milliseconds. */

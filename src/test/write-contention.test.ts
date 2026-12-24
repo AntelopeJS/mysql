@@ -1,10 +1,11 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { ident, int, sql } from "../statement";
+import { int, sql } from "../statement";
 import { AcquireConnection, Read } from "../connection";
 import { WaitForSchemaReady } from "../implementations/database/schema";
-import { Numbers, PhysicalTable, Run } from "./tables";
+import { OnPostgres, OnSqlite, Padded } from "./native-sql";
+import { AsRead, Numbers, Run, StoredTable } from "./tables";
 import { Pause } from "./watch";
 
 interface Item {
@@ -25,6 +26,12 @@ const NESTED_ROWS = 200;
 /** The lowest `n` the nested deletes select, past every row the nested updates select. */
 const DELETED_FROM = 900;
 
+/**
+ * Whether a write that waited for a row selects it again as the row now stands. PostgreSQL only
+ * computes the new values from it, as docs/behaviour.md says.
+ */
+const RunsTheReadAgain = () => !OnPostgres();
+
 /** The rows each writer of a claim queue takes. */
 const CLAIMED = 5;
 
@@ -40,7 +47,7 @@ const contended = new Schema<{ items: Item; sorted: Item }>(SCHEMA_ID, {
 });
 const items = () => contended.instance().table("items");
 const sorted = () => contended.instance().table("sorted");
-const table = (name = "items") => ident(PhysicalTable(SCHEMA_ID, name));
+const table = (name = "items") => StoredTable(SCHEMA_ID, name);
 
 function Failures(outcomes: PromiseSettledResult<unknown>[]): string[] {
   return outcomes.flatMap((outcome) =>
@@ -63,7 +70,7 @@ async function Seeded(name: string, rows = SEEDED): Promise<void> {
   await WaitForSchemaReady(SCHEMA_ID);
   await Run(sql`DELETE FROM ${table(name)}`);
   await Run(
-    sql`INSERT INTO ${table(name)} (_id, _instance, n) SELECT LPAD(n, 4, '0'), '', n FROM ${Numbers(4)} AS numbers WHERE n < ${int(rows)}`,
+    sql`INSERT INTO ${table(name)} (_id, _instance, n) SELECT ${Padded(sql`n`, 4)}, '', n FROM ${Numbers(4)} AS numbers WHERE n < ${int(rows)}`,
   );
 }
 
@@ -94,10 +101,13 @@ describe("writes that contend for rows", function () {
 
   beforeEach(() => Seeded("items"));
 
-  it("runs an update again when another transaction deadlocks it", async () => {
+  it("runs an update again when another transaction deadlocks it", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const other = await AcquireConnection();
     try {
-      await Run(sql`START TRANSACTION`, other);
+      await other.begin("session");
       await Run(
         sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id >= '0100'`,
         other,
@@ -115,7 +125,7 @@ describe("writes that contend for rows", function () {
         sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id = '0000'`,
         other,
       );
-      await Run(sql`COMMIT`, other);
+      await other.commit();
       expect(await update).to.equal(2);
     } finally {
       other.release();
@@ -174,10 +184,9 @@ describe("writes that contend for rows", function () {
       outcome.status === "fulfilled" ? outcome.value : undefined,
     );
     expect(answers).to.deep.equal(Array.from({ length: WRITERS }, () => 1));
-    expect(await items().get("0000").run()).to.deep.equal({
-      _id: "0000",
-      n: WRITERS,
-    });
+    expect(await items().get("0000").run()).to.deep.equal(
+      AsRead({ _id: "0000", n: WRITERS, g: null }, ["g"]),
+    );
   });
 });
 
@@ -231,7 +240,10 @@ describe("writes through a nested target over an indexed sort", function () {
     expect(left).to.equal(0);
   });
 
-  it("writes no row that left a nested target while the write waited for it", async () => {
+  it("writes no row that left a nested target while the write waited for it", async function () {
+    if (!RunsTheReadAgain()) {
+      this.skip();
+    }
     const outcomes = await Promise.allSettled(
       Array.from({ length: WRITERS }, (_, i) =>
         SortedBy(i)
@@ -255,7 +267,10 @@ describe("writes through a nested target over an indexed sort", function () {
     expect(once).to.equal(NESTED_ROWS);
   });
 
-  it("claims as many rows as a queue taken one writer at a time, through a nested target", async () => {
+  it("claims as many rows as a queue taken one writer at a time, through a nested target", async function () {
+    if (!RunsTheReadAgain()) {
+      this.skip();
+    }
     const outcomes = await Promise.allSettled(
       Array.from({ length: WRITERS }, () =>
         sorted()

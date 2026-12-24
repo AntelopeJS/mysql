@@ -22,12 +22,12 @@ jobs:
   ci:
     uses: AntelopeJS/.github/.github/workflows/ci-node.yml@v2
     with:
-      node-versions: "[22, 24]"
+      node-versions: "[24]"
       docs-files: |
         README.md
         docs
       renovate-sync: false
-      test-shards: 4
+      test-shards: 6
       extra-commands: |
         pnpm run test:bench
       test-job: true
@@ -56,9 +56,9 @@ jobs:
       nightly: ${{ inputs.nightly == true }}
       formal-checks: |
         [
-          {"skill": "formal-change-feed-delivery", "paths": ["src/dialect/mysql/capture.ts", "src/implementations/database/change-loop.ts", "src/implementations/database/feed-poll.ts", "src/implementations/database/feeds.ts", "src/implementations/database/reaper.ts", "src/implementations/database/sequencer.ts"]},
-          {"skill": "formal-json-value-identity", "paths": ["src/dialect/mariadb/json-text.ts", "src/dialect/mariadb/numbers.ts", "src/dialect/mysql/flavour.ts", "src/dialect/mysql/sql-json-kinds.ts", "src/dialect/mysql/sql-json.ts", "src/implementations/database/grouped.ts", "src/implementations/database/join-key.ts", "src/implementations/database/ranked-key.ts", "src/implementations/database/stages-aggregate.ts", "src/implementations/database/stages-group.ts", "src/implementations/database/value-key.ts"]},
-          {"skill": "formal-mariadb-read-warnings", "paths": ["src/connection.ts", "src/dialect/mariadb/index.ts", "src/dialect/mysql/capture.ts", "src/dialect/mysql/checked-rows.ts", "src/implementations/database/row-stream.ts", "src/warnings.ts"]},
+          {"skill": "formal-change-feed-delivery", "paths": ["src/dialect/mysql/capture.ts", "src/implementations/database/change-loop.ts", "src/implementations/database/feed-pipeline.ts", "src/implementations/database/feed-poll.ts", "src/implementations/database/feeds.ts", "src/implementations/database/reaper.ts", "src/implementations/database/sequencer.ts"]},
+          {"skill": "formal-json-value-identity", "paths": ["src/dialect/mariadb/json-text.ts", "src/dialect/mariadb/numbers.ts", "src/dialect/mysql/flavour.ts", "src/dialect/mysql/sql-json-kinds.ts", "src/dialect/mysql/sql-json.ts", "src/dialect/mysql/sql-key-columns.ts", "src/implementations/database/grouped.ts", "src/implementations/database/join-key.ts", "src/implementations/database/ranked-key.ts", "src/implementations/database/stages-aggregate.ts", "src/implementations/database/stages-group.ts", "src/implementations/database/sub-stream.ts", "src/implementations/database/value-key.ts"]},
+          {"skill": "formal-mariadb-read-warnings", "paths": ["src/connection.ts", "src/dialect/mariadb/index.ts", "src/dialect/mysql/capture.ts", "src/dialect/mysql/checked-rows.ts", "src/dialect/mysql/driver/connection.ts", "src/dialect/mysql/driver/index.ts", "src/dialect/mysql/driver/row-stream.ts", "src/dialect/mysql/driver/warnings.ts"]},
           {"skill": "formal-merge-repeated-keys", "paths": ["src/dialect/mariadb/containers.ts", "src/dialect/mariadb/escaped-keys.ts", "src/dialect/mariadb/json-text.ts", "src/dialect/mysql/sql-last-members.ts", "src/implementations/database/member.ts", "src/implementations/database/paths.ts", "src/implementations/database/stages-object.ts"]},
           {"skill": "formal-pipeline-chains"},
           {"skill": "formal-unique-index-gate", "paths": ["src/connection.ts", "src/implementations/database/convergence.ts", "src/implementations/database/locks.ts", "src/implementations/database/migrate-indexes.ts", "src/implementations/database/migrate-tables.ts", "src/implementations/database/schema.ts", "src/implementations/database/unbuilt-unique.ts"]}

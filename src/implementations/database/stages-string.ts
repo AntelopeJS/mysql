@@ -1,7 +1,7 @@
-import { type Sql, sql } from "../../statement";
-import { TextParam } from "./sql";
+import type { ScalarSyntax } from "../../dialect/sql-types";
+import { TextParam, Truth } from "./sql";
 import { AsFloat } from "./readings";
-import { ArrayOf, BOOL, IsJsonBacked, TEXT } from "./types";
+import { ArrayOf, IsJsonBacked, TEXT } from "./types";
 import { IsString } from "./guards";
 import { OptionsOf } from "./utils";
 import { StageOperand } from "./member";
@@ -27,20 +27,24 @@ const DEFAULT_SEPARATOR = " ";
 /** The most pieces a split is asked for, which no text reaches. */
 const MAX_PIECES = 2147483647;
 
+/** The member of the engine's scalar syntax that each stage applies. */
 const CASE_FUNCTIONS = {
-  str_upcase: (text) => sql`UPPER(${text})`,
-  str_downcase: (text) => sql`LOWER(${text})`,
-} satisfies Record<string, (text: Sql) => Sql>;
+  str_upcase: "upper",
+  str_downcase: "lower",
+} satisfies Record<string, keyof ScalarSyntax>;
 
-function CaseStage(convert: (text: Sql) => Sql): StageHandler {
+function CaseStage(convert: "upper" | "lower"): StageHandler {
   return Lift((value, _args, _stage, context) => ({
-    sql: convert(TextOf(value, context).sql),
+    sql: context.dialect.sql.scalar[convert](TextOf(value, context).sql),
     type: TEXT,
   }));
 }
 
 const LengthStage = Lift((value, _args, _stage, context) =>
-  AsFloat(context.dialect, sql`CHAR_LENGTH(${TextOf(value, context).sql})`),
+  AsFloat(
+    context.dialect,
+    context.dialect.sql.scalar.characters(TextOf(value, context).sql),
+  ),
 );
 
 const ConcatStage = Lift((value, args, stage, context) => {
@@ -56,25 +60,33 @@ const ConcatStage = Lift((value, args, stage, context) => {
 });
 
 const MatchStage = LiftRaw((value, stage, context) => {
-  if (value.type.kind !== TEXT.kind && !IsJsonBacked(value.type)) {
-    return { sql: sql`FALSE`, type: BOOL };
-  }
   const dialect = context.dialect;
+  if (
+    value.type.kind !== TEXT.kind &&
+    !IsJsonBacked(value.type) &&
+    !dialect.sql.scalar.regex.matchesRendering
+  ) {
+    return Truth(dialect, dialect.sql.scalar.logic.never);
+  }
+  const { logic, regex } = dialect.sql.scalar;
   const raw = StageOperand(stage, FIRST_OPERAND);
+  if (IsString(raw) && regex.matchesLiteral) {
+    const test = regex.matchesLiteral(TextOf(value, context).sql, raw);
+    return Truth(dialect, logic.certain(test));
+  }
   const pattern = IsString(raw)
-    ? TextParam(dialect, dialect.sql.scalar.regex.translate(raw))
+    ? TextParam(dialect, regex.translate(raw))
     : RequireOperand(
         DecodeOperand(stage, FIRST_OPERAND, context),
         stage,
         FIRST_OPERAND,
       );
-  return {
-    sql: sql`COALESCE(${dialect.sql.scalar.regex.matches(
-      TextOf(value, context).sql,
-      TextOf(pattern, context).sql,
-    )}, FALSE)`,
-    type: BOOL,
-  };
+  return Truth(
+    dialect,
+    logic.certain(
+      regex.matches(TextOf(value, context).sql, TextOf(pattern, context).sql),
+    ),
+  );
 });
 
 /** `NaN` names no bound at all, and `Infinity` is every piece. */
@@ -111,8 +123,9 @@ const SplitStage = LiftRaw((value, stage, context) => {
  *   UTF-16 code units, so the two disagree on an astral-plane character.
  * - `str_concat` is `CONCAT`, whose NULL operand makes the whole result NULL. MySQL's `||` is OR
  *   and is never emitted.
- * - `str_match` answers a boolean, false wherever the value is not text: a number, a boolean, an
- *   instant, `null`, an array or an object is never matched through its text rendering. A literal
+ * - `str_match` answers a boolean, false wherever the value is absent, `null`, an array or an
+ *   object. The dialect says whether a declared number, boolean or instant is matched by its text
+ *   rendering or is false too; a JSON one is false on every engine. A literal
  *   pattern is rewritten from JavaScript's flavour into the engine's by the dialect; a pattern
  *   computed from a value is bound as it is.
  * - `str_split` carries its separator and its bound in `stage.options` and takes no arguments,

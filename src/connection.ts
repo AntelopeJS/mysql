@@ -1,33 +1,23 @@
-import type { EventEmitter } from "node:events";
-import {
-  type Connection,
-  type Pool,
-  type PoolConnection,
-  type ResultSetHeader,
-  type RowDataPacket,
-  createPool,
-} from "mysql2/promise";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 import { Logger } from "./logger";
-import { Bind, type Sql, sql } from "./statement";
-import { ANY_ENGINE, DIALECTS, type Dialect, DetectDialect } from "./dialect";
-import { DescribeConnectFailure } from "./connect-failure";
-import { ReadGrowingSortBuffer } from "./sort-buffer";
-import { CutBehind, WarnedFailure } from "./warnings";
+import type { Sql } from "./statement";
+import { ANY_ENGINE, DIALECTS, type Dialect } from "./dialect";
+import type { DriverModule } from "./dialect/families";
+import type { Driver, Heard, HeldConnection, Row } from "./driver";
 import {
   ClearOptions,
-  type DialectSetting,
   GetOptions,
   IsCatalogEnabled,
   IsExternal,
-  MODULE_POOL_OPTIONS,
   type Options,
+  type ResolvedOptions,
   SetOptions,
 } from "./config";
 
-const NOT_CONSTRUCTED = "construct() has not run yet";
+export type { HeldConnection, Row } from "./driver";
 
-const CONNECTION_ERROR = "error";
+const NOT_CONSTRUCTED = "construct() has not run yet";
 
 const CONNECTED = "connected to";
 
@@ -38,37 +28,25 @@ const SLOW_ACQUIRE_MS = 10_000;
 /**
  * Says what a caller that is merely blocked cannot say for itself, since the wait has no deadline.
  *
- * `mysql2` queues an acquisition once the pool is full and otherwise opens a new connection, so this
- * one wait covers both a pool held by cursors still being iterated and a server that is not
+ * A client library queues an acquisition once the pool is full and otherwise opens a new connection,
+ * so this one wait covers both a pool held by cursors still being iterated and a server that is not
  * answering; nothing here can tell those apart, so it names the symptom only.
  */
-function SlowAcquire(engine: string): string {
-  return `no ${engine} connection has become available in ${SLOW_ACQUIRE_MS} ms: either every pooled connection is checked out (a cursor holds one for as long as it is iterated) or a new connection is not being answered. Raise pool.connectionLimit, or set pool.waitForConnections to false to fail rather than wait`;
+function SlowAcquire({ dialect, poolAdvice }: Driver): string {
+  return `no ${dialect.name} connection has become available in ${SLOW_ACQUIRE_MS} ms: either every pooled connection is checked out (a cursor holds one for as long as it is iterated) or a new connection is not being answered. ${poolAdvice}`;
 }
 
-const VERSION_QUERY = sql`SELECT VERSION() AS version`;
-
-/** A value a result column arrives as, given {@link MODULE_POOL_OPTIONS}: JSON, dates and big numbers as text. */
-type Cell = string | number | null | Buffer;
-
-/** One result row, keyed by column alias. */
-export type Row = ReadonlyMap<string, Cell>;
-
-let pool: Pool | undefined;
+let driver: Driver | undefined;
 let generation = 0;
 let isEnding = false;
-let dialect: Dialect | undefined;
 let connectFailure: string | undefined;
 let isWaiting = false;
 
 /**
- * The engine the connection's messages name: the one the open pool serves, the configured
- * `dialect`'s while it has not answered, and {@link ANY_ENGINE} when neither is known.
+ * The engine the connection's messages name: the one the open pool serves, the configured one while
+ * it has not answered, and {@link ANY_ENGINE} when neither is known.
  */
 let engineName = ANY_ENGINE;
-
-/** Connections, by their driver object, that have run the session pin. */
-const pinned = new WeakSet<object>();
 
 export type BeforeDisconnect = () => void | PromiseLike<void>;
 
@@ -76,53 +54,9 @@ export type PoolTeardown = () => Promise<void>;
 
 const beforeDisconnect = new Set<BeforeDisconnect>();
 
-/** Connections {@link Discard} destroyed, whose later failures are their destroy's own. */
-const discarded = new WeakSet<object>();
-
 /** Turns a callback's synchronous throw into a rejection, which is all `allSettled` can absorb. */
 async function Invoke(callback: BeforeDisconnect) {
   return callback();
-}
-
-function ReportConnectionError(err: Error) {
-  Logger.Warn(`a pooled ${engineName} connection failed`, err);
-}
-
-function ConfiguredEngine(setting: DialectSetting): string {
-  return setting === "auto" ? ANY_ENGINE : DIALECTS[setting].name;
-}
-
-/**
- * Gives a pooled connection, for its whole life, an `error` listener of its own.
- *
- * `mysql2` attaches a `once("error")` listener that removes a connection from the pool, and emits
- * `error` on a pooled connection for every fatal failure, a dropped socket, a server restart or a
- * `KILL` among them, whether or not a statement was running. Once that listener has fired, a second
- * `error`, such as a write attempted on the closed socket, has no listener, and an `error` event with
- * no listener is an uncaught exception that ends the host process.
- *
- * Logging is the whole handling: the pool discards the broken connection itself, and a statement
- * that was running on it rejects through its own callback. The listener is attached once, when the
- * pool creates the connection, and stays for the connection's life, so it never accumulates.
- */
-export function GuardConnection<T extends EventEmitter>(connection: T): T {
-  connection.on(CONNECTION_ERROR, (err: Error) => {
-    if (!discarded.has(connection)) {
-      ReportConnectionError(err);
-    }
-  });
-  return connection;
-}
-
-/**
- * Destroys a pooled connection whose statement is given up before it ended. The driver closes the
- * socket for writes only, so a statement it is still preparing goes on to send its execute and the
- * driver reports that write as a failed connection; such a failure is the destroy's own, so it is
- * not logged.
- */
-export function Discard(connection: PoolConnection): void {
-  discarded.add(connection.connection);
-  connection.destroy();
 }
 
 /**
@@ -133,122 +67,30 @@ async function ToleratesConnectFailure(): Promise<boolean> {
   return IsExternal() && (await IsCatalogEnabled());
 }
 
-function IsCell(value: unknown): value is Cell {
-  return (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "number" ||
-    Buffer.isBuffer(value)
-  );
-}
-
-/** Reads the cells of one driver row into a {@link Row}, refusing a value the module's driver options never produce. */
-export function ParseRow(cells: Iterable<readonly [string, unknown]>): Row {
-  const parsed = new Map<string, Cell>();
-  for (const [column, value] of cells) {
-    if (!IsCell(value)) {
-      throw new Error(
-        `Column '${column}' arrived as ${Object.prototype.toString.call(value)}, which the module's driver options never produce`,
-      );
-    }
-    parsed.set(column, value);
-  }
-  return parsed;
-}
-
 /**
- * A statement as it runs under the connected dialect's read timeout. Without `statementTimeoutMs`
- * no statement is bounded, and every statement goes as it was written.
+ * Loads the client library of the configured engine, and only that one. Settings it cannot use fail
+ * construct whatever the instance tolerates of a server.
  */
-export function Uncapped(statement: Sql): Sql {
-  if (!dialect || !GetOptions().statementTimeoutMs) {
-    return statement;
-  }
-  return dialect.session.uncapped(statement);
-}
-
-/** Runs a statement as written on `connection`, through the prepared-statement protocol, and answers its rows. */
-export async function ReadRows(
-  connection: Connection,
-  statement: Sql,
-): Promise<Row[]> {
-  const bound = Bind(statement);
-  const [rows] = await connection.execute<RowDataPacket[]>(bound.sql, [
-    ...bound.args,
-  ]);
-  return rows.map((row) => ParseRow(Object.entries(row)));
-}
-
-function ReadOn(connection: PoolConnection, statement: Sql): Promise<Row[]> {
-  return ReadRows(connection, Uncapped(statement));
-}
-
-async function DetectedDialect(
-  connection: PoolConnection,
-  setting: DialectSetting,
-): Promise<Dialect> {
-  if (setting !== "auto") {
-    return DIALECTS[setting];
-  }
-  const [row] = await ReadOn(connection, VERSION_QUERY);
-  return DIALECTS[DetectDialect(String(row.get("version")))];
-}
-
-/** Runs the dialect's session pin on a connection that has not run it yet. */
-async function Pin(connection: PoolConnection, engine: Dialect) {
-  if (pinned.has(connection.connection)) {
-    return;
-  }
-  const settings = { statementTimeoutMs: GetOptions().statementTimeoutMs };
-  await connection.query(Bind(engine.session.pin(settings)).sql);
-  pinned.add(connection.connection);
-}
-
-/**
- * Takes a connection out of the pool, pinned. A connection whose pin fails is destroyed rather
- * than handed out, so no statement ever runs on an unpinned session.
- */
-async function Checkout(
-  current: Pool,
-  engine: Dialect,
-): Promise<PoolConnection> {
-  const connection = await current.getConnection();
+async function Load({
+  family,
+  url,
+  pool,
+}: ResolvedOptions): Promise<DriverModule> {
   try {
-    await Pin(connection, engine);
+    const client = await family.load();
+    client.AssertUsable?.(url, pool);
+    return client;
   } catch (err) {
-    connection.destroy();
-    throw err;
-  }
-  return connection;
-}
-
-/** Opens the first connection, settles the dialect and pins the connection with it. */
-async function Verify(
-  created: Pool,
-  setting: DialectSetting,
-): Promise<Dialect> {
-  const connection = await created.getConnection();
-  try {
-    const engine = await DetectedDialect(connection, setting);
-    await Pin(connection, engine);
-    connection.release();
-    return engine;
-  } catch (err) {
-    connection.destroy();
+    ClearOptions();
     throw err;
   }
 }
 
 /**
- * Opens the connection pool, settles the dialect and verifies the server is reachable.
+ * Opens the connection pool of the configured engine, settles the dialect and verifies the server
+ * is reachable.
  *
  * Called before any interface is implemented so no query can observe a half-initialized pool.
- *
- * Every connection runs the dialect's session pin before its first statement: UTC, the binary
- * NO PAD collation for literals and bound parameters, strict mode and English messages. The pin
- * runs when a connection is first checked out, and a connection whose pin fails is destroyed, so
- * a failure fails the acquisition rather than leaving an unpinned session in the pool. The dialect
- * comes from `SELECT VERSION()` on the first connection unless `dialect` names one.
  *
  * A failed verification fails construct, except on an external instance whose catalog answers:
  * there the pool is ended, the options are kept, and the failure, worded for a person, becomes the
@@ -257,21 +99,20 @@ async function Verify(
 export async function Connect(options?: Options) {
   await Disconnect();
   const resolved = SetOptions(options);
-  const created = createPool({
-    ...resolved.pool,
-    uri: resolved.url,
-    ...MODULE_POOL_OPTIONS,
-    flags: [...MODULE_POOL_OPTIONS.flags],
-  });
-  created.on("connection", GuardConnection);
-  engineName = ConfiguredEngine(resolved.dialect);
-  let engine: Dialect;
+  const client = await Load(resolved);
+  engineName =
+    resolved.dialect === "auto"
+      ? resolved.family.name
+      : DIALECTS[resolved.dialect].name;
+  let opened: Driver;
   try {
-    engine = await Verify(created, resolved.dialect);
+    opened = await client.Open(resolved, resolved.family.name);
   } catch (err) {
-    await created.end();
     if (err instanceof Error && (await ToleratesConnectFailure())) {
-      connectFailure = DescribeConnectFailure(err, resolved.url);
+      connectFailure = resolved.family.describeConnectFailure(
+        err,
+        resolved.url,
+      );
       Logger.Warn(
         `could not connect to ${engineName}; the instance starts without a connection and refuses every call until the project reloads`,
         connectFailure,
@@ -283,10 +124,9 @@ export async function Connect(options?: Options) {
     throw err;
   }
   generation += 1;
-  dialect = engine;
-  engineName = engine.name;
-  pool = created;
-  Logger.Info(`${CONNECTED} ${engine.name}`);
+  driver = opened;
+  engineName = opened.dialect.name;
+  Logger.Info(`${CONNECTED} ${engineName}`);
 }
 
 /**
@@ -294,9 +134,9 @@ export async function Connect(options?: Options) {
  * withdraws it again.
  *
  * Anything holding a connection past a single statement, which is what a cursor's stream or a
- * named lock does, has to give it back before the pool closes: `pool.end()` queues its quit behind
- * whatever the connection is still running. The holders sit below this module and import from it,
- * so the dependency is inverted through this registry rather than spelled as an import back.
+ * named lock does, has to give it back before the pool closes: ending a pool waits for whatever a
+ * connection is still running. The holders sit below this module and import from it, so the
+ * dependency is inverted through this registry rather than spelled as an import back.
  *
  * A registration outlives a `Connect`/`Disconnect` cycle: a module that registers at load time is
  * still registered after a reconnect.
@@ -322,20 +162,15 @@ export async function SettleBeforeDisconnect(endPool: PoolTeardown) {
 }
 
 async function EndPool() {
-  const current = pool;
-  const engine = dialect;
-  pool = undefined;
+  const current = driver;
+  driver = undefined;
   isEnding = false;
-  dialect = undefined;
   engineName = ANY_ENGINE;
   connectFailure = undefined;
   ClearOptions();
-  if (!current) {
-    return;
-  }
-  await current.end();
-  if (engine) {
-    Logger.Info(`${DISCONNECTED} ${engine.name}`);
+  if (current) {
+    await current.end();
+    Logger.Info(`${DISCONNECTED} ${current.dialect.name}`);
   }
 }
 
@@ -348,22 +183,60 @@ export async function Disconnect() {
   await SettleBeforeDisconnect(EndPool);
 }
 
-function NotConnected(): Error {
-  return new Error(
-    `${engineName} adapter is not connected: ${connectFailure ?? NOT_CONSTRUCTED}`,
-  );
+/** The driver the running statement uses in place of the pool of `url`; see {@link OnDriver}. */
+const elsewhere = new AsyncLocalStorage<Driver>();
+
+/** The driver a statement runs on here, or nothing while no pool is open. */
+function CurrentDriver(): Driver | undefined {
+  return elsewhere.getStore() ?? driver;
 }
 
-function GetPool(): Pool {
-  if (!pool) {
-    throw NotConnected();
+/**
+ * Runs `work` so that each statement it runs, and the dialect it is written in, are those of
+ * another database's driver.
+ */
+export function OnDriver<T>(other: Driver, work: () => Promise<T>): Promise<T> {
+  return elsewhere.run(other, work);
+}
+
+/**
+ * Opens a pool on another database of the server of `url`, with the account and the settings of the
+ * configured one. The caller ends it.
+ */
+export async function OpenDatabase(database: string): Promise<Driver> {
+  const options = GetOptions();
+  const { family } = options;
+  const { databases } = family;
+  if (databases?.kind !== "apart") {
+    throw new Error(`${family.name} opens no other database by its URL`);
   }
-  return pool;
+  const target = databases.at(options, database);
+  const client = await family.load();
+  try {
+    return await client.Open(target, family.name);
+  } catch (err) {
+    throw err instanceof Error
+      ? new Error(
+          `database '${database}' could not be opened: ${family.describeConnectFailure(err, target.url)}`,
+          { cause: err },
+        )
+      : err;
+  }
+}
+
+function GetDriver(): Driver {
+  const driver = CurrentDriver();
+  if (!driver) {
+    throw new Error(
+      `${engineName} adapter is not connected: ${connectFailure ?? NOT_CONSTRUCTED}`,
+    );
+  }
+  return driver;
 }
 
 /** Refuses with why there is no connection, when there is none; an external catalog's guard. */
 export function AssertConnected(): void {
-  GetPool();
+  GetDriver();
 }
 
 /**
@@ -371,7 +244,7 @@ export function AssertConnected(): void {
  * pool can tell it ran on one that has since ended. None while no pool is open.
  */
 export function PoolGeneration(): number | undefined {
-  return pool ? generation : undefined;
+  return driver ? generation : undefined;
 }
 
 /**
@@ -379,220 +252,117 @@ export function PoolGeneration(): number | undefined {
  * finish on it.
  */
 export function IsPoolEnding(): boolean {
-  return !pool || isEnding;
+  return !driver || isEnding;
 }
 
 /** The dialect of the connected server, or a refusal with why there is none. */
 export function GetDialect(): Dialect {
-  if (!dialect) {
-    throw NotConnected();
-  }
-  return dialect;
+  return GetDriver().dialect;
 }
 
 /** Warns once per episode of waiting, however many callers are queued behind the same one. */
-function WarnSlowAcquire(engine: string) {
+function WarnSlowAcquire(waited: Driver) {
   if (isWaiting) {
     return;
   }
   isWaiting = true;
-  Logger.Warn(SlowAcquire(engine));
+  Logger.Warn(SlowAcquire(waited));
+}
+
+/** The failures to hand out a connection, which ran no statement. */
+const unacquired = new WeakSet<Error>();
+
+/** Whether a failure is that no connection could be had: the database ran nothing to refuse. */
+export function IsUnacquired(failure: Error): boolean {
+  return unacquired.has(failure);
 }
 
 /**
- * Takes a pinned connection out of the pool for the caller to own; the caller releases it.
+ * Takes a connection out of the pool for the caller to own; the caller releases it.
  *
  * For a session that outlives one statement: a cursor's stream, a named lock, a transaction. The
  * wait for a connection has no deadline, which is legitimate while cursors hold the pool, but a
  * caller blocked inside it can say nothing about why, which is what {@link SlowAcquire} is for. One
  * line per episode, not per caller; the timer is `unref`'d and cleared however the wait settles.
  */
-export function AcquireConnection(): Promise<PoolConnection> {
-  const current = GetPool();
-  const engine = GetDialect();
-  const slow = setTimeout(WarnSlowAcquire, SLOW_ACQUIRE_MS, engine.name);
+export async function AcquireConnection(): Promise<HeldConnection> {
+  const current = GetDriver();
+  const slow = setTimeout(WarnSlowAcquire, SLOW_ACQUIRE_MS, current);
   slow.unref();
-  return Checkout(current, engine).finally(() => {
+  try {
+    return await current.acquire();
+  } catch (err) {
+    if (err instanceof Error) {
+      unacquired.add(err);
+    }
+    throw err;
+  } finally {
     clearTimeout(slow);
     isWaiting = false;
-  });
+  }
+}
+
+/** Runs one statement on a pooled connection taken for it alone. */
+async function OnPooled<T>(
+  run: (connection: HeldConnection) => Promise<T>,
+): Promise<T> {
+  const connection = await AcquireConnection();
+  try {
+    return await run(connection);
+  } finally {
+    connection.release();
+  }
 }
 
 /**
- * Takes a pinned connection for one statement that streams for as long as its reader takes, free
- * of `statementTimeoutMs`: the server counts a streaming `SELECT` as executing until its last row
- * is read, so the cap would end a cursor whose reader is merely slow. Give it back through
- * {@link ReleaseCapped}.
+ * Runs `work` on a connection of its own. A failure destroys the connection rather than returning it
+ * to the pool, which ends its session and with it every named lock and setting the work left on it.
  */
-export async function AcquireUncapped(): Promise<PoolConnection> {
+export async function OnDedicatedConnection<T>(
+  work: (connection: HeldConnection) => Promise<T>,
+): Promise<T> {
   const connection = await AcquireConnection();
-  if (!GetOptions().statementTimeoutMs) {
-    return connection;
-  }
   try {
-    await connection.query(Bind(GetDialect().session.statementTimeout(0)).sql);
+    const result = await work(connection);
+    connection.release();
+    return result;
   } catch (err) {
     connection.destroy();
     throw err;
   }
-  return connection;
 }
 
-/**
- * Gives back a connection of {@link AcquireUncapped} with the cap restored, so the next statement
- * on it is bounded as every pooled one is. A connection whose cap cannot be restored is destroyed
- * rather than pooled unbounded.
- */
-export async function ReleaseCapped(connection: PoolConnection): Promise<void> {
-  try {
-    const cap = GetOptions().statementTimeoutMs;
-    if (cap) {
-      await connection.query(
-        Bind(GetDialect().session.statementTimeout(cap)).sql,
-      );
-    }
-  } catch {
-    connection.destroy();
-    return;
-  }
-  connection.release();
+/** {@link HeldConnection.read} on a pooled connection. */
+export function Read(statement: Sql): Promise<Row[]> {
+  const idle = CurrentDriver()?.idle?.();
+  return idle
+    ? idle.read(statement)
+    : OnPooled((connection) => connection.read(statement));
 }
 
-async function ReadFailingTooDeep(
-  connection: PoolConnection,
-  statement: Sql,
-): Promise<Row[]> {
-  let rows: Row[];
-  try {
-    rows = await ReadOn(connection, statement);
-  } catch (err) {
-    throw err instanceof Error
-      ? await CutBehind(connection, GetDialect(), err)
-      : err;
-  }
-  const warned = await WarnedFailure(connection, GetDialect());
-  if (warned) {
-    throw warned;
-  }
-  return rows;
+/** {@link HeldConnection.write} on a pooled connection. */
+export function Write(statement: Sql): Promise<number> {
+  const idle = CurrentDriver()?.idle?.();
+  return idle
+    ? idle.write(statement)
+    : OnPooled((connection) => connection.write(statement));
 }
 
-/**
- * Runs a statement through the prepared-statement protocol and answers its rows. Where the engine
- * answered SQL NULL with a warning for a JSON document nested deeper than it builds, the read fails
- * with that warning as its error, as MySQL fails the statement.
- *
- * On `held` when given, which stays checked out; otherwise on a pooled connection taken for this
- * statement alone. MariaDB keeps a warning listed until a statement that reads a table, so a read
- * that fails too deep clears the list before it fails, and the next read on that connection does
- * not inherit the warning. A read whose sort runs out of sort memory runs again under a larger
- * buffer, as {@link ReadGrowingSortBuffer} tells.
- */
-export async function Read(
-  statement: Sql,
-  held?: PoolConnection,
-): Promise<Row[]> {
-  if (held) {
-    return ReadGrowingSortBuffer(held, () =>
-      ReadFailingTooDeep(held, statement),
-    );
+/** {@link Driver.listen} on the connected server. */
+export function Listen(
+  channel: string,
+  heard: Heard,
+): Promise<() => Promise<void>> {
+  const { dialect, listen } = GetDriver();
+  if (!listen) {
+    throw new Error(`${dialect.name} announces no changes to listen for`);
   }
-  const connection = await AcquireConnection();
-  try {
-    return await ReadGrowingSortBuffer(connection, () =>
-      ReadFailingTooDeep(connection, statement),
-    );
-  } finally {
-    connection.release();
-  }
+  return listen(channel, heard);
 }
 
-/**
- * Whether the server would take a statement from the account on `connection`. It prepares the
- * statement and forgets it, never running it, which checks the account's privileges on what the
- * statement names however they reached it. A refusal answers false; a lost connection, or a server
- * that could not take the statement up at all, still fails.
- */
-export async function PreparesOn(
-  connection: Connection,
-  engine: Dialect,
-  statement: Sql,
-): Promise<boolean> {
-  const bound = Bind(statement);
-  try {
-    await connection.prepare(bound.sql);
-    connection.unprepare(bound.sql);
-    return true;
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      engine.errors.classify(error).kind !== "connection" &&
-      !engine.errors.unanswered(error)
-    ) {
-      return false;
-    }
-    throw error;
-  }
-}
-
-/** {@link PreparesOn} a pooled connection taken for this statement alone. */
-export async function Prepares(statement: Sql): Promise<boolean> {
-  const connection = await AcquireConnection();
-  try {
-    return await PreparesOn(connection, GetDialect(), statement);
-  } finally {
-    connection.release();
-  }
-}
-
-async function WriteOn(
-  connection: PoolConnection,
-  statement: Sql,
-): Promise<number> {
-  const bound = Bind(Uncapped(statement));
-  let result: ResultSetHeader;
-  try {
-    [result] = await connection.execute<ResultSetHeader>(bound.sql, [
-      ...bound.args,
-    ]);
-  } catch (err) {
-    throw err instanceof Error
-      ? await CutBehind(connection, GetDialect(), err)
-      : err;
-  }
-  const warned =
-    result.warningStatus > 0
-      ? await WarnedFailure(connection, GetDialect())
-      : undefined;
-  if (warned) {
-    throw warned;
-  }
-  return result.affectedRows;
-}
-
-/**
- * Runs a statement that writes through the prepared-statement protocol and answers the rows it
- * matched: the pool connects with `FOUND_ROWS`, so a row a write matched and left unchanged counts.
- * Where the engine answered with a warning for a JSON document nested deeper than it builds, or
- * for an aggregate it cut short, the write fails as {@link Read} does and clears the warning. The
- * rows it changed stay changed unless `held` runs it in a transaction that the failure rolls back.
- *
- * On `held` when given, which stays checked out; otherwise on a pooled connection taken for this
- * statement alone.
- */
-export async function Write(
-  statement: Sql,
-  held?: PoolConnection,
-): Promise<number> {
-  if (held) {
-    return WriteOn(held, statement);
-  }
-  const connection = await AcquireConnection();
-  try {
-    return await WriteOn(connection, statement);
-  } finally {
-    connection.release();
-  }
+/** {@link HeldConnection.prepares} on a pooled connection. */
+export function Prepares(statement: Sql): Promise<boolean> {
+  return OnPooled((connection) => connection.prepares(statement));
 }
 
 export function GetSchemaPrefix() {

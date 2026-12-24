@@ -1,4 +1,4 @@
-import type { RowSyntax } from "../sql-types";
+import type { RowSyntax, SortedPageSyntax } from "../sql-row-types";
 import { type Sql, ident, param, sql } from "../../statement";
 import { type Flavour, type Held, HeldRead } from "./flavour";
 
@@ -48,8 +48,11 @@ function Lookup(flavour: Flavour): RowSyntax["lookup"] {
  * MariaDB merges a derived table that holds no row bound, and 11.8 ignores the `NO_MERGE` hint, so
  * a bound that keeps every row keeps it unmerged.
  */
-function Unmerged(select: Sql): Sql {
-  return sql`${select} LIMIT ${NO_LIMIT}`;
+const EVERY_ROW = sql`LIMIT ${NO_LIMIT}`;
+
+/** MySQL drops the order of a derived table with no row bound, and `STRAIGHT_JOIN` reads that table first. */
+function InKeyOrder(keys: Sql, alias: string, table: Sql): Sql {
+  return sql`(${keys} ${EVERY_ROW}) AS ${ident(alias)} STRAIGHT_JOIN ${table}`;
 }
 
 /** MariaDB keys a derived table on an equality that reads its column bare, and on nothing else. */
@@ -57,16 +60,42 @@ function Unindexed(column: Sql): Sql {
   return sql`(${column} + 0)`;
 }
 
+/**
+ * MySQL drops the primary key from the end of an index whose key would then pass its longest one, as
+ * an index on a text does, and sorts every row for a term on `_id`. MariaDB keeps it. An optimizer
+ * hint only warns of a missing index, and the rows then tie in any order; `FORCE INDEX` is refused.
+ */
+const THROUGH_INDEX: SortedPageSyntax = {
+  kind: "apart",
+  through: (index) => sql`FORCE INDEX (${ident(index)})`,
+};
+
 export function RowsOf(flavour: Flavour): RowSyntax {
   const rows: RowSyntax = {
     nullSafeEqual: (left, right) => sql`(${left} <=> ${right})`,
-    limit: Limit,
-    materialize: (alias) => sql`/*+ NO_MERGE(${ident(alias)}) */`,
+    alwaysReading: (value) => sql`(${value} <=> ${value})`,
+    concatenated: (left, right) => sql`((${left}) UNION ALL (${right}))`,
+    limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
+    lock: { clause: sql`FOR UPDATE` },
     lookup: Lookup(flavour),
+    among: {
+      test: (value, rows) => sql`(${value} IN ${rows})`,
+      needsIndex: true,
+      converts: true,
+      ordersById: true,
+      ...(flavour.lateral && { inKeyOrder: InKeyOrder }),
+    },
+    sortedPage: flavour.lateral ? THROUGH_INDEX : { kind: "apart" },
+    tieKey: (id) => id,
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
-    returning: flavour.returning,
+    nullFields: "absent",
     aggregatesGroupTerms: flavour.aggregatesGroupTerms,
+    countsDistinct: true,
+    termOfGroup: (term) => sql`MIN(${term})`,
+    anyRow: (condition) => sql`(MAX(${condition}) = 1)`,
+    aggregateOf: (call, operand, kept) =>
+      call(sql`CASE WHEN ${kept} THEN ${operand} END`),
     hold: (value, alias) => {
       const held: Held = { name: "value", value, kind: "json" };
       return {
@@ -86,8 +115,10 @@ export function RowsOf(flavour: Flavour): RowSyntax {
   return nestedLoop
     ? {
         ...rows,
+        mergesPageLast: true,
+        fence: { clause: EVERY_ROW, streams: false },
         keyedJoin: {
-          unmerged: Unmerged,
+          unmerged: (select) => sql`${select} ${EVERY_ROW}`,
           unindexed: Unindexed,
           jsonHash: nestedLoop.jsonHash,
         },

@@ -5,7 +5,7 @@ import {
   type QueryValue,
 } from "@antelopejs/interface-database/common";
 
-import { Bind, type Sql, join, sql } from "../../statement";
+import { Identity, type Sql, join, sql } from "../../statement";
 import { IsArray, IsJsonBacked } from "./types";
 import { StoredAs } from "./readings";
 import { DecodeValue } from "./value";
@@ -13,11 +13,13 @@ import type { DecodingContext } from "./context";
 import {
   type Compiled,
   type Equality,
+  PartsOf,
   QualifiedColumn,
   type ValueReference,
 } from "./sql";
 import {
   Compare,
+  DecidingKey,
   Compared,
   Contains,
   EqualityKey,
@@ -39,13 +41,14 @@ import {
   ScanColumns,
   type TableOrigin,
 } from "./relation";
-import { SINGLE_ROW, WHERE_BLOCKERS } from "./render";
+import { WHERE_BLOCKERS } from "./render";
+import { SINGLE_ROW } from "./row-window";
 import { Prepare } from "./wrap";
-import { IsString } from "./guards";
+import { Assert, IsString } from "./guards";
 import { ClassifyMember, IsList, StageOperand } from "./member";
 
-const NO_KEYS = sql`FALSE`;
 const COMMA = sql`, `;
+const AND = sql` AND `;
 const SINGLE_FIELD = 1;
 
 /**
@@ -119,9 +122,9 @@ function IndexOption(stage: QueryStage): string | undefined {
   if (name === undefined || name === null) {
     return undefined;
   }
-  assert(
+  Assert(
     IsString(name),
-    `The '${stage.stage}' stage names its index with a string`,
+    () => `The '${stage.stage}' stage names its index with a string`,
   );
   return name;
 }
@@ -183,14 +186,16 @@ function KeyTuple(selection: KeySelection, key: QueryValue): KeyOperand[] {
   if (parts.length === SINGLE_FIELD) {
     return [KeyValue(selection, key, parts[0], FIRST_OPERAND)];
   }
-  assert(
+  Assert(
     IsList(key) && key.length === parts.length,
-    `The '${selection.indexId}' index takes a key of ${parts.length} values, received ${IsList(key) ? `${key.length} values` : ClassifyMember(key).kind}`,
+    () =>
+      `The '${selection.indexId}' index takes a key of ${parts.length} values, received ${IsList(key) ? `${key.length} values` : ClassifyMember(key).kind}`,
   );
   return key.map((value, position) => {
-    assert(
+    Assert(
       value !== undefined,
-      `The '${selection.indexId}' index takes a value for every field, and has none at position ${position}`,
+      () =>
+        `The '${selection.indexId}' index takes a value for every field, and has none at position ${position}`,
     );
     return KeyValue(selection, value, parts[position], FIRST_OPERAND);
   });
@@ -207,17 +212,17 @@ function Contained(selection: KeySelection, keys: readonly QueryValue[]): Sql {
   const dialect = selection.context.dialect;
   const tests = keys.map((key) => {
     const value = Decoded(selection, key, FIRST_OPERAND);
-    const element = StoredAs(dialect, value, elem).sql;
-    return Contains(dialect, column, element);
+    return Contains(dialect, column, StoredAs(dialect, value, elem));
   });
   return join(tests, sql` OR `);
 }
 
 /** Refuses an index that keys on an array field beside others, naming the index. */
 function RequireAddressable(selection: KeySelection): void {
-  assert(
+  Assert(
     !selection.parts.some((part) => IsArray(part.value.type)),
-    `The '${selection.indexId}' index keys on an array field beside others, which no key addresses`,
+    () =>
+      `The '${selection.indexId}' index keys on an array field beside others, which no key addresses`,
   );
 }
 
@@ -225,6 +230,28 @@ function Row(parts: readonly Sql[]): Sql {
   return parts.length === SINGLE_FIELD
     ? parts[0]
     : sql`(${join(parts, COMMA)})`;
+}
+
+/** Whether a row of columns equals one of several rows of values, or nothing where the engine lists none. */
+function OneOf(
+  { context, parts }: KeySelection,
+  columns: readonly Sql[],
+  rows: readonly (readonly Sql[])[],
+): Sql | undefined {
+  const { compared, oneOf } = context.dialect.sql.rows;
+  if (compared && columns.some(PartsOf)) {
+    return undefined;
+  }
+  const isNative = parts.some(({ value }) => value.native || value.isNative);
+  return oneOf
+    ? oneOf(columns, rows, isNative)
+    : sql`${Row(columns)} IN (${join(rows.map(Row), COMMA)})`;
+}
+
+/** Whether every equality of one of several rows holds. */
+function AnyOf(rows: readonly (readonly Sql[])[]): Sql {
+  const matches = rows.map((equalities) => sql`(${join(equalities, AND)})`);
+  return sql`(${join(matches, sql` OR `)})`;
 }
 
 /**
@@ -256,19 +283,28 @@ function TupleEqualities(
  * the form an index serves as one lookup per tuple. Keys of different kinds name different columns
  * of a value key, so a list of them is one such test per kind.
  */
-function EqualitySets(bounds: readonly (readonly Equality[])[]): Sql {
+function EqualitySets(
+  selection: KeySelection,
+  bounds: readonly (readonly Equality[])[],
+): Sql {
   const byColumns = new Map<string, (readonly Equality[])[]>();
   for (const bound of bounds) {
-    const columns = Bind(Row(bound.map((equality) => equality.column))).sql;
+    const columns = Identity(Row(bound.map((equality) => equality.column)));
     byColumns.set(columns, [...(byColumns.get(columns) ?? []), bound]);
   }
-  const sets = [...byColumns.values()].map((group) => {
-    const columns = Row(group[0].map((equality) => equality.column));
-    const rows = group.map((bound) =>
-      Row(bound.map((equality) => equality.value)),
-    );
-    return sql`${columns} IN (${join(rows, COMMA)})`;
-  });
+  const sets = [...byColumns.values()].map(
+    (group) =>
+      OneOf(
+        selection,
+        group[0].map((equality) => equality.column),
+        group.map((bound) => bound.map((equality) => equality.value)),
+      ) ??
+      AnyOf(
+        group.map((bound) =>
+          bound.map(({ column, value }) => sql`${column} = ${value}`),
+        ),
+      ),
+  );
   return sets.length === SINGLE_FIELD
     ? sets[0]
     : sql`(${join(sets, sql` OR `)})`;
@@ -283,33 +319,53 @@ function Matching(
   tuples: readonly (readonly KeyOperand[])[],
 ): Sql {
   const parts = selection.parts;
-  if (!parts.some((part) => IsJsonBacked(part.value.type))) {
-    return sql`${Row(parts.map((part) => part.value.sql))} IN (${join(
-      tuples.map((tuple) => Row(tuple.map((operand) => operand.compared.sql))),
-      COMMA,
-    )})`;
-  }
   const dialect = selection.context.dialect;
-  const matches = tuples.map((tuple) => {
-    const equalities = tuple.map((operand, position) =>
-      Compared(dialect, parts[position].value, operand.compared, "="),
-    );
-    return sql`(${join(equalities, sql` AND `)})`;
-  });
-  return sql`(${join(matches, sql` OR `)})`;
+  const listed = parts.some((part) => IsJsonBacked(part.value.type))
+    ? undefined
+    : OneOf(
+        selection,
+        parts.map((part) => part.value.sql),
+        tuples.map((tuple) => tuple.map((operand) => operand.compared.sql)),
+      );
+  return (
+    listed ??
+    AnyOf(
+      tuples.map((tuple) =>
+        tuple.map((operand, position) =>
+          Compared(dialect, parts[position].value, operand.compared, "="),
+        ),
+      ),
+    )
+  );
+}
+
+/** A part's value, or the key column that holds it where every tuple's key is one the column decides alone. */
+function Deciding(
+  { context: { dialect } }: KeySelection,
+  { value }: SelectedPart,
+  tuples: readonly (readonly KeyOperand[])[],
+  position: number,
+): Compiled {
+  const [first, ...rest] = tuples.map((tuple) =>
+    DecidingKey(dialect, value, tuple[position].compared.sql),
+  );
+  return first && rest.every((one) => one !== undefined) ? first : value;
 }
 
 /**
  * The parts compared against a list of key tuples, and the tuples: through the key columns or the
  * stored column where a part has one, so the index narrows the rows, and then through the values
- * themselves, which decide them.
+ * themselves, which decide them. Where every part is a stored column, those columns decide.
  */
 function InList(
   selection: KeySelection,
   tuples: readonly (readonly KeyOperand[])[],
 ): Sql {
-  const parts = selection.parts;
-  const plain = Matching(selection, tuples);
+  const parts = selection.parts.map((part, position) => ({
+    ...part,
+    value: Deciding(selection, part, tuples, position),
+  }));
+  const plain = Matching({ ...selection, parts }, tuples);
   if (
     !parts.some((part) => part.value.key || part.value.stored || part.ranked)
   ) {
@@ -320,16 +376,18 @@ function InList(
     return plain;
   }
   const present = parts.flatMap((part) => part.value.stored?.present ?? []);
-  return join([...present, EqualitySets(bounds), plain], sql` AND `);
+  const narrowed = [...present, EqualitySets(selection, bounds)];
+  const isDecided = present.length === parts.length;
+  return join(isDecided ? narrowed : [...narrowed, plain], AND);
 }
 
 /**
  * Matches a key list against one column, or a list of key tuples against a row of them.
- * An empty list is `FALSE`; a column declared as an array takes {@link Contained} instead.
+ * An empty list matches no row; a column declared as an array takes {@link Contained} instead.
  */
 function KeySet(selection: KeySelection, keys: readonly QueryValue[]): Sql {
   if (keys.length === 0) {
-    return NO_KEYS;
+    return selection.context.dialect.sql.scalar.logic.never;
   }
   const parts = selection.parts;
   if (parts.length === SINGLE_FIELD && IsArray(parts[0].value.type)) {
@@ -406,14 +464,16 @@ const BetweenStage: PipelineStage = (relation, stage, context) => {
   assert(name !== undefined, "The 'between' stage is missing its field name");
   const selection = Selected(relation, stage, context, name);
   const parts = selection.parts;
-  assert(
+  Assert(
     parts.length === SINGLE_FIELD,
-    `The 'between' stage ranges over one field, but '${name}' names ${parts.length}`,
+    () =>
+      `The 'between' stage ranges over one field, but '${name}' names ${parts.length}`,
   );
   const part = parts[0];
-  assert(
+  Assert(
     !IsArray(part.value.type),
-    `The 'between' stage ranges over one value, but '${name}' holds a list`,
+    () =>
+      `The 'between' stage ranges over one value, but '${name}' holds a list`,
   );
   const low = KeyValue(
     selection,

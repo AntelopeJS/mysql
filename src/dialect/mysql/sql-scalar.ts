@@ -6,7 +6,8 @@ import type {
   ScalarKind,
   ScalarSyntax,
 } from "../sql-types";
-import { type Sql, int, join, lit, param, sql } from "../../statement";
+import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
+import { BOOLEAN_LOGIC } from "../boolean-logic";
 import type { Flavour } from "./flavour";
 import {
   IsBoolean,
@@ -377,6 +378,7 @@ function TranslatePattern(pattern: string): string {
 
 export function ScalarOf(flavour: Flavour): ScalarSyntax {
   const regex: RegexSyntax = {
+    matchesRendering: false,
     translate: TranslatePattern,
     matches: (text, pattern) => flavour.matches(text, pattern),
   };
@@ -385,9 +387,22 @@ export function ScalarOf(flavour: Flavour): ScalarSyntax {
     bind: BindOf(flavour),
     parseNumber: (text) =>
       sql`(CASE WHEN ${text} REGEXP ${NUMERIC_TEXT} THEN CAST(${text} AS DOUBLE) END)`,
+    boolNumber: CASTS.float,
+    modulo: (left, right) => sql`MOD(${left}, NULLIF(${right}, 0))`,
+    canonicalFloat: (value) => sql`(${value} + 0e0)`,
+    documentFloat: (value) => value,
+    exactText: (value) =>
+      sql`(CONVERT(${value} USING utf8mb4) COLLATE ${ident(flavour.binaryCollation)})`,
     truncate: (value) => sql`TRUNCATE(${value}, 0)`,
+    ceiling: (value) => sql`CEIL(${value})`,
+    greatest: (left, right) => sql`GREATEST(${left}, ${right})`,
+    least: (left, right) => sql`LEAST(${left}, ${right})`,
+    characters: (text) => sql`CHAR_LENGTH(${text})`,
+    upper: (text) => sql`UPPER(${text})`,
+    lower: (text) => sql`LOWER(${text})`,
     concat: (parts) => sql`CONCAT(${join(parts, sql`, `)})`,
     left: (text, width) => sql`LEFT(${text}, ${int(width)})`,
+    logic: BOOLEAN_LOGIC,
     int32,
     regex,
   };

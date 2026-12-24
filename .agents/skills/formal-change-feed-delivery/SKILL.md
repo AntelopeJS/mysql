@@ -1,6 +1,6 @@
 ---
 name: formal-change-feed-delivery
-description: Interleaving check, with fast-check and a partial-order-reduced step explorer, that a change feed of @antelopejs/mysql delivers every change committed after it opened, once and in per-row order, or ends with a loss error that names what went (the sequencer in src/implementations/database/sequencer.ts, the reaper in reaper.ts, the change clock in change-loop.ts, the feed open and poll in feeds.ts and feed-poll.ts, and their SQL in src/dialect/mysql/capture.ts). Use when a change touches any of those files or the change log's statements, or needs proof that a feed never skips, repeats or reorders an event.
+description: Interleaving check, with fast-check and a partial-order-reduced step explorer, that a change feed of @antelopejs/sql delivers every change committed after it opened, once and in per-row order, or ends with a loss error that names what went (the sequencer in src/implementations/database/sequencer.ts, the reaper in reaper.ts, the change clock in change-loop.ts, the feed open and poll in feeds.ts and feed-poll.ts, the two sides a poll reads in feed-pipeline.ts, and their SQL in src/dialect/mysql/capture.ts). Use when a change touches any of those files or the change log's statements, or needs proof that a feed never skips, repeats or reorders an event.
 ---
 
 # Formal check: change-feed delivery
@@ -20,7 +20,7 @@ The check runs the real `ReadFeedEvents`, `Sequence` and `ReapOnce` of `src/`, c
 
 ## Run it
 
-From the repository root, with Node 22 or 24 and `pnpm install` done:
+From the repository root, with Node 24 and `pnpm install` done:
 
 ```sh
 node .agents/skills/formal-change-feed-delivery/check.mjs          # CI bounds
@@ -88,6 +88,7 @@ What the check covers, at the sync commit:
 | --- | --- | --- |
 | `src/implementations/database/feeds.ts` | the real code | `ReadFeedEvents`, `Advance`, `Open`, `Polled`, `Poll`, `Waited`, `Wake`, `Retire`, `CloseOneFeed` |
 | `src/implementations/database/feed-poll.ts` | the real code | `PollStatement`, `ReadPoll` |
+| `src/implementations/database/feed-pipeline.ts` | its SQL, read by `statements.ts` | `CompileFeed` for a feed with no stage: the case each side stands in, not the document inside it |
 | `src/implementations/database/sequencer.ts` | the real code | `Sequence`, `SequenceOnce`, `Numbered`, `InSessionTransaction`, `ReadFrontier` |
 | `src/implementations/database/reaper.ts` | the real code | `ReapOnce`, `ReapBatch`, `LockName` |
 | `src/dialect/mysql/capture.ts` | its SQL, read by `statements.ts` | `lockClock`, `unsequenced`, `stamp`, `advance`, `frontier` and `poll` (all but the projected documents, with the epoch read as the clock's own beside the log's identity and birth row), `reapThrough`, `raiseReaped` and `reap` (whose range starts past the birth row's `seq` 0) |
@@ -113,7 +114,7 @@ Left out, each covered by its own tests or not at all:
 - A declaration registered again while a feed is open: the origin never changes in a scenario, so `Polled` never compiles the stages again. `feeds-declaration.test.ts` covers it.
 - Lost connections, failed statements and retried polls: no statement fails in a scenario unless the code issues one the model refuses.
 - A backlog of more than 10,000 rows, which a pass numbers in several transactions.
-- Filtered feeds, `CROSS_INSTANCE` feeds and the documents a poll projects: every side matches, and its document carries only the change's label.
+- Filtered feeds, `CROSS_INSTANCE` feeds and the documents a poll projects: every side matches, and its document carries only the change's label. The poll of a filtered feed tests both sides of each event, and the model does not know that statement.
 - More than one feed, and more than two writers, two ticks or two reapers. Three writers with two ticks and two reapers left 52 of 300 scenarios cut at 50,000 orders in 17 minutes, too slow for a check run on every change.
 
 ## Confirm the check can fail

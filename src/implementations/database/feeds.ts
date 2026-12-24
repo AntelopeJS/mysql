@@ -4,9 +4,18 @@ import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 import { Logger } from "../../logger";
 import type { Sql } from "../../statement";
 import type { Dialect } from "../../dialect";
+import type {
+  FeedGap,
+  FeedLoss,
+  FeedPosition,
+  PollRequest,
+} from "../../dialect/capture";
+import { StateOf } from "../../dialect/log-cells";
+import { TableLabel } from "../../dialect/names";
 import { GetOptions, IsExternal, type ResolvedOptions } from "../../config";
 import {
   GetDialect,
+  OnDedicatedConnection,
   Read,
   RegisterBeforeDisconnect,
   type Row,
@@ -19,16 +28,14 @@ import type { TableOrigin } from "./relation";
 import { WaitForSchemaReady } from "./schema";
 import { RegisteredOrigin } from "./selection";
 import { EnsureTriggers } from "./change-log";
-import { CHANGE_LOG } from "./registry";
-import { OnDedicatedSession } from "./locks";
 import { SubscribeToChanges } from "./change-loop";
-import { type Frontier, ReadFrontier, Sequence } from "./sequencer";
+import { Sequence } from "./sequencer";
 import { CompileFeed, type FeedPlan } from "./feed-pipeline";
 import {
   type FeedTarget,
   type LoggedEvent,
-  PollStatement,
   ReadPoll,
+  RequestOf,
 } from "./feed-poll";
 import { DEFAULT_INSTANCE_ID, OptionsOf } from "./utils";
 import { IsString } from "./guards";
@@ -41,8 +48,7 @@ import { IsString } from "./guards";
  */
 type FeedEnd =
   | { reason: "closed" }
-  | { reason: "restarted"; target: FeedTarget }
-  | { reason: "lapsed"; target: FeedTarget; gap: FeedGap }
+  | (FeedLoss & { target: FeedTarget })
   | { reason: "tooDeep"; target: FeedTarget; after: bigint };
 
 const CLOSED: FeedEnd = { reason: "closed" };
@@ -50,15 +56,16 @@ const CLOSED: FeedEnd = { reason: "closed" };
 const EMPTY = 0;
 
 /**
- * How long a feed waits for a wake before it reads the log anyway. The change clock wakes it for
- * every row of its table, so this only bounds what a lost wake could cost.
+ * How long a feed waits for a wake before it reads the log anyway, where the change clock wakes it
+ * for every row of its table: this only bounds what a lost wake could cost. Where the engine
+ * announces changes there is no clock, and `changePollIntervalMs` sets this wait instead.
  */
 const FALLBACK_WAIT_MS = 5000;
 
 /** The events a narrow poll reads, so the one it fails on is the one too deep to build. */
 const NARROW_LIMIT = 1;
 
-const POLL_FAILED = "a MySQL change feed's poll failed and will be retried";
+const POLL_FAILED = "a change feed's poll failed and will be retried";
 
 const EXTERNAL_FEED =
   'Change feeds are not available in mode "external": an external instance keeps no change log on the client\'s database';
@@ -75,43 +82,41 @@ export interface FeedEnvironment {
   dialect: () => Dialect;
   origin: (schemaId: string, tableId: string) => TableOrigin;
   install: (plan: TablePlan) => Promise<void>;
-  /** Numbers every row that committed, then answers where the log stands. */
-  open: () => Promise<Frontier>;
+  /** Numbers every row that committed, where the log is numbered, then answers where the log stands. */
+  open: () => Promise<FeedPosition>;
   read: (statement: Sql) => Promise<Row[]>;
-  subscribe: (table: string, wake: () => void) => () => void;
+  subscribe: (table: string, wake: () => void) => Promise<() => void>;
 }
 
-const LIVE: FeedEnvironment = {
+/** The connected server, which a test wraps to watch what a feed reads. */
+export const LIVE: FeedEnvironment = {
   dialect: GetDialect,
   origin: RegisteredOrigin,
   install: async (plan) => {
     await EnsureTriggers(plan);
-    await Write(GetDialect().capture.birth(CHANGE_LOG));
+    await Write(GetDialect().capture.birth);
   },
   open: () =>
-    OnDedicatedSession(async (session) => {
-      const dialect = GetDialect();
-      await Sequence(session, dialect, "wait");
-      return ReadFrontier(session, dialect);
+    OnDedicatedConnection(async (session) => {
+      const { capture } = GetDialect();
+      if (capture.numbering) {
+        await Sequence(session, capture.numbering, "wait");
+      }
+      return capture.position(StateOf(await session.read(capture.opening)));
     }),
   read: Read,
   subscribe: SubscribeToChanges,
 };
 
-/** The range of `seq` a lapsed feed was promised and cannot be given, as the rejection names it. */
-interface FeedGap {
-  readonly from: bigint;
-  readonly to: bigint;
-}
-
 interface FeedState {
   chain: Promise<unknown>;
   target?: FeedTarget;
   plan?: FeedPlan;
+  /** What each poll asks for, until the plan or the size of a batch changes. */
+  request?: PollRequest;
   /** The declaration `plan` was compiled from, which a registration of the table replaces. */
   model?: TableModel;
-  watermark: bigint;
-  epoch?: string;
+  position?: FeedPosition;
   buffer: RowObject[];
   end?: FeedEnd;
   wake?: () => void;
@@ -133,13 +138,15 @@ interface OpenFeed extends FeedState {
   target: FeedTarget;
   plan: FeedPlan;
   model: TableModel;
+  position: FeedPosition;
 }
 
 function IsOpen(state: FeedState): state is OpenFeed {
   return (
     state.target !== undefined &&
     state.plan !== undefined &&
-    state.model !== undefined
+    state.model !== undefined &&
+    state.position !== undefined
   );
 }
 
@@ -169,8 +176,8 @@ function TooDeepMessage(target: FeedTarget, after: bigint): string {
   return `change feed on '${Named(target)}' cannot deliver its next event after seq ${after}: the event's document nests deeper than the server builds a JSON document (100 levels on MySQL), so it cannot continue; re-open the feed to read on from the newest event`;
 }
 
-function RestartedMessage(target: FeedTarget): string {
-  return `change feed on '${Named(target)}' cannot continue: the change log was recreated, altered or emptied, so the events it had not read may be gone; re-open the feed`;
+function RestartedMessage(target: FeedTarget, because: string): string {
+  return `change feed on '${Named(target)}' cannot continue: ${because}; re-open the feed`;
 }
 
 function Registered(reqId: number, env?: FeedEnvironment): FeedState {
@@ -184,7 +191,6 @@ function Registered(reqId: number, env?: FeedEnvironment): FeedState {
   });
   const state: FeedState = {
     chain: Promise.resolve(),
-    watermark: 0n,
     buffer: [],
     woken: false,
     full: false,
@@ -236,8 +242,15 @@ function Wake(state: FeedState) {
   waiting?.();
 }
 
-/** Resolves on a wake for this feed, on the fallback wait, or on the feed ending. */
-function Waited(state: FeedState): Promise<void> {
+function FallbackWaitMs(
+  { capture }: Dialect,
+  { changePollIntervalMs }: ResolvedOptions,
+): number {
+  return capture.numbering ? FALLBACK_WAIT_MS : changePollIntervalMs;
+}
+
+/** Resolves on a wake for this feed, after `waitMs` without one, or on the feed ending. */
+function Waited(state: FeedState, waitMs: number): Promise<void> {
   if (state.woken) {
     state.woken = false;
     return Promise.resolve();
@@ -246,7 +259,7 @@ function Waited(state: FeedState): Promise<void> {
     const timer = setTimeout(() => {
       state.wake = undefined;
       resolve();
-    }, FALLBACK_WAIT_MS);
+    }, waitMs);
     timer.unref();
     state.wake = () => {
       clearTimeout(timer);
@@ -276,49 +289,35 @@ function Delivered(event: LoggedEvent): RowObject {
 }
 
 /**
- * One poll: read what was numbered, check nothing was lost, and buffer what arrived.
- *
- * A batch that was not full moves the watermark to the frontier the same statement read, so a feed
- * whose table is quiet moves with the log. A full one moves it to the last row it scanned, admitted
- * or not, and the next poll reads on from there.
+ * One poll: read what the feed's position asks for, let it check that nothing was lost and move past
+ * what was scanned, admitted or not, and buffer what arrived.
  */
 async function Poll(
   reqId: number,
   state: OpenFeed,
   options: ResolvedOptions,
 ): Promise<void> {
-  const { target, plan } = state;
+  const { target, plan, position } = state;
   const limit = state.narrow ? NARROW_LIMIT : options.changeBatchSize;
-  const statement = PollStatement(
-    state.env.dialect(),
+  state.request ??= RequestOf(
     plan,
     target,
-    state.watermark,
     limit,
+    options.changePollIntervalMs,
   );
-  const answer = ReadPoll(await state.env.read(statement), plan.type);
-  if (answer.epoch !== state.epoch) {
-    Retire(reqId, state, { reason: "restarted", target });
+  const rows = await state.env.read(position.poll(state.request));
+  const { head, scanned } = ReadPoll(rows, plan.decode);
+  const full = scanned.length >= limit;
+  const loss = position.record({ head, last: scanned.at(-1)?.seq, full });
+  if (loss) {
+    Retire(reqId, state, { ...loss, target });
     return;
   }
-  const reaped = answer.highWater;
-  if (reaped !== undefined && state.watermark < reaped) {
-    const gap = { from: state.watermark + 1n, to: reaped };
-    Retire(reqId, state, { reason: "lapsed", target, gap });
-    return;
-  }
-  const { scanned } = answer;
-  state.full = scanned.length >= limit;
+  state.full = full;
   for (const event of scanned) {
     if (Admitted(event)) {
       state.buffer.push(Delivered(event));
     }
-  }
-  const last = scanned.at(-1);
-  if (state.full && last) {
-    state.watermark = last.seq;
-  } else if (answer.frontier > state.watermark) {
-    state.watermark = answer.frontier;
   }
 }
 
@@ -338,6 +337,7 @@ async function Polled(
   if (origin.model !== state.model) {
     state.plan = CompileFeed(Between(stages), origin, state.env.dialect());
     state.model = origin.model;
+    state.request = undefined;
   }
   return Poll(reqId, state, options);
 }
@@ -369,9 +369,21 @@ function InstanceOf(stages: QueryStage[]): FeedTarget["instance"] {
   return id;
 }
 
+/** Asks for the wakes of the feed's table, and gives them up at once when the feed ended meanwhile. */
+async function Subscribe(state: FeedState, target: FeedTarget): Promise<void> {
+  const stop = await state.env.subscribe(TableLabel(target.table), () =>
+    Wake(state),
+  );
+  if (state.end) {
+    stop();
+  } else {
+    state.unsubscribe = stop;
+  }
+}
+
 /**
- * Opens the feed: install the table's triggers, number everything already committed, take the
- * frontier as the watermark, and subscribe to the change clock.
+ * Opens the feed: install the table's triggers, number everything already committed where the log
+ * is numbered, take the feed's position in the log, and subscribe to the table's changes.
  *
  * A change committed before this point is not delivered. One whose transaction is still open is
  * numbered once it commits, so it is delivered: the at-least-once edge, in the right direction.
@@ -390,20 +402,19 @@ async function Open(state: FeedState, stages: QueryStage[]): Promise<void> {
   const origin = state.env.origin(schemaId, tableId);
   const plan = CompileFeed(Between(stages), origin, state.env.dialect());
   await state.env.install(origin.plan);
-  const opened = await state.env.open();
+  const position = await state.env.open();
   const target: FeedTarget = {
     schemaId,
     tableId,
-    table: origin.plan.table,
+    table: origin.plan,
     instance,
   };
   state.target = target;
   state.plan = plan;
   state.model = origin.model;
-  state.epoch = opened.epoch;
-  state.watermark = opened.frontier;
+  state.position = position;
   if (!state.end) {
-    state.unsubscribe = state.env.subscribe(target.table, () => Wake(state));
+    await Subscribe(state, target);
   }
 }
 
@@ -433,13 +444,14 @@ async function Opened(
 function Deepened(reqId: number, state: OpenFeed): void {
   if (!state.narrow) {
     state.narrow = true;
+    state.request = undefined;
     state.full = true;
     return;
   }
   Retire(reqId, state, {
     reason: "tooDeep",
     target: state.target,
-    after: state.watermark,
+    after: state.position.watermark,
   });
 }
 
@@ -450,7 +462,7 @@ function Ended(end: FeedEnd): RowObject[] {
     case "lapsed":
       throw new Error(LapsedMessage(end.target, end.gap));
     case "restarted":
-      throw new Error(RestartedMessage(end.target));
+      throw new Error(RestartedMessage(end.target, end.because));
     case "tooDeep":
       throw new Error(TooDeepMessage(end.target, end.after));
   }
@@ -495,7 +507,7 @@ async function Advance(
       state.ending,
     ]);
     if (state.buffer.length === EMPTY && !state.end && !state.full) {
-      await Waited(state);
+      await Waited(state, FallbackWaitMs(state.env.dialect(), options));
     }
   }
 }

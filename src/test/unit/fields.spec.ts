@@ -1,11 +1,14 @@
 import { expect } from "chai";
-import type { FieldType } from "@antelopejs/interface-database/schema";
+import type {
+  FieldType,
+  TableDefinition,
+} from "@antelopejs/interface-database/schema";
 
-import { MysqlIdentifier } from "../../implementations/database/identifier";
+import { DIALECTS } from "../../dialect";
 import {
   DocumentKeys,
   ParseFieldType,
-  ParseTable,
+  ParseTable as ParseTableNamed,
   PhysicalOrder,
 } from "../../implementations/database/fields";
 import {
@@ -75,6 +78,12 @@ describe("ParseFieldType", () => {
   });
 });
 
+const NAMES = DIALECTS.mysql.names;
+
+function ParseTable(table: TableDefinition, path: string) {
+  return ParseTableNamed(table, path, NAMES);
+}
+
 describe("ParseTable", () => {
   it("rejects the reserved columns a schema may not declare", () => {
     expect(() =>
@@ -125,7 +134,7 @@ describe("ParseTable", () => {
       { fields: { [name]: "string" }, indexes: {} },
       "shop.orders",
     );
-    expect(long.fields[name].column).to.equal(MysqlIdentifier(name));
+    expect(long.fields[name].column).to.equal(NAMES.fit(name));
     expect(long.fields[name].column).to.not.equal(name);
   });
 
@@ -134,7 +143,7 @@ describe("ParseTable", () => {
     expect(() =>
       ParseTable(
         {
-          fields: { [name]: "string", [MysqlIdentifier(name)]: "string" },
+          fields: { [name]: "string", [NAMES.fit(name)]: "string" },
           indexes: {},
         },
         "shop.orders",

@@ -3,10 +3,13 @@ import type { Stream, ValueProxy } from "@antelopejs/interface-database";
 import { CROSS_INSTANCE, Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect, Read, type Row } from "../connection";
-import { ident, sql } from "../statement";
+import type { DialectId } from "../dialect";
+import { sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { OnMysql, PerFamily } from "./native-sql";
+import { IndexName, JoinRead } from "./plans";
+import { Analyze } from "./tables";
 
 const SCHEMA_ID = "join_plan";
 const INSTANCE = "one";
@@ -242,6 +245,9 @@ async function JoinAccess(
   joined: Parameters<typeof Compiled>[0],
   pageRows?: number,
 ): Promise<string> {
+  if (!OnMysql()) {
+    return JoinRead(Compiled(joined));
+  }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(joined)}`);
   const [page, ...books] = plan.filter((row) => Text(row, "id") === "1");
   if (pageRows !== undefined) {
@@ -256,22 +262,36 @@ function BooksAccess(table: BookTable, condition: Condition): Promise<string> {
   return JoinAccess(Joined(table, condition), REVIEWS);
 }
 
+/** What each engine answers one plan with. */
+type ByEngine = Readonly<Record<DialectId, string>>;
+
+function OnEngine(answers: ByEngine): string {
+  return new Map(Object.entries(answers)).get(GetDialect().id) ?? "";
+}
+
 /**
  * The books' access where no index serves the condition. MySQL hash joins the instance's range.
  * MariaDB, whose join buffer would compute the books' side once per pair of rows, computes it once
  * per book into a derived table of identities, joins that through the buffer, and reads each
- * matched book by its primary key.
+ * matched book by its primary key. SQLite builds an index over the books for the statement. SQL
+ * Server hashes the books, merges them sorted, or spools them.
  */
-function UnindexedAccess(): string {
-  return GetDialect().id === "mysql"
-    ? "range PRIMARY buffered"
-    : "derived ALL null buffered, eq_ref PRIMARY";
-}
+const UNINDEXED: ByEngine = {
+  mysql: "range PRIMARY buffered",
+  mariadb: "derived ALL null buffered, eq_ref PRIMARY",
+  postgres: "Hash Join",
+  sqlite: "automatic index",
+  sqlserver: "read once",
+};
 
 /** The access of books a join hashes, wherever in the plan they are read. */
-function HashedAccess(): string {
-  return GetDialect().id === "mysql" ? "buffered" : "derived ALL null buffered";
-}
+const HASHED: ByEngine = {
+  mysql: "buffered",
+  mariadb: "derived ALL null buffered",
+  postgres: "Hash Join",
+  sqlite: "automatic index",
+  sqlserver: "read once",
+};
 
 async function Pairs(
   table: BookTable,
@@ -296,6 +316,31 @@ async function LoosePairs(notes?: Stream<Note>): Promise<string[]> {
   return pairs.map(({ review, book }) => `${review} ${book}`).sort();
 }
 
+/** The books a review joins inside a map, on a condition that also reads the mapped review. */
+function BooksOfMapped() {
+  const fallback = (review: ValueProxy<Review>) =>
+    review.key("_id").eq("r-fallback");
+  return Table("reviews")
+    .filter(fallback)
+    .map((outer) => ({
+      review: outer.key("_id"),
+      books: Table("reviews")
+        .filter(fallback)
+        .joinInner(
+          Table("bare"),
+          (review, book) =>
+            book
+              .key("title")
+              .key("fr")
+              .default(outer.key("bookTitle"))
+              .eq(review.key("bookTitle")),
+          (_review, book) => book.key("_id"),
+        )
+        .slice(0, 5),
+    }))
+    .run();
+}
+
 describe("a join against a table read whole", function () {
   this.timeout(120_000);
 
@@ -310,13 +355,13 @@ describe("a join against a table read whole", function () {
     await Table("loose").insert(LOOSE_ROWS).run();
     await WaitForIndexes(SCHEMA_ID);
     for (const table of ["indexed", "bare", "reviews", "loose", "notes"]) {
-      await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, table))}`);
+      await Analyze(SCHEMA_ID, table);
     }
   });
 
   it("reads the books once and joins them through a buffer where no index serves the condition", async () => {
     expect(await BooksAccess("bare", CONDITIONS.title)).to.equal(
-      UnindexedAccess(),
+      OnEngine(UNINDEXED),
     );
     expect(await Pairs("bare", CONDITIONS.title)).to.deep.equal(EXPECTED);
   });
@@ -324,9 +369,7 @@ describe("a join against a table read whole", function () {
   it("compares the hashes of a key both sides compare as JSON through a join buffer on MariaDB, for a page or an unbounded list of reviews", async () => {
     for (const count of [REVIEWS, undefined]) {
       expect(await JoinAccess(LooseJoined(Notes(count)), REVIEWS)).to.equal(
-        GetDialect().id === "mysql"
-          ? "range PRIMARY buffered"
-          : "derived ALL null buffered, eq_ref PRIMARY",
+        OnEngine(UNINDEXED),
       );
       expect(await LoosePairs(Notes(count))).to.deep.equal(LOOSE_EXPECTED);
     }
@@ -341,7 +384,7 @@ describe("a join against a table read whole", function () {
 
   it("hashes the keys of a left side a filter does not bound to one row", async () => {
     for (const [notes, pairs] of Unbound()) {
-      expect(await JoinAccess(LooseJoined(notes))).to.include(HashedAccess());
+      expect(await JoinAccess(LooseJoined(notes))).to.include(OnEngine(HASHED));
       expect(await LoosePairs(notes)).to.deep.equal(pairs);
     }
   });
@@ -352,23 +395,35 @@ describe("a join against a table read whole", function () {
         .key("bookTitle")
         .eq(book.key("title").key("fr").default(book.key("title").key("en")));
     for (const condition of [CONDITIONS.fallback, swapped]) {
-      expect(await BooksAccess("bare", condition)).to.equal(UnindexedAccess());
+      expect(await BooksAccess("bare", condition)).to.equal(
+        OnEngine(UNINDEXED),
+      );
       expect(await Pairs("bare", condition)).to.deep.equal(
         [...EXPECTED, "r-fallback b-1"].sort(),
       );
     }
   });
 
-  it("looks each review's book up through the key column an index declares", async () => {
+  it("looks each review's book up through the key column an index declares, where the engine keys on one", async () => {
     expect(await BooksAccess("indexed", CONDITIONS.title)).to.equal(
-      "ref titleFr",
+      PerFamily({
+        mysql: "ref titleFr",
+        postgres: "Hash Join",
+        sqlite: "automatic index",
+        sqlserver: "titleFr",
+      }),
     );
     expect(await Pairs("indexed", CONDITIONS.title)).to.deep.equal(EXPECTED);
   });
 
   it("looks a book up through that key column where the read falls back to a default", async () => {
     expect(await BooksAccess("indexed", CONDITIONS.fallback)).to.equal(
-      "ref_or_null titleFr",
+      PerFamily({
+        mysql: "ref_or_null titleFr",
+        postgres: "Hash Join",
+        sqlite: "automatic index",
+        sqlserver: "titleFr",
+      }),
     );
     expect(await Pairs("indexed", CONDITIONS.fallback)).to.deep.equal(
       [...EXPECTED, "r-fallback b-1"].sort(),
@@ -378,7 +433,12 @@ describe("a join against a table read whole", function () {
   it("looks a book up by its primary key where the condition reads `_id`", async () => {
     for (const table of ["indexed", "bare"] as const) {
       expect(await BooksAccess(table, CONDITIONS.id), table).to.equal(
-        "eq_ref PRIMARY",
+        PerFamily({
+          mysql: "eq_ref PRIMARY",
+          postgres: `Nested Loop ${table}_pkey`,
+          sqlite: IndexName(table, "_id"),
+          sqlserver: IndexName(table, "_id"),
+        }),
       );
       expect(await Pairs(table, CONDITIONS.id), table).to.deep.equal(
         [...EXPECTED, "r-fallback b-1"].sort(),
@@ -387,27 +447,7 @@ describe("a join against a table read whole", function () {
   });
 
   it("joins inside a map on a condition that also reads the mapped row", async () => {
-    const fallback = (review: ValueProxy<Review>) =>
-      review.key("_id").eq("r-fallback");
-    const answer = await Table("reviews")
-      .filter(fallback)
-      .map((outer) => ({
-        review: outer.key("_id"),
-        books: Table("reviews")
-          .filter(fallback)
-          .joinInner(
-            Table("bare"),
-            (review, book) =>
-              book
-                .key("title")
-                .key("fr")
-                .default(outer.key("bookTitle"))
-                .eq(review.key("bookTitle")),
-            (_review, book) => book.key("_id"),
-          )
-          .slice(0, 5),
-      }))
-      .run();
+    const answer = await BooksOfMapped();
     expect(answer).to.deep.equal([{ review: "r-fallback", books: ["b-1"] }]);
   });
 

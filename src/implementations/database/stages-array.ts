@@ -4,12 +4,12 @@ import type { Dialect } from "../../dialect";
 import type { Walk } from "../../dialect/sql-types";
 import { type Sql, join, sql } from "../../statement";
 import { Cast } from "./coerce";
-import type { Compiled } from "./sql";
-import { Collected, Contains } from "./json";
-import { GuardJson } from "./json-guard";
+import { type Compiled, Truth } from "./sql";
+import { Collecting, Contains } from "./json";
+import { Expected, Guarded, GuardedList } from "./json-guard";
 import { DecodeFunction, RecordedLambda } from "./value";
 import type { DecodingContext } from "./context";
-import { ArrayOf, BOOL, FLOAT, OPAQUE, type SqlType } from "./types";
+import { BOOL, FLOAT, OPAQUE, type SqlType } from "./types";
 import { AsFloat, AsJson, Holds, Numeric, ORDERED_KINDS } from "./readings";
 import {
   BuildStages,
@@ -22,6 +22,7 @@ import {
   type StageMap,
 } from "./stage";
 
+/** What a list's length answers, which is read only where the operand is a list. */
 type Measure = (dialect: Dialect, length: Sql) => Compiled;
 
 type ElementReading = (elem: SqlType) => SqlType;
@@ -38,15 +39,15 @@ function ElementType(type: SqlType): SqlType {
   return type.kind === "array" ? type.elem : OPAQUE;
 }
 
-/** An operand read as JSON, and the rows over its elements, named by a fresh alias. */
+/** A list, and the rows over its elements, named by a fresh alias. */
 function Elements(value: Compiled, context: DecodingContext) {
-  const json = AsJson(context.dialect, value);
+  const list = Expected(context.dialect, value, "array");
   const walk = context.dialect.sql.json.walk(
     "elements",
-    json.sql,
+    list.sql,
     context.nextAlias(),
   );
-  return { json, walk };
+  return { list, walk };
 }
 
 function Element(dialect: Dialect, walk: Walk, type: SqlType): Compiled {
@@ -55,8 +56,8 @@ function Element(dialect: Dialect, walk: Walk, type: SqlType): Compiled {
 
 const MEASURES = {
   arr_count: (dialect, length) => AsFloat(dialect, length),
-  arr_empty: (_dialect, length) => ({
-    sql: sql`(${length} = 0)`,
+  arr_empty: (dialect, length) => ({
+    sql: dialect.sql.scalar.logic.decided(sql`(${length} = 0)`),
     type: BOOL,
   }),
 } satisfies Record<string, Measure>;
@@ -64,28 +65,22 @@ const MEASURES = {
 function MeasureStage(measure: Measure): StageHandler {
   return LiftRaw((value, _stage, context) => {
     const dialect = context.dialect;
-    const json = AsJson(dialect, value);
-    const measured = measure(dialect, dialect.sql.json.length(json.sql));
-    return {
-      sql: GuardJson(dialect, json, "array", measured.sql),
-      type: measured.type,
-    };
+    const list = Expected(dialect, value, "array");
+    const measured = measure(dialect, dialect.sql.json.length(list.sql));
+    return { sql: Guarded(list, measured.sql), type: measured.type };
   });
 }
 
 const IndexStage = Lift((value, args, stage, context) => {
   const dialect = context.dialect;
-  const json = AsJson(dialect, value);
+  const list = Expected(dialect, value, "array");
   const key = RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND);
   const item: Compiled = {
-    sql: dialect.sql.json.at(json.sql, Numeric(dialect, key).sql),
+    sql: dialect.sql.json.at(list.sql, Numeric(dialect, key).sql),
     type: OPAQUE,
   };
   const element = Cast(dialect, item, ElementType(value.type));
-  return {
-    sql: GuardJson(dialect, json, "array", element.sql),
-    type: element.type,
-  };
+  return { sql: Guarded(list, element.sql), type: element.type };
 });
 
 const IncludesStage = Lift((value, args, stage, context) => {
@@ -94,10 +89,7 @@ const IncludesStage = Lift((value, args, stage, context) => {
     dialect,
     RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND),
   );
-  return {
-    sql: Contains(dialect, AsJson(dialect, value), other.sql),
-    type: BOOL,
-  };
+  return Truth(dialect, Contains(dialect, AsJson(dialect, value), other));
 });
 
 /**
@@ -105,8 +97,12 @@ const IncludesStage = Lift((value, args, stage, context) => {
  * Truncation is what makes a fractional bound agree with `Array.prototype.slice`.
  */
 function FromEnd(dialect: Dialect, json: Sql, bound: Sql): Sql {
-  const truncated = dialect.sql.scalar.truncate(bound);
-  const counted = sql`GREATEST(${dialect.sql.json.length(json)} + ${truncated}, ${ARRAY_ORIGIN})`;
+  const { json: syntax, scalar } = dialect.sql;
+  const truncated = scalar.truncate(bound);
+  const counted = scalar.greatest(
+    sql`${syntax.length(json)} + ${truncated}`,
+    ARRAY_ORIGIN,
+  );
   return sql`(CASE WHEN ${truncated} < ${ARRAY_ORIGIN} THEN ${counted} ELSE ${truncated} END)`;
 }
 
@@ -128,20 +124,21 @@ function Bounds(
 
 const SliceStage = Lift((value, args, stage, context) => {
   const dialect = context.dialect;
-  const { json, walk } = Elements(value, context);
+  const { list, walk } = Elements(value, context);
   const start = RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND);
   const bounds = Bounds(
     dialect,
-    json.sql,
+    list.sql,
     walk.ordinal,
     start,
     args[SECOND_OPERAND],
   );
-  const collected = Collected(dialect, walk.ordinal, walk.value);
-  return {
-    sql: GuardJson(dialect, json, "array", walk.aggregate(collected, bounds)),
-    type: ArrayOf(ElementType(value.type)),
-  };
+  const collected = walk.aggregate(
+    walk.value,
+    Collecting(dialect, walk),
+    bounds,
+  );
+  return GuardedList(list, collected, ElementType(value.type));
 });
 
 /** The body of a recorded lambda, compiled with its parameter bound to one element of the walk. */
@@ -160,26 +157,23 @@ function ElementBody(
 
 const MapStage = LiftRaw((value, stage, context) => {
   const dialect = context.dialect;
-  const { json, walk } = Elements(value, context);
+  const { list, walk } = Elements(value, context);
   const body = context.mappingElements(() =>
     ElementBody(value, walk, stage, context),
   );
-  const collected = Collected(dialect, walk.ordinal, AsJson(dialect, body).sql);
-  return {
-    sql: GuardJson(dialect, json, "array", walk.aggregate(collected)),
-    type: ArrayOf(body.type),
-  };
+  const collected = walk.aggregate(
+    AsJson(dialect, body).sql,
+    Collecting(dialect, walk),
+  );
+  return GuardedList(list, collected, body.type);
 });
 
 const FilterStage = LiftRaw((value, stage, context) => {
   const dialect = context.dialect;
-  const { json, walk } = Elements(value, context);
+  const { list, walk } = Elements(value, context);
   const kept = Holds(dialect, ElementBody(value, walk, stage, context));
-  const collected = Collected(dialect, walk.ordinal, walk.value);
-  return {
-    sql: GuardJson(dialect, json, "array", walk.aggregate(collected, kept)),
-    type: ArrayOf(ElementType(value.type)),
-  };
+  const collected = walk.aggregate(walk.value, Collecting(dialect, walk), kept);
+  return GuardedList(list, collected, ElementType(value.type));
 });
 
 const AS_NUMBER: ElementReading = () => FLOAT;
@@ -199,19 +193,14 @@ const REDUCERS = {
 function ReducerStage(reducer: Reducer): StageHandler {
   return LiftRaw((value, _stage, context) => {
     const dialect = context.dialect;
-    const { json, walk } = Elements(value, context);
+    const { list, walk } = Elements(value, context);
     const element = Element(
       dialect,
       walk,
       reducer.reading(ElementType(value.type)),
     );
     return {
-      sql: GuardJson(
-        dialect,
-        json,
-        "array",
-        walk.aggregate(reducer.reduce(element.sql)),
-      ),
+      sql: Guarded(list, walk.aggregate(element.sql, reducer.reduce)),
       type: element.type,
     };
   });

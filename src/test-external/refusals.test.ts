@@ -2,6 +2,7 @@ import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../statement";
+import { OnSqlite, Quoted } from "../test/native-sql";
 import { Native, RegisterSales, type SalesTables } from "./sales";
 
 let sales: Schema<SalesTables>;
@@ -36,7 +37,8 @@ async function AccountsUnchanged(): Promise<void> {
   const [row] = await Native(
     sql`SELECT (SELECT name FROM sales.accounts WHERE id = 1) AS name, (SELECT COUNT(*) FROM sales.accounts) AS count`,
   );
-  expect(row).to.deep.equal({ name: "Acct 1", count: "20000" });
+  expect(row.name).to.equal("Acct 1");
+  expect(Number(row.count)).to.equal(20_000);
 }
 
 describe("what an external relation refuses", function () {
@@ -73,11 +75,16 @@ describe("what an external relation refuses", function () {
 
   for (const { stage, write } of WRITES) {
     const expected = stage === "atomicMutation" ? stage : "may not write to";
-    it(`refuses ${stage} on a relation the connected account may not write, naming it, and writes nothing`, async () => {
+    it(`refuses ${stage} on a relation the connected account may not write, naming it, and writes nothing`, async function () {
+      if (OnSqlite() && stage !== "atomicMutation") {
+        this.skip();
+      }
       const message = await Refusal(async () => {
         await write().run();
       });
-      expect(message).to.contain(expected).and.to.contain("`sales`.`accounts`");
+      expect(message)
+        .to.contain(expected)
+        .and.to.contain(Quoted("sales", "accounts"));
     });
   }
 
@@ -87,7 +94,7 @@ describe("what an external relation refuses", function () {
     });
     expect(message)
       .to.contain("changes()")
-      .and.to.contain("`sales`.`accounts`");
+      .and.to.contain(Quoted("sales", "accounts"));
   });
 
   it("refuses creating and destroying an instance", async () => {
@@ -125,7 +132,9 @@ describe("what an external relation refuses", function () {
       const message = await Refusal(async () => {
         await read().run();
       });
-      expect(message).to.contain("`sales`.`raw_log`").and.to.contain("no _id");
+      expect(message)
+        .to.contain(Quoted("sales", "raw_log"))
+        .and.to.contain("no _id");
     });
   }
 

@@ -1,16 +1,18 @@
 import { createHash } from "node:crypto";
 
-import { Bind, type Sql } from "../../statement";
+import { Bind, type Spelling, type Sql } from "../../statement";
 import type {
   CapturedColumn,
   ChangeOperation,
   Dialect,
   ObservedTable,
 } from "../../dialect";
+import type { ColumnTriggers } from "../../dialect/capture";
+import { TableLabel } from "../../dialect/names";
 import { GetDialect, RegisterBeforeDisconnect } from "../../connection";
 import { Observe } from "./observe";
 import type { TablePlan } from "./plan";
-import { CHANGE_LOG, SchemaKey } from "./registry";
+import { SchemaKey } from "./registry";
 import { type ConvergenceSession, WithTablesLock } from "./locks";
 
 /** Every trigger this module makes for capture starts with it, and no other trigger may. */
@@ -58,15 +60,20 @@ type SwapIntent = "converge" | "install";
  * `dropping`, which the triggers stop reading before they go. A generated column is derived from
  * the others, so it is left out. Taken from the catalog rather than from a declaration, they are the
  * same for every process: one that declares an older version of the schema plans the triggers a
- * newer one did, and never swaps them for ones that skip a column the newer one's feed reads.
+ * newer one did, and never swaps them for ones that skip a column the newer one's feed reads. None on
+ * an engine whose triggers log the whole row, whatever its columns.
  */
 export function CapturedColumns(
   dialect: Dialect,
   observed: ObservedTable,
   dropping: ReadonlySet<string>,
 ): CapturedColumn[] {
+  const { triggers } = dialect.capture;
+  if (triggers.kind !== "perColumn") {
+    return [];
+  }
   return observed.columns.flatMap((column) => {
-    const type = dialect.capture.loggedType(column.type);
+    const type = triggers.loggedType(column.type);
     const isStored = !column.generated && !dropping.has(column.name);
     return type && isStored ? [{ name: column.name, type }] : [];
   });
@@ -78,19 +85,21 @@ export function CapturedColumns(
  * another name and the swap that replaces it is planned from names alone.
  */
 function DesiredTriggers(
-  dialect: Dialect,
+  triggers: ColumnTriggers,
+  spelling: Spelling,
   table: string,
   captured: readonly CapturedColumn[],
 ): Trigger[] {
-  const { capture } = dialect;
-  const bodies = capture.triggers(CHANGE_LOG, table, captured);
+  const bodies = triggers.bodies(table, captured);
   const digest = createHash("sha256")
-    .update(JSON.stringify(bodies.map((trigger) => Bind(trigger.body))))
+    .update(
+      JSON.stringify(bodies.map((trigger) => Bind(trigger.body, spelling))),
+    )
     .digest("hex")
     .slice(0, SIGNATURE_CHARS);
   return bodies.map((trigger) => {
     const name = `${TRIGGER_PREFIX}${digest}${OPERATION_SUFFIXES[trigger.operation]}`;
-    return { name, create: capture.createTrigger(name, table, trigger) };
+    return { name, create: triggers.create(name, table, trigger) };
   });
 }
 
@@ -105,7 +114,8 @@ function CoversEveryOperation(ours: readonly string[]): boolean {
 
 /**
  * Pure. The swap that leaves exactly the triggers that log `captured` on `table`, which has the
- * triggers `observed`, or none when there is nothing to do for `intent`.
+ * triggers `observed`, or none when there is nothing to do for `intent`, as there never is where the
+ * triggers log the whole row.
  */
 export function PlanTriggerSwap(
   dialect: Dialect,
@@ -114,13 +124,20 @@ export function PlanTriggerSwap(
   observed: readonly string[],
   intent: SwapIntent,
 ): TriggerSwap | undefined {
+  const {
+    spelling,
+    capture: { triggers },
+  } = dialect;
+  if (triggers.kind !== "perColumn") {
+    return undefined;
+  }
   const ours = observed.filter(IsCaptureTrigger);
   const isNeeded =
     intent === "converge" ? ours.length > 0 : !CoversEveryOperation(ours);
   if (!isNeeded) {
     return undefined;
   }
-  const desired = DesiredTriggers(dialect, table, captured);
+  const desired = DesiredTriggers(triggers, spelling, table, captured);
   const wanted = new Set(desired.map((trigger) => trigger.name));
   const present = new Set(ours);
   const create = desired.filter((trigger) => !present.has(trigger.name));
@@ -129,13 +146,13 @@ export function PlanTriggerSwap(
     return undefined;
   }
   return {
-    lock: dialect.capture.lockTable(table),
+    lock: triggers.lock(table),
     statements: [
       ...create.map((trigger) => trigger.create),
-      ...drop.map((name) => dialect.capture.dropTrigger(name)),
+      ...drop.map((name) => triggers.drop(name)),
     ],
-    unlock: dialect.capture.unlockTables,
-    refusal: (error) => dialect.capture.triggerRefusal(error),
+    unlock: triggers.unlock,
+    refusal: (error) => triggers.refusal(error),
   };
 }
 
@@ -171,12 +188,20 @@ const installs = new Map<string, Promise<void>>();
 
 async function Install(plan: TablePlan): Promise<void> {
   const dialect = GetDialect();
-  await WithTablesLock(SchemaKey(plan.schemaId), async (session) => {
-    const observed = await Observe(session, plan.table);
+  const { triggers } = dialect.capture;
+  await WithTablesLock(SchemaKey(plan.schemaId), async (session, claim) => {
+    const observed = await Observe(session, plan);
     if (!observed) {
       throw new Error(
-        `Table '${plan.table}' of '${plan.schemaId}.${plan.tableId}' does not exist, so its changes cannot be captured`,
+        `Table '${TableLabel(plan)}' of '${plan.schemaId}.${plan.tableId}' does not exist, so its changes cannot be captured`,
       );
+    }
+    if (triggers.kind === "wholeRow") {
+      await claim([plan]);
+      for (const statement of triggers.install(plan)) {
+        await session.apply(statement);
+      }
+      return;
     }
     const captured = CapturedColumns(dialect, observed, new Set());
     const swap = PlanTriggerSwap(
@@ -187,6 +212,7 @@ async function Install(plan: TablePlan): Promise<void> {
       "install",
     );
     if (swap) {
+      await claim([plan]);
       await ApplyTriggerSwap(session, swap);
     }
   });
@@ -201,15 +227,16 @@ async function Install(plan: TablePlan): Promise<void> {
  * It runs under the schema's tables lock, so it never interleaves with a convergence of the table.
  */
 export function EnsureTriggers(plan: TablePlan): Promise<void> {
-  const known = installs.get(plan.table);
+  const key = TableLabel(plan);
+  const known = installs.get(key);
   if (known) {
     return known;
   }
   const install = Install(plan);
-  installs.set(plan.table, install);
+  installs.set(key, install);
   install.catch(() => {
-    if (installs.get(plan.table) === install) {
-      installs.delete(plan.table);
+    if (installs.get(key) === install) {
+      installs.delete(key);
     }
   });
   return install;

@@ -1,6 +1,7 @@
 import { expect } from "chai";
 
-import { Bind, ident, sql } from "../../statement";
+import { ident, sql } from "../../statement";
+import { Bind } from "../bind";
 import { DIALECTS } from "../../dialect";
 import { Contains } from "../../implementations/database/json";
 import { ArrayOf, TEXT } from "../../implementations/database/types";
@@ -30,7 +31,7 @@ function Read(
 }
 
 function Test(array: Compiled): string {
-  return Bind(Contains(MYSQL, array, sql`'x'`)).sql;
+  return Bind(Contains(MYSQL, array, { sql: sql`'x'`, type: TEXT })).sql;
 }
 
 describe("A membership test on an array", () => {

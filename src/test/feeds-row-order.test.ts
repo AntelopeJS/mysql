@@ -1,13 +1,17 @@
+import assert from "node:assert";
 import { expect } from "chai";
-import type { PoolConnection } from "mysql2/promise";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, int, lit, param, sql } from "../statement";
-import { AcquireConnection, GetDialect, Read } from "../connection";
-import { SessionOf } from "../implementations/database/locks";
-import { CHANGE_LOG } from "../implementations/database/registry";
+import {
+  AcquireConnection,
+  GetDialect,
+  Read,
+  type HeldConnection,
+} from "../connection";
+import type { NumberingSyntax } from "../dialect/capture";
 import { SequenceOnce } from "../implementations/database/sequencer";
-import { Numbers, PhysicalTable, Run } from "./tables";
+import { LogTable, Numbers, PhysicalTable, Run, StoredTable } from "./tables";
 import { Delivered, type Feed, Opened, Pause, type Row } from "./watch";
 
 const SCHEMA_ID = "feeds-row-order";
@@ -40,7 +44,7 @@ const COMMIT_ON_SCAN = ident("feeds_row_order_commit_on_scan");
  * `executing` and MariaDB `Sending data`, while the statement before them is still being prepared.
  */
 function Scanning(id: Sql): Sql {
-  return sql`EXISTS (SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${id} AND STATE IN ('executing', 'Sending data') AND INFO LIKE 'SELECT%' AND LOCATE(${lit(CHANGE_LOG.log)}, INFO) > 0)`;
+  return sql`EXISTS (SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${id} AND STATE IN ('executing', 'Sending data') AND INFO LIKE 'SELECT%' AND LOCATE(${lit(GetDialect().capture.log.table)}, INFO) > 0)`;
 }
 
 /** Waits until `state` answers a row, and fails naming `premise` when it never does. */
@@ -85,17 +89,22 @@ END`;
 describe("a sequencer pass reading the log while one document is written twice", function () {
   this.timeout(120_000);
 
-  let writer: PoolConnection;
-  let backlog: PoolConnection;
-  let rewriter: PoolConnection;
-  let sequencer: PoolConnection;
+  let writer: HeldConnection;
+  let backlog: HeldConnection;
+  let rewriter: HeldConnection;
+  let sequencer: HeldConnection;
   let feed: Feed;
+  let numbering: NumberingSyntax | undefined;
 
   function Relabel(label: string) {
-    return sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "rows"))} SET label = ${param(label)} WHERE _instance = '' AND _id = 'twice'`;
+    return sql`UPDATE ${StoredTable(SCHEMA_ID, "rows")} SET label = ${param(label)} WHERE _instance = '' AND _id = 'twice'`;
   }
 
-  before(async () => {
+  before(async function () {
+    ({ numbering } = GetDialect().capture);
+    if (!numbering) {
+      this.skip();
+    }
     writer = await AcquireConnection();
     backlog = await AcquireConnection();
     rewriter = await AcquireConnection();
@@ -109,6 +118,9 @@ describe("a sequencer pass reading the log while one document is written twice",
   });
 
   after(async () => {
+    if (!numbering) {
+      return;
+    }
     await feed.return?.();
     await Run(sql`DROP PROCEDURE IF EXISTS ${COMMIT_ON_SCAN}`);
     writer.release();
@@ -118,29 +130,30 @@ describe("a sequencer pass reading the log while one document is written twice",
   });
 
   it("numbers the first write before the second, though both commit while the pass reads", async () => {
+    assert(numbering, "only a numbered log has a sequencer");
     await Run(sql`START TRANSACTION`, writer);
     await Run(Relabel("first"), writer);
     await Run(sql`START TRANSACTION`, backlog);
     await Run(
-      sql`INSERT INTO ${ident(CHANGE_LOG.log)} (tbl, inst, op) SELECT 'backlog', '', 'added' FROM ${Numbers(BACKLOG_PLACES)} AS numbers`,
+      sql`INSERT INTO ${LogTable()} (tbl, inst, op) SELECT 'backlog', '', 'added' FROM ${Numbers(BACKLOG_PLACES)} AS numbers`,
       backlog,
     );
     const second = Run(Relabel("second"), rewriter);
     let pass: Promise<unknown> = Promise.resolve();
     try {
       await Until(
-        sql`SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = ${param(rewriter.threadId)} AND trx_state = 'LOCK WAIT'`,
+        sql`SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id = ${param(rewriter.id)} AND trx_state = 'LOCK WAIT'`,
         "the second write waits on the document's lock",
       );
       const committing = Run(
-        sql`CALL ${COMMIT_ON_SCAN} (${param(sequencer.threadId)})`,
+        sql`CALL ${COMMIT_ON_SCAN} (${param(sequencer.id)})`,
         writer,
       );
       await Until(
-        sql`SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${param(writer.threadId)} AND INFO LIKE 'CALL%'`,
+        sql`SELECT 1 FROM information_schema.PROCESSLIST WHERE ID = ${param(writer.id)} AND INFO LIKE 'CALL%'`,
         "the procedure watches for the pass before the pass starts",
       );
-      pass = SequenceOnce(SessionOf(sequencer), GetDialect(), "wait");
+      pass = SequenceOnce(sequencer, numbering, "wait");
       await committing;
     } finally {
       await Run(sql`ROLLBACK`, writer);

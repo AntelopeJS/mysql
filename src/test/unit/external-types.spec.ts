@@ -2,7 +2,7 @@ import { expect } from "chai";
 
 import { DIALECTS } from "../../dialect";
 import type { CheckedValue } from "../../dialect/external";
-import { Bind } from "../../statement";
+import { Bind } from "../bind";
 import { ParseFieldType } from "../../implementations/database/fields";
 import {
   Describe,
@@ -260,7 +260,8 @@ describe("what a written value is checked against before an external write runs"
 
 describe("what a refused external write means", () => {
   function Failed(errno: number, message: string) {
-    return mysql.external.failure(Object.assign(new Error(message), { errno }));
+    const refused = Object.assign(new Error(message), { errno });
+    return mysql.external.failure(refused, false);
   }
 
   it("reads the column, index and constraint the server's English messages name", () => {
@@ -302,8 +303,38 @@ describe("what a refused external write means", () => {
 
   it("leaves any other error as it is", () => {
     expect(Failed(1213, "Deadlock found")).to.equal(undefined);
-    expect(mysql.external.failure(new Error("socket hang up"))).to.equal(
-      undefined,
+    const hungUp = new Error("socket hang up");
+    expect(mysql.external.failure(hungUp, false)).to.equal(undefined);
+  });
+});
+
+describe("the indexes of an external relation", () => {
+  it("counts only a visible index of whole or leading characters as serving a read by its first column", () => {
+    const rows = [
+      ["whole", null, "YES", "BTREE"],
+      ["leading", 10, "YES", "BTREE"],
+      ["hidden", null, "NO", "BTREE"],
+      ["words", null, "YES", "FULLTEXT"],
+    ].map(
+      ([name, subPart, visible, type]) =>
+        new Map<string, string | number | null>(
+          Object.entries({
+            name,
+            sub_part: subPart,
+            visible,
+            type,
+            column_name: "c",
+            non_unique: 1,
+            nullable: "",
+          }),
+        ),
     );
+    const serving = mysql.external.catalog
+      .parseIndexes(rows)
+      .filter((index) => index.serves);
+    expect(serving.map((index) => index.name)).to.deep.equal([
+      "whole",
+      "leading",
+    ]);
   });
 });

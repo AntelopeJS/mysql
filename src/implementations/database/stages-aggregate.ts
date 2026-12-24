@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { type Sql, sql } from "../../statement";
@@ -6,11 +5,18 @@ import type { Dialect } from "../../dialect";
 import type { Compiled } from "./sql";
 import { IsJsonBacked, type SqlType } from "./types";
 import { AsFloat, Numeric } from "./readings";
+import type { DecodingContext } from "./context";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
-import { CurrentValue, type Relation, SetProjection } from "./relation";
+import {
+  CurrentValue,
+  type Lift,
+  LiftInto,
+  type Relation,
+  SetProjection,
+} from "./relation";
 import { AbsorbOrder, HasFlag, type RelationFlag } from "./render";
 import { Prepare } from "./wrap";
-import { IsString } from "./guards";
+import { Assert, IsString } from "./guards";
 import { OptionsOf } from "./utils";
 
 /**
@@ -26,14 +32,20 @@ const AGGREGATE_BLOCKERS: readonly RelationFlag[] = [
 ];
 
 /**
- * An aggregate over an operand, optionally over its *distinct* values. A group's sub-stream spends
- * a pending `distinct` through the flag; `min` and `max` take it harmlessly, since a dedup cannot
- * move an extremum.
+ * What an aggregate takes of its rows, which a group's sub-stream leaves pending: the *distinct*
+ * values alone, or the rows that meet a condition. `min` and `max` take a dedup harmlessly, since it
+ * cannot move an extremum.
  */
+interface AggregatedRows {
+  readonly distinct?: boolean;
+  readonly kept?: Sql;
+  readonly lift?: Lift;
+}
+
 export type Aggregation = (
   dialect: Dialect,
   operand: Compiled,
-  distinct?: boolean,
+  rows?: AggregatedRows,
 ) => Compiled;
 
 /**
@@ -46,9 +58,9 @@ export function NamedField(stage: QueryStage): string | undefined {
   if (field === undefined) {
     return undefined;
   }
-  assert(
+  Assert(
     IsString(field),
-    `The '${stage.stage}' stage was given a field that is not a name`,
+    () => `The '${stage.stage}' stage was given a field that is not a name`,
   );
   return field;
 }
@@ -65,28 +77,42 @@ const SUM = sql`SUM`;
 const AVG = sql`AVG`;
 const MIN = sql`MIN`;
 const MAX = sql`MAX`;
+const COUNT = sql`COUNT`;
 
 /** The one spelling of an aggregate call, and the one owner of its `DISTINCT` prefix. */
-function Applied(func: Sql, argument: Sql, distinct = false): Sql {
-  const deduped = distinct ? sql`DISTINCT ${argument}` : argument;
-  return sql`${func}(${deduped})`;
+function Applied(
+  dialect: Dialect,
+  func: Sql,
+  argument: Sql,
+  { distinct, kept, lift }: AggregatedRows = {},
+): Sql {
+  const call = (operand: Sql) => {
+    const read = lift ? lift(operand) : operand;
+    return distinct ? sql`${func}(DISTINCT ${read})` : sql`${func}(${read})`;
+  };
+  return kept
+    ? dialect.sql.rows.aggregateOf(call, argument, kept)
+    : call(argument);
 }
 
 /** ReQL's sum of an empty stream is 0, where `SUM` over no row is NULL. */
-export const Total: Aggregation = (dialect, operand, distinct) =>
+export const Total: Aggregation = (dialect, operand, rows) =>
   AsFloat(
     dialect,
-    sql`COALESCE(${Applied(SUM, Summand(dialect, operand), distinct)}, 0)`,
+    sql`COALESCE(${Applied(dialect, SUM, Reduced(dialect, operand).sql, rows)}, 0)`,
   );
 
-export const Mean: Aggregation = (dialect, operand, distinct) =>
-  AsFloat(dialect, Applied(AVG, Summand(dialect, operand), distinct));
+export const Mean: Aggregation = (dialect, operand, rows) =>
+  AsFloat(dialect, Applied(dialect, AVG, Reduced(dialect, operand).sql, rows));
 
-/** An external column of an exact numeric type is summed as itself, so the total stays exact. */
-function Summand(dialect: Dialect, operand: Compiled): Sql {
+/**
+ * The number an aggregate reduces. An external column of an exact numeric type is read as itself, so
+ * a total stays exact and the column's index answers an extremum.
+ */
+function Reduced(dialect: Dialect, operand: Compiled): Compiled {
   return operand.native?.numeric
-    ? operand.native.sql
-    : Numeric(dialect, operand).sql;
+    ? { sql: operand.native.sql, type: operand.type }
+    : Numeric(dialect, operand);
 }
 
 /** The kinds an extremum compares as themselves; any other operand is compared as a number. */
@@ -102,11 +128,11 @@ const ORDERED_KINDS: ReadonlySet<SqlType["kind"]> = new Set([
  * number is read as a double, once, after every row has been reduced to it.
  */
 function Extremum(func: Sql): Aggregation {
-  return (dialect, operand, distinct) => {
-    const ordered = ORDERED_KINDS.has(operand.type.kind)
-      ? operand
-      : Numeric(dialect, operand);
-    const applied = Applied(func, ordered.sql, distinct);
+  return (dialect, operand, rows) => {
+    const isOrdered =
+      ORDERED_KINDS.has(operand.type.kind) && !operand.native?.numeric;
+    const ordered = isOrdered ? operand : Reduced(dialect, operand);
+    const applied = Applied(dialect, func, ordered.sql, rows);
     return ordered.type.kind === "float"
       ? AsFloat(dialect, applied)
       : { sql: sql`(${applied})`, type: ordered.type };
@@ -118,14 +144,11 @@ export const Minimum: Aggregation = Extremum(MIN);
 export const Maximum: Aggregation = Extremum(MAX);
 
 /**
- * Counts rows, or the *distinct* values of an operand, as the contract asserts `count("car")`
- * against `new Set(cars).size`. The engine's count is an integer the driver hands back as text, so
- * it is read as a double.
+ * Counts the values of an operand that are not SQL NULL. The engine's count is an integer the driver
+ * hands back as text, so it is read as a double.
  */
-export function Tally(dialect: Dialect, operand?: Compiled): Compiled {
-  const counted = operand ? sql`COUNT(DISTINCT ${operand.sql})` : sql`COUNT(*)`;
-  return AsFloat(dialect, counted);
-}
+export const Tally: Aggregation = (dialect, operand, rows) =>
+  AsFloat(dialect, Applied(dialect, COUNT, operand.sql, rows));
 
 /** Moves the relation into value mode over the one row an aggregate yields, clearing the order. */
 function SetAggregate(relation: Relation, value: Compiled): Relation {
@@ -136,12 +159,21 @@ function SetAggregate(relation: Relation, value: Compiled): Relation {
   return aggregate;
 }
 
+function LiftOf(
+  relation: Relation,
+  context: DecodingContext,
+): Lift | undefined {
+  return LiftInto(relation.joins, context.dialect, () => context.nextAlias());
+}
+
 function AggregateStage(aggregate: Aggregation): PipelineStage {
   return (relation, stage, context) => {
     const prepared = Prepare(relation, AGGREGATE_BLOCKERS, context);
     return SetAggregate(
       prepared,
-      aggregate(context.dialect, Operand(prepared, stage)),
+      aggregate(context.dialect, Operand(prepared, stage), {
+        lift: LiftOf(prepared, context),
+      }),
     );
   };
 }
@@ -153,31 +185,57 @@ const DEDUP_COUNT_BLOCKERS: readonly RelationFlag[] = [
   "aggregated",
 ];
 
+const EVERY_ROW = sql`*`;
+
 /**
  * The number of distinct values, SQL NULL counted as one of them as a dedup keeps it, in the select
- * that reads the rows rather than over a derived table of the dedup.
+ * that reads the rows rather than over a derived table of the dedup. `row` is a value no row lacks,
+ * for rows that `kept` tells apart.
  */
-function DistinctTally(dialect: Dialect, value: Compiled): Compiled {
-  const absent = sql`(COUNT(*) > COUNT(${value.sql}))`;
-  return AsFloat(dialect, sql`COUNT(DISTINCT ${value.sql}) + ${absent}`);
+export function DistinctTally(
+  dialect: Dialect,
+  value: Sql,
+  kept?: Sql,
+  row: Sql = EVERY_ROW,
+): Compiled {
+  const rows = Applied(dialect, COUNT, row, { kept });
+  const present = Applied(dialect, COUNT, value, { kept });
+  const distinct = Applied(dialect, COUNT, value, { kept, distinct: true });
+  return AsFloat(
+    dialect,
+    sql`${distinct} + (CASE WHEN ${rows} > ${present} THEN 1 ELSE 0 END)`,
+  );
 }
+
+/** What a count of a field takes: the contract asserts `count("car")` against `new Set(cars).size`. */
+export const DISTINCT_VALUES: AggregatedRows = { distinct: true };
 
 /** The one aggregate that reads the *presence* of its field rather than the field. */
 const CountStage: PipelineStage = (relation, stage, context) => {
   const field = NamedField(stage);
   const deduped = relation.distinct ? relation.projection : undefined;
   if (
+    context.dialect.sql.rows.countsDistinct &&
     field === undefined &&
     deduped &&
     !HasFlag(relation, DEDUP_COUNT_BLOCKERS)
   ) {
     relation.distinct = false;
-    return SetAggregate(relation, DistinctTally(context.dialect, deduped));
+    const lift = LiftOf(relation, context);
+    return SetAggregate(
+      relation,
+      DistinctTally(context.dialect, lift ? lift(deduped.sql) : deduped.sql),
+    );
   }
   const prepared = Prepare(relation, AGGREGATE_BLOCKERS, context);
-  const operand =
-    field === undefined ? undefined : prepared.source.field(field);
-  return SetAggregate(prepared, Tally(context.dialect, operand));
+  const counted =
+    field === undefined
+      ? AsFloat(context.dialect, sql`COUNT(*)`)
+      : Tally(context.dialect, prepared.source.field(field), {
+          ...DISTINCT_VALUES,
+          lift: LiftOf(prepared, context),
+        });
+  return SetAggregate(prepared, counted);
 };
 
 /**
@@ -218,12 +276,15 @@ const DistinctStage: PipelineStage = (relation, stage, context) => {
 /**
  * The value a dedup compares, which `eq` finds equal exactly where the dedup keeps one of them: a
  * declared number with a negative zero read as 0, or a JSON value, a declared list or object
- * included, with each number in one spelling. A declared number's `+ 0e0` turns -0 into 0, as IEEE
- * 754 adds. A value of any other type cannot be a number spelled two ways.
+ * included, with each number in one spelling. A value of any other type cannot be a number spelled
+ * two ways.
  */
 export function Deduplicable(dialect: Dialect, value: Compiled): Compiled {
   if (value.type.kind === "float") {
-    return { sql: sql`(${value.sql} + 0e0)`, type: value.type };
+    return {
+      sql: dialect.sql.scalar.canonicalFloat(value.sql),
+      type: value.type,
+    };
   }
   if (IsJsonBacked(value.type)) {
     return {

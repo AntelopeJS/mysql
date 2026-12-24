@@ -4,7 +4,6 @@ import type {
   ExternalFailureKind,
 } from "../../dialect/external";
 import type { ExternalRelation } from "./fields";
-import { RelationName } from "./external-refusals";
 
 /** What went wrong with a write, in terms a caller can act on without reading the engine's errnos. */
 export type ExternalWriteErrorKind = ExternalFailureKind;
@@ -43,32 +42,39 @@ export class ExternalWriteError extends Error {
 }
 
 /** The index a duplicate names, without the `table.` the server prefixes it with. */
-function IndexOf(key: string | undefined, external: ExternalRelation) {
+function IndexOf(
+  key: string | undefined,
+  external: ExternalRelation,
+): string | undefined {
   const prefix = `${external.table}.`;
   return key?.startsWith(prefix) ? key.slice(prefix.length) : key;
 }
 
+/** A refused write as its message needs it: the constraint it broke is named as the engine quotes one. */
 type Message = (
   failure: ExternalFailure,
   external: ExternalRelation,
-  detail: string,
+  constraint: string,
 ) => string;
 
+/** A constraint the server did not name. */
+const UNNAMED = "?";
+
 const MESSAGES: Record<ExternalWriteErrorKind, Message> = {
-  invalid: (failure, external, detail) =>
-    `Field '${external.schema}.${external.table}.${failure.column ?? "?"}' cannot hold the value written: ${detail}`,
+  invalid: (failure, external) =>
+    `Field '${external.schema}.${external.table}.${failure.column ?? "?"}' cannot hold the value written: ${failure.detail}`,
   missing: (failure, external) =>
-    `Field '${external.schema}.${external.table}.${failure.column ?? "?"}' of ${RelationName(external)} is required`,
-  duplicate: (failure, external, detail) =>
-    `A row of ${RelationName(external)} already has this value of unique \`${IndexOf(failure.constraint, external) ?? "?"}\`: ${detail}`,
-  reference: (failure, external, detail) =>
-    `A referenced row does not exist for \`${failure.constraint ?? "?"}\` of ${RelationName(external)}: ${detail}`,
-  referenced: (failure, external, detail) =>
-    `The row of ${RelationName(external)} is still referenced through \`${failure.constraint ?? "?"}\`: ${detail}`,
-  check: (failure, external) =>
-    `The row breaks check \`${failure.constraint ?? "?"}\` of ${RelationName(external)}`,
-  forbidden: (_failure, external, detail) =>
-    `The connected account may not write to ${RelationName(external)}: ${detail}`,
+    `Field '${external.schema}.${external.table}.${failure.column ?? "?"}' of ${external.label} is required`,
+  duplicate: (failure, external, constraint) =>
+    `A row of ${external.label} already has this value of unique ${constraint}: ${failure.detail}`,
+  reference: (failure, external, constraint) =>
+    `A referenced row does not exist for ${constraint} of ${external.label}: ${failure.detail}`,
+  referenced: (failure, external, constraint) =>
+    `The row of ${external.label} is still referenced through ${constraint}: ${failure.detail}`,
+  check: (_failure, external, constraint) =>
+    `The row breaks check ${constraint} of ${external.label}`,
+  forbidden: (failure, external) =>
+    `The connected account may not write to ${external.label}: ${failure.detail}`,
 };
 
 /** A server error from writing an external relation, as a readable {@link ExternalWriteError}. */
@@ -76,8 +82,9 @@ export function ExternalWriteFailure(
   dialect: Dialect,
   error: Error,
   external: ExternalRelation,
+  isDelete: boolean,
 ): Error {
-  const failure = dialect.external.failure(error);
+  const failure = dialect.external.failure(error, isDelete);
   if (!failure) {
     return error;
   }
@@ -86,13 +93,19 @@ export function ExternalWriteFailure(
       ? IndexOf(failure.constraint, external)
       : failure.constraint;
   return new ExternalWriteError(
-    MESSAGES[failure.kind](failure, external, error.message),
+    MESSAGES[failure.kind](
+      failure,
+      external,
+      constraint === undefined
+        ? UNNAMED
+        : dialect.spelling.identifier(constraint),
+    ),
     {
       kind: failure.kind,
       fields: failure.column === undefined ? [] : [failure.column],
       constraint,
       code: failure.code,
-      detail: error.message,
+      detail: failure.detail,
     },
   );
 }

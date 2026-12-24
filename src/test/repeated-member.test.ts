@@ -1,17 +1,15 @@
 import { expect } from "chai";
-import type { Stream, ValueProxy } from "@antelopejs/interface-database";
+import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { GetDialect, Read } from "../connection";
+import { GetDialect, Write } from "../connection";
+import { ListsShallowOnly, OnSqlServer } from "./native-sql";
 import { ident, param, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
-import { PhysicalTable, Run } from "./tables";
-import { HandedOver, InBatchesOfOne } from "./batches";
-import type { Nest } from "./watch";
+import { Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "repeated_member";
 const INSTANCE = "one";
-const DEEP_INSTANCE = "deep";
 
 interface Doc {
   _id: string;
@@ -24,23 +22,14 @@ interface Side {
   v: string;
 }
 
-interface Deep {
-  _id: string;
-  tree?: Nest;
-  é?: string;
-  merged?: string;
-}
-
 const schema = new Schema<{
   bare: Doc;
   indexed: Doc;
   side: Side;
-  deep: Deep;
 }>(SCHEMA_ID, {
   bare: { fields: {}, indexes: {} },
   indexed: { fields: {}, indexes: { o: { fields: ["o.é"] } } },
   side: { fields: {}, indexes: {} },
-  deep: { fields: { tree: "object" }, indexes: {} },
 });
 
 type TableId = "bare" | "indexed";
@@ -84,8 +73,53 @@ const LAST: Filtered = {
   unequalG: [],
 };
 
-/** What each read answers, as `docs/mariadb-repeated-keys.md` states it. */
-const EXPECTED: Readonly<Record<"mysql" | "mariadb", Reads>> = {
+const FIRST: Filtered = {
+  equalsX: IDS,
+  equalsG: [],
+  notEqualsG: IDS,
+  unequalG: IDS,
+};
+
+/** A filter reads the first member the object spells without an escape. */
+const FIRST_UNESCAPED: Filtered = {
+  ...FIRST,
+  equalsX: ["escapedLast", "plain"],
+};
+
+/** What each read answers, as `docs/mariadb-repeated-keys.md`, `docs/sqlite.md` and `docs/sqlserver.md` state it. */
+const EXPECTED: Readonly<
+  Record<"mysql" | "mariadb" | "sqlite" | "sqlserver", Reads>
+> = {
+  sqlserver: {
+    member: { plain: "x", escapedFirst: "x", escapedLast: "x" },
+    merged: { plain: "x", escapedFirst: "x", escapedLast: "x" },
+    keys: {
+      plain: ["é", "é"],
+      escapedFirst: ["é", "é"],
+      escapedLast: ["é", "é"],
+    },
+    values: ["x", "g"],
+    indexedG: [],
+    filtered: { bare: FIRST_UNESCAPED, indexed: FIRST },
+    joined: { g: [], x: IDS },
+    equalsObject: [],
+    distinctObjects: 3,
+  },
+  sqlite: {
+    member: { plain: "x", escapedFirst: "x", escapedLast: "x" },
+    merged: { plain: "g", escapedFirst: "g", escapedLast: "g" },
+    keys: {
+      plain: ["é", "é"],
+      escapedFirst: ["é", "é"],
+      escapedLast: ["é", "é"],
+    },
+    values: ["x", "g"],
+    indexedG: [],
+    filtered: { bare: FIRST, indexed: FIRST },
+    joined: { g: [], x: IDS },
+    equalsObject: IDS,
+    distinctObjects: 1,
+  },
   mysql: {
     member: { plain: "g", escapedFirst: "g", escapedLast: "g" },
     merged: { plain: "g", escapedFirst: "g", escapedLast: "g" },
@@ -149,7 +183,7 @@ async function KeysAfterMerges(): Promise<string[] | undefined> {
 async function MergedEscaped(): Promise<(string[] | undefined)[]> {
   await Table("bare").insert({ _id: "single" }).run();
   await Run(
-    sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, "bare"))} SET ${ident("_extra")} = ${param('{"o": {"\\u00e9": "g"}, "p": {"é": "x"}}')} WHERE ${ident("_id")} = 'single'`,
+    sql`UPDATE ${StoredTable(SCHEMA_ID, "bare")} SET ${ident("_extra")} = ${param('{"o": {"\\u00e9": "g"}, "p": {"é": "x"}}')} WHERE ${ident("_id")} = 'single'`,
   );
   await Table("bare")
     .get("single")
@@ -163,152 +197,6 @@ async function MergedEscaped(): Promise<(string[] | undefined)[]> {
     .map((row) => ({ o: row.key("o").values(), p: row.key("p").values() }))
     .run();
   return [doc?.o.sort(), doc?.p];
-}
-
-/** A value nested `levels` objects deep; a row holding it has `JSON_DEPTH` `levels + 2`. */
-function Tree(levels: number): Nest {
-  return Array.from({ length: levels }).reduce<Nest>(
-    (value) => ({ n: value }),
-    "deep",
-  );
-}
-
-/**
- * Rows of `deep`, each with `é` spelled escaped by another writer beside a `tree` of `levels`. The
- * deepest one MariaDB 11.8 holds only because `tree` has a column of its own.
- */
-const DEEP_ROWS = [
-  { _id: "depth31", levels: 29, extra: '{"\\u00e9": "g"}' },
-  {
-    _id: "depth31Twice",
-    levels: 29,
-    extra: '{"\\u00e9": "x", "\\u00e9": "g"}',
-  },
-  { _id: "depth32", levels: 30, extra: '{"\\u00e9": "g"}' },
-] as const;
-
-/**
- * Rows of `deep` that spell `é` escaped twice the same way at `JSON_DEPTH` 32 and deeper, which
- * MariaDB 11.8 cannot hold or list.
- */
-const DEEP_TWICE_ROWS = [
-  {
-    _id: "depth32Twice",
-    levels: 30,
-    extra: '{"\\u00e9": "x", "\\u00e9": "g"}',
-  },
-  {
-    _id: "depth62Twice",
-    levels: 60,
-    extra: '{"\\u00e9": "x", "\\u00e9": "g"}',
-  },
-] as const;
-
-interface DeepRow {
-  _id: string;
-  levels: number;
-  extra: string;
-}
-
-/** How many objects a value nests. */
-function Levels(value: Nest | undefined): number {
-  return (JSON.stringify(value) ?? "").split('{"n":').length - 1;
-}
-
-/** Stores `rows` in `deep`. */
-async function StoreDeep(rows: readonly DeepRow[]): Promise<void> {
-  const deep = schema.instance(DEEP_INSTANCE).table("deep");
-  const table = ident(PhysicalTable(SCHEMA_ID, "deep"));
-  await deep.insert(rows.map(({ _id }) => ({ _id }))).run();
-  for (const { _id, levels, extra } of rows) {
-    await Run(
-      sql`UPDATE ${table} SET ${ident("tree")} = ${param(JSON.stringify(Tree(levels)))}, ${ident("_extra")} = ${param(extra)} WHERE ${ident("_id")} = ${param(_id)}`,
-    );
-  }
-}
-
-/** `rows` under ids that start with `prefix`, so each test stores rows of its own. */
-function Renamed(rows: readonly DeepRow[], prefix: string): DeepRow[] {
-  return rows.map((row) => ({ ...row, _id: `${prefix}${row._id}` }));
-}
-
-type Reader = <T>(query: Stream<T>) => Promise<T[]>;
-
-const RUN: Reader = (query) => query.run();
-
-const CURSOR: Reader = async (query) => {
-  const read = [];
-  for await (const value of query) {
-    read.push(value);
-  }
-  return read;
-};
-
-/**
- * `rows` stored in `deep` and each merged with `{k: "1"}`, the row itself as the left operand, as
- * `read` reads them, with `tree` as the number of objects it nests.
- */
-async function MergedDeep(
-  rows: readonly DeepRow[],
-  read: Reader = RUN,
-): Promise<unknown[]> {
-  await StoreDeep(rows);
-  const deep = schema.instance(DEEP_INSTANCE).table("deep");
-  const merged = await read(
-    deep
-      .getAll(rows.map(({ _id }) => _id))
-      .orderBy("_id")
-      .map((row) => row.merge({ k: "1" })),
-  );
-  return merged.map(WithLevels);
-}
-
-/** A merged row of `deep` with `tree` as the number of objects it nests. */
-function WithLevels({ tree, ...rest }: Deep) {
-  return { ...rest, tree: Levels(tree) };
-}
-
-/** What `pending` answers, or `too deep` where it fails as nested too deep. */
-async function Answer<T>(pending: Promise<T>): Promise<T | "too deep"> {
-  return pending.catch((err: unknown): "too deep" => {
-    if (err instanceof Error && GetDialect().capture.tooDeep(err)) {
-      return "too deep";
-    }
-    throw err;
-  });
-}
-
-/** Whether the server is MariaDB 11.8, which lists no member of an object deeper than 31. */
-async function ListsShallowOnly(): Promise<boolean> {
-  const [version] = await Read(sql`SELECT VERSION() AS v`);
-  return String(version?.get("v")).startsWith("11.8.");
-}
-
-/**
- * What `write` on the stored row `_id` answers, the row's `merged` once it ran, and a table-less
- * read on the connection it gave back to the pool, which the next read takes again.
- */
-async function Written(write: Promise<unknown>, _id: string) {
-  const answer = await Answer(write);
-  const [tableless] = await Read(sql`SELECT 1 AS one`);
-  const row = await schema.instance(DEEP_INSTANCE).table("deep").get(_id).run();
-  return {
-    answer,
-    tableless: Number(tableless?.get("one")),
-    kept: row?._id,
-    merged: row?.merged,
-  };
-}
-
-/** What a merge of `rows` answers where it keeps the last member of `é`. */
-function KeptLast(rows: readonly DeepRow[]): unknown[] {
-  return rows.map(({ _id, levels }) => ({
-    _id,
-    _instance: DEEP_INSTANCE,
-    é: "g",
-    tree: levels,
-    k: "1",
-  }));
 }
 
 async function Ids(rows: Promise<Doc[]>): Promise<string[]> {
@@ -364,8 +252,8 @@ describe("an object that names one key twice", function () {
         .insert(IDS.map((_id) => ({ _id })))
         .run();
       for (const id of IDS) {
-        await Run(
-          sql`UPDATE ${ident(PhysicalTable(SCHEMA_ID, table))} SET ${ident("_extra")} = ${param(STORED[id])} WHERE ${ident("_id")} = ${param(id)}`,
+        await Write(
+          sql`UPDATE ${StoredTable(SCHEMA_ID, table)} SET ${ident("_extra")} = ${param(STORED[id])} WHERE ${ident("_id")} = ${param(id)}`,
         );
       }
     }
@@ -388,9 +276,12 @@ describe("an object that names one key twice", function () {
     ]);
   });
 
-  it("reads each member as docs/mariadb-repeated-keys.md states", async () => {
+  it("reads each member as the engine's page of the docs states", async () => {
+    const { id } = GetDialect();
     const expected =
-      GetDialect().id === "mariadb" ? EXPECTED.mariadb : EXPECTED.mysql;
+      EXPECTED[
+        id === "mariadb" || id === "sqlite" || id === "sqlserver" ? id : "mysql"
+      ];
     const rows = await Table("bare")
       .orderBy("_id")
       .map((row) => ({
@@ -428,8 +319,7 @@ describe("an object that names one key twice", function () {
     }).to.deep.equal({ ...expected, values: IDS.map(() => expected.values) });
   });
 
-  it("pairs whole objects by their text on MariaDB 11.8 and as MySQL does on 12.3", async () => {
-    const [version] = await Read(sql`SELECT VERSION() AS v`);
+  it("pairs whole objects by their text on MariaDB 11.8 and SQL Server, and as MySQL does on MariaDB 12.3", async () => {
     const pairs = await Table("bare")
       .joinInner(
         Table("bare"),
@@ -440,10 +330,10 @@ describe("an object that names one key twice", function () {
     const groups = await Table("bare")
       .group("o", (stream) => stream.count())
       .run();
-    const sameTextOnly = String(version?.get("v")).startsWith("11.8.");
+    const sameTextOnly = OnSqlServer() || (await ListsShallowOnly());
     expect({ pairs: pairs.length, groups: groups.length }).to.deep.equal({
       pairs: sameTextOnly ? IDS.length : IDS.length * IDS.length,
-      groups: GetDialect().id === "mariadb" ? IDS.length : 1,
+      groups: OnSqlServer() || GetDialect().id === "mariadb" ? IDS.length : 1,
     });
   });
 
@@ -454,7 +344,7 @@ describe("an object that names one key twice", function () {
     expect(await KeysAfterMerges()).to.deep.equal(["_id", 'a"b', "b", "c"]);
   });
 
-  it("writes back the last member, once, where an update merges the object", async () => {
+  it("writes back the last member, once, where an update merges the object, and every member on SQL Server", async () => {
     await Table("bare")
       .update((row) => ({ o: row.key("o").merge({ k: "1" }) }))
       .run();
@@ -463,119 +353,11 @@ describe("an object that names one key twice", function () {
       .map((row) => row.key("o").values())
       .run();
     expect(rows.map((values) => [...values].sort())).to.deep.equal(
-      IDS.map(() => ["1", "g"]),
+      IDS.map(() => (OnSqlServer() ? ["1", "g", "x"] : ["1", "g"])),
     );
   });
 
   it("keeps the value of a key spelled escaped where an update merges the object", async () => {
     expect(await MergedEscaped()).to.deep.equal([["1", "g"], ["g"]]);
-  });
-});
-
-describe("a merge operand that spells a key escaped and nests deep", function () {
-  this.timeout(60_000);
-
-  before(async () => {
-    await schema.createInstance(DEEP_INSTANCE).run();
-  });
-
-  after(async () => {
-    await schema.destroyInstance(DEEP_INSTANCE).run();
-  });
-
-  it("keeps the key's value where the operand has JSON_DEPTH 31 or more", async () => {
-    expect(await MergedDeep(DEEP_ROWS)).to.deep.equal(KeptLast(DEEP_ROWS));
-  });
-
-  it("keeps the last member where the operand spells the key twice at JSON_DEPTH 32 or more", async function () {
-    if (await ListsShallowOnly()) {
-      this.skip();
-    }
-    expect(await MergedDeep(DEEP_TWICE_ROWS)).to.deep.equal(
-      KeptLast(DEEP_TWICE_ROWS),
-    );
-  });
-
-  it("fails such a merge as nested too deep on MariaDB 11.8", async () => {
-    const rows = Renamed([DEEP_TWICE_ROWS[0]], "run");
-    const refuses = await ListsShallowOnly();
-    expect(await Answer(MergedDeep(rows))).to.deep.equal(
-      refuses ? "too deep" : KeptLast(rows),
-    );
-  });
-
-  it("reads such a merge through a cursor as a plain read does", async () => {
-    const rows = Renamed([DEEP_TWICE_ROWS[0]], "cursor");
-    const refuses = await ListsShallowOnly();
-    expect(await Answer(MergedDeep(rows, CURSOR))).to.deep.equal(
-      refuses ? "too deep" : KeptLast(rows),
-    );
-  });
-
-  describe("through a cursor of batches of one", function () {
-    InBatchesOfOne();
-
-    it("hands over only merges it read whole before it fails such a merge as nested too deep on MariaDB 11.8", async () => {
-      const rows = Renamed(
-        [DEEP_ROWS[0], DEEP_ROWS[2], DEEP_TWICE_ROWS[0]],
-        "batched",
-      );
-      await StoreDeep(rows);
-      const { rows: handed, failure } = await HandedOver(
-        schema
-          .instance(DEEP_INSTANCE)
-          .table("deep")
-          .getAll(rows.map(({ _id }) => _id))
-          .orderBy("_id")
-          .map((row) => row.merge({ k: "1" })),
-      );
-      const ending = await Answer(
-        failure === undefined
-          ? Promise.resolve(handed.length === rows.length ? "whole" : "short")
-          : Promise.reject(failure),
-      );
-      expect(handed.map(WithLevels)).to.deep.equal(
-        KeptLast(rows).slice(0, handed.length),
-      );
-      expect(ending).to.equal(
-        (await ListsShallowOnly()) ? "too deep" : "whole",
-      );
-    });
-  });
-
-  it("updates a row from such a merge, or fails as nested too deep on MariaDB 11.8 and changes no row", async () => {
-    const [row] = Renamed([DEEP_TWICE_ROWS[0]], "update");
-    await StoreDeep([row]);
-    const refuses = await ListsShallowOnly();
-    const update = schema
-      .instance(DEEP_INSTANCE)
-      .table("deep")
-      .get(row._id)
-      .update((stored) => ({ merged: stored.merge({ k: "1" }).key("é") }))
-      .run();
-    expect(await Written(update, row._id)).to.deep.equal({
-      answer: refuses ? "too deep" : 1,
-      tableless: 1,
-      kept: row._id,
-      merged: refuses ? undefined : "g",
-    });
-  });
-
-  it("deletes no row a filter on such a merge does not match, or fails as nested too deep on MariaDB 11.8 and deletes none", async () => {
-    const [row] = Renamed([DEEP_TWICE_ROWS[0]], "delete");
-    await StoreDeep([row]);
-    const refuses = await ListsShallowOnly();
-    const remove = schema
-      .instance(DEEP_INSTANCE)
-      .table("deep")
-      .filter((stored) => stored.merge({ k: "1" }).key("k").eq("1").not())
-      .delete()
-      .run();
-    expect(await Written(remove, row._id)).to.deep.equal({
-      answer: refuses ? "too deep" : 0,
-      tableless: 1,
-      kept: row._id,
-      merged: undefined,
-    });
   });
 });

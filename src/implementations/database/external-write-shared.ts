@@ -2,7 +2,7 @@ import assert from "node:assert";
 
 import type { Dialect } from "../../dialect";
 import type { CheckedValue } from "../../dialect/external";
-import { type Sql, ident, sql } from "../../statement";
+import { type Sql, ident, join, sql } from "../../statement";
 import type { ExternalRelation } from "./fields";
 import { KeylessRefusal } from "./external-refusals";
 import { InvalidValues, type RefusedValue } from "./external-errors";
@@ -11,6 +11,10 @@ import type { ColumnDescriptor } from "./external-types";
 import type { ExternalPayload, ExternalWriteMode } from "./external-payload";
 import { WRITE_ALIAS, type WriteTarget } from "./writes-shared";
 import { ClassifyMember, type Member } from "./member";
+import type { DecodingContext } from "./context";
+import { DecodeValue } from "./value";
+import { WrittenAs } from "./readings";
+import { Assert } from "./guards";
 
 /**
  * One document an `insert` writes: the statement, the read that answers the row's `_id` in the
@@ -19,19 +23,36 @@ import { ClassifyMember, type Member } from "./member";
  */
 export interface ExternalInsertRow {
   readonly insert: Sql;
-  /** The insert answering the written row's `_id`, where the engine has `RETURNING`. */
+  /** The insert answering the written row's `_id`, where the engine's inserts answer. */
   readonly returning?: Sql;
   readonly readId: Sql;
   readonly upsert?: { readonly lock: Sql; readonly update?: Sql };
 }
 
 /**
- * What a write to an external relation compiles to: one statement answered by the rows it matched,
- * none for a write that names nothing to change, or the rows of an insert, run in one transaction.
+ * What a write to an external relation runs, and so how it is answered: `count` by the rows one
+ * statement matched, with no statement for a write that names nothing to change; `ids` by one
+ * statement that answers each written row's `_id` in input order; `rows` by the rows of an insert,
+ * run one by one in one transaction.
  */
-export type ExternalWrite =
+type ExternalStatement =
   | { readonly kind: "count"; readonly statement?: Sql }
-  | { readonly kind: "insert"; readonly rows: readonly ExternalInsertRow[] };
+  | { readonly kind: "ids"; readonly statements: readonly Sql[] }
+  | { readonly kind: "rows"; readonly rows: readonly ExternalInsertRow[] };
+
+/**
+ * The constants of a write only the server can check: one row of a column per constant, 0 for one
+ * its column cannot hold, and what each refusal says, in the same order.
+ */
+export interface ServerCheck {
+  readonly statement: Sql;
+  readonly refusals: readonly RefusedValue[];
+}
+
+/** What a write to an external relation compiles to. */
+export type ExternalWrite = ExternalStatement & {
+  readonly check?: ServerCheck;
+};
 
 export function ExternalOf(target: WriteTarget): ExternalRelation {
   const { external } = target.origin.model;
@@ -72,9 +93,14 @@ export function IdOfWrittenRow(
     : dialect.external.types.compositeId(parts);
 }
 
+/** What a column a document leaves out is reset to: its default, or NULL where it has none. */
+export function Cleared({ hasDefault, initial }: ColumnDescriptor): Sql {
+  return hasDefault ? (initial ?? sql`DEFAULT`) : sql`NULL`;
+}
+
 /** A value brought into its column's type, for a column a write may assign. */
 export function Written(descriptor: ColumnDescriptor, value: Compiled): Sql {
-  assert(descriptor.writing, `Column \`${descriptor.column}\` has no writing`);
+  Assert(descriptor.writing, () => `Column ${descriptor.label} has no writing`);
   return descriptor.writing(value.sql);
 }
 
@@ -144,31 +170,64 @@ function ChecksOf(
   return checks;
 }
 
+function RefusalOf(check: ValueCheck, reason: string): RefusedValue {
+  return {
+    field: check.field,
+    message: `Field '${check.path}' cannot hold ${check.raw.json()}: ${reason}`,
+  };
+}
+
+/** The name a server check answers a constant's verdict under. */
+export function VerdictColumn(position: number): string {
+  return `c${position}`;
+}
+
+/** What the server is asked of the constants whose column says whether it can hold one. */
+function AskServer(
+  checks: readonly ValueCheck[],
+  context: DecodingContext,
+): ServerCheck | undefined {
+  const verdicts: Sql[] = [];
+  const refusals: RefusedValue[] = [];
+  for (const check of checks) {
+    const { kind, native, valid } = check.descriptor;
+    const decoded = valid && DecodeValue(check.raw, context);
+    if (valid && decoded) {
+      const subject = `Field '${check.path}'`;
+      const value = WrittenAs(context.dialect, decoded, kind, subject);
+      const verdict = ident(VerdictColumn(verdicts.length));
+      verdicts.push(sql`${valid(value.sql)} AS ${verdict}`);
+      refusals.push(RefusalOf(check, `the column is ${native}`));
+    }
+  }
+  return verdicts.length === 0
+    ? undefined
+    : { statement: sql`SELECT ${join(verdicts, sql`, `)}`, refusals };
+}
+
 /**
  * Refuses the write, naming every field, when any constant fails its column's check; nothing has
- * run yet. The server's strict mode refuses most such values itself, but rounds some silently.
+ * run yet. A server that refuses such a value itself may name only its type, and may round one
+ * silently. Answers what the server must be asked before the write runs, on an engine that can say
+ * whether a column holds a value.
  */
 export function Validate(
   external: ExternalRelation,
-  payload: ExternalPayload,
+  payloads: readonly ExternalPayload[],
   mode: ExternalWriteMode,
-): void {
-  const refused: RefusedValue[] = ChecksOf(external, payload, mode).flatMap(
-    (check) => {
-      const value = CheckedOf(check.raw);
-      const reason =
-        value === undefined ? undefined : check.descriptor.check?.(value);
-      return reason === undefined
-        ? []
-        : [
-            {
-              field: check.field,
-              message: `Field '${check.path}' cannot hold ${check.raw.json()}: ${reason}`,
-            },
-          ];
-    },
+  context: DecodingContext,
+): ServerCheck | undefined {
+  const checks = payloads.flatMap((payload) =>
+    ChecksOf(external, payload, mode),
   );
+  const refused = checks.flatMap((check) => {
+    const value = CheckedOf(check.raw);
+    const reason =
+      value === undefined ? undefined : check.descriptor.check?.(value);
+    return reason === undefined ? [] : [RefusalOf(check, reason)];
+  });
   if (refused.length > 0) {
     throw InvalidValues(refused);
   }
+  return AskServer(checks, context);
 }

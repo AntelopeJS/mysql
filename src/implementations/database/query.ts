@@ -2,12 +2,15 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import type { AtomicMutationOutcome } from "@antelopejs/interface-database";
 import { ValidateAtomicMutationTable } from "@antelopejs/interface-database/atomic";
 
-import { IsExternal } from "../../config";
+import { HasInstanceDatabases, IsExternal } from "../../config";
 import { GetDialect, Read, type Row, Write } from "../../connection";
+import type { Sql } from "../../statement";
+import { ListInstanceIds } from "../../instance-databases";
+import { InInstance, StreamIn } from "./instance-route";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
 import { CompileExpression } from "./expression";
-import { DecodeCell, DecodeRow, type RowValue } from "./result";
+import { CellDecoder, RowDecoder, type RowValue } from "./result";
 import { ApplyStages, CHANGES_STAGE, CompileRelation } from "./pipeline";
 import {
   DuplicateKeyFailure,
@@ -27,16 +30,17 @@ import {
 } from "./writes-shared";
 import { CompileWrite, SplitWrite, type WriteSplit, WriteRead } from "./writes";
 import { ATOMIC_MUTATION, ExecuteAtomicWrite } from "./writes-atomic";
-import { InTransaction } from "./transaction";
+import { Atomically, InTransaction, Rerunning } from "./transaction";
 import { ID_COLUMN, OptionsOf } from "./utils";
 import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
 import { CloseOneFeed, ReadFeedEvents } from "./feeds";
 import { NudgeChanges } from "./change-loop";
 import { OUTPUT_COLUMN, type Relation, RequireOrigin } from "./relation";
-import { Render } from "./render";
+import { RenderStatement } from "./render";
 import {
   BuildRoot,
   CollectSchemaIds,
+  type OriginResolver,
   type RootSelection,
   SCHEMA_STAGE,
 } from "./selection";
@@ -82,7 +86,8 @@ const LIFECYCLE_HANDLERS = new Map<string, LifecycleHandler>([
 
 /**
  * An external instance's relations have no instances: creating or destroying one is refused, and
- * the list of them is empty.
+ * the list of them is empty. With `instanceDatabases` the list is what its query answers, and an
+ * instance is still not the module's to create or destroy.
  */
 const EXTERNAL_LIFECYCLE = new Map<string, LifecycleHandler>([
   [
@@ -93,7 +98,10 @@ const EXTERNAL_LIFECYCLE = new Map<string, LifecycleHandler>([
     "destroyInstance",
     (_schemaId, stage) => Promise.reject(ExternalInstanceRefusal(stage.stage)),
   ],
-  ["listInstances", () => Promise.resolve([])],
+  [
+    "listInstances",
+    () => (HasInstanceDatabases() ? ListInstanceIds() : Promise.resolve([])),
+  ],
 ]);
 
 /** Dispatches a schema-rooted instance lifecycle query, after the schema's readiness gate. */
@@ -126,12 +134,12 @@ function Lifecycle(stages: QueryStage[]): Promise<LifecycleAnswer> | undefined {
 export function DecodeRows(relation: Relation, rows: Row[]): RowValue[] {
   const projection = relation.projection;
   if (projection) {
-    return rows.map((row) =>
-      DecodeCell(row.get(OUTPUT_COLUMN), projection.type),
-    );
+    const decode = CellDecoder(projection.type);
+    return rows.map((row) => decode(row.get(OUTPUT_COLUMN)));
   }
   const model = RequireOrigin(relation).model;
-  return rows.map((row) => DecodeRow(row, model));
+  const { nullFields } = relation.dialect.sql.rows;
+  return rows.map(RowDecoder(model, nullFields));
 }
 
 /**
@@ -159,6 +167,21 @@ function LockedIds(rows: Row[]): Set<string> {
   return ids;
 }
 
+/** Runs statements that apply all or none: one on its own, several in one transaction. */
+async function WriteTogether(statements: readonly Sql[]): Promise<void> {
+  if (statements.length > 1) {
+    await Atomically(async (connection) => {
+      for (const statement of statements) {
+        await connection.write(statement);
+      }
+    });
+    return;
+  }
+  for (const statement of statements) {
+    await Write(statement);
+  }
+}
+
 /** Runs a compiled write and answers what its stage promised. */
 async function Execute(
   statement: WriteStatement,
@@ -167,30 +190,28 @@ async function Execute(
   const dialect = target.relation.dialect;
   switch (statement.kind) {
     case "count":
-      return InTransaction((connection) =>
-        Write(statement.statement, connection),
-      );
+      return dialect.sql.writes.transacts
+        ? InTransaction((connection) => connection.write(statement.statement))
+        : Rerunning((attempt) =>
+            Write(
+              attempt > 1 && statement.again
+                ? statement.again()
+                : statement.statement,
+            ),
+          );
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
     case "insert": {
-      const statements = statement.statements;
-      if (statements.length === 1) {
-        await Write(statements[0]);
-      } else if (statements.length > 1) {
-        await InTransaction(async (connection) => {
-          for (const one of statements) {
-            await Write(one, connection);
-          }
-        });
-      }
+      const run = () => WriteTogether(statement.statements);
+      await (statement.settles ? Rerunning(run) : run());
       return statement.ids;
     }
     case "upsert":
       await InTransaction(
         async (connection) => {
-          const existing = LockedIds(await Read(statement.lock, connection));
+          const existing = LockedIds(await connection.read(statement.lock));
           for (const one of statement.write(existing)) {
-            await Write(one, connection);
+            await connection.write(one);
           }
         },
         (err) => IsPrimaryKeyDuplicate(err, target.origin, dialect),
@@ -230,7 +251,7 @@ async function RunWrite(
 }
 
 /** The one production construction of a compiling context, fresh per statement. */
-function QueryContext(): DecodingContext {
+function QueryContext(resolveOrigin?: OriginResolver): DecodingContext {
   return new DecodingContext(
     {
       expression: CompileExpression,
@@ -238,6 +259,7 @@ function QueryContext(): DecodingContext {
       relation: CompileRelation,
     },
     GetDialect(),
+    resolveOrigin,
   );
 }
 
@@ -275,9 +297,21 @@ export async function RunQuery(
   if (lifecycle) {
     return lifecycle;
   }
-  const compiled = await ReadyQuery(stages, QueryContext());
+  return InInstance(stages, (resolveOrigin) =>
+    RunCompiled(stages, resolveOrigin),
+  );
+}
+
+/** Compiles and runs a query on the database its statements reach here. */
+async function RunCompiled(
+  stages: QueryStage[],
+  resolveOrigin?: OriginResolver,
+): Promise<RowValue> {
+  const compiled = await ReadyQuery(stages, QueryContext(resolveOrigin));
   if (!compiled.split.write) {
-    const rows = await Read(Render(compiled.relation));
+    const rows = await Read(
+      RenderStatement(compiled.relation, compiled.context),
+    );
     return DecodeResult(compiled.relation, rows);
   }
   const external = compiled.root.external;
@@ -301,14 +335,17 @@ function RefuseCursorWrite(write: QueryStage): never {
  * Compiles the relation a cursor reads, or refuses a query that has none: a terminal write is
  * refused by name rather than executed, so iterating a write never runs it.
  */
-async function CompileCursor(stages: QueryStage[]): Promise<CursorRequest> {
-  const compiled = await ReadyQuery(stages, QueryContext());
+async function CompileCursor(
+  stages: QueryStage[],
+  resolveOrigin?: OriginResolver,
+): Promise<CursorRequest> {
+  const compiled = await ReadyQuery(stages, QueryContext(resolveOrigin));
   if (compiled.split.write) {
     RefuseCursorWrite(compiled.split.write);
   }
   const relation = compiled.relation;
   return {
-    statement: Render(relation),
+    statement: RenderStatement(relation, compiled.context),
     decode: (rows) => DecodeRows(relation, rows),
   };
 }
@@ -337,7 +374,9 @@ export function ReadCursor(
       ? RefuseExternalFeed(stages).then(() => ReadFeedEvents(reqId, stages))
       : ReadFeedEvents(reqId, stages);
   }
-  return ReadCursorBatch(reqId, () => CompileCursor(stages));
+  return ReadCursorBatch(reqId, () =>
+    StreamIn(stages, (resolveOrigin) => CompileCursor(stages, resolveOrigin)),
+  );
 }
 
 /**

@@ -1,6 +1,6 @@
-# 8.4: Lookup from a 20-review page of the reviews table
+# 8.4: Lookup from a page of 20 rows
 
-The statements the module sent, from the server's own log, and their plans. Back to [RESULTS.md](../RESULTS.md).
+The statements the module sent, from the server's own log, and their plans. One sent again with other values is listed once. Back to [RESULTS.md](../RESULTS.md).
 
 <details><summary><code>lookup:title:path:bare</code>: declared index not used</summary>
 
@@ -13,22 +13,23 @@ EXPLAIN FORMAT=TRADITIONAL
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
 1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | 49775 | 100 | Rematerialize (<derived2>)
 1 | PRIMARY | <derived2> | ALL | NULL | NULL | NULL | 2 | 100 | Using where
-2 | DEPENDENT DERIVED | t1 | ref | PRIMARY | PRIMARY | 514 | 48165 | 100 | Using where
+2 | DEPENDENT DERIVED | t1 | ref | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using where
 
 EXPLAIN ANALYZE
--> Limit: 20 row(s)  (cost=145456 rows=20) (actual time=0.0834..522 rows=20 loops=1)
-    -> Nested loop left join  (cost=145456 rows=99550) (actual time=0.0831..522 rows=20 loops=1)
-        -> Invalidate materialized tables (row from t0)  (cost=4992 rows=49775) (actual time=0.0055..0.0349 rows=20 loops=1)
-            -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00531..0.0338 rows=20 loops=1)
-        -> Table scan on t2  (cost=2.62..2.62 rows=1) (actual time=26.1..26.1 rows=1 loops=20)
-            -> Materialize (invalidate on row from t0)  (cost=4827..4827 rows=2) (actual time=26.1..26.1 rows=1 loops=20)
-                -> Limit: 1 row(s)  (cost=4826 rows=1) (actual time=26.1..26.1 rows=1 loops=20)
+-> Limit: 20 row(s)  (cost=145454 rows=20) (actual time=0.0822..716 rows=20 loops=1)
+    -> Nested loop left join  (cost=145454 rows=99550) (actual time=0.0816..716 rows=20 loops=1)
+        -> Invalidate materialized tables (row from t0)  (cost=4992 rows=49775) (actual time=0.0101..0.0517 rows=20 loops=1)
+            -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.0097..0.048 rows=20 loops=1)
+        -> Table scan on t2  (cost=2.62..2.62 rows=1) (actual time=35.8..35.8 rows=1 loops=20)
+            -> Materialize (invalidate on row from t0)  (cost=4825..4825 rows=2) (actual time=35.8..35.8 rows=1 loops=20)
+                -> Limit: 1 row(s)  (cost=4825 rows=1) (actual time=35.8..35.8 rows=1 loops=20)
                     -> Filter: ((case when (json_type(json_extract(t1.title,'$."fr"')) = <cache>(('STRING' collate utf8mb4_bin))) then cast(json_unquote(json_ex…
-                        -> Index lookup on t1 using PRIMARY (_instance='bench')  (cost=4826 rows=48165) (actual time=0.00323..13.9 rows=47492 loops=20)
+                        -> Index lookup on t1 using PRIMARY (_instance='bench')  (cost=4825 rows=48150) (actual time=0.00467..20.5 rows=47492 loops=20)
 
 ```
 
 </details>
+
 <details><summary><code>lookup:title:path:indexed</code>: declared index titleFr</summary>
 
 ```sql
@@ -43,19 +44,20 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 2 | DEPENDENT DERIVED | t1 | ref | PRIMARY,titleFr,internalTitleFr | titleFr | 3077 | 1 | 100 | Using where
 
 EXPLAIN ANALYZE
--> Limit: 20 row(s)  (cost=140630 rows=20) (actual time=0.0412..0.241 rows=20 loops=1)
-    -> Nested loop left join  (cost=140630 rows=99550) (actual time=0.041..0.24 rows=20 loops=1)
-        -> Invalidate materialized tables (row from t0)  (cost=4992 rows=49775) (actual time=0.00466..0.0143 rows=20 loops=1)
-            -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00454..0.0134 rows=20 loops=1)
-        -> Table scan on t2  (cost=2.53..2.53 rows=1) (actual time=0.011..0.0111 rows=1 loops=20)
-            -> Materialize (invalidate on row from t0)  (cost=0.55..0.55 rows=2) (actual time=0.0108..0.0108 rows=1 loops=20)
-                -> Limit: 1 row(s)  (cost=0.35 rows=1) (actual time=0.00667..0.00669 rows=1 loops=20)
+-> Limit: 20 row(s)  (cost=140630 rows=20) (actual time=0.0692..0.362 rows=20 loops=1)
+    -> Nested loop left join  (cost=140630 rows=99550) (actual time=0.0688..0.359 rows=20 loops=1)
+        -> Invalidate materialized tables (row from t0)  (cost=4992 rows=49775) (actual time=0.0157..0.0309 rows=20 loops=1)
+            -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.0154..0.0291 rows=20 loops=1)
+        -> Table scan on t2  (cost=2.53..2.53 rows=1) (actual time=0.0159..0.0161 rows=1 loops=20)
+            -> Materialize (invalidate on row from t0)  (cost=0.55..0.55 rows=2) (actual time=0.0156..0.0156 rows=1 loops=20)
+                -> Limit: 1 row(s)  (cost=0.35 rows=1) (actual time=0.00932..0.00937 rows=1 loops=20)
                     -> Filter: ((t1.__k_title_fr_25b64d40 = left(t0.bookTitle,640)) and ((case when (json_type(json_extract(t1.title,'$."fr"')) = <cache>(('STRI…
                         -> Index lookup on t1 using titleFr (_instance='bench', __k_title_fr_25b64d40=left(t0.bookTitle,640))  (cost=0.35 rows=1) (actual time=0…
 
 ```
 
 </details>
+
 <details><summary><code>lookup:title:keys:bare</code>: declared index not used</summary>
 
 ```sql
@@ -66,23 +68,24 @@ SELECT JSON_OBJECT('review', JSON_MERGE_PRESERVE(JSON_MERGE_PATCH(JSON_OBJECT(),
 EXPLAIN FORMAT=TRADITIONAL
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
 1 | PRIMARY | <derived2> | ALL | NULL | NULL | NULL | 20 | 100 | NULL
-1 | PRIMARY | t2 | range | PRIMARY | PRIMARY | 514 | 48165 | 100 | Using where; Using join buffer (hash join)
+1 | PRIMARY | t2 | range | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using where; Using join buffer (hash join)
 2 | DERIVED | t0 | ref | PRIMARY | PRIMARY | 514 | 49775 | 100 | NULL
 
 EXPLAIN ANALYZE
 -> Filter: ((case when (json_type(json_extract(t2.title,'$."fr"')) = <cache>(('STRING' collate utf8mb4_bin))) then cast(json_unquote(json_extract(t2.title,'$."f…
     -> Inner hash join (<hash>((case when (json_type(json_extract(t2.title,'$."fr"')) = <cache>(('STRING' collate utf8mb4_bin))) then cast(json_unquote(json_ext…
-        -> Filter: ((t2._instance >= 'bench') and (t2._instance <= 'bench'))  (cost=5067 rows=48165) (actual time=0.0125..40.8 rows=100000 loops=1)
-            -> Index range scan on t2 using PRIMARY over (_instance = 'bench')  (cost=5067 rows=48165) (actual time=0.0083..33.6 rows=100000 loops=1)
+        -> Filter: ((t2._instance >= 'bench') and (t2._instance <= 'bench'))  (cost=5066 rows=48150) (actual time=0.00718..59 rows=100000 loops=1)
+            -> Index range scan on t2 using PRIMARY over (_instance = 'bench')  (cost=5066 rows=48150) (actual time=0.00577..48.1 rows=100000 loops=1)
         -> Hash
-            -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0221..0.0238 rows=20 loops=1)
-                -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0215..0.0215 rows=20 loops=1)
-                    -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.0035..0.0102 rows=20 loops=1)
-                        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00333..0.00919 rows=20 loops=1)
+            -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0353..0.0379 rows=20 loops=1)
+                -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0337..0.0337 rows=20 loops=1)
+                    -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00774..0.0184 rows=20 loops=1)
+                        -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.0073..0.0166 rows=20 loops=1)
 
 ```
 
 </details>
+
 <details><summary><code>lookup:title:keys:indexed</code>: declared index titleFr</summary>
 
 ```sql
@@ -97,17 +100,18 @@ id | select_type | table | type | possible_keys | key | key_len | rows | filtere
 2 | DERIVED | t0 | ref | PRIMARY | PRIMARY | 514 | 49775 | 100 | NULL
 
 EXPLAIN ANALYZE
--> Nested loop inner join  (cost=5004 rows=20) (actual time=0.0411..0.168 rows=20 loops=1)
-    -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0273..0.0299 rows=20 loops=1)
-        -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0261..0.0261 rows=20 loops=1)
-            -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00566..0.0124 rows=20 loops=1)
-                -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00532..0.0112 rows=20 loops=1)
+-> Nested loop inner join  (cost=5004 rows=20) (actual time=0.0516..0.204 rows=20 loops=1)
+    -> Table scan on t1  (cost=4994..4997 rows=20) (actual time=0.0326..0.0363 rows=20 loops=1)
+        -> Materialize  (cost=4994..4994 rows=20) (actual time=0.0313..0.0313 rows=20 loops=1)
+            -> Limit: 20 row(s)  (cost=4992 rows=20) (actual time=0.00649..0.0166 rows=20 loops=1)
+                -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00603..0.0149 rows=20 loops=1)
     -> Filter: ((t2.__k_title_fr_25b64d40 = left(t1.bookTitle,640)) and ((case when (json_type(json_extract(t2.title,'$."fr"')) = <cache>(('STRING' collate utf8…
-        -> Index lookup on t2 using titleFr (_instance='bench', __k_title_fr_25b64d40=left(t1.bookTitle,640))  (cost=0.255 rows=1) (actual time=0.00586..0.00622…
+        -> Index lookup on t2 using titleFr (_instance='bench', __k_title_fr_25b64d40=left(t1.bookTitle,640))  (cost=0.255 rows=1) (actual time=0.0069..0.00731 …
 
 ```
 
 </details>
+
 <details><summary><code>lookup:heading:path:bare</code>: declared index not used</summary>
 
 ```sql
@@ -119,18 +123,18 @@ EXPLAIN FORMAT=TRADITIONAL
 id | select_type | table | type | possible_keys | key | key_len | rows | filtered | Extra
 1 | PRIMARY | t0 | ref | PRIMARY | PRIMARY | 514 | 49775 | 100 | Rematerialize (<derived2>)
 1 | PRIMARY | <derived2> | ALL | NULL | NULL | NULL | 2 | 100 | Using where
-2 | DEPENDENT DERIVED | t1 | ref | PRIMARY | PRIMARY | 514 | 48165 | 100 | Using where
+2 | DEPENDENT DERIVED | t1 | ref | PRIMARY | PRIMARY | 514 | 48150 | 100 | Using where
 
 EXPLAIN ANALYZE
--> Limit: 20 row(s)  (cost=145456 rows=20) (actual time=0.0254..664 rows=20 loops=1)
-    -> Nested loop left join  (cost=145456 rows=99550) (actual time=0.0252..664 rows=20 loops=1)
-        -> Invalidate materialized tables (row from t0)  (cost=4992 rows=49775) (actual time=0.00363..0.0328 rows=20 loops=1)
-            -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00349..0.0317 rows=20 loops=1)
-        -> Table scan on t2  (cost=2.62..2.62 rows=1) (actual time=33.2..33.2 rows=1 loops=20)
-            -> Materialize (invalidate on row from t0)  (cost=4827..4827 rows=2) (actual time=33.2..33.2 rows=1 loops=20)
-                -> Limit: 1 row(s)  (cost=4826 rows=1) (actual time=33.2..33.2 rows=1 loops=20)
+-> Limit: 20 row(s)  (cost=145454 rows=20) (actual time=0.0421..1026 rows=20 loops=1)
+    -> Nested loop left join  (cost=145454 rows=99550) (actual time=0.0417..1026 rows=20 loops=1)
+        -> Invalidate materialized tables (row from t0)  (cost=4992 rows=49775) (actual time=0.00601..0.0506 rows=20 loops=1)
+            -> Index lookup on t0 using PRIMARY (_instance='bench')  (cost=4992 rows=49775) (actual time=0.00566..0.0474 rows=20 loops=1)
+        -> Table scan on t2  (cost=2.62..2.62 rows=1) (actual time=51.3..51.3 rows=1 loops=20)
+            -> Materialize (invalidate on row from t0)  (cost=4825..4825 rows=2) (actual time=51.3..51.3 rows=1 loops=20)
+                -> Limit: 1 row(s)  (cost=4825 rows=1) (actual time=51.2..51.2 rows=1 loops=20)
                     -> Filter: ((case when (json_type(json_extract(t1._extra,'$."_internal"."data"."title"."fr"')) = <cache>(('STRING' collate utf8mb4_bin))) th…
-                        -> Index lookup on t1 using PRIMARY (_instance='bench')  (cost=4826 rows=48165) (actual time=0.00391..14 rows=47434 loops=20)
+                        -> Index lookup on t1 using PRIMARY (_instance='bench')  (cost=4825 rows=48150) (actual time=0.00541..21.4 rows=47434 loops=20)
 
 ```
 

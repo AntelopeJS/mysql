@@ -10,32 +10,14 @@ import {
 
 import { GetDialect, type Row } from "../../connection";
 import type { CatalogColumn } from "../../dialect/external";
-import { type Sql, ident, join, param, sql } from "../../statement";
+import { type Sql, ident, join, sql } from "../../statement";
 import { ReadColumns, ReadIndexes } from "./external-catalog";
 import { EstimateOf, KeyFrom, RelationName } from "./external-discovery";
 import { WithMeasures } from "./external-measures";
 import { Chosen, NamedRow } from "./external-profile";
 import { SOURCE_ALIAS, SourceFor } from "./external-sample";
+import { FirstRows } from "./render";
 import { QualifiedColumn } from "./sql";
-
-/** Column types whose values are bytes, which a sample answers by their length only. */
-const BINARY_TYPES: readonly string[] = [
-  "binary",
-  "varbinary",
-  "tinyblob",
-  "blob",
-  "mediumblob",
-  "longblob",
-  "bit",
-  "geometry",
-  "point",
-  "linestring",
-  "polygon",
-  "multipoint",
-  "multilinestring",
-  "multipolygon",
-  "geometrycollection",
-];
 
 interface SampledColumn {
   name: string;
@@ -43,7 +25,10 @@ interface SampledColumn {
 }
 
 function SampledColumnOf(column: CatalogColumn): SampledColumn {
-  return { name: column.name, binary: BINARY_TYPES.includes(column.dataType) };
+  return {
+    name: column.name,
+    binary: GetDialect().external.types.binary(column),
+  };
 }
 
 function CheckedLimit(limit: number): number {
@@ -112,7 +97,10 @@ export async function SampleRelationRows(
   const select = join(columns.map(Expression), sql`, `);
   const measured = await WithMeasures((session) =>
     session.measure(
-      sql`SELECT ${select} FROM ${source.from} LIMIT ${param(limit)}`,
+      FirstRows(GetDialect(), select, sql`FROM ${source.from}`, {
+        count: limit,
+        ordered: false,
+      }),
     ),
   );
   if (measured.status !== "ok") {

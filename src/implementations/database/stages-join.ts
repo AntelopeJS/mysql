@@ -4,12 +4,13 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
-import { Bind, type Sql, sql } from "../../statement";
-import { Compare, EqualityKey } from "./json";
-import { Cast, UnifyOperands } from "./coerce";
+import { HoldsSubselect, Identity, type Sql, sql } from "../../statement";
+import { Compare, SortTerms } from "./json";
+import { UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
-import { type JoinedSide, KeyedSide } from "./join-key";
-import { AsJson, Holds, Predicate } from "./readings";
+import { IndexedReads, type JoinedSide, KeyedSide } from "./join-key";
+import { WithFirstIds } from "./first-ids";
+import { AsJson, ConditionOf, Holds } from "./readings";
 import type { DecodingContext } from "./context";
 import { NamedField, type RowSource } from "./row-source";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
@@ -18,22 +19,23 @@ import { type Compiled, QualifiedColumn, ReadsColumn } from "./sql";
 import {
   ArrayOf,
   IsArray,
-  IsJsonBacked,
   IsOpaque,
   JsonOf,
   type KeyTypes,
   MergeKeyTypes,
-  OPAQUE,
   type SqlType,
 } from "./types";
 import {
   CurrentValue,
+  LiftInto,
   OUTPUT_COLUMN,
+  type PlainProjection,
   type Relation,
   RequireOrigin,
   SetProjection,
 } from "./relation";
 import { InstanceLookupColumns } from "./plan";
+import { NarrowToElements } from "./lookup-elements";
 import { BuildRoot, IsTableRead, type RootSelection } from "./selection";
 import { Aggregated } from "./subquery";
 import {
@@ -44,12 +46,12 @@ import {
   Nested,
   type RelationFlag,
   Render,
-  SINGLE_ROW,
   WHERE_BLOCKERS,
 } from "./render";
+import { SINGLE_ROW } from "./row-window";
 import { InPlaceFor, Prepare, Walked } from "./wrap";
-import { IsString } from "./guards";
-import { ID_COLUMN, INSTANCE_COLUMN, MAX_KEY_CHARS, OptionsOf } from "./utils";
+import { Assert, IsString } from "./guards";
+import { ID_COLUMN, INSTANCE_COLUMN, OptionsOf } from "./utils";
 
 const MAPPER_OPERAND = 2;
 
@@ -87,6 +89,14 @@ function LooksUp(root: RootSelection, condition: Sql): boolean {
   return InstanceLookupColumns(RequireOrigin(root.relation).plan).some(
     (column) => ReadsColumn(condition, alias, column),
   );
+}
+
+/** {@link LooksUp} on an engine whose index is built over an expression: one the condition spells. */
+function LooksUpExpression(table: Relation, condition: Sql): boolean {
+  const text = Identity(condition);
+  return IndexedReads(table)
+    .flatMap((read) => SortTerms(table.dialect, read))
+    .some((term) => text.includes(Identity(term)));
 }
 
 /**
@@ -127,7 +137,7 @@ function Condition(
   const { dialect } = context;
   const truth = dialect.sql.rows.nestedLoopJoin
     ? Holds(dialect, matched)
-    : Predicate(dialect, matched).sql;
+    : ConditionOf(dialect, matched);
   return sql`(${truth})`;
 }
 
@@ -164,10 +174,12 @@ function JoinedSide(
       relation,
       item: FromItem(relation.from, relation.alias),
       on: Condition(stage, [left, relation.source], context),
+      looksUp: false,
     };
   }
   const condition = Condition(stage, [left, root.relation.source], context);
-  const keyed = LooksUp(root, condition)
+  const byColumn = LooksUp(root, condition);
+  const keyed = byColumn
     ? undefined
     : KeyedSide(
         RecordedLambda(stage, SECOND_OPERAND),
@@ -181,6 +193,9 @@ function JoinedSide(
       relation: root.relation,
       item: FromItem(root.relation.from, root.relation.alias),
       on: InstanceScoped(root, condition, context.dialect),
+      looksUp:
+        context.dialect.sql.rows.lookupJoin !== undefined &&
+        (byColumn || LooksUpExpression(root.relation, condition)),
     }
   );
 }
@@ -234,7 +249,10 @@ const JoinStage: PipelineStage = (relation, stage, context) => {
   const prepared = Prepare(relation, JOIN_BLOCKERS, context);
   const side = JoinedSide(stage, prepared.source, context, leftRows);
   const right = side.relation;
-  prepared.joins.push(JoinOn(flavour.kind, side.item, side.on));
+  const { lookupJoin } = context.dialect.sql.rows;
+  const kind = side.looksUp && !flavour.nullable ? lookupJoin : undefined;
+  prepared.joins.push(JoinOn(kind ?? flavour.kind, side.item, side.on));
+  prepared.rowKey = undefined;
   prepared.idBound = false;
   const mapped = DecodeFunction(
     RecordedLambda(stage, MAPPER_OPERAND),
@@ -304,15 +322,16 @@ const SINGLE_FORM: LookupForm = {
 
 const COLLECTED_FORM: LookupForm = {
   correlate: (dialect, other, local) =>
-    dialect.sql.json.includes(local.sql, other.sql),
+    dialect.sql.json.keyHolds(local.sql, other.sql),
   subselect: CollectedRows,
   replaced: ArrayOf,
 };
 
 function FormOf(local: Compiled, key: string): LookupForm {
-  assert(
+  Assert(
     !IsOpaque(local.type),
-    `The 'lookup' stage takes its form from the local key's declared type, and '${key}' has none;` +
+    () =>
+      `The 'lookup' stage takes its form from the local key's declared type, and '${key}' has none;` +
       " declare it on the table, as an array to look up a list and as anything else for one row",
   );
   return IsArray(local.type) ? COLLECTED_FORM : SINGLE_FORM;
@@ -337,60 +356,6 @@ const PUSHDOWN_BLOCKERS: readonly RelationFlag[] = WHERE_BLOCKERS.filter(
 );
 
 /**
- * The elements of a list key. A walk finds none in a scalar, which the correlation reads as a list
- * of itself. An object is left as it is, since no column of a scalar type equals one.
- */
-function ElementList(dialect: Dialect, local: Sql): Sql {
-  const { json } = dialect.sql;
-  return sql`(CASE WHEN ${json.is(local, ["array", "object"])} THEN ${local} ELSE ${json.array([local])} END)`;
-}
-
-/**
- * Narrows a looked-up table to the rows an index finds by the elements of a list key. The
- * correlation still decides the rows, so an element longer than `_id` can be cut to its width. A key
- * of a JSON type is left alone: it also equals a null or a container, which its key columns do not
- * tell apart. An index finds the rows in the order of the elements, so `_id` ends the order.
- */
-function NarrowToElements(
-  right: Relation,
-  other: Compiled,
-  local: Compiled,
-  context: DecodingContext,
-): void {
-  const { table, alias, dialect } = right;
-  if (!table || right.crossInstance || IsJsonBacked(other.type)) {
-    return;
-  }
-  const walk = dialect.sql.json.walk(
-    "elements",
-    ElementList(dialect, local.sql),
-    context.nextAlias(),
-  );
-  const element = Cast(dialect, { sql: walk.value, type: OPAQUE }, other.type);
-  const [{ column, value }] = EqualityKey(dialect, other, element.sql) ?? [
-    { column: other.sql, value: element.sql },
-  ];
-  const spelled = Bind(column).sql;
-  const lookedUp = InstanceLookupColumns(table.plan).find(
-    (name) => spelled === Bind(QualifiedColumn(alias, name)).sql,
-  );
-  if (!lookedUp) {
-    return;
-  }
-  const sought =
-    lookedUp === ID_COLUMN
-      ? dialect.sql.scalar.left(value, MAX_KEY_CHARS)
-      : value;
-  right.where.push(sql`(${column} IN ${walk.aggregate(sought)})`);
-  right.orderBy.push({
-    sql: QualifiedColumn(alias, ID_COLUMN),
-    descending:
-      right.orderBy.length > 0 &&
-      dialect.sql.json.inPlace?.reversesTies === true,
-  });
-}
-
-/**
  * Pushes the correlation onto the looked-up relation. The other key is a {@link NamedField}, so the
  * correlation reaches the key column an index over `title.fr` holds. A scalar key against a list on
  * the other side matches a row whose list holds it.
@@ -405,7 +370,7 @@ function Correlate(
   const dialect = right.dialect;
   if (IsArray(other.type) && !IsArray(local.type)) {
     const element = AsJson(dialect, local).sql;
-    right.where.push(dialect.sql.json.includes(other.sql, element));
+    right.where.push(dialect.sql.json.keyHolds(other.sql, element));
     return;
   }
   if (IsArray(local.type)) {
@@ -416,11 +381,35 @@ function Correlate(
 }
 
 /**
- * The source {@link Correlate} may push onto below a plain projection, so the other key stays a
- * column of the table; nothing where it has to sit above it.
+ * Whether a `without` leaves no `key` to match, one behind a `pluck` also where the two keep none.
+ * A `pluck` alone leaves the stored column to match on.
  */
-function Correlatable(right: Relation): RowSource | undefined {
-  return HasFlag(right, PUSHDOWN_BLOCKERS) ? undefined : right.projectedFrom;
+function IsTakenAway(
+  { picked, removed }: PlainProjection,
+  key: string,
+): boolean {
+  const holds = (names: readonly string[]) =>
+    names.some((name) => key === name || key.startsWith(`${name}.`));
+  return (
+    holds(removed) ||
+    (removed.length > 0 && picked !== undefined && !holds(picked))
+  );
+}
+
+/**
+ * The source {@link Correlate} may push onto below a plain projection, so the other key stays a
+ * column of the table; nothing where it has to sit above it, or where the projection takes it away.
+ */
+function Correlatable(
+  right: Relation,
+  otherKey: string,
+): RowSource | undefined {
+  const { plain } = right;
+  return plain &&
+    !HasFlag(right, PUSHDOWN_BLOCKERS) &&
+    !IsTakenAway(plain, otherKey)
+    ? plain.source
+    : undefined;
 }
 
 /** The left document with one key set to what the lookup found, SQL NULL setting a JSON null. */
@@ -438,26 +427,43 @@ function Replaced(
 }
 
 /**
+ * The local key as the looked-up query compares it: beside the left row, on an engine that reads a
+ * value of a document by a query. Inside the looked-up one, that query would run for each row there.
+ */
+function BesideLeft(
+  left: Relation,
+  local: Compiled,
+  context: DecodingContext,
+): Compiled {
+  const lift = HoldsSubselect(local.sql)
+    ? LiftInto(left.joins, context.dialect, () => context.nextAlias())
+    : undefined;
+  return lift ? { sql: lift(local.sql), type: local.type } : local;
+}
+
+/**
  * Replaces one key of each row with the row it points at, through a subselect correlated to the
  * row that the dialect brings in. `single` survives, because the relation is not wrapped on the
  * common path.
  */
-const LookupStage: PipelineStage = (relation, stage, context) => {
+const LookupStage: PipelineStage = (relation, stage, context, later) => {
   const keys = KeysOf(stage);
-  const prepared = Prepare(relation, LOOKUP_BLOCKERS, context);
+  const prepared = Prepare(relation, LOOKUP_BLOCKERS, context, later);
   const local = prepared.source.field(keys.localKey);
   const form = FormOf(local, keys.localKey);
   const other = LookedUp(stage, context);
-  const under = Correlatable(other);
-  if (under) {
-    const key = NamedField(context.dialect, under, keys.otherKey);
-    Correlate(other, key, local, form, context);
-  }
+  const under = Correlatable(other, keys.otherKey);
   const right = under ? other : Prepare(other, WHERE_BLOCKERS, context);
-  if (!under) {
-    const key = NamedField(context.dialect, right.source, keys.otherKey);
-    Correlate(right, key, local, form, context);
+  const key = NamedField(context.dialect, under ?? right.source, keys.otherKey);
+  const first =
+    form === SINGLE_FORM
+      ? WithFirstIds(prepared, right, key, keys.localKey, context)
+      : undefined;
+  if (!first) {
+    const beside = BesideLeft(prepared, local, context);
+    Correlate(right, key, beside, form, context);
   }
+  const left = first ?? prepared;
   const answer = CurrentValue(right);
   const subselect = form.subselect(SetProjection(right, answer), context);
   const read = context.dialect.sql.rows.lookup(
@@ -466,15 +472,15 @@ const LookupStage: PipelineStage = (relation, stage, context) => {
     OUTPUT_COLUMN,
   );
   if (read.join) {
-    prepared.joins.push(read.join);
+    left.joins.push(read.join);
   }
   const looked: Compiled = {
     sql: read.value,
     type: form.replaced(answer.type),
   };
   return SetProjection(
-    prepared,
-    Replaced(context.dialect, CurrentValue(prepared), keys.localKey, looked),
+    left,
+    Replaced(context.dialect, CurrentValue(left), keys.localKey, looked),
   );
 };
 

@@ -1,9 +1,9 @@
 import assert from "node:assert";
 
 import type { Dialect } from "../../dialect";
-import { type Sql, sql } from "../../statement";
+import { IsQualifiedName, type Sql, sql } from "../../statement";
 import type { SqlType } from "./types";
-import { ElementColumns, type TablePlan, ValueKeys } from "./plan";
+import type { TablePlan } from "./plan";
 import type { TableModel } from "./fields";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { SortTerms } from "./json";
@@ -48,6 +48,8 @@ export interface OrderTerm {
   descending: boolean;
   /** The name `orderBy` sorted by, where it did, which reads the term again at another alias. */
   readonly sortedBy?: SortedBy;
+  /** Whether the term only settles the order of rows that tie on every term `orderBy` sorted by. */
+  readonly breaksTie?: true;
 }
 
 /** A term's name, and its place among the terms {@link SortedTerms} answers for that name. */
@@ -127,8 +129,24 @@ export interface Relation {
    * root, and kept by every stage that keeps `from`, whatever it projects.
    */
   table?: TableOrigin;
-  /** The source a plain projection renamed — see {@link SetPlainProjection}. */
-  projectedFrom?: RowSource;
+  /** The plain projection the relation yields — see {@link SetPlainProjection}. */
+  plain?: PlainProjection;
+  /** The projection, where a `map` built it as a document whose members are known. */
+  mappedRecord?: Compiled;
+  /** The columns that tell each of the rows from every other, set where the query pages sorted rows. */
+  rowKey?: readonly Sql[];
+  /**
+   * What follows the table's alias to read its rows through an index that holds them in the order of
+   * every term, the ones that break ties included, which the statement leaves out where it has it.
+   */
+  readThrough?: Sql;
+  /** Whether the block is kept apart from the statement that reads it, as {@link Fenced} decides. */
+  fenced?: true;
+  /**
+   * Whether `from` is a derived table no engine merges into the statement that reads it, or merges
+   * one that is.
+   */
+  overUnmerged?: true;
   /**
    * Whether `from` reads a column of a query outside the statement, as a feed's side holds the
    * image of the logged event its poll selects. Kept by every stage that keeps the relation's rows,
@@ -281,8 +299,8 @@ function TableSource(
       ? {
           alias,
           columns: origin.plan.keyColumns,
-          values: ValueKeys(origin.plan),
-          elements: ElementColumns(origin.plan),
+          values: origin.plan.valueKeys,
+          elements: origin.plan.elementColumns,
         }
       : undefined;
   return new ColumnRowSource(
@@ -334,13 +352,24 @@ export function ValueRelation(
     sql: QualifiedColumn(alias, OUTPUT_COLUMN),
     type,
   };
-  return NewRelation({
+  return ProjectedRelation(
     dialect,
     from,
     alias,
-    source: new JsonRowSource(dialect, projection),
     projection,
-  });
+    new JsonRowSource(dialect, projection),
+  );
+}
+
+/** A value-mode relation over already-rendered FROM text, whose rows yield `projection` and are read through `source`. */
+export function ProjectedRelation(
+  dialect: Dialect,
+  from: Sql,
+  alias: string,
+  projection: Compiled,
+  source: RowSource,
+): Relation {
+  return NewRelation({ dialect, from, alias, source, projection });
 }
 
 /**
@@ -351,8 +380,18 @@ export function SetProjection(relation: Relation, value: Compiled): Relation {
   relation.projection = value;
   relation.source = new JsonRowSource(relation.dialect, value);
   relation.origin = undefined;
-  relation.projectedFrom = undefined;
+  relation.plain = undefined;
+  relation.mappedRecord = undefined;
   return relation;
+}
+
+/** A projection that selects members of its source as they are stored. */
+export interface PlainProjection {
+  readonly source: RowSource;
+  /** The members a `pluck` selects, by name; absent where every member is kept. */
+  readonly picked?: readonly string[];
+  /** The members each `without` takes away, by name. */
+  readonly removed: readonly string[];
 }
 
 /**
@@ -362,16 +401,42 @@ export function SetProjection(relation: Relation, value: Compiled): Relation {
 export function SetPlainProjection(
   relation: Relation,
   value: Compiled,
-  source: RowSource,
+  plain: PlainProjection,
 ): Relation {
   const projected = SetProjection(relation, value);
-  projected.projectedFrom = source;
+  projected.plain = plain;
   return projected;
 }
 
 /** What the relation currently yields, materialized — the operand of a field-less stage. */
 export function CurrentValue(relation: Relation): Compiled {
   return relation.projection ?? relation.source.toJson();
+}
+
+/** Reads a value as an aggregate or a `GROUP BY` takes it. */
+export type Lift = (value: Sql) => Sql;
+
+/**
+ * How the aggregates and the `GROUP BY` of a select read a value that is no column, on an engine that
+ * refuses some there: as a column of a join, pushed to `joins` for the select to carry.
+ */
+export function LiftInto(
+  joins: Sql[],
+  dialect: Dialect,
+  nextAlias: () => string,
+): Lift | undefined {
+  const { lift } = dialect.sql.rows;
+  return (
+    lift &&
+    ((value) => {
+      if (IsQualifiedName(value)) {
+        return value;
+      }
+      const lifted = lift(value, nextAlias());
+      joins.push(lifted.join);
+      return lifted.value;
+    })
+  );
 }
 
 /** A column of the rows the relation reads, or a value it computes from them. */
@@ -382,7 +447,7 @@ export function RowAnchor(relation: Relation): Sql {
 }
 
 /**
- * `value` read only where `anchor` equals itself, which it always does. An aggregate runs in the
+ * `value` read under a condition over `anchor` that always holds. An aggregate runs in the
  * innermost query whose rows its operand reads, so a value that reads no column of its own rows,
  * only a row of an enclosing query, is aggregated by that query instead unless it is tied to a
  * column of its own rows this way.
@@ -393,7 +458,7 @@ export function Anchored(
   value: Compiled,
 ): Compiled {
   const kept = (operand: Sql) =>
-    sql`(CASE WHEN ${dialect.sql.rows.nullSafeEqual(anchor, anchor)} THEN ${operand} END)`;
+    sql`(CASE WHEN ${dialect.sql.rows.alwaysReading(anchor)} THEN ${operand} END)`;
   const { native } = value;
   return {
     sql: kept(value.sql),

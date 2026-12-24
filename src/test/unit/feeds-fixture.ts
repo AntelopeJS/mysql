@@ -3,7 +3,8 @@ import { expect } from "chai";
 import { QueryStage } from "@antelopejs/interface-database/common";
 import type { InstanceId } from "@antelopejs/interface-database/schema";
 
-import { Bind, type Bound, type SqlValue } from "../../statement";
+import type { Bound, SqlValue } from "../../statement";
+import { Bind } from "../bind";
 import type { Row } from "../../connection";
 import { DIALECTS } from "../../dialect";
 import {
@@ -53,8 +54,8 @@ const FIELDLESS: TableOrigin = {
     SCHEMA_ID,
     TABLE_ID,
     DEFINITION,
-    ParseTable(DEFINITION, `${SCHEMA_ID}.${TABLE_ID}`),
-    { prefix: "", session: DIALECTS.mysql.session },
+    ParseTable(DEFINITION, `${SCHEMA_ID}.${TABLE_ID}`, DIALECTS.mysql.names),
+    { prefix: "", dialect: DIALECTS.mysql },
   ).plan,
   index: (name) => [name],
 };
@@ -127,11 +128,14 @@ export function Reader(answers: readonly Answer[], opened = 0) {
     origin: () => FIELDLESS,
     install: () => Promise.resolve(),
     open: () =>
-      Promise.resolve({
-        epoch: EPOCH,
-        frontier: BigInt(opened),
-        pending: false,
-      }),
+      Promise.resolve(
+        DIALECTS.mysql.capture.position(
+          new Map([
+            ["epoch", EPOCH],
+            ["frontier", String(opened)],
+          ]),
+        ),
+      ),
     read: (statement) => {
       asked.push(Bind(statement));
       const answer = answers[Math.min(asked.length - 1, answers.length - 1)];
@@ -139,9 +143,9 @@ export function Reader(answers: readonly Answer[], opened = 0) {
     },
     subscribe: (_table, wake) => {
       wakes.push(wake);
-      return () => {
+      return Promise.resolve(() => {
         unsubscribed += 1;
-      };
+      });
     },
   };
   return { env, asked, wakes, unsubscribed: () => unsubscribed };

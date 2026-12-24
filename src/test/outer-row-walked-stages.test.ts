@@ -3,6 +3,7 @@ import type { Datum, Stream, ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { HandedOver, InBatchesOfOne } from "./batches";
+import { IdChars } from "./native-sql";
 
 const SCHEMA_ID = "outer_row_walked_stages";
 const INSTANCE = "one";
@@ -43,7 +44,7 @@ const schema = new Schema<{
 });
 
 function EntryAt(n: number): Entry {
-  const _id = String(n).padStart(ID_CHARS, "0");
+  const _id = String(n).padStart(IdChars(ID_CHARS), "0");
   return { _id, owner: OWNER, n, t: _id };
 }
 

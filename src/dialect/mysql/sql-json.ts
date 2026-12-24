@@ -1,12 +1,11 @@
 import type {
   DocumentMember,
-  JsonKind,
   JsonSyntax,
+  KeyColumnSyntax,
   ScalarKind,
   Walk,
   WalkKind,
 } from "../sql-types";
-import type { KeyColumn } from "../../implementations/database/paths";
 import type { Ordering } from "../../implementations/database/json";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
 import {
@@ -17,7 +16,9 @@ import {
   type MemberPath,
 } from "./flavour";
 import { LastMembers, EscapesOrRepeatsKey } from "./sql-last-members";
+import { PlainWalkReads } from "../plain-walk";
 import { IsoText, ParseInstant } from "./sql-time";
+import { KeyColumnsOf, KindTagged, RankedNumber } from "./sql-key-columns";
 import { Is, Unquoted } from "./sql-json-kinds";
 
 const COMMA = sql`, `;
@@ -75,38 +76,6 @@ function Reads(flavour: Flavour): Record<ScalarKind, (value: Sql) => Sql> {
   };
 }
 
-/** MySQL's own order of JSON kinds, lowest first, as `ORDER BY` sorts a JSON column. */
-const RANKS: Readonly<Record<JsonKind, number>> = {
-  null: 0,
-  number: 1,
-  string: 2,
-  object: 3,
-  array: 4,
-  boolean: 5,
-};
-
-/** The rank of the kinds a JSON column can hold that no JSON text spells, such as a `DATE`; MySQL sorts them last. */
-const OTHER_RANK = 6;
-
-/** A rank's tag is its one digit, so the tags of the ranks sort in the ranks' order. */
-function Tagged(rank: number, text?: Sql): Sql {
-  const tag = lit(String(rank));
-  return text === undefined ? tag : sql`CONCAT(${tag}, ${text})`;
-}
-
-/**
- * The tag of the value's kind, followed by a string's text or an object's, an array's or another
- * value's canonical text; NULL for a null and an absent value.
- */
-function RankedText(value: Sql): Sql {
-  return sql`(CASE WHEN ${Is(value, ["string"])} THEN ${Tagged(RANKS.string, Unquoted(value))} WHEN ${Is(value, ["number"])} THEN ${Tagged(RANKS.number)} WHEN ${Is(value, ["boolean"])} THEN ${Tagged(RANKS.boolean)} WHEN ${Is(value, ["object"])} THEN ${Tagged(RANKS.object, sql`CAST(${value} AS CHAR)`)} WHEN ${Is(value, ["array"])} THEN ${Tagged(RANKS.array, sql`CAST(${value} AS CHAR)`)} WHEN ${Is(value, ["null"])} THEN NULL ELSE ${Tagged(OTHER_RANK, sql`CAST(${value} AS CHAR)`)} END)`;
-}
-
-/** A number, 0 or 1 for a boolean, 0 for any other value, and NULL for an absent one. */
-function RankedNumber(value: Sql, jsonTrue: Sql): Sql {
-  return sql`(CASE WHEN ${value} IS NULL THEN NULL WHEN ${Is(value, ["number"])} THEN CAST(${value} AS DOUBLE) WHEN ${Is(value, ["boolean"])} THEN (${value} = ${jsonTrue}) ELSE 0 END)`;
-}
-
 const ORDERINGS: Record<Ordering, Sql> = {
   "=": sql`=`,
   "<": sql`<`,
@@ -114,11 +83,6 @@ const ORDERINGS: Record<Ordering, Sql> = {
   ">": sql`>`,
   ">=": sql`>=`,
 };
-
-/** The tag of a value's kind, then a string's text or a container's: what orders values of two kinds. */
-function KindTagged(value: Sql): Sql {
-  return sql`COALESCE(${RankedText(value)}, ${Tagged(RANKS.null)})`;
-}
 
 /** 2^53, the least magnitude of two numbers one double holds and equality tells apart. */
 const SAFE_BOUND = sql`9007199254740992e0`;
@@ -177,25 +141,6 @@ function Sameness(flavour: Flavour): JsonSyntax["same"] {
   }
   return (left, right) =>
     sql`(CASE WHEN ${left} IS NULL OR ${right} IS NULL THEN ${left} IS NULL AND ${right} IS NULL ELSE ${jsonEquals(left, right)} END)`;
-}
-
-/**
- * How a key column's source value reads as what the column holds: a declared string column's own
- * text, a JSON string, number or boolean by kind, and the two columns of a value key.
- */
-function KeyReads(
-  flavour: Flavour,
-  reads: Record<ScalarKind, (value: Sql) => Sql>,
-): Record<KeyColumn["read"], (value: Sql) => Sql> {
-  const jsonTrue = flavour.json(lit("true"));
-  return {
-    text: (value) => value,
-    string: reads.text,
-    double: reads.float,
-    bool: reads.bool,
-    "ranked-text": RankedText,
-    "ranked-number": (value) => RankedNumber(value, jsonTrue),
-  };
 }
 
 /**
@@ -350,8 +295,7 @@ function WalkRows(
     from,
     ordinal: sql`${rows}.${ORDINAL}`,
     value: flavour.tabled(sql`${rows}.${VALUE}`),
-    aggregate: (select, where) =>
-      sql`(SELECT ${select} FROM ${from} AS ${rows}${where ? sql` WHERE ${where}` : sql``})`,
+    ...PlainWalkReads(sql`${from} AS ${rows}`),
   };
 }
 
@@ -436,31 +380,33 @@ function Split(
   return sql`(SELECT CASE WHEN ${whole} IS NULL THEN NULL ELSE (SELECT ${array} FROM ${rows} AS ${pieces}${kept}) END FROM ${flavour.hold([held])} AS ${ident(alias)})`;
 }
 
-export function JsonOf(flavour: Flavour): JsonSyntax {
+/** The JSON of a family whose every index over JSON or text keys on a generated column. */
+export interface FamilyJson extends JsonSyntax {
+  readonly keyColumns: KeyColumnSyntax;
+}
+
+export function JsonOf(flavour: Flavour): FamilyJson {
   const reads = Reads(flavour);
-  const keyReads = KeyReads(flavour, reads);
   const writings = Writings(flavour);
   const text = (value: Sql) => sql`CAST(${value} AS CHAR)`;
   const parse = (value: Sql) => flavour.json(value);
   const of = (value: Sql, kind: ScalarKind) => writings[kind](value);
-  const collect: JsonSyntax["collect"] = (element, ordinal, distinct) =>
-    flavour.collect(element, ordinal, distinct);
   return {
     member: Member(flavour),
-    memberText: (document, ...keys) =>
-      sql`CAST(${flavour.value(document, KeyPath(...keys))} AS CHAR)`,
-    defaultTexts: (value, def) =>
-      flavour.valueIsRead
-        ? [sql`COALESCE(${join([...value, ...def], COMMA)})`]
-        : [...value, ...def],
+    texts: {
+      member: (document, ...keys) =>
+        sql`CAST(${flavour.value(document, KeyPath(...keys))} AS CHAR)`,
+      orDefault: (value, def) =>
+        flavour.valueIsRead
+          ? [sql`COALESCE(${join([...value, ...def], COMMA)})`]
+          : [...value, ...def],
+    },
     dynamicMember: (document, key) =>
       flavour.escapedKeys?.computed(document, key, DynamicPath) ??
       sql`JSON_EXTRACT(${document}, ${DynamicPath(key)})`,
     is: Is,
     as: (value, kind) => reads[kind](value),
-    key: (read, value) => keyReads[read](value),
-    ranks: RANKS,
-    tagged: Tagged,
+    keyColumns: KeyColumnsOf(flavour, reads),
     compare: Comparison(flavour),
     order: Ordered(flavour),
     same: Sameness(flavour),
@@ -478,13 +424,16 @@ export function JsonOf(flavour: Flavour): JsonSyntax {
     array: (items) => sql`JSON_ARRAY(${join(items, COMMA)})`,
     document: Document,
     removeKeys: RemoveKeys,
+    without: (value, keys) =>
+      sql`(CASE WHEN ${Is(value, ["object"])} THEN ${RemoveKeys(value, keys)} END)`,
     setKeys: SetKeys,
     hasKey: HasKey(flavour),
     includes: (array, element) => flavour.includes(array, element),
+    keyHolds: (key, value) => flavour.includes(key, value),
     indexedElements: (column) => sql`JSON_EXTRACT(${column}, '$')`,
     truthy: (value) =>
       sql`(NOT ${flavour.includes(flavour.json(FALSY), value)})`,
-    collect,
+    collect: flavour.collect,
     collectsDistinct: flavour.collectsDistinct,
     inPlace: flavour.inPlace,
     length: (container) => sql`JSON_LENGTH(${container})`,
@@ -493,7 +442,13 @@ export function JsonOf(flavour: Flavour): JsonSyntax {
     shallowMerge: (left, right, alias) =>
       ShallowMerge(flavour, left, right, alias),
     split: (value, separator, limit, alias) =>
-      Split({ flavour, parse, of, collect }, value, separator, limit, alias),
+      Split(
+        { flavour, parse, of, collect: flavour.collect },
+        value,
+        separator,
+        limit,
+        alias,
+      ),
     walk: (kind, source, alias) => WalkRows(flavour, kind, source, alias),
   };
 }

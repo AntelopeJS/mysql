@@ -2,16 +2,8 @@ import { expect } from "chai";
 import type { StagedObject } from "@antelopejs/interface-database/common";
 
 import { DIALECTS, type Dialect } from "../../dialect";
-import type {
-  CompilerSyntax,
-  Int32Syntax,
-  JsonSyntax,
-  RegexSyntax,
-  RowSyntax,
-  ScalarSyntax,
-} from "../../dialect/sql-types";
-import type { TimeSyntax } from "../../dialect/sql-time-types";
-import { type Bound, type Sql, join, sql } from "../../statement";
+import type { Bound } from "../../statement";
+import { MASKED } from "./masked-dialect";
 import {
   Compile,
   CrossInstanceRoot,
@@ -22,138 +14,6 @@ import {
   Written,
   WrittenStatements,
 } from "./pipeline-fixture";
-
-/**
- * What a masked member answers: an inert marker around the fragments it was handed, which are the
- * compiler's own text, and nothing it spelled itself.
- */
-function Marked(...parts: Sql[]): Sql {
-  return sql`D(${join(parts, sql`, `)})`;
-}
-
-function Present(fragment: Sql | undefined): Sql[] {
-  return fragment ? [fragment] : [];
-}
-
-const MASKED_JSON: JsonSyntax = {
-  member: (document) => Marked(document),
-  memberText: (document) => Marked(document),
-  defaultTexts: (value, def) => [...value, ...def],
-  dynamicMember: (document, key) => Marked(document, key),
-  is: (value) => Marked(value),
-  as: (value) => Marked(value),
-  key: (_read, value) => Marked(value),
-  compare: (left, right) => Marked(left, right),
-  same: (left, right) => Marked(left, right),
-  canonicalNumber: (value) => Marked(value),
-  order: (value) => [Marked(value)],
-  ranks: { null: 0, number: 1, string: 2, object: 3, array: 4, boolean: 5 },
-  tagged: (_rank, text) => Marked(...Present(text)),
-  of: (value) => Marked(value),
-  parse: (text) => Marked(text),
-  text: (value) => Marked(value),
-  null: Marked(),
-  present: (value) => Marked(value),
-  absent: (value) => Marked(value),
-  emptyObject: Marked(),
-  emptyArray: Marked(),
-  object: (entries) => Marked(...entries.map(([, value]) => value)),
-  objectText: (entries) => Marked(...entries.map(([, value]) => value)),
-  array: (items) => Marked(...items),
-  document: (members, overflow) =>
-    Marked(...members.map((member) => member.value), ...Present(overflow)),
-  removeKeys: (document) => Marked(document),
-  setKeys: (document, entries) =>
-    Marked(document, ...entries.map(([, value]) => value)),
-  hasKey: (document) => Marked(document),
-  includes: (array, element) => Marked(array, element),
-  indexedElements: (column) => Marked(column),
-  truthy: (value) => Marked(value),
-  collect: (element, order) => Marked(element, ...Present(order)),
-  collectsDistinct: true,
-  length: (container) => Marked(container),
-  at: (array, position) => Marked(array, position),
-  concatArrays: (left, right) => Marked(left, right),
-  shallowMerge: (left, right) => Marked(left, right),
-  split: (text) => Marked(text),
-  walk: (_kind, source) => ({
-    from: Marked(source),
-    ordinal: Marked(),
-    value: Marked(),
-    aggregate: (select, where) => Marked(source, select, ...Present(where)),
-  }),
-};
-
-const MASKED_INT32: Int32Syntax = {
-  read: (value) => Marked(value),
-  and: (left, right) => Marked(left, right),
-  or: (left, right) => Marked(left, right),
-  xor: (left, right) => Marked(left, right),
-  not: (value) => Marked(value),
-  shiftLeft: (value, count) => Marked(value, count),
-  shiftRight: (value, count) => Marked(value, count),
-  shiftRightUnsigned: (value, count) => Marked(value, count),
-};
-
-const MASKED_REGEX: RegexSyntax = {
-  translate: (pattern) => pattern,
-  matches: (text, pattern) => Marked(text, pattern),
-};
-
-const MASKED_SCALAR: ScalarSyntax = {
-  cast: (value) => Marked(value),
-  bind: {
-    text: () => Marked(),
-    float: () => Marked(),
-    bool: () => Marked(),
-    timestamp: () => Marked(),
-    json: () => Marked(),
-  },
-  parseNumber: (text) => Marked(text),
-  truncate: (value) => Marked(value),
-  concat: (parts) => Marked(...parts),
-  left: (text) => Marked(text),
-  int32: MASKED_INT32,
-  regex: MASKED_REGEX,
-};
-
-const MASKED_TIME: TimeSyntax = {
-  part: (moment) => Marked(moment),
-  inZone: (moment, zone) => Marked(moment, zone),
-  isoText: (value) => Marked(value),
-  toEpochMs: (value) => Marked(value),
-  fromEpochMs: (value) => Marked(value),
-  parseText: (text) => Marked(text),
-};
-
-const MASKED_ROWS: RowSyntax = {
-  nullSafeEqual: (left, right) => Marked(left, right),
-  limit: () => Marked(),
-  materialize: () => Marked(),
-  lookup: (subselect) => ({ join: Marked(subselect), value: Marked() }),
-  joinScope: (column, value) => Marked(column, value),
-  nestedLoopJoin: false,
-  hold: (value) => ({ from: Marked(value), value: Marked() }),
-  holdBare: (value) => ({ from: Marked(value), value: Marked() }),
-  returning: false,
-  aggregatesGroupTerms: false,
-};
-
-const MASKED_SYNTAX: CompilerSyntax = {
-  json: MASKED_JSON,
-  scalar: MASKED_SCALAR,
-  time: MASKED_TIME,
-  rows: MASKED_ROWS,
-};
-
-/**
- * The MySQL dialect with every expression member masked. Typed against the members' own
- * interfaces, so a member added to the dialect is a compile error here until it is masked too.
- */
-const MASKED: Dialect = {
-  ...DIALECTS.mysql,
-  sql: { ...DIALECTS.mysql.sql, ...MASKED_SYNTAX },
-};
 
 /**
  * Engine spellings a compiler file must never write itself: JSON access operators, which MariaDB
@@ -432,37 +292,37 @@ function CompiledCorpus(dialect: Dialect): [string, Bound][] {
   return [...reads, ...writes];
 }
 
+function CorpusText(dialect: Dialect): string {
+  return CompiledCorpus(dialect)
+    .map(([, statement]) => statement.sql)
+    .join("\n");
+}
+
+/** Each pipeline of the corpus whose statement holds one of the tokens, with that token. */
+function Spelled(dialect: Dialect, tokens: readonly string[]): string[] {
+  return CompiledCorpus(dialect).flatMap(([name, statement]) =>
+    tokens
+      .filter((token) => statement.sql.includes(token))
+      .map((token) => `${name} spells '${token}'`),
+  );
+}
+
 describe("The dialect seam", () => {
   it("leaves no engine-only spelling in the text the compiler writes itself", () => {
-    for (const [name, statement] of CompiledCorpus(MASKED)) {
-      for (const token of FORBIDDEN) {
-        expect(
-          statement.sql,
-          `${name} spells '${token}' outside the dialect`,
-        ).to.not.include(token);
-      }
-    }
+    expect(Spelled(MASKED, FORBIDDEN)).to.deep.equal([]);
   });
 
   it("masks every function the dialect spells, so the check reads the compiler's text alone", () => {
-    const masked = CompiledCorpus(MASKED)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
-    const real = CompiledCorpus(DIALECTS.mysql)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
+    const masked = CorpusText(MASKED);
+    const real = CorpusText(DIALECTS.mysql);
     expect(real).to.match(/JSON_EXTRACT|JSON_MERGE_PRESERVE|CAST\(/);
     expect(real).to.include("LEFT JOIN LATERAL (");
     expect(masked).to.not.match(/JSON_|CAST\(|DATE_FORMAT|NO_MERGE|<=>|LIMIT/);
   });
 
   it("masks the members the value stages read, so each engine spelling comes from the dialect alone", () => {
-    const masked = CompiledCorpus(MASKED)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
-    const real = CompiledCorpus(DIALECTS.mysql)
-      .map(([, statement]) => statement.sql)
-      .join("\n");
+    const masked = CorpusText(MASKED);
+    const real = CorpusText(DIALECTS.mysql);
     const SPELLINGS = [
       "REGEXP_LIKE",
       "CONCAT(",
@@ -481,19 +341,11 @@ describe("The dialect seam", () => {
     ];
     for (const spelling of SPELLINGS) {
       expect(real, `the real dialect spells ${spelling}`).to.include(spelling);
-      expect(masked, `a compiler file spells ${spelling}`).to.not.include(
-        spelling,
-      );
+      expect(masked, `compiler spells ${spelling}`).to.not.include(spelling);
     }
   });
 
   it("compiles every pipeline of the corpus with the MySQL dialect too", () => {
-    for (const [name, statement] of CompiledCorpus(DIALECTS.mysql)) {
-      for (const token of MYSQL_FORBIDDEN) {
-        expect(statement.sql, `${name} spells '${token}'`).to.not.include(
-          token,
-        );
-      }
-    }
+    expect(Spelled(DIALECTS.mysql, MYSQL_FORBIDDEN)).to.deep.equal([]);
   });
 });

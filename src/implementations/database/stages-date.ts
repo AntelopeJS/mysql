@@ -2,7 +2,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { TimePart } from "../../dialect/sql-time-types";
 import { sql } from "../../statement";
-import { BOOL } from "./types";
+import { Truth } from "./sql";
 import { AsFloat, MILLISECONDS_PER_SECOND, Moment } from "./readings";
 import {
   AsValue,
@@ -35,14 +35,12 @@ function LocalStage(part: TimePart): StageHandler {
   return (state, _stage, context) => {
     const dialect = context.dialect;
     const moment = Moment(dialect, AsValue(state)).sql;
-    const local =
-      state.timezone === undefined
-        ? moment
-        : dialect.sql.time.inZone(
-            moment,
-            dialect.sql.scalar.bind.text(state.timezone),
-          );
-    return { current: AsFloat(dialect, dialect.sql.time.part(local, part)) };
+    return {
+      current: AsFloat(
+        dialect,
+        dialect.sql.time.part(moment, part, state.timezone),
+      ),
+    };
   };
 }
 
@@ -78,19 +76,16 @@ const DuringStage = Lift((value, args, stage, context) => {
     dialect,
     RequireOperand(args[SECOND_OPERAND], stage, SECOND_OPERAND),
   ).sql;
-  return {
-    sql: sql`((${moment} >= ${low}) AND (${moment} < ${high}))`,
-    type: BOOL,
-  };
+  return Truth(dialect, sql`((${moment} >= ${low}) AND (${moment} < ${high}))`);
 });
 
 /**
  * Date stages.
  *
  * No extraction reads an instant under session state: the session is UTC, and an extraction in
- * another zone converts the instant first, through the dialect. A zone the server does not know
- * reads as SQL NULL, where PostgreSQL fails the statement. The named zones need the server's
- * time zone tables, which the official images load.
+ * another zone reads that zone's wall clock, through the dialect. A zone the server does not know
+ * reads as SQL NULL on MySQL and MariaDB, where PostgreSQL fails the statement. Their named zones
+ * need the server's time zone tables, which the official images load.
  *
  * The zone is *state*, not a transformation: `date_with_timezone` records it on the accumulator
  * and passes the accumulator through untouched, so a row addressing a column keeps the column's

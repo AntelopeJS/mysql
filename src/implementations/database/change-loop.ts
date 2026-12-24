@@ -1,24 +1,31 @@
 import { Logger } from "../../logger";
 import { GetOptions } from "../../config";
-import type { Dialect } from "../../dialect";
-import { GetDialect, RegisterBeforeDisconnect } from "../../connection";
-import { CHANGE_LOG } from "./registry";
-import { type ConvergenceSession, OnDedicatedSession } from "./locks";
+import type { NumberingSyntax } from "../../dialect/capture";
+import {
+  GetDialect,
+  Listen,
+  OnDedicatedConnection,
+  RegisterBeforeDisconnect,
+} from "../../connection";
+import type { ConvergenceSession } from "./locks";
 import { type Frontier, ReadFrontier, Sequence } from "./sequencer";
 
 /** Releases one feed's wait, or remembers the wakeup for a feed that is not waiting. */
 type Wake = () => void;
 
 const TICK_FAILED =
-  "the MySQL change clock could not read the change log; feeds of this process see writes late until it can";
+  "the change clock could not read the change log; feeds of this process see writes late until it can";
 
-const TICK_RECOVERED = "the MySQL change clock reads the change log again";
+const TICK_RECOVERED = "the change clock reads the change log again";
 
-/** The feeds waiting on each physical table. */
+/** The feeds waiting on each physical table, by its `TableLabel`. */
 const subscribers = new Map<string, Set<Wake>>();
 
 let timer: NodeJS.Timeout | undefined;
 let ticking: Promise<void> | undefined;
+
+/** Stops the process's one listener, on an engine that announces changes; it outlives the feeds that asked for it. */
+let listening: Promise<() => Promise<void>> | undefined;
 let isAgain = false;
 let isFailing = false;
 
@@ -45,7 +52,7 @@ function WakeTable(table: string): void {
  */
 async function Announce(
   session: ConvergenceSession,
-  dialect: Dialect,
+  numbering: NumberingSyntax,
   frontier: Frontier,
 ): Promise<void> {
   const previous = seen;
@@ -57,9 +64,7 @@ async function Announce(
   if (frontier.frontier <= previous.frontier) {
     return;
   }
-  const rows = await session.read(
-    dialect.capture.changedTables(CHANGE_LOG, previous.frontier),
-  );
+  const rows = await session.read(numbering.changedTables(previous.frontier));
   for (const row of rows) {
     WakeTable(String(row.get("tbl")));
   }
@@ -67,13 +72,16 @@ async function Announce(
 
 /** One look at the log: number what committed if anything waits, then wake whoever it concerns. */
 async function Look(session: ConvergenceSession): Promise<void> {
-  const dialect = GetDialect();
-  let frontier = await ReadFrontier(session, dialect);
-  if (frontier.pending) {
-    await Sequence(session, dialect, "skip");
-    frontier = await ReadFrontier(session, dialect);
+  const { numbering } = GetDialect().capture;
+  if (!numbering) {
+    return;
   }
-  await Announce(session, dialect, frontier);
+  let frontier = await ReadFrontier(session, numbering);
+  if (frontier.pending) {
+    await Sequence(session, numbering, "skip");
+    frontier = await ReadFrontier(session, numbering);
+  }
+  await Announce(session, numbering, frontier);
 }
 
 function ReportRecovered(): void {
@@ -87,7 +95,7 @@ async function Looks(): Promise<void> {
   try {
     do {
       isAgain = false;
-      await OnDedicatedSession(Look);
+      await OnDedicatedConnection(Look);
     } while (isAgain && subscribers.size > 0);
     ReportRecovered();
   } catch (err) {
@@ -114,7 +122,7 @@ function Tick(): Promise<void> {
   return started;
 }
 
-function Start(): void {
+function StartClock(): void {
   if (timer) {
     return;
   }
@@ -126,8 +134,27 @@ function Start(): void {
   timer = started;
 }
 
+function Heard(table?: string): void {
+  if (table === undefined) {
+    WakeAll();
+  } else {
+    WakeTable(table);
+  }
+}
+
+/** Starts whatever tells this process of new log rows: the engine's announcements, or the clock where it makes none. */
+async function Start(): Promise<void> {
+  const { capture } = GetDialect();
+  if (capture.numbering) {
+    StartClock();
+    return;
+  }
+  listening ??= Listen(capture.channel, Heard);
+  await listening;
+}
+
 /**
- * Stops the clock, forgets every subscriber, and settles once a tick still running has finished.
+ * Stops the clock and the listener, forgets every subscriber, and settles once a tick still running has finished.
  * Registered to run before the pool ends, which is what lets that tick finish on an open pool.
  */
 async function StopChangeLoop(): Promise<void> {
@@ -138,22 +165,31 @@ async function StopChangeLoop(): Promise<void> {
   subscribers.clear();
   seen = undefined;
   isAgain = false;
+  const listener = listening;
+  listening = undefined;
   await ticking;
+  const stop = await listener;
+  await stop?.();
 }
 
 /**
- * Wakes `wake` whenever rows of `table` are numbered, and answers the function that stops it.
+ * Wakes `wake` whenever rows of `table` may have been logged, and answers the function that stops it.
  *
- * One clock per process, running only while a feed is subscribed. Each `changePollIntervalMs` it
- * reads where the log stands, numbers the rows that committed if any wait, and wakes the feeds of
- * the tables those rows belong to: a few statements per tick however many feeds are open, and the
- * bound on how late a write from another process is seen.
+ * On an engine that announces changes, one connection per process listens from the first feed on, and
+ * the answer waits for it, so no change after it goes unheard. Elsewhere one clock per process runs
+ * while a feed is subscribed. Each `changePollIntervalMs` it reads where the log stands, numbers the
+ * rows that committed if any wait, and wakes the feeds of the tables those rows belong to: a few
+ * statements per tick however many feeds are open, and the bound on how late a write from another
+ * process is seen.
  */
-export function SubscribeToChanges(table: string, wake: Wake): () => void {
+export async function SubscribeToChanges(
+  table: string,
+  wake: Wake,
+): Promise<() => void> {
   const wakes = subscribers.get(table) ?? new Set<Wake>();
   wakes.add(wake);
   subscribers.set(table, wakes);
-  Start();
+  await Start();
   return () => {
     const current = subscribers.get(table);
     current?.delete(wake);
@@ -169,10 +205,10 @@ export function SubscribeToChanges(table: string, wake: Wake): () => void {
 
 /**
  * Called after every write this process commits: ticks at once, so a feed of this process sees the
- * write without waiting for the interval. Nothing happens while no feed is subscribed.
+ * write without waiting for the interval. Nothing happens while the clock is not running.
  */
 export function NudgeChanges(): void {
-  if (subscribers.size > 0) {
+  if (timer) {
     void Tick();
   }
 }

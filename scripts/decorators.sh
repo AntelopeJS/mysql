@@ -13,7 +13,7 @@ server.listen(0, "127.0.0.1", () => {
 fi
 source=$(cd "$root" && node -p 'path.dirname(require.resolve("@antelopejs/interface-database-decorators/package.json"))')
 dependencies=$(dirname "$(dirname "$source")")
-wrapper=$(mktemp -d "${TMPDIR:-/tmp}/ajs-mysql-decorators.XXXXXX")
+wrapper=$(mktemp -d "${TMPDIR:-/tmp}/ajs-sql-decorators.XXXXXX")
 trap 'rm -rf "$wrapper"' EXIT
 cp -R "$source/dist" "$wrapper/dist"
 mkdir -p "$wrapper/node_modules/@antelopejs"

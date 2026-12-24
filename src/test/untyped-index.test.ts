@@ -1,18 +1,24 @@
 import { expect } from "chai";
-import { DuplicateKeyError } from "@antelopejs/interface-database";
+import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { Read } from "../connection";
-import { type Sql, ident, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PhysicalTable, Run } from "./tables";
+import { OnMysql, OnSqlServer, OnSqlite, PerFamily } from "./native-sql";
+import { IndexesRead, IndexName } from "./plans";
+import { Analyze } from "./tables";
 
 const SCHEMA_ID = "untyped_index";
 const INSTANCE = "one";
-const FILLER_ROWS = 600;
+const FILLER_ROWS = 3000;
 
-type Stored = string | number | boolean | null | { tag: string } | number[];
+type Stored =
+  | string
+  | number
+  | boolean
+  | null
+  | Record<string, string | number>
+  | number[];
 
 interface Row {
   _id: string;
@@ -32,7 +38,7 @@ const schema = new Schema<{ bare: Row; keyed: Row; unique: Row }>(SCHEMA_ID, {
   unique: { fields: FIELDS, indexes: { sku: { unique: true } } },
 });
 
-/** One row per kind of JSON value, in the order MySQL sorts JSON: absent, null, numbers, strings, object, array, false, true. */
+/** One row per kind of JSON value, in the order MySQL and MariaDB sort JSON. */
 const VALUES: readonly (readonly [string, Stored | undefined])[] = [
   ["absent", undefined],
   ["null", null],
@@ -53,6 +59,14 @@ const VALUES: readonly (readonly [string, Stored | undefined])[] = [
 ];
 
 const NAMED = VALUES.map(([id]) => id);
+
+/** The same rows in the order PostgreSQL sorts `jsonb`, an absent value last. */
+const POSTGRES_ORDER =
+  "null s10 s5 sA sb sTrue neg n5 n9 n10 n100 f t arr obj absent".split(" ");
+
+/** The same rows in the order SQLite and SQL Server sort what the module keys each value by. */
+const SQLITE_ORDER =
+  "absent null neg n5 n9 n10 n100 s10 s5 sA sb sTrue f t arr obj".split(" ");
 
 /** Rows past the named ones, so the optimizer prefers an index to a scan; they sort after every named string. */
 const FILLER: Row[] = Array.from({ length: FILLER_ROWS }, (_, n) => ({
@@ -105,10 +119,19 @@ async function SortedIds(
   return Named(rows.map((row) => row._id));
 }
 
-/** The index MySQL picks for a read, as `EXPLAIN` names it. */
-async function IndexUsed(statement: Sql): Promise<string> {
-  const [plan] = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
-  return String(plan.get("key"));
+async function ReadThroughIndex(): Promise<void> {
+  const keyed = Table("keyed");
+  const reads = [
+    keyed.getAll("sA", "sku"),
+    keyed.between("sku", "zz0001", "zz0003"),
+    keyed.orderBy("sku").slice(0, 20),
+    ...(OnSqlite() ? [] : [keyed.filter((row) => row.key("sku").eq("zz0007"))]),
+  ];
+  for (const read of reads) {
+    expect(await IndexesRead(Compiled(read))).to.include(
+      IndexName("keyed", "sku"),
+    );
+  }
 }
 
 describe("an index over a value of no declared type", function () {
@@ -119,7 +142,7 @@ describe("an index over a value of no declared type", function () {
     await Table("bare").insert(ROWS).run();
     await Table("keyed").insert(ROWS).run();
     await WaitForIndexes(SCHEMA_ID);
-    await Run(sql`ANALYZE TABLE ${ident(PhysicalTable(SCHEMA_ID, "keyed"))}`);
+    await Analyze(SCHEMA_ID, "keyed");
   });
 
   for (const key of [5, "5", 10, "10", true, false, -1.5, "A"] as const) {
@@ -169,10 +192,16 @@ describe("an index over a value of no declared type", function () {
     }
   });
 
-  it("sorts every kind of value in MySQL's JSON order, numbers by value, with or without the index", async () => {
+  it("sorts every kind of value in the engine's JSON order, numbers by value, with or without the index", async () => {
+    const named = PerFamily({
+      mysql: NAMED,
+      postgres: POSTGRES_ORDER,
+      sqlite: SQLITE_ORDER,
+      sqlserver: SQLITE_ORDER,
+    });
     const present = NAMED.filter((id) => id !== "absent" && id !== "null");
     for (const direction of ["asc", "desc"] as const) {
-      const expected = direction === "asc" ? NAMED : [...NAMED].reverse();
+      const expected = direction === "asc" ? named : [...named].reverse();
       for (const part of PARTS) {
         const keyed = await SortedIds("keyed", part, direction);
         const bare = await SortedIds("bare", part, direction);
@@ -227,18 +256,10 @@ describe("an index over a value of no declared type", function () {
     }
   });
 
-  it("still looks a string up, ranges over strings and sorts through the index", async () => {
-    const keyed = Table("keyed");
-    const reads = [
-      keyed.getAll("sA", "sku"),
-      keyed.between("sku", "zz0001", "zz0003"),
-      keyed.filter((row) => row.key("sku").eq("zz0007")),
-      keyed.orderBy("sku").slice(0, 20),
-    ];
-    for (const read of reads) {
-      expect(await IndexUsed(Compiled(read))).to.equal("sku");
-    }
-  });
+  it(
+    "still looks a string up, ranges over strings and sorts through the index",
+    ReadThroughIndex,
+  );
 });
 
 describe("a unique index over a value of no declared type", function () {
@@ -274,14 +295,44 @@ describe("a unique index over a value of no declared type", function () {
           () => undefined,
           (err: unknown) => err,
         );
-      expect(failure).to.be.instanceOf(DuplicateKeyError);
+      expect(IsDuplicateKeyError(failure)).to.equal(true);
     });
   }
 
-  it("takes a second null and a second absent value, which hold no key", async () => {
-    await Unique()
-      .insert([{ _id: "null2", sku: null }, { _id: "absent2" }])
-      .run();
-    expect(Ids(await Unique().run())).to.include.members(["null2", "absent2"]);
+  it("takes lists and objects that hold other values, and refuses the ones it already holds", async () => {
+    const containers = [[1, 2], [2, 1], [], { a: 1 }, { b: 1 }];
+    const insert = (prefix: string) =>
+      Promise.allSettled(
+        containers.map((sku, n) =>
+          Unique()
+            .insert({ _id: `${prefix}${n}`, sku })
+            .run(),
+        ),
+      );
+    for (const taken of await insert("container")) {
+      expect(taken).to.have.property("status", "fulfilled");
+    }
+    for (const refused of await insert("again")) {
+      expect(refused).to.have.property("status", "rejected");
+      expect(refused)
+        .to.have.property("reason")
+        .that.satisfies(IsDuplicateKeyError);
+    }
+  });
+
+  it("takes a second absent value, which holds no key", async () => {
+    await Unique().insert({ _id: "absent2" }).run();
+    expect(Ids(await Unique().run())).to.include("absent2");
+  });
+
+  it("takes a second null on MySQL, MariaDB and SQL Server, and refuses it on PostgreSQL and SQLite, whose index holds a JSON null", async () => {
+    const failure = await Unique()
+      .insert({ _id: "null2", sku: null })
+      .run()
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+    expect(IsDuplicateKeyError(failure)).to.equal(!OnMysql() && !OnSqlServer());
   });
 });

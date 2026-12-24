@@ -1,4 +1,3 @@
-import { PATHS } from "./dataset";
 import type { CasePlan, EngineId, StatementPlan } from "./engine";
 import { ENGINE_TITLES } from "./format";
 import {
@@ -7,10 +6,10 @@ import {
   IsNumber,
   IsString,
   Member,
-  Optional,
   Fields,
+  Optional,
 } from "./guard";
-import type { QueryForm, QueryKind, FieldKey } from "./queries";
+import type { QueryKind } from "./query";
 import {
   IsCaseTimings,
   IsSeedOutput,
@@ -37,7 +36,7 @@ export interface BenchSettings {
   readonly captureRuns: number;
 }
 
-/** One server: what it is, how it was seeded, and the plans of the statements the module sent it. */
+/** One server: what it is, how it was seeded, and the plans of the statements each module sent it. */
 export interface EngineRecord {
   readonly id: EngineId;
   readonly image: string;
@@ -46,6 +45,9 @@ export interface EngineRecord {
   readonly indexedTableDdl: string;
   readonly seed: SeedOutput;
   readonly plans: readonly CasePlan[];
+  /** The module the code under test is compared with, by version or commit, where one served this engine before. */
+  readonly base?: string;
+  readonly basePlans: readonly CasePlan[];
 }
 
 /** One measured `ajs` run, with what shared the machine when it started. */
@@ -55,15 +57,17 @@ export interface RoundRecord {
   readonly loadAverage: string;
   readonly containers: readonly string[];
   readonly cases: readonly CaseTimings[];
-  /** The run loaded the base checkout (`BENCH_BASE`), not the code under test. */
+  /** The run loaded the engine's base module, not the code under test. */
   readonly base: boolean;
 }
 
 export interface CaseRecord {
   readonly id: string;
   readonly kind: QueryKind;
-  readonly field: FieldKey;
-  readonly form: QueryForm;
+  readonly question: string;
+  readonly form: string;
+  /** The call a consumer writes. */
+  readonly call: string;
   readonly indexed: boolean;
 }
 
@@ -76,8 +80,8 @@ export interface BenchRecord {
   readonly cases: readonly CaseRecord[];
   readonly engines: readonly EngineRecord[];
   readonly rounds: readonly RoundRecord[];
-  /** The commit of the base checkout each round measured beside the code under test, if any. */
-  readonly baseRevision: string | undefined;
+  /** The commit of the code under test. */
+  readonly revision: string;
 }
 
 const IsEngineId = Member(ENGINE_TITLES);
@@ -86,13 +90,29 @@ const QUERY_KINDS: Readonly<Record<QueryKind, true>> = {
   filter: true,
   orderBy: true,
   lookup: true,
+  get: true,
+  group: true,
+  instance: true,
+  write: true,
+  feed: true,
 };
 
-const QUERY_FORMS: Readonly<Record<QueryForm, true>> = {
-  path: true,
-  keys: true,
-  decorators: true,
-};
+const AreCasePlans = ArrayOf(
+  Fields<CasePlan>({
+    id: IsString,
+    statements: ArrayOf(
+      Fields<StatementPlan>({
+        text: IsString,
+        plan: IsString,
+        indexes: ArrayOf(IsString),
+        access: ArrayOf(IsString),
+      }),
+    ),
+    serverMs: ArrayOf(IsNumber),
+    rowsExamined: ArrayOf(IsNumber),
+    logged: IsNumber,
+  }),
+);
 
 const IsEngineRecord = Fields<EngineRecord>({
   id: IsEngineId,
@@ -101,27 +121,12 @@ const IsEngineRecord = Fields<EngineRecord>({
   version: IsString,
   indexedTableDdl: IsString,
   seed: IsSeedOutput,
-  plans: ArrayOf(
-    Fields<CasePlan>({
-      id: IsString,
-      statements: ArrayOf(
-        Fields<StatementPlan>({
-          text: IsString,
-          plan: IsString,
-          indexes: ArrayOf(IsString),
-        }),
-      ),
-      serverMs: ArrayOf(IsNumber),
-      rowsExamined: ArrayOf(IsNumber),
-      logged: IsNumber,
-    }),
-  ),
+  plans: AreCasePlans,
+  base: Optional(IsString),
+  basePlans: AreCasePlans,
 });
 
-/**
- * Whether a value read back from `out/record.json` is a run's record, every nested field included.
- * A run without a base writes no `baseRevision`.
- */
+/** Whether a value read back from `out/record.json` is a run's record, every nested field included. */
 export const IsBenchRecord = Fields<BenchRecord>({
   startedAt: IsString,
   finishedAt: IsString,
@@ -144,8 +149,9 @@ export const IsBenchRecord = Fields<BenchRecord>({
     Fields<CaseRecord>({
       id: IsString,
       kind: Member(QUERY_KINDS),
-      field: Member(PATHS),
-      form: Member(QUERY_FORMS),
+      question: IsString,
+      form: IsString,
+      call: IsString,
       indexed: IsBoolean,
     }),
   ),
@@ -160,5 +166,5 @@ export const IsBenchRecord = Fields<BenchRecord>({
       base: IsBoolean,
     }),
   ),
-  baseRevision: Optional(IsString),
+  revision: IsString,
 });

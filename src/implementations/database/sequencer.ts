@@ -1,9 +1,7 @@
 import { sql } from "../../statement";
-import type { Row } from "../../connection";
-import type { Dialect } from "../../dialect";
-import { CHANGE_LOG } from "./registry";
+import type { NumberingSyntax } from "../../dialect/capture";
+import { StateOf, TextOf, UnsignedOf } from "../../dialect/log-cells";
 import type { ConvergenceSession } from "./locks";
-import { IsNumber, IsString } from "./guards";
 
 /** The most rows one pass numbers, which bounds the locks it holds and the ids it binds. */
 const PASS_ROWS = 10_000;
@@ -25,27 +23,6 @@ const READ_COMMITTED = sql`SET TRANSACTION ISOLATION LEVEL READ COMMITTED`;
 const BEGIN = sql`START TRANSACTION`;
 const COMMIT = sql`COMMIT`;
 const ROLLBACK = sql`ROLLBACK`;
-
-/** An unsigned integer the driver hands over as text. */
-export function UnsignedOf(row: Row | undefined, column: string): bigint {
-  const cell = row?.get(column);
-  if (!IsString(cell) && !IsNumber(cell)) {
-    throw new Error(
-      `The change log answered no number in '${column}', which the statement always selects`,
-    );
-  }
-  return BigInt(cell);
-}
-
-function TextOf(row: Row | undefined, column: string): string {
-  const cell = row?.get(column);
-  if (!IsString(cell)) {
-    throw new Error(
-      `The change log answered no text in '${column}', which the statement always selects`,
-    );
-  }
-  return cell;
-}
 
 /**
  * Runs `work` in one READ COMMITTED transaction on `session`, rolled back if it throws. A rollback
@@ -70,21 +47,19 @@ export async function InSessionTransaction<T>(
 
 async function Numbered(
   session: ConvergenceSession,
-  { capture }: Dialect,
+  numbering: NumberingSyntax,
   wait: ClockWait,
 ): Promise<number | undefined> {
-  const [clock] = await session.read(
-    capture.lockClock(CHANGE_LOG, wait === "wait"),
-  );
+  const [clock] = await session.read(numbering.lockClock(wait === "wait"));
   if (!clock) {
     return undefined;
   }
-  const rows = await session.read(capture.unsequenced(CHANGE_LOG, PASS_ROWS));
+  const rows = await session.read(numbering.unsequenced(PASS_ROWS));
   const ids = rows.map((row) => UnsignedOf(row, "id").toString());
   if (ids.length > 0) {
     const first = UnsignedOf(clock, "next_seq");
-    await session.write(capture.stamp(CHANGE_LOG, ids, first));
-    await session.write(capture.advance(CHANGE_LOG, ids.length));
+    await session.write(numbering.stamp(ids, first));
+    await session.write(numbering.advance(ids.length));
   }
   return ids.length;
 }
@@ -106,44 +81,37 @@ async function Numbered(
  */
 export function SequenceOnce(
   session: ConvergenceSession,
-  dialect: Dialect,
+  numbering: NumberingSyntax,
   wait: ClockWait,
 ): Promise<number | undefined> {
-  return InSessionTransaction(session, () => Numbered(session, dialect, wait));
+  return InSessionTransaction(session, () =>
+    Numbered(session, numbering, wait),
+  );
 }
 
 /** Runs passes until one numbers less than a full pass, or finds another session sequencing. */
 export async function Sequence(
   session: ConvergenceSession,
-  dialect: Dialect,
+  numbering: NumberingSyntax,
   wait: ClockWait,
 ): Promise<void> {
   for (;;) {
-    const numbered = await SequenceOnce(session, dialect, wait);
+    const numbered = await SequenceOnce(session, numbering, wait);
     if (numbered === undefined || numbered < PASS_ROWS) {
       return;
     }
   }
 }
 
-function Parsed(row: Row | undefined): Frontier {
-  if (!row) {
-    throw new Error(
-      "The change log's clock row is missing; the next schema registration creates it again",
-    );
-  }
+/** Reads where the log stands, through `session`. */
+export async function ReadFrontier(
+  session: ConvergenceSession,
+  { frontier }: NumberingSyntax,
+): Promise<Frontier> {
+  const row = StateOf(await session.read(frontier));
   return {
     epoch: TextOf(row, "epoch"),
     frontier: UnsignedOf(row, "frontier"),
     pending: UnsignedOf(row, "pending") !== 0n,
   };
-}
-
-/** Reads where the log stands, through `session`. */
-export async function ReadFrontier(
-  session: ConvergenceSession,
-  dialect: Dialect,
-): Promise<Frontier> {
-  const [row] = await session.read(dialect.capture.frontier(CHANGE_LOG));
-  return Parsed(row);
 }

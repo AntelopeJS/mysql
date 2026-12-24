@@ -1,3 +1,3 @@
 import { Logging } from "@antelopejs/interface-core/logging";
 
-export const Logger = new Logging.Channel("mysql");
+export const Logger = new Logging.Channel("sql");

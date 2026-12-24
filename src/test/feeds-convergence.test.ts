@@ -2,11 +2,9 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { Changes } from "@antelopejs/interface-database/common";
 
-import { param, sql } from "../statement";
-import { Read } from "../connection";
 import { IsReaperRunning } from "../implementations/database/reaper";
 import { RegisterElsewhere } from "./elsewhere";
-import { PhysicalTable } from "./tables";
+import { LogsWholeRows, NamesOn, PhysicalName } from "./tables";
 import { Delivered as Next, DeliveredRow, Opened, type Row } from "./watch";
 
 const SCHEMA_ID = "feeds-swap";
@@ -21,11 +19,8 @@ const WIDE = {
   others: { fields: { name: "string", size: "number" }, indexes: {} },
 } as const;
 
-async function Triggers(tableId: string): Promise<string[]> {
-  const rows = await Read(
-    sql`SELECT TRIGGER_NAME AS name FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE = ${param(PhysicalTable(SCHEMA_ID, tableId))} ORDER BY TRIGGER_NAME`,
-  );
-  return rows.map((row) => String(row.get("name")));
+function Triggers(tableId: string): Promise<string[]> {
+  return NamesOn(PhysicalName(SCHEMA_ID, tableId), "triggers");
 }
 
 /** Opens a feed on `items`, inserts `row`, and answers the event the feed delivers for it. */
@@ -50,7 +45,7 @@ describe("a watched table across convergence", function () {
     expect(IsReaperRunning()).to.equal(true);
   });
 
-  it("swaps a watched table's triggers for ones that log a column added later, leaving an unwatched table without any", async () => {
+  it("logs a column added later, swapping the triggers that name each column, and leaves an unwatched table without any", async () => {
     const narrow = new Schema<{ items: Row; others: Row }>(SCHEMA_ID, NARROW);
     expect(
       await Delivered(narrow, { _id: "a", name: "a" }),
@@ -62,7 +57,9 @@ describe("a watched table across convergence", function () {
     expect(change).to.have.nested.property("newValue.size", 3);
     const after = await Triggers("items");
     expect(after).to.have.length(3);
-    expect(after.filter((name) => before.includes(name))).to.deep.equal([]);
+    expect(after.filter((name) => before.includes(name))).to.deep.equal(
+      LogsWholeRows() ? before : [],
+    );
     expect(await Triggers("others")).to.deep.equal([]);
   });
 });
@@ -96,7 +93,7 @@ describe("a watched table whose undeclared field becomes a column", function () 
   this.timeout(60_000);
   const schemaId = "feeds-backfill";
 
-  it("delivers nothing for the rows the backfill moved", async () => {
+  it("shows no change for the rows the backfill moved", async () => {
     const narrow = new Schema<{ items: Row }>(schemaId, {
       items: { fields: { name: "string" }, indexes: {} },
     });
@@ -115,6 +112,15 @@ describe("a watched table whose undeclared field becomes a column", function () 
       });
       const items = wide.instance().table("items");
       await items.insert({ _id: "marker", name: "m" }).run();
+      if (LogsWholeRows()) {
+        for (const moved of [
+          await Next(feed.next()),
+          await Next(feed.next()),
+        ]) {
+          expect(moved).to.have.property("changeType", "modified");
+          expect(moved.newValue).to.deep.equal(moved.oldValue);
+        }
+      }
       expect(await Next(feed.next())).to.deep.equal({
         changeType: "added",
         newValue: { _id: "marker", name: "m" },

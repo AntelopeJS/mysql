@@ -104,6 +104,16 @@ describe("SetOptions on integer options", () => {
     }
   });
 
+  it("sets no maxOpenCursors on PostgreSQL, where a cursor past the pool waits, unless one is given", () => {
+    const url = "postgres://app@localhost:5432/project";
+    WithOptions({ url, pool: { max: 4 } }, () => {
+      expect(GetOptions().maxOpenCursors).to.equal(undefined);
+    });
+    WithOptions({ url, pool: { max: 4 }, maxOpenCursors: 1 }, () => {
+      expect(GetOptions().maxOpenCursors).to.equal(1);
+    });
+  });
+
   it("keeps a maxOpenCursors that is given, whatever the pool holds", () => {
     WithOptions({ maxOpenCursors: 9, pool: { connectionLimit: 4 } }, () => {
       expect(GetOptions().maxOpenCursors).to.equal(9);
@@ -196,9 +206,9 @@ describe("SetOptions on the other options", () => {
 });
 
 describe("GetOptions with no configuration set", () => {
-  it("names either engine, since no dialect is configured", () => {
+  it("names every engine, since no dialect is configured", () => {
     expect(() => WithoutOptions(() => GetOptions())).to.throw(
-      "MySQL or MariaDB adapter is not configured: construct() has not run yet",
+      "PostgreSQL, MySQL, MariaDB, SQLite, or SQL Server adapter is not configured: construct() has not run yet",
     );
   });
 });

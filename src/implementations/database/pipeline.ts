@@ -10,6 +10,7 @@ import { GROUP_STAGES } from "./stages-group";
 import { JOIN_STAGES } from "./stages-join";
 import { SELECTION_STAGES } from "./stages-selection";
 import { PROJECTION_STAGES } from "./stages-projection";
+import { KeyedForPages } from "./paging";
 
 /**
  * One step of the read pipeline: it either absorbs into the relation it is given or wraps it,
@@ -87,7 +88,7 @@ export function ApplyStages(
   return stages.reduce(
     (current, stage, index) =>
       ApplyStage(current, stage, context, stages.slice(index + 1)),
-    relation,
+    KeyedForPages(relation, stages),
   );
 }
 

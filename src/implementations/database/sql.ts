@@ -3,7 +3,7 @@ import type { Conversion } from "../../dialect/external";
 import type { ConstantJson } from "../../dialect/sql-types";
 import type { KeyColumn, ValueKey } from "./paths";
 import { BOOL, FLOAT, type SqlType, TEXT, TIMESTAMP } from "./types";
-import { Bind, type Sql, ident, join, sql } from "../../statement";
+import { Identity, type Sql, ident, join, sql } from "../../statement";
 
 export type { ConstantJson } from "../../dialect/sql-types";
 
@@ -114,10 +114,64 @@ export interface Compiled {
    * false where `sql` is SQL NULL, so only a reader of the truth alone, such as a `WHERE`, takes it.
    */
   holds?: Sql;
+  /**
+   * The condition `sql` is the truth of, where the value was compiled from one. A reader of the
+   * truth takes it, since an engine without a boolean type spells the two differently.
+   */
+  condition?: Sql;
   /** The column this value is read from converted, which a comparison narrows its rows through. */
   stored?: StoredColumn;
   /** The column underneath, in its own type, where `sql` reads it converted (external relations only). */
   native?: NativeOperand;
+  /** Whether `sql` is a column underneath, which its database compares its own way. */
+  isNative?: true;
+  /** What `sql` was assembled from, where it is a document or a list literal with a member. */
+  parts?: CompiledParts;
+  /** Set on a list a stage built, for the next stage to read without the test around it. */
+  built?: BuiltList;
+  /** Set on a document that is an object on every row. */
+  object?: true;
+  /** What such a document was merged from, where the name of every member laid over it is known. */
+  laid?: LaidMembers;
+}
+
+/** A list that is an array wherever `when` holds, and is not to be read elsewhere. */
+export interface BuiltList {
+  readonly sql: Sql;
+  readonly when: Sql;
+}
+
+/** An object, and the members one `merge` or several in a row lay over it, the last of a name kept. */
+export interface LaidMembers {
+  readonly over: Compiled;
+  readonly members: ReadonlyMap<string, Compiled>;
+  /** Every value laid, in order, those a later one of the same name replaced among them. */
+  readonly values: readonly Compiled[];
+}
+
+/** The members of a document or a list literal, each still in its own type. */
+interface CompiledParts {
+  /** The key of each value of a document; absent for a list. */
+  readonly names?: readonly string[];
+  readonly values: readonly Compiled[];
+  /** The same literal assembled from other values, given in the same order. */
+  readonly rebuild: (values: readonly Compiled[]) => Compiled;
+}
+
+/** The values a literal is built of, however deep, or the value itself where it is no literal. */
+export function LeavesOf(value: Compiled): Compiled[] {
+  return value.parts ? value.parts.values.flatMap(LeavesOf) : [value];
+}
+
+/** A literal with each of its {@link LeavesOf} read another way. */
+export function OverMembers(
+  value: Compiled,
+  read: (member: Compiled) => Compiled,
+): Compiled {
+  const { parts } = value;
+  return parts
+    ? parts.rebuild(parts.values.map((member) => OverMembers(member, read)))
+    : read(value);
 }
 
 /**
@@ -141,7 +195,8 @@ interface StoredColumn {
  * which an exact type such as `DECIMAL` or `BIGINT` needs to sum without drifting. `type` is the
  * column's native type: two operands of one type compare bare. `present` is where the column holds
  * a value a read answers, for a column that may hold one a read answers as absent, such as a zero
- * date: a comparison through the bare column holds only there.
+ * date: a comparison through the bare column holds only there. `lookup` is set where an index of the
+ * database leads with the column: the bare columns of the relation's key, none where it has no key.
  */
 export interface NativeOperand {
   readonly sql: Sql;
@@ -150,6 +205,20 @@ export interface NativeOperand {
   readonly numeric: boolean;
   readonly type: string;
   readonly present?: Sql;
+  readonly lookup?: readonly Sql[];
+}
+
+const partsByRow = new WeakMap<Sql, readonly Sql[]>();
+
+/** Several values as one row, whose {@link PartsOf} an engine that compares no rows takes one by one. */
+export function RowOf(parts: readonly Sql[]): Sql {
+  const row = sql`(${join(parts, sql`, `)})`;
+  partsByRow.set(row, parts);
+  return row;
+}
+
+export function PartsOf(row: Sql): readonly Sql[] | undefined {
+  return partsByRow.get(row);
 }
 
 /** References a column of an aliased relation; the single spelling every compiled fragment uses. */
@@ -159,15 +228,20 @@ export function QualifiedColumn(alias: string, column: string): Sql {
 
 /**
  * Whether a compiled fragment reads a column of an aliased relation. Every fragment spells a column
- * through {@link QualifiedColumn}, and a quoted identifier never occurs inside another, so the
- * fragment's text holds that spelling exactly where it reads the column.
+ * through {@link QualifiedColumn}, so the fragment's identity holds the column's exactly where it
+ * reads the column.
  */
 export function ReadsColumn(
   fragment: Sql,
   alias: string,
   column: string,
 ): boolean {
-  return Bind(fragment).sql.includes(Bind(QualifiedColumn(alias, column)).sql);
+  return Identity(fragment).includes(Identity(QualifiedColumn(alias, column)));
+}
+
+/** Whether a compiled fragment reads any column of an aliased relation. */
+export function ReadsRelation(fragment: Sql, alias: string): boolean {
+  return Identity(fragment).includes(Identity(sql`${ident(alias)}.`));
 }
 
 /** A bound text. */
@@ -178,6 +252,16 @@ export function TextParam(dialect: Dialect, value: string): Compiled {
 /** A bound number, read as a double. */
 export function NumberParam(dialect: Dialect, value: number): Compiled {
   return { sql: dialect.sql.scalar.bind.float(value), type: FLOAT };
+}
+
+/** A condition as a boolean value, and the cheaper condition that stands for it, if any. */
+export function Truth(dialect: Dialect, condition: Sql, holds?: Sql): Compiled {
+  return {
+    sql: dialect.sql.scalar.logic.truth(condition),
+    type: BOOL,
+    condition,
+    holds,
+  };
 }
 
 /** A bound boolean. */

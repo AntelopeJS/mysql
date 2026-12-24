@@ -9,12 +9,13 @@ import { DRAW, Resolve } from "./draw";
 import {
   Answered,
   Canonical,
+  type Chain,
   type Doc,
   IsList,
   IsMembers,
   type Json,
 } from "./model";
-import { Fixture, ITEMS, TABLES } from "./seed";
+import { AsRow, Fixture, ITEMS, TABLES } from "./seed";
 
 const fixture = Fixture("pipeline_chains");
 
@@ -37,6 +38,24 @@ function Compared(value: Json, nested: boolean, ordered: boolean): Json {
     : value;
 }
 
+/** The stages that choose and order the table's rows, and answer them as they are. */
+const KEEPS_THE_TABLE = new Set(["filter", "orderBy", "slice"]);
+
+/** What a chain answers, each row it takes from the table whole read as {@link AsRow} says. */
+function Expected(chain: Chain): Json {
+  const answer = Answered(chain, TABLES);
+  if (
+    chain.nested ||
+    chain.stages.some((stage) => !KEEPS_THE_TABLE.has(stage.kind))
+  ) {
+    return answer;
+  }
+  if (IsList(answer)) {
+    return answer.map((row) => (IsMembers(row) ? AsRow(row) : row));
+  }
+  return IsMembers(answer) ? AsRow(answer) : answer;
+}
+
 describe("a chain of stages on a real server", function () {
   this.timeout(0);
 
@@ -47,7 +66,7 @@ describe("a chain of stages on a real server", function () {
     await fc.assert(
       fc.asyncProperty(DRAW, async (draw) => {
         const chain = Resolve(draw);
-        const expected = Answered(chain, TABLES);
+        const expected = Expected(chain);
         const read = await Run(
           fixture.handles,
           chain.stages,

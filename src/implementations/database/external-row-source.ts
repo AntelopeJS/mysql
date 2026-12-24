@@ -1,13 +1,17 @@
-import assert from "node:assert";
 import type { Dialect } from "../../dialect";
 import type { Conversion } from "../../dialect/external";
-import { type Sql, join, sql } from "../../statement";
+import { type Sql, sql } from "../../statement";
 import { Cast, WithDefault } from "./coerce";
 import { Defaulted } from "./readings";
 import type { TableModel } from "./fields";
 import type { ColumnDescriptor } from "./external-types";
 import { ID_COLUMN, INSTANCE_COLUMN } from "./utils";
-import { type Compiled, type NativeOperand, QualifiedColumn } from "./sql";
+import {
+  type Compiled,
+  type NativeOperand,
+  QualifiedColumn,
+  RowOf,
+} from "./sql";
 import {
   BuildDocument,
   type DocumentMember,
@@ -16,6 +20,7 @@ import {
   type RowSource,
 } from "./row-source";
 import { type KeyTypes, OPAQUE, TEXT } from "./types";
+import { Assert } from "./guards";
 
 /**
  * The names a row of an external relation answers with, `_id` first when it has a key.
@@ -44,17 +49,17 @@ function CompositeOperand(
 ): NativeOperand {
   const conversions = key.map((part) => part.conversion ?? Unconverted);
   return {
-    sql: sql`ROW(${join(columns, sql`, `)})`,
+    sql: RowOf(columns),
     order: columns,
     bind: (other, operator) => {
       const parts = dialect.external.types.idParts(other, key.length);
       const converted = conversions.map((convert, position) =>
         convert(parts[position], operator),
       );
-      return sql`ROW(${join(converted, sql`, `)})`;
+      return RowOf(converted);
     },
     numeric: false,
-    type: `row(${key.map((part) => part.native).join(", ")})`,
+    type: `row(${key.map((part) => part.compared).join(", ")})`,
   };
 }
 
@@ -110,6 +115,14 @@ export class ExternalRowSource implements RowSource {
     };
   }
 
+  /** The key's columns, where an index leads with `column`, as {@link NativeOperand} holds them. */
+  private lookup(column: string): Sql[] | undefined {
+    const { lookupColumns = [], key = [] } = this.table.external ?? {};
+    return lookupColumns.includes(column)
+      ? key.map((part) => this.column(part.column))
+      : undefined;
+  }
+
   /** A column read through its descriptor, carrying the bare column for comparisons that can use it. */
   private native(descriptor: ColumnDescriptor): Compiled {
     const column = this.column(descriptor.column);
@@ -125,8 +138,9 @@ export class ExternalRowSource implements RowSource {
       order: [column],
       bind: descriptor.conversion,
       numeric: descriptor.numeric,
-      type: descriptor.native,
+      type: descriptor.compared,
       present: descriptor.present?.(column),
+      lookup: this.lookup(descriptor.column),
     };
     return { ...value, native };
   }
@@ -135,7 +149,7 @@ export class ExternalRowSource implements RowSource {
     const spec = Object.hasOwn(this.table.fields, name)
       ? this.table.fields[name]
       : undefined;
-    assert(spec, `No declared field ${name}`);
+    Assert(spec, () => `No declared field ${name}`);
     if (this.reads === "output" || !spec.native) {
       return { sql: this.column(name), type: spec.type };
     }
@@ -157,7 +171,7 @@ export class ExternalRowSource implements RowSource {
     const absent: Compiled =
       name === INSTANCE_COLUMN
         ? this.absentText()
-        : { sql: sql`NULL`, type: OPAQUE };
+        : { sql: this.dialect.sql.json.parse(sql`NULL`), type: OPAQUE };
     return WithDefault(this.dialect, absent, def);
   }
 

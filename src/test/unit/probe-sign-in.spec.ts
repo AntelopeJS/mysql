@@ -1,7 +1,7 @@
 import { expect } from "chai";
 
 import { probe } from "../../probe";
-import { Failed } from "../../probe-line";
+import { Failed } from "../../dialect/mysql/probe/line";
 import { TIMEOUT_MS, Unaborted } from "./probe-fixture";
 import {
   AuthSwitch,

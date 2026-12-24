@@ -1,7 +1,10 @@
 import path from "node:path";
 
-/** The module that implements the database interface in one run. */
-export type Backend = "mysql" | "postgres";
+/** A family a module of its own served before `@antelopejs/sql`. */
+export type PublishedBackend = "mysql" | "postgres";
+
+/** The family of the engine one run measures. */
+export type Backend = PublishedBackend | "sqlite" | "sqlserver";
 
 /** What one `ajs` run of the measuring test does. */
 export type RunMode = "seed" | "capture" | "measure";
@@ -15,13 +18,20 @@ export interface RunSettings {
   readonly rows: number;
   readonly runs: number;
   readonly budgetMs: number;
-  /** The folder the MySQL backend loads from, where it is not this repository. */
-  readonly module?: string;
+  /** The folder of the module under test: this repository, or the base it is compared with. */
+  readonly module: string;
 }
 
-const BACKENDS: readonly Backend[] = ["mysql", "postgres"];
+const BACKENDS: readonly Backend[] = [
+  "mysql",
+  "postgres",
+  "sqlite",
+  "sqlserver",
+];
 const MODES: readonly RunMode[] = ["seed", "capture", "measure"];
-const REPOSITORY = path.resolve(__dirname, "..", "..");
+
+/** This repository, whose build is the code under test. */
+export const REPOSITORY = path.resolve(__dirname, "..", "..");
 
 /** The environment variables a run reads, by setting. */
 export const ENV = {
@@ -72,17 +82,15 @@ export function ReadRunSettings(): RunSettings {
     rows: PositiveInteger(ENV.rows),
     runs: PositiveInteger(ENV.runs),
     budgetMs: PositiveInteger(ENV.budgetMs),
-    module: process.env[ENV.module] || undefined,
+    module: Required(ENV.module),
   };
 }
 
-/** The folder `ajs` loads a backend from: this repository, or the published postgres package. */
-export function BackendModule(backend: Backend): string {
-  return backend === "mysql"
-    ? REPOSITORY
-    : path.dirname(
-        require.resolve("@antelopejs/postgres/package.json", {
-          paths: [REPOSITORY],
-        }),
-      );
+/** The folder of the published module that served a family before `@antelopejs/sql`. */
+export function PublishedModule(backend: PublishedBackend): string {
+  return path.dirname(
+    require.resolve(`@antelopejs/${backend}/package.json`, {
+      paths: [REPOSITORY],
+    }),
+  );
 }

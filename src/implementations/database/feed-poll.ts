@@ -1,20 +1,18 @@
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
-import type { Sql } from "../../statement";
 import type { Row } from "../../connection";
-import type { ChangeOperation, Dialect } from "../../dialect";
-import { CHANGE_LOG } from "./registry";
-import { UnsignedOf } from "./sequencer";
-import { BOOL, JsonOf, type SqlType } from "./types";
+import type { ChangeOperation, TableName } from "../../dialect";
+import type { PollRequest } from "../../dialect/capture";
+import { StateOf, UnsignedOf } from "../../dialect/log-cells";
 import { EVENT_ALIAS, type FeedPlan } from "./feed-pipeline";
-import { DecodeCell, type RowObject, type RowValue } from "./result";
+import type { Decode, RowObject, RowValue } from "./result";
 import { IsDocument } from "./guards";
 
 /** What a feed watches: the physical table its triggers log, and the stored instance it reads. */
 export interface FeedTarget {
   readonly schemaId: string;
   readonly tableId: string;
-  readonly table: string;
+  readonly table: TableName;
   readonly instance: typeof CROSS_INSTANCE | string;
 }
 
@@ -35,37 +33,30 @@ export interface LoggedEvent {
   readonly new?: LoggedSide;
 }
 
-/**
- * What one poll read: the log's epoch and frontier, the high-water the reaper left for the feed's
- * table if it ever reaped it, and the rows scanned, in `seq` order.
- */
-export interface PollAnswer {
-  readonly epoch: string;
-  readonly frontier: bigint;
-  readonly highWater?: bigint;
+/** What one poll read: where the log stands, for the feed's position, and the rows scanned, in `seq` order. */
+interface PolledRows {
+  readonly head: Row;
   readonly scanned: readonly LoggedEvent[];
 }
 
 const OPERATIONS: readonly ChangeOperation[] = ["added", "modified", "removed"];
 
-/** The one read a poll makes. */
-export function PollStatement(
-  dialect: Dialect,
+/** What a poll asks for `plan` over `target`. */
+export function RequestOf(
   plan: FeedPlan,
   target: FeedTarget,
-  after: bigint,
   limit: number,
-): Sql {
-  return dialect.capture.poll(CHANGE_LOG, {
+  intervalMs: number,
+): PollRequest {
+  return {
     table: target.table,
     instance: target.instance === CROSS_INSTANCE ? undefined : target.instance,
-    after,
     limit,
+    intervalMs,
     alias: EVENT_ALIAS,
     old: plan.old,
     new: plan.new,
-    matches: plan.matches,
-  });
+  };
 }
 
 function OperationOf(row: Row): ChangeOperation {
@@ -79,17 +70,16 @@ function OperationOf(row: Row): ChangeOperation {
   return operation;
 }
 
-/** A side's `{doc, matched}`, with the instants the projection declares revived. */
+/** A side's `{doc, matched}`. */
 function SideOf(
   row: Row,
   column: string,
-  type: SqlType,
+  decode: Decode,
 ): LoggedSide | undefined {
-  const cell = row.get(column);
-  if (cell === null || cell === undefined) {
+  const side = decode(row.get(column));
+  if (side === null) {
     return undefined;
   }
-  const side: RowValue = DecodeCell(cell, JsonOf({ doc: type, matched: BOOL }));
   if (!IsDocument(side)) {
     throw new Error(`A change feed's ${column} is not a document`);
   }
@@ -97,33 +87,21 @@ function SideOf(
   return { doc: document.doc ?? null, matched: document.matched === true };
 }
 
-function EventOf(row: Row, type: SqlType): LoggedEvent {
+function EventOf(row: Row, decode: Decode): LoggedEvent {
   return {
     seq: UnsignedOf(row, "seq"),
     op: OperationOf(row),
-    old: SideOf(row, "old_side", type),
-    new: SideOf(row, "new_side", type),
+    old: SideOf(row, "old_side", decode),
+    new: SideOf(row, "new_side", decode),
   };
 }
 
-/** Reads a poll's rows: one carries the frontier and no event when the feed's table has none. */
-export function ReadPoll(rows: readonly Row[], type: SqlType): PollAnswer {
-  const [first] = rows;
-  if (!first) {
-    throw new Error(
-      "The change log's clock row is missing; the next schema registration creates it again",
-    );
-  }
-  const reaped = first.get("high_water");
+/** Reads a poll's rows: one says where the log stands and holds no event when there is none to read. */
+export function ReadPoll(rows: readonly Row[], decode: Decode): PolledRows {
   return {
-    epoch: String(first.get("epoch")),
-    frontier: UnsignedOf(first, "frontier"),
-    highWater:
-      reaped === null || reaped === undefined
-        ? undefined
-        : UnsignedOf(first, "high_water"),
+    head: StateOf(rows),
     scanned: rows
       .filter((row) => row.get("seq") !== null)
-      .map((row) => EventOf(row, type)),
+      .map((row) => EventOf(row, decode)),
   };
 }

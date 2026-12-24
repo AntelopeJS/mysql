@@ -161,7 +161,7 @@ describe("A read's order and bounds", () => {
   it("orders by an index's key column and binds the row bounds", () => {
     expect(Compile(Root().orderBy("byName", "desc").slice(1, 2))).to.deep.equal(
       {
-        sql: `SELECT ${ROW_COLUMNS} ${FROM_PEOPLE} WHERE ${DEFAULT_INSTANCE} ORDER BY ${NameKey()} DESC LIMIT ? OFFSET ?`,
+        sql: `SELECT ${ROW_COLUMNS} ${FROM_PEOPLE} FORCE INDEX (\`byName\`) WHERE ${DEFAULT_INSTANCE} ORDER BY ${NameKey()} DESC LIMIT ? OFFSET ?`,
         args: ["", 2, 1],
       },
     );
@@ -247,6 +247,21 @@ describe("A reshaping stage", () => {
     );
     expect(bound.sql).to.match(
       /^SELECT `t2`\.`value` AS `value` FROM \(\(SELECT .* FROM `directory__people` AS `t0` .*\) UNION ALL \(SELECT .* FROM `directory__products` AS `t1` .*\)\) AS `t2`$/,
+    );
+  });
+
+  it("counts a union of one table over a value PostgreSQL and SQLite leave out, and filters it as rows", () => {
+    const both = () => Root().union(Root());
+    const adults = () => both().filter((doc) => doc.key("age").ge(18));
+    const valueOfEach = `AS \`value\` ${FROM_PEOPLE}`;
+    for (const dialect of [DIALECTS.postgres, DIALECTS.sqlite]) {
+      expect(Compile(both().count(), dialect).sql).to.include(valueOfEach);
+      expect(Compile(adults().count(), dialect).sql).not.to.include(
+        valueOfEach,
+      );
+    }
+    expect(Compile(both().count()).sql).to.include(
+      `SELECT ${ROW_COLUMNS} ${FROM_PEOPLE}`,
     );
   });
 

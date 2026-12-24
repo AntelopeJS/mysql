@@ -1,28 +1,4 @@
 import type { EngineId } from "./engine";
-import { INDEXES, PATHS } from "./dataset";
-import type { CaseRecord } from "./record";
-
-/** The call a case makes, as the tables name it. */
-export function Call(query: CaseRecord): string {
-  const path = PATHS[query.field];
-  const read =
-    query.form === "decorators"
-      ? `unlockrequest(…, "title", fr)`
-      : query.field === "title"
-        ? `key("title").key("fr")`
-        : `key("_internal")…key("fr")`;
-  if (query.kind === "filter") {
-    return `filter(${read}.eq(v))`;
-  }
-  if (query.kind === "orderBy") {
-    return query.form === "path"
-      ? `orderBy("${query.indexed ? INDEXES[query.field] : path}")`
-      : `map({ sortKey: ${read} }).orderBy("sortKey")`;
-  }
-  return query.form === "path"
-    ? `lookup(books, …, "${path}")`
-    : `joinInner(books, ${read}.eq(review.key))`;
-}
 
 /** Milliseconds, to three significant figures. */
 export function Ms(value: number): string {
@@ -48,4 +24,6 @@ export const ENGINE_TITLES: Record<EngineId, string> = {
   "mysql-9.7": "9.7",
   "mariadb-11.8": "MariaDB 11.8",
   "mariadb-12.3": "MariaDB 12.3",
+  sqlite: "SQLite",
+  "sqlserver-2022": "SQL Server 2022",
 };

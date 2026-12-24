@@ -6,6 +6,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../logger";
+import { OnPostgres, OnSqlite, PerFamily, Quoted } from "../test/native-sql";
 import {
   GetTableModel,
   WaitForSchemaReady,
@@ -70,7 +71,7 @@ describe("registering an external schema", () => {
     const message = await Refusal({ accounts: Table({ nickname: "string" }) });
     expect(message)
       .to.contain("sales.accounts.nickname")
-      .and.to.contain("`nickname`");
+      .and.to.contain(Quoted("nickname"));
   });
 
   it("fails when a declared type cannot read its column, naming the column's type", async () => {
@@ -79,7 +80,14 @@ describe("registering an external schema", () => {
     });
     expect(message)
       .to.contain("sales.accounts.external_ref")
-      .and.to.contain("char(36)");
+      .and.to.contain(
+        PerFamily({
+          mysql: "char(36)",
+          postgres: "uuid",
+          sqlite: "char(36)",
+          sqlserver: "uniqueidentifier",
+        }),
+      );
   });
 
   it("fails over a column type no field type reads", async () => {
@@ -89,7 +97,10 @@ describe("registering an external schema", () => {
       .and.to.contain("no field type reads it");
   });
 
-  it("fails when the account may read only some of the relation's columns", async () => {
+  it("fails when the account may read only some of the relation's columns", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const message = await Refusal({ people: Table({ name: "string" }) });
     expect(message).to.contain("sales.people").and.to.contain("SELECT");
   });
@@ -125,7 +136,10 @@ describe("registering an external schema", () => {
       .and.to.contain("2^53");
   });
 
-  it("warns that microseconds are lost only where the column keeps them", async () => {
+  it("warns that microseconds are lost only where the column keeps them", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
     const warnings = await Logged("Warn", () =>
       Register({
         accounts: Table({ created_at: "date", last_seen: "date" }),
@@ -139,9 +153,11 @@ describe("registering an external schema", () => {
     expect(lossy.find((line) => line.includes("created_at"))).to.contain(
       "microseconds",
     );
-    expect(lossy.find((line) => line.includes("last_seen"))).to.not.contain(
-      "microseconds",
-    );
+    expect(
+      lossy
+        .find((line) => line.includes("last_seen"))
+        ?.includes("microseconds"),
+    ).to.equal(OnPostgres());
   });
 
   it("registers a declared index the database does not back, and warns that it may be slow", async () => {

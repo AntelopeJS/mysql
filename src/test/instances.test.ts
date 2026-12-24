@@ -6,7 +6,7 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, sql } from "../statement";
+import { type Sql, sql } from "../statement";
 import { Read } from "../connection";
 import {
   CreateInstance,
@@ -14,7 +14,9 @@ import {
   ListInstances,
 } from "../implementations/database/instances";
 import { Schemas } from "../implementations/database/schema";
-import { PhysicalTable, Run } from "./tables";
+import { NativeSql, OnPostgres } from "./native-sql";
+import { IndexesRead } from "./plans";
+import { Run, StoredTable } from "./tables";
 import { Compiled } from "./compiled";
 
 const SCHEMA_ID = "instances_registry";
@@ -42,7 +44,7 @@ function Destroy(id?: string): QueryStage {
 }
 
 function Table(schemaId: string, tableId: string): Sql {
-  return ident(PhysicalTable(schemaId, tableId));
+  return StoredTable(schemaId, tableId);
 }
 
 /** One row per table for each of the default instance, `alpha` and `beta`. */
@@ -148,15 +150,16 @@ describe("the instance registry", function () {
     for (const query of named) {
       const rows = await query.run();
       expect(rows.map((row) => row._instance)).to.deep.equal(["beta"]);
-      const [plan] = await Read(
-        sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(query)}`,
+      expect(await IndexesRead(Compiled(query))).to.include(
+        NativeSql().primaryKey("items"),
       );
-      expect(String(plan.get("possible_keys"))).to.include("PRIMARY");
     }
     const equal = await all()
       .orderBy("_instance")
       .map((row) => row.key("_instance").eq("beta"))
       .run();
-    expect(equal).to.deep.equal([null, false, true]);
+    expect(equal).to.deep.equal(
+      OnPostgres() ? [false, true, null] : [null, false, true],
+    );
   });
 });

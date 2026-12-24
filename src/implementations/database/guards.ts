@@ -1,3 +1,12 @@
+import assert from "node:assert";
+
+/** Asserts what a query meets on every run, so its message is built only where it fails. */
+export function Assert(holds: unknown, message: () => string): asserts holds {
+  if (!holds) {
+    assert.fail(message());
+  }
+}
+
 /** Whether a stage argument or caller value is a string. */
 export function IsString(value: unknown): value is string {
   return typeof value === "string";
@@ -6,6 +15,11 @@ export function IsString(value: unknown): value is string {
 /** Whether a stage argument or caller value is a number. */
 export function IsNumber(value: unknown): value is number {
   return typeof value === "number";
+}
+
+/** Whether a value a client library answers is an integer of any size. */
+export function IsBigInt(value: unknown): value is bigint {
+  return typeof value === "bigint";
 }
 
 /** Whether a stage argument or caller value is an object other than `null`, arrays included. */

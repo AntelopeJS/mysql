@@ -26,16 +26,16 @@ import {
 } from "./utils";
 import {
   Assignment,
+  KeyedWrite,
   MergeExtra,
   RequireInstance,
   WRITE_ALIAS,
   type WriteCompiler,
-  WriteTable,
   type WriteTarget,
   type WrittenColumn,
   WriteRowSource,
 } from "./writes-shared";
-import { IsString } from "./guards";
+import { Assert, IsString } from "./guards";
 import { ClassifyMember } from "./member";
 
 export const ATOMIC_MUTATION = "atomicMutation";
@@ -60,9 +60,10 @@ function RevisionPredicate(
     ? target.origin.model.fields[revisionField]
     : undefined;
   if (declared) {
-    assert(
+    Assert(
       IsString(expectedRevision),
-      "Missing revision bootstrap is unsupported for declared MySQL columns: absent and null share SQL NULL",
+      () =>
+        `Missing revision bootstrap is unsupported for declared ${dialect.name} columns: absent and null share SQL NULL`,
     );
     assert(
       declared.type.kind === "text",
@@ -148,19 +149,22 @@ export const AtomicWrite: WriteCompiler = (target, stage, context) => {
     ],
     sql` AND `,
   );
-  const table = WriteTable(target.origin);
+  const rows = KeyedWrite(target.origin, where);
+  const { writes } = context.dialect.sql;
   if (request.type !== "update") {
     return {
       kind: "atomic",
-      statement: sql`DELETE FROM ${table} WHERE ${where}`,
+      statement: writes.removeRows(rows),
       sets: [],
     };
   }
   const assignments = AtomicAssignments(target, request, context);
-  const set = assignments.map((one) => Assignment(one.column, one.value));
+  const set = assignments.map((one) =>
+    Assignment(context.dialect, one.column, one.value),
+  );
   return {
     kind: "atomic",
-    statement: sql`UPDATE ${table} SET ${join(set, sql`, `)} WHERE ${where}`,
+    statement: writes.updateRows(rows, join(set, sql`, `)),
     sets: assignments.map((one) => one.column),
   };
 };

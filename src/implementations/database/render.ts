@@ -1,13 +1,28 @@
 import assert from "node:assert";
 
-import { Bind, type Sql, ident, join, sql } from "../../statement";
+import {
+  Bind,
+  HoldsSubselect,
+  Identity,
+  IsQualifiedName,
+  type Sql,
+  ident,
+  join,
+  sql,
+  throughIndex,
+} from "../../statement";
+import type { BoundClauses, RowBounds } from "../../dialect/sql-row-types";
+import type { Dialect } from "../../dialect";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
-import { QualifiedColumn } from "./sql";
+import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
+import { InstanceLookupColumns } from "./plan";
 import { ExternalNames } from "./external-row-source";
+import type { RowsRead } from "./row-window";
 import {
   OUTPUT_COLUMN,
+  type OrderTerm,
   type Relation,
   RequireOrigin,
   TableRelation,
@@ -57,9 +72,52 @@ function SelectList(relation: Relation): Sql {
 
 type ClauseBuilder = (relation: Relation) => Sql | undefined;
 
-function SelectClause(relation: Relation): Sql {
+function BoundsOf(relation: Relation): BoundClauses {
+  return relation.dialect.sql.rows.limit({
+    count: relation.limit,
+    offset: relation.offset,
+    ordered: relation.orderBy.length > 0,
+    distinct: relation.distinct,
+  });
+}
+
+function Select(relation: Relation, selected: Sql): Sql {
   const modifier = relation.distinct ? sql`DISTINCT ` : sql``;
-  return sql`SELECT ${modifier}${SelectList(relation)}`;
+  const { head } = BoundsOf(relation);
+  return head
+    ? sql`SELECT ${modifier}${head} ${selected}`
+    : sql`SELECT ${modifier}${selected}`;
+}
+
+/** A select of the rows of one table that `where` keeps, each locked against every other writer. */
+export function LockedRows(
+  { sql: { rows } }: Dialect,
+  selected: Sql,
+  table: Sql,
+  where: Sql,
+): Sql {
+  const { hint, clause } = rows.lock;
+  const from = hint ? sql`${table} ${hint}` : table;
+  const read = sql`SELECT ${selected} FROM ${from} WHERE ${where}`;
+  return clause ? sql`${read} ${clause}` : read;
+}
+
+/** The rows that `bounds` leave of a select written as its list and its clauses from `FROM` on. */
+export function FirstRows(
+  dialect: Dialect,
+  selected: Sql,
+  clauses: Sql,
+  bounds: Omit<RowBounds, "distinct">,
+): Sql {
+  const { head, tail } = dialect.sql.rows.limit({ ...bounds, distinct: false });
+  const list = head ? sql`${head} ${selected}` : selected;
+  return tail
+    ? sql`SELECT ${list} ${clauses} ${tail}`
+    : sql`SELECT ${list} ${clauses}`;
+}
+
+function SelectClause(relation: Relation): Sql {
+  return Select(relation, SelectList(relation));
 }
 
 /** A relation's FROM text at its alias, as a FROM or join clause names it. */
@@ -68,10 +126,19 @@ export function FromItem(from: Sql, alias: string): Sql {
 }
 
 function FromClause(relation: Relation): Sql {
-  return sql`FROM ${FromItem(relation.from, relation.alias)}`;
+  const { from, alias, readThrough, locked, dialect } = relation;
+  const item = FromItem(from, alias);
+  const { hint } = dialect.sql.rows.lock;
+  const index = readThrough ? throughIndex(sql` ${readThrough}`, sql``) : sql``;
+  const lock = locked && hint ? sql` ${hint}` : sql``;
+  return sql`FROM ${item}${index}${lock}`;
 }
 
-const JOIN_KEYWORDS = { JOIN: sql`JOIN`, "LEFT JOIN": sql`LEFT JOIN` };
+const JOIN_KEYWORDS = {
+  JOIN: sql`JOIN`,
+  "LEFT JOIN": sql`LEFT JOIN`,
+  "CROSS JOIN": sql`CROSS JOIN`,
+};
 
 /** The joins every engine spells alike; a lookup's lateral is the dialect's to spell. */
 export type JoinKind = keyof typeof JOIN_KEYWORDS;
@@ -102,6 +169,23 @@ export function IdentityColumns(relation: Relation): Sql[] {
   );
 }
 
+/**
+ * The columns that tell each row of a row-mode relation from every other: `_id` and then `_instance`,
+ * or the key columns of an external relation, which may have none.
+ */
+export function RowKeyOf(relation: Relation): readonly Sql[] | undefined {
+  const { external } = RequireOrigin(relation).model;
+  if (!external) {
+    const [instance, id] = IdentityColumns(relation);
+    return [id, instance];
+  }
+  if (!external.key) {
+    return undefined;
+  }
+  const id = relation.source.field(ID_COLUMN);
+  return id.native?.order ?? [id.sql];
+}
+
 function JoinClauses(relation: Relation): Sql | undefined {
   if (relation.joins.length === 0) {
     return undefined;
@@ -126,15 +210,37 @@ function GroupByClause(relation: Relation): Sql | undefined {
   )}`;
 }
 
+function Terms(orderBy: readonly OrderTerm[]): Sql {
+  const terms = orderBy.map((term) =>
+    term.descending ? sql`${term.sql} DESC` : sql`${term.sql} ASC`,
+  );
+  return join(terms, COMMA);
+}
+
+/** The relation's sort terms, each once where the engine takes none twice. */
+function SortedOnce({ orderBy, dialect }: Relation): readonly OrderTerm[] {
+  if (!dialect.sql.rows.sortsOnce) {
+    return orderBy;
+  }
+  const seen = new Set<string>();
+  return orderBy.filter(({ sql: term }) => {
+    const text = Identity(term);
+    const isFirst = !seen.has(text);
+    seen.add(text);
+    return isFirst;
+  });
+}
+
 /** The relation's sort terms as an `ORDER BY` lists them, or nothing for an unordered relation. */
 export function OrderTerms(relation: Relation): Sql | undefined {
   if (relation.orderBy.length === 0) {
     return undefined;
   }
-  const terms = relation.orderBy.map((term) =>
-    term.descending ? sql`${term.sql} DESC` : sql`${term.sql} ASC`,
-  );
-  return join(terms, COMMA);
+  const sorted = SortedOnce(relation);
+  const all = Terms(sorted);
+  return relation.readThrough
+    ? throughIndex(Terms(sorted.filter((term) => !term.breaksTie)), all)
+    : all;
 }
 
 function OrderByClause(relation: Relation): Sql | undefined {
@@ -152,7 +258,8 @@ function OrderByClause(relation: Relation): Sql | undefined {
 export function AbsorbOrder(relation: Relation): void {
   const terms = OrderTerms(relation);
   assert(
-    terms === undefined || Bind(terms).args.length === 0,
+    terms === undefined ||
+      Bind(terms, relation.dialect.spelling).args.length === 0,
     "An order term must carry no bound value, since absorbing an aggregate discards it",
   );
   relation.orderBy = [];
@@ -163,11 +270,12 @@ function HavingClause(relation: Relation): Sql | undefined {
   return having.length === 0 ? undefined : sql`HAVING ${join(having, AND)}`;
 }
 
-/** The row count that makes a relation answer at most one row, which `nth` and a lookup take. */
-export const SINGLE_ROW = 1;
-
 function LimitClause(relation: Relation): Sql | undefined {
-  return relation.dialect.sql.rows.limit(relation.limit, relation.offset);
+  const { tail } = BoundsOf(relation);
+  return (
+    tail ??
+    (relation.fenced ? relation.dialect.sql.rows.fence?.clause : undefined)
+  );
 }
 
 /** The clauses that choose the rows, between the select list and their order. */
@@ -180,7 +288,7 @@ const BODY: ClauseBuilder[] = [
 ];
 
 function LockClause(relation: Relation): Sql | undefined {
-  return relation.locked ? sql`FOR UPDATE` : undefined;
+  return relation.locked ? relation.dialect.sql.rows.lock.clause : undefined;
 }
 
 /** Every clause after the select list. */
@@ -195,8 +303,92 @@ function RenderClauses(relation: Relation, builders: ClauseBuilder[]): Sql {
   return join(clauses, sql` `);
 }
 
+/** Whether an index looks a row up by a column, within its instance. */
+export function IsLookupColumn(
+  { alias, table }: Relation,
+  column: Sql,
+): boolean {
+  const text = Identity(column);
+  return (
+    table !== undefined &&
+    InstanceLookupColumns(table.plan).some(
+      (name) => Identity(QualifiedColumn(alias, name)) === text,
+    )
+  );
+}
+
 export function Render(relation: Relation): Sql {
   return RenderClauses(relation, CLAUSES);
+}
+
+/** The statement that reads a relation, with what its compilation asked the whole of it to end with. */
+export function RenderStatement(
+  relation: Relation,
+  { ending }: DecodingContext,
+): Sql {
+  const read = Render(relation);
+  return ending ? sql`${read} ${ending}` : read;
+}
+
+/** The relation's rows, each answered as `columns` rather than as the relation's own output. */
+export function RenderColumns(
+  relation: Relation,
+  columns: readonly Sql[],
+): Sql {
+  return sql`${Select(relation, join(columns, COMMA))} ${RenderClauses(relation, TAIL)}`;
+}
+
+/** Whether something already bounds the rows a relation answers. */
+export function IsBounded({ limit, offset }: Relation): boolean {
+  return limit !== undefined || offset !== undefined;
+}
+
+/**
+ * The relation as a derived table selects it, where one of the values it `selected` is computed,
+ * since a statement the table is merged into computes a value once per place that reads it.
+ *
+ * It answers no row past the last its reader reads, and that bound keeps it unmerged. Without one it
+ * is fenced. An engine that stores a fenced table computes every row before the first is read, so
+ * there only a subselect is worth it, and only where the query answers every row. Over a table that
+ * is unmerged already MariaDB finds no outer column in a subselect it merges, so there it always is.
+ */
+export function Fenced(
+  relation: Relation,
+  selected: readonly Compiled[],
+  read?: RowsRead,
+): Relation {
+  const computed = selected.filter((value) => !IsQualifiedName(value.sql));
+  if (IsBounded(relation) || computed.length === 0) {
+    return relation;
+  }
+  if (read?.limit !== undefined) {
+    const last = Math.min(read.offset + read.limit, Number.MAX_SAFE_INTEGER);
+    return { ...relation, limit: last };
+  }
+  const { fence } = relation.dialect.sql.rows;
+  const isWorthIt =
+    fence?.streams ||
+    ((read?.answered || relation.overUnmerged) &&
+      computed.some((value) => HoldsSubselect(value.sql)));
+  return fence && isWorthIt ? { ...relation, fenced: true } : relation;
+}
+
+/**
+ * The relation as a derived table selects it, on an engine that computes the value it yields again
+ * at each place that reads the column. A grouped row's value stays, since its aggregates belong to
+ * the select that groups.
+ */
+export function ComputedOnce(relation: Relation): Relation {
+  const { computedOnce } = relation.dialect.sql.rows;
+  const { projection, aggregated } = relation;
+  if (!computedOnce || !projection || aggregated) {
+    return relation;
+  }
+  const { sql: value, type } = projection;
+  return {
+    ...relation,
+    projection: { sql: computedOnce(value, type), type },
+  };
 }
 
 /**
@@ -209,7 +401,17 @@ export function Render(relation: Relation): Sql {
  * list holds the stored columns only. `single` and `absent` carry through; `aggregated` does not.
  */
 export function Nested(relation: Relation, context: DecodingContext): Relation {
-  return Wrapped(relation, sql`(${Render(relation)})`, context);
+  return NestedBeside(relation, [], "", context).relation;
+}
+
+/** The row key a value of the relation's rows would lose, empty where it yields rows or they have none. */
+export function KeyBeside(relation: Relation): readonly Sql[] {
+  const { projection, distinct, aggregated, table, rowKey } = relation;
+  if (!projection || !rowKey || distinct || aggregated) {
+    return [];
+  }
+  const [id, ...rest] = rowKey;
+  return table ? [relation.dialect.sql.rows.tieKey(id), ...rest] : rowKey;
 }
 
 /** A fresh relation over a subselect of `relation`, addressing its output as {@link Nested} does. */
@@ -231,6 +433,9 @@ function Wrapped(
       );
   wrapped.single = relation.single;
   wrapped.absent = relation.absent;
+  wrapped.overUnmerged = IsUnmerged(relation) || undefined;
+  wrapped.rowKey =
+    relation.rowKey && !projection ? RowKeyOf(wrapped) : undefined;
   return wrapped;
 }
 
@@ -281,7 +486,8 @@ export interface RowsBeside {
 
 /**
  * Wraps the relation as {@link Nested} does, with each of `terms` selected beside the row under a
- * free name starting with `base`, and answers the columns of the fresh relation that hold them.
+ * free name starting with `base`, and answers the columns of the fresh relation that hold them. The
+ * row key a value would lose is selected beside it as well.
  */
 export function NestedBeside(
   relation: Relation,
@@ -289,19 +495,29 @@ export function NestedBeside(
   base: string,
   context: DecodingContext,
 ): RowsBeside {
-  const names = terms.map((_, index) =>
-    FreeColumn(relation, `${base}${index}`),
+  const beside = [
+    ...terms.map((term, index) => ({ term, name: `${base}${index}` })),
+    ...KeyBeside(relation).map((term, index) => ({
+      term,
+      name: `_key${index}`,
+    })),
+  ].map(({ term, name }) => ({ term, name: FreeColumn(relation, name) }));
+  const selected = beside.map(
+    ({ term, name }) => sql`${term} AS ${ident(name)}`,
   );
-  const selected = terms.map(
-    (term, index) => sql`${term} AS ${ident(names[index])}`,
+  const select = join(
+    [SelectClause(ComputedOnce(relation)), ...selected],
+    COMMA,
   );
-  const select = sql`${SelectClause(relation)}, ${join(selected, COMMA)}`;
   const rest = RenderClauses(relation, TAIL);
   const wrapped = Wrapped(relation, sql`(${select} ${rest})`, context);
-  return {
-    relation: wrapped,
-    columns: names.map((name) => QualifiedColumn(wrapped.alias, name)),
-  };
+  const columns = beside.map(({ name }) =>
+    QualifiedColumn(wrapped.alias, name),
+  );
+  if (columns.length > terms.length) {
+    wrapped.rowKey = columns.slice(terms.length);
+  }
+  return { relation: wrapped, columns: columns.slice(0, terms.length) };
 }
 
 /** A relation whose rows are numbered in the order they had, and the column holding the number. */
@@ -322,9 +538,9 @@ export function Numbered(
   context: DecodingContext,
 ): NumberedRows {
   const column = FreeColumn(relation);
-  const terms = OrderTerms(relation);
+  const terms = OrderTerms(relation) ?? relation.dialect.sql.rows.anyOrder;
   const order = terms === undefined ? sql`` : sql`ORDER BY ${terms}`;
-  const select = sql`${SelectClause(relation)}, ROW_NUMBER() OVER (${order}) AS ${ident(column)}`;
+  const select = sql`${SelectClause(ComputedOnce(relation))}, ROW_NUMBER() OVER (${order}) AS ${ident(column)}`;
   const body = RenderClauses(relation, [...BODY, LockClause]);
   const numbered = Wrapped(relation, sql`(${select} ${body})`, context);
   const rowNumber = QualifiedColumn(numbered.alias, column);
@@ -363,6 +579,21 @@ const FLAG_PREDICATES: Record<RelationFlag, RelationPredicate> = {
   ordered: (relation) => relation.orderBy.length > 0,
   aggregated: (relation) => relation.aggregated,
 };
+
+const UNMERGED: readonly RelationFlag[] = [
+  "limit",
+  "offset",
+  "distinct",
+  "aggregated",
+];
+
+function IsUnmerged(relation: Relation): boolean {
+  return (
+    relation.fenced === true ||
+    relation.overUnmerged === true ||
+    HasFlag(relation, UNMERGED)
+  );
+}
 
 /** Whether any of the flags is set on the relation. */
 export function HasFlag(

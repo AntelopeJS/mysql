@@ -4,14 +4,21 @@ import { setTimeout as delay } from "node:timers/promises";
 import { type Sql, sql } from "../statement";
 import { Read } from "../connection";
 import { Logger } from "../logger";
-import { OpenRowStream } from "../implementations/database/row-stream";
+import { OpenStream } from "../implementations/database/cursors";
+import { OnSqlServer } from "./native-sql";
 
 /** Long enough for the driver to answer whatever the closed statement left in flight. */
 const SETTLE_MS = 300;
 
-const STATEMENTS: ReadonlyArray<readonly [string, Sql]> = [
-  ["reads only columns", sql`SELECT 1 AS one`],
-  ["calls a JSON function", sql`SELECT JSON_ARRAY(1) AS j`],
+const STATEMENTS: ReadonlyArray<readonly [string, () => Sql]> = [
+  ["reads only columns", () => sql`SELECT 1 AS one`],
+  [
+    "calls a JSON function",
+    () =>
+      OnSqlServer()
+        ? sql`SELECT JSON_QUERY('[1]') AS j`
+        : sql`SELECT JSON_ARRAY(1) AS j`,
+  ],
 ];
 
 /** What `Logger.Warn` was given while `work` ran and settled. */
@@ -36,7 +43,7 @@ describe("a cursor's stream closed before its first read", function () {
   for (const [name, statement] of STATEMENTS) {
     it(`logs no failed connection where the statement ${name}`, async () => {
       const warnings = await Warned(async () => {
-        const source = await OpenRowStream(statement, 10);
+        const source = await OpenStream(statement(), 10);
         await source.close();
       });
       const [after] = await Read(sql`SELECT 1 AS one`);

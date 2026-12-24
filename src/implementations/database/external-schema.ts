@@ -9,7 +9,6 @@ import type { CatalogColumn } from "../../dialect/external";
 import { IndexFields } from "./plan";
 import { ID_COLUMN } from "./utils";
 import { type CatalogRelation, ReadRelation } from "./external-catalog";
-import { RelationName } from "./external-refusals";
 import {
   type ColumnDescriptor,
   Describe,
@@ -31,10 +30,8 @@ function PathOf(declared: DeclaredTable): string {
 }
 
 function NativeName(declared: DeclaredTable): string {
-  return RelationName({
-    schema: declared.schemaId,
-    table: declared.tableId,
-  });
+  const { spelling } = declared.dialect;
+  return `${spelling.identifier(declared.schemaId)}.${spelling.identifier(declared.tableId)}`;
 }
 
 function MissingRelation(declared: DeclaredTable): Error {
@@ -51,7 +48,7 @@ function UnreadableRelation(declared: DeclaredTable): Error {
 
 function MissingColumn(declared: DeclaredTable, field: string): Error {
   return new Error(
-    `Field '${PathOf(declared)}.${field}' reads column \`${field}\`, which ${NativeName(declared)} does not have`,
+    `Field '${PathOf(declared)}.${field}' reads column ${declared.dialect.spelling.identifier(field)}, which ${NativeName(declared)} does not have`,
   );
 }
 
@@ -172,7 +169,10 @@ async function DescribeTable(declared: DeclaredTable): Promise<TableModel> {
   const external: ExternalRelation = {
     schema: declared.schemaId,
     table: declared.tableId,
+    label: NativeName(declared),
     key: KeyFor(declared, relation, columns),
+    lookupColumns: relation.indexes.map(([leading]) => leading),
+    uniqueColumns: relation.uniqueColumns,
   };
   WarnUnservedIndexes(declared, relation);
   return { fields, external };

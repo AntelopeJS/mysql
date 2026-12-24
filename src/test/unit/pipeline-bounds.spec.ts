@@ -14,7 +14,9 @@ const PRODUCT_COUNT =
 describe("a row bound", () => {
   it("binds a constant as LIMIT and OFFSET, numbering no row", () => {
     const bound = Compile(Root().orderBy("age").slice(1, 2));
-    expect(bound.sql).to.match(/ORDER BY `t0`\.`age` ASC LIMIT \? OFFSET \?$/);
+    expect(bound.sql).to.match(
+      /ORDER BY `t0`\.`age` ASC, `t0`\.`_id` ASC, `t0`\.`_instance` ASC LIMIT \? OFFSET \?$/,
+    );
     expect(bound.sql).to.not.include("ROW_NUMBER");
     expect(bound.args).to.deep.equal(["", 2, 1]);
   });
@@ -22,7 +24,7 @@ describe("a row bound", () => {
   it("numbers the rows in their own order for a count the statement computes, and keeps the range", () => {
     const sql = Compile(Root().orderBy("age").slice(1, Other().count())).sql;
     expect(sql).to.include(
-      "ROW_NUMBER() OVER (ORDER BY `t0`.`age` ASC) AS `_row` FROM `directory__people` AS `t0`",
+      "ROW_NUMBER() OVER (ORDER BY `t0`.`age` ASC, `t0`.`_id` ASC, `t0`.`_instance` ASC) AS `_row` FROM `directory__people` AS `t0`",
     );
     expect(sql).to.match(
       /WHERE \(`t2`\.`_row` > COALESCE\(CAST\(\? AS DOUBLE\), 0\) AND \(/,
@@ -64,6 +66,20 @@ describe("a row bound", () => {
     ).to.include(
       "ROW_NUMBER() OVER () AS `_row` FROM (SELECT DISTINCT `t0`.`name` AS `value`",
     );
+  });
+
+  it("bounds the rows a projection computes by a slice after the stages that keep them", () => {
+    const aged = Root()
+      .orderBy("age")
+      .map((person) => ({ next: person.key("age").add(1) }))
+      .map((row) => ({ next: row.key("next").add(1) }));
+    const page = Compile(aged.slice(10, 5));
+    expect(page.sql).to.match(
+      /ORDER BY `t0`\.`age` ASC, `t0`\.`_id` ASC, `t0`\.`_instance` ASC LIMIT \?\) AS `t1` ORDER BY `t1`\.`_order0` ASC, `t1`\.`_order1` ASC, `t1`\.`_order2` ASC LIMIT \? OFFSET \?$/,
+    );
+    expect(page.args.slice(-3)).to.deep.equal([15, 5, 10]);
+    const chosen = aged.filter((row) => row.key("next").gt(3)).slice(10, 5);
+    expect(Compile(chosen).sql.match(/LIMIT/g)).to.have.length(1);
   });
 
   it("names the row numbers apart from a declared field that takes their name", () => {

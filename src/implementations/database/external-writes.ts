@@ -1,15 +1,13 @@
-import assert from "node:assert";
 import {
   IsQueryStage,
   type QueryStage,
   UpdatesByFunction,
 } from "@antelopejs/interface-database/common";
 
-import type { PoolConnection } from "mysql2/promise";
-
 import type { Dialect } from "../../dialect";
-import { Read, Write } from "../../connection";
-import { type Sql, ident, join, sql } from "../../statement";
+import { type HeldConnection, Read } from "../../connection";
+import type { RowMatch, TargetedRows } from "../../dialect/write-types";
+import { type Sql, join, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import { FIRST_OPERAND } from "./stage";
 import { OUTPUT_COLUMN, SetProjection } from "./relation";
@@ -28,20 +26,24 @@ import {
 } from "./external-payload";
 import {
   AliasedTable,
+  Cleared,
   type ExternalInsertRow,
   type ExternalWrite,
   ExternalOf,
   IdOfWrittenRow,
   RequireKey,
+  type ServerCheck,
   Validate,
+  VerdictColumn,
   WriteColumn,
   Written,
 } from "./external-write-shared";
 import { ExternalInsert } from "./external-insert";
-import { ExternalWriteFailure } from "./external-errors";
+import { ExternalWriteFailure, InvalidValues } from "./external-errors";
 import { Atomically, InTransaction } from "./transaction";
-import { WRITE_ALIAS, type WriteTarget } from "./writes-shared";
+import { Assignment, WRITE_ALIAS, type WriteTarget } from "./writes-shared";
 import { ClassifyMember, type DocumentView, StageOperand } from "./member";
+import { Assert } from "./guards";
 
 const SOURCE_ALIAS = "src";
 const AND = sql` AND `;
@@ -62,14 +64,20 @@ function AsRead(dialect: Dialect, value: Sql, descriptor: ColumnDescriptor) {
  * One guarded assignment: the column keeps its stored value when the incoming value equals what a
  * read of it answers, so a whole row written back damages nothing a lossy reading could not spell.
  */
-function GuardedAssignment(assignment: ExternalAssignment): Sql {
+function GuardedAssignment(
+  dialect: Dialect,
+  assignment: ExternalAssignment,
+): Sql {
   const descriptor = assignment.descriptor;
-  const column = WriteColumn(descriptor.column);
   if (assignment.toDefault) {
-    return sql`${column} = DEFAULT`;
+    return Assignment(dialect, descriptor.column, Cleared(descriptor));
   }
   const same = SameRead(assignment);
-  return sql`${column} = (CASE WHEN ${same} THEN ${column} ELSE ${Written(descriptor, assignment.value)} END)`;
+  return Assignment(
+    dialect,
+    descriptor.column,
+    sql`(CASE WHEN ${same} THEN ${WriteColumn(descriptor.column)} ELSE ${Written(descriptor, assignment.value)} END)`,
+  );
 }
 
 /** Whether the incoming value reads as the column's stored one does, which leaves the column as it is. */
@@ -110,35 +118,23 @@ function Assertion(asserted: AssertedKey, context: DecodingContext): Sql {
   return sql`(${WriteColumn(asserted.descriptor.column)} = ${convert ? convert(value, "=") : value})`;
 }
 
-/** A wide key joined part by part off the `_id` the read projected, or by `_id` itself. */
-function JoinedKey(
+/** A wide key matched part by part off the `_id` the read projected, or by `_id` itself. */
+function MatchedKey(
   dialect: Dialect,
   key: ColumnDescriptor[],
   id: Sql,
   native: boolean,
-): Sql {
+): RowMatch[] {
   if (!native) {
-    return sql`${IdOfWrittenRow(dialect, key)} = ${id}`;
+    return [{ written: IdOfWrittenRow(dialect, key), selected: id }];
   }
   const parts = dialect.external.types.idParts(id, key.length);
-  const matches = key.map((part, position) => {
-    const value = part.conversion
+  return key.map((part, position) => ({
+    written: WriteColumn(part.column),
+    selected: part.conversion
       ? part.conversion(parts[position], "=")
-      : parts[position];
-    return sql`${WriteColumn(part.column)} = ${value}`;
-  });
-  return join(matches, AND);
-}
-
-/**
- * The rows a write changes: the read as a derived table the server materializes first, and the
- * condition that matches a row of the written table to it.
- */
-interface TargetedRows {
-  readonly hint: Sql;
-  readonly table: Sql;
-  readonly derived: Sql;
-  readonly on: Sql;
+      : parts[position],
+  }));
 }
 
 /**
@@ -146,7 +142,7 @@ interface TargetedRows {
  * column where it can, so the client's key index serves the match; a wide key is matched part by
  * part off its `_id`, and a read past a wrap that hid the columns compares `_id` itself.
  */
-function TargetedRows(
+function RowsOf(
   target: WriteTarget,
   key: ColumnDescriptor[],
   context: DecodingContext,
@@ -161,25 +157,17 @@ function TargetedRows(
   );
   const value = QualifiedColumn(SOURCE_ALIAS, OUTPUT_COLUMN);
   return {
-    hint: dialect.sql.rows.materialize(SOURCE_ALIAS),
     table: AliasedTable(ExternalOf(target)),
-    derived: sql`(${Render(projected)}) AS ${ident(SOURCE_ALIAS)}`,
+    alias: WRITE_ALIAS,
+    read: Render(projected),
+    readAlias: SOURCE_ALIAS,
     on: single
-      ? sql`${WriteColumn(key[0].column)} = ${value}`
-      : JoinedKey(dialect, key, value, native !== undefined),
+      ? [{ written: WriteColumn(key[0].column), selected: value }]
+      : MatchedKey(dialect, key, value, native !== undefined),
   };
 }
 
-/** The written table joined to the rows the read selected, as a multiple-table statement names it. */
-function Joined(rows: TargetedRows): Sql {
-  return sql`${rows.table} JOIN ${rows.derived} ON ${rows.on}`;
-}
-
-/**
- * Whether an update resets a column to a `DEFAULT` the server computes, such as
- * `CURRENT_TIMESTAMP`: a multiple-table `UPDATE` sets such a column to its type's zero instead, so
- * that update names the rows with a subquery rather than a join.
- */
+/** Whether an update resets a column to a `DEFAULT` the server computes, such as `CURRENT_TIMESTAMP`. */
 function ResetsComputedDefault(assignments: ExternalAssignment[]): boolean {
   return assignments.some(
     (assignment) =>
@@ -188,31 +176,17 @@ function ResetsComputedDefault(assignments: ExternalAssignment[]): boolean {
   );
 }
 
-/** The `UPDATE` of the targeted rows, by join where it can be and by subquery where it cannot. */
-function UpdateOf(
-  rows: TargetedRows,
-  sets: Sql,
-  conditions: Sql[],
-  computedDefault: boolean,
-): Sql {
-  if (!computedDefault) {
-    const where =
-      conditions.length === 0 ? sql`` : sql` WHERE ${join(conditions, AND)}`;
-    return sql`UPDATE ${rows.hint} ${Joined(rows)} SET ${sets}${where}`;
-  }
-  const targeted = sql`EXISTS (SELECT 1 FROM ${rows.derived} WHERE ${rows.on})`;
-  return sql`UPDATE ${rows.hint} ${rows.table} SET ${sets} WHERE ${join([targeted, ...conditions], AND)}`;
-}
-
 function DocumentOf(stage: QueryStage): DocumentView {
-  assert(
+  Assert(
     !(IsQueryStage(stage, "update") && UpdatesByFunction(stage)),
-    `The '${stage.stage}' stage on an external relation takes a document, received a function; an expression mapper is not supported on external relations in this version`,
+    () =>
+      `The '${stage.stage}' stage on an external relation takes a document, received a function; an expression mapper is not supported on external relations in this version`,
   );
   const { document, kind } = ClassifyMember(StageOperand(stage, FIRST_OPERAND));
-  assert(
+  Assert(
     document,
-    `The '${stage.stage}' stage on an external relation takes a document, received ${kind}; an expression mapper is not supported on external relations in this version`,
+    () =>
+      `The '${stage.stage}' stage on an external relation takes a document, received ${kind}; an expression mapper is not supported on external relations in this version`,
   );
   return document;
 }
@@ -222,27 +196,32 @@ function ChangeStatement(
   key: ColumnDescriptor[],
   payload: ExternalPayload,
   context: DecodingContext,
+  check: ServerCheck | undefined,
 ): ExternalWrite {
   const assignments = payload.assignments;
   if (assignments.length === 0) {
     return { kind: "count" };
   }
-  const conditions = [
+  const { dialect } = context;
+  const where = [
     ...[...payload.asserted.values()].map((asserted) =>
       Assertion(asserted, context),
     ),
     ...payload.keyFields.map((claim) => KeyFieldAssertion(claim, context)),
     ...Changed(assignments.filter((assignment) => !assignment.toDefault)),
   ];
-  const sets = join(assignments.map(GuardedAssignment), COMMA);
+  const set = join(
+    assignments.map((assignment) => GuardedAssignment(dialect, assignment)),
+    COMMA,
+  );
   return {
     kind: "count",
-    statement: UpdateOf(
-      TargetedRows(target, key, context),
-      sets,
-      conditions,
-      ResetsComputedDefault(assignments),
-    ),
+    statement: dialect.sql.writes.update(RowsOf(target, key, context), {
+      set,
+      where,
+      computedDefault: ResetsComputedDefault(assignments),
+    }),
+    check,
   };
 }
 
@@ -255,16 +234,16 @@ function ChangeWrite(mode: ExternalWriteMode): ExternalWriteCompiler {
       context,
       mode,
     );
-    Validate(ExternalOf(target), payload, mode);
-    return ChangeStatement(target, key, payload, context);
+    const check = Validate(ExternalOf(target), [payload], mode, context);
+    return ChangeStatement(target, key, payload, context, check);
   };
 }
 
 const ExternalDelete: ExternalWriteCompiler = (target, _stage, context) => {
-  const rows = TargetedRows(target, RequireKey(target), context);
+  const rows = RowsOf(target, RequireKey(target), context);
   return {
     kind: "count",
-    statement: sql`DELETE ${rows.hint} ${ident(WRITE_ALIAS)} FROM ${Joined(rows)}`,
+    statement: context.dialect.sql.writes.remove(rows),
   };
 };
 
@@ -283,37 +262,62 @@ export function CompileExternalWrite(
   context: DecodingContext,
 ): ExternalWrite {
   const compile = EXTERNAL_WRITES.get(stage.stage);
-  assert(compile, `Unsupported write stage '${stage.stage}'`);
+  Assert(compile, () => `Unsupported write stage '${stage.stage}'`);
   return compile(target, stage, context);
 }
 
 /** One document of an insert, or of an upsert that found its row; answers the row's `_id`. */
 async function InsertOne(
   row: ExternalInsertRow,
-  connection: PoolConnection,
+  connection: HeldConnection,
 ): Promise<string> {
   const upsert = row.upsert;
   const found =
-    upsert !== undefined && (await Read(upsert.lock, connection)).length > 0;
+    upsert !== undefined && (await connection.read(upsert.lock)).length > 0;
   if (!found && row.returning) {
-    const [inserted] = await Read(row.returning, connection);
+    const [inserted] = await connection.read(row.returning);
     return String(inserted?.get(ID_COLUMN));
   }
   if (!found) {
-    await Write(row.insert, connection);
+    await connection.write(row.insert);
   } else if (upsert.update) {
-    await Write(upsert.update, connection);
+    await connection.write(upsert.update);
   }
-  const [written] = await Read(row.readId, connection);
+  const [written] = await connection.read(row.readId);
   return String(written?.get(ID_COLUMN));
 }
 
+/** Refuses the write, naming every constant the server says its column cannot hold. */
+async function AssertHeld({ statement, refusals }: ServerCheck): Promise<void> {
+  const [verdicts] = await Read(statement);
+  const refused = refusals.filter(
+    (_, position) => Number(verdicts?.get(VerdictColumn(position))) !== 1,
+  );
+  if (refused.length > 0) {
+    throw InvalidValues(refused);
+  }
+}
+
 async function Execute(write: ExternalWrite): Promise<string[] | number> {
+  if (write.check) {
+    await AssertHeld(write.check);
+  }
   if (write.kind === "count") {
     const { statement } = write;
     return statement
-      ? Atomically((connection) => Write(statement, connection))
+      ? Atomically((connection) => connection.write(statement))
       : 0;
+  }
+  if (write.kind === "ids") {
+    return Atomically(async (connection) => {
+      const ids: string[] = [];
+      for (const statement of write.statements) {
+        for (const row of await connection.read(statement)) {
+          ids.push(String(row.get(ID_COLUMN)));
+        }
+      }
+      return ids;
+    });
   }
   if (write.rows.length === 0) {
     return [];
@@ -345,7 +349,12 @@ export async function RunExternalWrite(
     return await Execute(write);
   } catch (err) {
     throw err instanceof Error
-      ? ExternalWriteFailure(context.dialect, err, ExternalOf(target))
+      ? ExternalWriteFailure(
+          context.dialect,
+          err,
+          ExternalOf(target),
+          stage.stage === "delete",
+        )
       : err;
   }
 }

@@ -1,11 +1,12 @@
 import { expect } from "chai";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { ident, sql } from "../statement";
-import { AcquireConnection, GetSchemaPrefix, Read } from "../connection";
-import { TableName } from "../implementations/database/identifier";
-import { SessionOf } from "../implementations/database/locks";
+import { type Sql, sql } from "../statement";
+import { AcquireConnection, Read, type Row } from "../connection";
+import { IsString } from "../implementations/database/guards";
 import { Schemas } from "../implementations/database/schema";
+import { PerFamily } from "./native-sql";
+import { StoredTable } from "./tables";
 
 const SCHEMA_ID = "backfill_types";
 
@@ -25,40 +26,61 @@ const DECLARED: SchemaDefinition = {
   },
 };
 
-const TABLE = ident(TableName("", SCHEMA_ID, "items"));
-
 /**
  * `typed` holds a value of each declared type; `mistyped` holds values none of the columns can take;
  * `nulls` holds JSON null under every key; `impossible` holds a date-shaped string naming no day.
  */
 const ROWS = sql`('typed', '', '{"s": "x", "n": 1.5, "b": true, "d": "2024-01-02T03:04:05.678Z", "o": {"k": 1}, "l": ["a"], "keep": 1}'),
-  ('mistyped', '', '{"s": 5, "n": "7", "b": "true", "d": "yesterday", "keep": 2}'),
+  ('mistyped', '', '{"s": 5, "n": "7", "b": "true", "d": "someday", "keep": 2}'),
   ('nulls', '', '{"s": null, "n": null, "b": null, "d": null, "o": null, "l": null}'),
   ('impossible', '', '{"d": "2024-02-30T00:00:00.000Z"}')`;
 
-const EMPTY_COLUMNS = ["null", "null", "null", "null", "null", "null"];
+const EMPTY = {
+  columns: ["null", "null", "null", "null"],
+  documents: [null, null],
+};
+
+/** The day of `typed`, to the microsecond, as the engine formats one. */
+function FormattedDay(): Sql {
+  return PerFamily({
+    mysql: sql`DATE_FORMAT(d, '%Y-%m-%dT%H:%i:%s.%f')`,
+    postgres: sql`to_char(d, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
+    sqlite: sql`strftime('%Y-%m-%dT%H:%M:%f000', d / 1000.0, 'unixepoch')`,
+    sqlserver: sql`CONVERT(nvarchar(30), CAST(d AS datetime2(6)), 126)`,
+  });
+}
 
 /**
- * The declared columns as text, and `_extra` as the server prints it: MySQL prints a document's keys
- * by length and then name, MariaDB in the order they were written, so a test reads it parsed.
+ * The scalar columns as text, and the JSON ones and `_extra` parsed: MySQL prints a document's keys
+ * by length and then name, the other engines in the order they were written, and SQLite with no
+ * space between them.
  */
 interface Stored {
   readonly columns: readonly string[];
-  readonly extra: string;
+  readonly documents: readonly unknown[];
+  readonly extra: unknown;
+}
+
+/** Reads the JSON columns of a row, which the client library may have parsed already. */
+function JsonOf(row: Row) {
+  return (column: string) => {
+    const cell = row.get(column);
+    const parsed: unknown = IsString(cell) ? JSON.parse(cell) : cell;
+    return parsed;
+  };
 }
 
 async function Stored(): Promise<Map<string, Stored>> {
   const rows = await Read(
-    sql`SELECT _id, s, n, b, DATE_FORMAT(d, '%Y-%m-%dT%H:%i:%s.%f') AS d, o, l, _extra FROM ${TABLE} ORDER BY _id`,
+    sql`SELECT _id, s, n, b, ${FormattedDay()} AS d, o, l, _extra FROM ${StoredTable(SCHEMA_ID)} ORDER BY _id`,
   );
   return new Map(
     rows.map((row) => [
       String(row.get("_id")),
       {
-        columns: ["s", "n", "b", "d", "o", "l"].map((column) =>
-          String(row.get(column)),
-        ),
-        extra: String(row.get("_extra")),
+        columns: ["s", "n", "b", "d"].map((column) => String(row.get(column))),
+        documents: ["o", "l"].map(JsonOf(row)),
+        extra: JsonOf(row)("_extra"),
       },
     ]),
   );
@@ -71,12 +93,12 @@ describe("a field declared over values already in _extra", function () {
   before(async () => {
     const connection = await AcquireConnection();
     try {
-      const session = SessionOf(connection);
-      await session.apply(sql`DROP TABLE IF EXISTS ${TABLE}`);
-      expect(GetSchemaPrefix()).to.equal("");
+      await connection.apply(
+        sql`DROP TABLE IF EXISTS ${StoredTable(SCHEMA_ID)}`,
+      );
       await Schemas.register(SCHEMA_ID, UNDECLARED);
-      await session.apply(
-        sql`INSERT INTO ${TABLE} (_id, _instance, _extra) VALUES ${ROWS}`,
+      await connection.apply(
+        sql`INSERT INTO ${StoredTable(SCHEMA_ID)} (_id, _instance, _extra) VALUES ${ROWS}`,
       );
     } finally {
       connection.release();
@@ -91,47 +113,30 @@ describe("a field declared over values already in _extra", function () {
 
   it("moves a value of each declared type into its column and out of _extra", () => {
     expect(stored.get("typed")).to.deep.equal({
-      columns: [
-        "x",
-        "1.5",
-        "1",
-        "2024-01-02T03:04:05.678000",
-        '{"k": 1}',
-        '["a"]',
-      ],
-      extra: '{"keep": 1}',
+      columns: ["x", "1.5", "1", "2024-01-02T03:04:05.678000"],
+      documents: [{ k: 1 }, ["a"]],
+      extra: { keep: 1 },
     });
   });
 
   it("leaves a value its column cannot hold in _extra, and the column empty", () => {
-    const mistyped = stored.get("mistyped");
-    expect(mistyped?.columns).to.deep.equal(EMPTY_COLUMNS);
-    expect(JSON.parse(mistyped?.extra ?? "null")).to.deep.equal({
-      b: "true",
-      d: "yesterday",
-      n: "7",
-      s: 5,
-      keep: 2,
+    expect(stored.get("mistyped")).to.deep.equal({
+      ...EMPTY,
+      extra: { b: "true", d: "someday", n: "7", s: 5, keep: 2 },
     });
   });
 
   it("leaves an explicit null in _extra, where it still reads as null", () => {
-    const nulls = stored.get("nulls");
-    expect(nulls?.columns).to.deep.equal(EMPTY_COLUMNS);
-    expect(JSON.parse(nulls?.extra ?? "[]")).to.deep.equal({
-      b: null,
-      d: null,
-      l: null,
-      n: null,
-      o: null,
-      s: null,
+    expect(stored.get("nulls")).to.deep.equal({
+      ...EMPTY,
+      extra: { b: null, d: null, l: null, n: null, o: null, s: null },
     });
   });
 
   it("leaves a date-shaped string that names no day in _extra", () => {
     expect(stored.get("impossible")).to.deep.equal({
-      columns: ["null", "null", "null", "null", "null", "null"],
-      extra: '{"d": "2024-02-30T00:00:00.000Z"}',
+      ...EMPTY,
+      extra: { d: "2024-02-30T00:00:00.000Z" },
     });
   });
 });

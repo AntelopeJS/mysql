@@ -1,15 +1,15 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { Dialect } from "../../dialect";
-import { type Sql, join, sql } from "../../statement";
+import { Settled, type Sql, ident, join, sql } from "../../statement";
 import { SplitWrite } from "./writes";
 import { AsJson } from "./readings";
-import { CHANGE_LOG } from "./registry";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
-import { QualifiedColumn } from "./sql";
+import { QualifiedColumn, Truth } from "./sql";
 import { CompileExpression } from "./expression";
-import { BOOL, OPAQUE, type SqlType } from "./types";
+import { CellDecoder, type Decode } from "./result";
+import { BOOL, JsonOf, OPAQUE } from "./types";
 import { ApplyStages, CompileRelation, IsPipelineStage } from "./pipeline";
 import {
   CurrentValue,
@@ -18,6 +18,7 @@ import {
   type TableOrigin,
 } from "./relation";
 import { Render } from "./render";
+import { NEW_IMAGE_COLUMN, OLD_IMAGE_COLUMN } from "./utils";
 
 /** The alias the poll reads a log row at, which both sides read its images through. */
 export const EVENT_ALIAS = "ev";
@@ -30,8 +31,6 @@ const SIDE_ALIAS = "s";
 
 const DOC_KEY = "doc";
 const MATCHED_KEY = "matched";
-
-const MATCHES_EVERYTHING = sql`TRUE`;
 
 /** Whether a stage decides which rows pass, or what a passing row delivers. */
 type FeedStageRole = "selects" | "projects";
@@ -54,15 +53,22 @@ const FEED_STAGES: ReadonlyMap<string, FeedStageRole> = new Map([
 ]);
 
 /**
- * What the stages compile to, one statement per side of an event. Each answers one row whose one
- * column is `{doc, matched}`: what the side projects, and whether it passed the stages' predicates.
- * `matches` answers `matched` alone, without building the document.
+ * What the stages compile to: one JSON column per side of an event, `{doc, matched}`, which holds what
+ * the side projects and whether it passed the stages' predicates. Each poll repeats both, so they are
+ * settled.
  */
 export interface FeedPlan {
   readonly old: Sql;
   readonly new: Sql;
-  readonly matches: { readonly old: Sql; readonly new: Sql };
-  readonly type: SqlType;
+  /** Decodes a side, with the instants its document declares revived. */
+  readonly decode: Decode;
+}
+
+const EVENT = ident(EVENT_ALIAS);
+
+/** One side's value, read only where the log row holds that image: an insert has no old row. */
+function WhereLogged(image: string, statement: Sql): Sql {
+  return sql`CASE WHEN ${EVENT}.${ident(image)} IS NOT NULL THEN (${statement}) END`;
 }
 
 function IsKnownStage(stage: QueryStage): boolean {
@@ -93,21 +99,33 @@ function Accepted(stages: QueryStage[]): QueryStage[] {
   return stages;
 }
 
-/** The admission test for one side: every predicate the stages absorbed, or nothing to test. */
-function Matches(where: readonly Sql[]): Sql {
-  return where.length > 0 ? join(where, sql` AND `) : MATCHES_EVERYTHING;
+/** One side's predicates as a SQL boolean: every one the stages absorbed, or nothing to test. */
+function Matches({ dialect, where }: Relation): Sql {
+  return where.length > 0
+    ? join(where, sql` AND `)
+    : dialect.sql.scalar.logic.always;
+}
+
+/** A side's match test as a value, false where the side has no row. */
+function MatchedOrNot(dialect: Dialect, matched: Sql): Sql {
+  const { logic } = dialect.sql.scalar;
+  return sql`COALESCE(${matched}, ${logic.truth(logic.never)})`;
 }
 
 /**
  * One side's select list: the document `projected` delivers beside whether `matched` passed, as
  * the text of one JSON object, so a document nested to the engine's depth limit is still delivered.
  * `matched` is its own statement, since a stage that wraps the filtered side keeps its predicates
- * inside the wrap and answers no row, rather than a false one, for a side that fails them.
+ * inside the wrap and answers no row, rather than a false one, for a side that fails them. Without
+ * it, every side passes.
  */
-function Side(projected: Relation, matched: Sql): Relation {
-  const { json } = projected.dialect.sql;
+function Side(projected: Relation, matched: Sql | undefined): Relation {
+  const { json, scalar } = projected.dialect.sql;
   const document = AsJson(projected.dialect, CurrentValue(projected));
-  const passed = json.of(sql`COALESCE((${matched}), FALSE)`, "bool");
+  const test = matched
+    ? MatchedOrNot(projected.dialect, sql`(${matched})`)
+    : scalar.logic.truth(scalar.logic.always);
+  const passed = json.of(test, "bool");
   return {
     ...projected,
     projection: {
@@ -125,13 +143,13 @@ function Match(folded: Relation): Relation {
   return {
     ...folded,
     where: [],
-    projection: { sql: Matches(folded.where), type: BOOL },
+    projection: Truth(folded.dialect, Matches(folded)),
   };
 }
 
-/** The stages that build what a side delivers, which no predicate changes. */
-function Projecting(stages: QueryStage[]): QueryStage[] {
-  return stages.filter((stage) => FEED_STAGES.get(stage.stage) === "projects");
+/** The stages of one role: those that select, or those that build what a side delivers, which no predicate changes. */
+function InRole(stages: QueryStage[], role: FeedStageRole): QueryStage[] {
+  return stages.filter((stage) => FEED_STAGES.get(stage.stage) === role);
 }
 
 /**
@@ -174,6 +192,11 @@ function CompileSide(
  * where one of them no longer matches, which is what lets a consumer see what a row looked like
  * before it left the filter. So each document is compiled from the projecting stages alone, over
  * a relation that keeps its one row whatever a later stage wraps.
+ *
+ * A side is answered only for an event either side of which passed the stages: an engine builds a
+ * side's document whenever it is read, and one that refuses a document nested too deep would fail the
+ * poll over an event the feed never delivers. Where no stage selects, every event is delivered and
+ * the poll holds no test, since the engine parses and plans the statement again for each poll.
  */
 export function CompileFeed(
   stages: QueryStage[],
@@ -189,20 +212,38 @@ export function CompileFeed(
     dialect,
   );
   const accepted = Accepted(stages);
-  const projecting = Projecting(accepted);
-  const [before, after] = [CHANGE_LOG.oldImage, CHANGE_LOG.newImage].map(
-    (image) => {
-      const matched = Render(
-        Match(CompileSide(accepted, origin, context, image)),
-      );
-      const projected = CompileSide(projecting, origin, context, image);
-      return { matched, projected };
-    },
-  );
+  const projecting = InRole(accepted, "projects");
+  const selects = InRole(accepted, "selects").length > 0;
+  const [before, after] = [OLD_IMAGE_COLUMN, NEW_IMAGE_COLUMN].map((image) => {
+    const matched = selects
+      ? Render(Match(CompileSide(accepted, origin, context, image)))
+      : undefined;
+    const projected = CompileSide(projecting, origin, context, image);
+    return { matched, projected };
+  });
+  const passes = (image: string, matched: Sql) =>
+    dialect.sql.scalar.logic.holds(
+      MatchedOrNot(dialect, WhereLogged(image, matched)),
+    );
+  const admitted =
+    before.matched &&
+    after.matched &&
+    sql`(${passes(OLD_IMAGE_COLUMN, before.matched)} OR ${passes(NEW_IMAGE_COLUMN, after.matched)})`;
+  const shown = (image: string, { projected, matched }: typeof before) => {
+    const side = WhereLogged(image, Render(Side(projected, matched)));
+    return Settled(
+      admitted ? sql`CASE WHEN ${admitted} THEN ${side} END` : side,
+      dialect.spelling,
+    );
+  };
   return {
-    old: Render(Side(before.projected, before.matched)),
-    new: Render(Side(after.projected, after.matched)),
-    matches: { old: before.matched, new: after.matched },
-    type: CurrentValue(before.projected).type,
+    old: shown(OLD_IMAGE_COLUMN, before),
+    new: shown(NEW_IMAGE_COLUMN, after),
+    decode: CellDecoder(
+      JsonOf({
+        [DOC_KEY]: CurrentValue(before.projected).type,
+        [MATCHED_KEY]: BOOL,
+      }),
+    ),
   };
 }

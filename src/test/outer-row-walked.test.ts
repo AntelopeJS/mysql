@@ -1,6 +1,8 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { IdChars } from "./native-sql";
+
 const SCHEMA_ID = "outer_row_walked";
 const INSTANCE = "one";
 const OWNER = "big";
@@ -29,7 +31,7 @@ const schema = new Schema<{ entries: Entry; holders: Holder }>(SCHEMA_ID, {
 });
 
 function EntryAt(n: number): Entry {
-  return { _id: String(n).padStart(ID_CHARS, "0"), owner: OWNER, n };
+  return { _id: String(n).padStart(IdChars(ID_CHARS), "0"), owner: OWNER, n };
 }
 
 async function Seed(): Promise<void> {

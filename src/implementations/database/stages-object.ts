@@ -1,16 +1,11 @@
 import { join, sql } from "../../statement";
 import type { WalkKind } from "../../dialect/sql-types";
 import { AsJson } from "./readings";
-import { Collected } from "./json";
-import { GuardJson } from "./json-guard";
-import {
-  ArrayOf,
-  BOOL,
-  MergeKeyTypes,
-  OPAQUE,
-  type SqlType,
-  TEXT,
-} from "./types";
+import type { DecodingContext } from "./context";
+import { type Compiled, type LaidMembers, Truth } from "./sql";
+import { Collecting } from "./json";
+import { Expected, GuardedList } from "./json-guard";
+import { MergeKeyTypes, OPAQUE, type SqlType, TEXT } from "./types";
 import {
   BuildStages,
   FIRST_OPERAND,
@@ -27,9 +22,42 @@ interface ObjectWalk {
   elem: SqlType;
 }
 
+/**
+ * The members a document literal lays over an object, beside those the object was merged from.
+ * Nothing where a query nested in the literal reads one of those, which a sort by a member of the
+ * literal would spell many times over.
+ */
+function LaidOver(
+  value: Compiled,
+  { parts }: Compiled,
+  context: DecodingContext,
+): LaidMembers | undefined {
+  if (!value.object || !parts?.names) {
+    return undefined;
+  }
+  const { over, members, values } = value.laid ?? {
+    over: value,
+    members: [],
+    values: [],
+  };
+  if (value.laid && context.readsMergedInside(over.sql)) {
+    return undefined;
+  }
+  context.readMerged(over.sql);
+  const literal = parts.names.map(
+    (name, index) => [name, parts.values[index]] as const,
+  );
+  return {
+    over,
+    members: new Map([...members, ...literal]),
+    values: [...values, ...parts.values],
+  };
+}
+
 const MergeStage = Lift((value, args, stage, context) => {
   const dialect = context.dialect;
   const other = RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND);
+  const laid = LaidOver(value, other, context);
   return {
     sql: dialect.sql.json.shallowMerge(
       AsJson(dialect, value).sql,
@@ -37,6 +65,8 @@ const MergeStage = Lift((value, args, stage, context) => {
       context.nextAlias(),
     ),
     type: MergeKeyTypes(value.type, other.type),
+    laid,
+    object: laid && true,
   };
 });
 
@@ -48,17 +78,14 @@ const WALKS = {
 function WalkStage(walked: ObjectWalk): StageHandler {
   return LiftRaw((value, _stage, context) => {
     const dialect = context.dialect;
-    const json = AsJson(dialect, value);
+    const object = Expected(dialect, value, "object");
     const walk = dialect.sql.json.walk(
       walked.kind,
-      json.sql,
+      object.sql,
       context.nextAlias(),
     );
-    const collected = Collected(dialect, walk.ordinal, walk.value);
-    return {
-      sql: GuardJson(dialect, json, "object", walk.aggregate(collected)),
-      type: ArrayOf(walked.elem),
-    };
+    const collected = walk.aggregate(walk.value, Collecting(dialect, walk));
+    return GuardedList(object, collected, walked.elem);
   });
 }
 
@@ -67,13 +94,12 @@ const HasStage = LiftRaw((value, stage, context) => {
   const json = dialect.sql.json;
   const document = AsJson(dialect, value).sql;
   const present = FieldNames(stage).map((key) => json.hasKey(document, key));
-  return {
-    sql:
-      present.length === 0
-        ? json.is(document, ["object"])
-        : sql`(${join(present, sql` AND `)})`,
-    type: BOOL,
-  };
+  return Truth(
+    dialect,
+    present.length === 0
+      ? json.is(document, ["object"])
+      : sql`(${join(present, sql` AND `)})`,
+  );
 });
 
 /**

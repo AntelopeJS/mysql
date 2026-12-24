@@ -26,8 +26,9 @@ const COPIED = [
     file: "src/implementations/database/feeds.ts",
     copy: "the feed's open in server.ts",
     text: `
-      await Sequence(session, dialect, "wait");
-      return ReadFrontier(session, dialect);
+        await Sequence(session, capture.numbering, "wait");
+      }
+      return capture.position(StateOf(await session.read(capture.opening)));
     }),
   read: Read,`,
   },
@@ -35,9 +36,9 @@ const COPIED = [
     file: "src/implementations/database/change-loop.ts",
     copy: "the tick in check.ts",
     text: `
-  let frontier = await ReadFrontier(session, dialect);
+  let frontier = await ReadFrontier(session, numbering);
   if (frontier.pending) {
-    await Sequence(session, dialect, "skip");`,
+    await Sequence(session, numbering, "skip");`,
   },
 ];
 for (const { file, copy, text } of COPIED) {
