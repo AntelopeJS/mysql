@@ -111,6 +111,12 @@ export interface WriteSyntax {
   ): ComputedChange;
   update(rows: TargetedRows, change: RowChange): Sql;
   remove(rows: TargetedRows): Sql;
+  /**
+   * {@link remove} for a table the module owns, whose rows `on` names by their instance, then their
+   * `_id`. `instance` is the one they are all of, and absent under `CROSS_INSTANCE`. Set where the
+   * plan of `remove` can read rows of the table it does not delete.
+   */
+  readonly removeOwned?: (rows: TargetedRows, instance?: Sql) => Sql;
   insert(parts: InsertParts): Sql;
   /** Whether an insert can answer values of the rows it wrote. */
   readonly answersInserts: boolean;

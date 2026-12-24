@@ -44,6 +44,18 @@ function Update(rows: TargetedRows, { set, where }: RowChange): Sql {
   return sql`UPDATE ${ident(rows.alias)} SET ${set} FROM ${Joined(rows)}${narrowed}`;
 }
 
+/**
+ * Deletes by seeking each row read. The server otherwise hashes the keys against a scan of every row
+ * of the table, and reads all of it to delete a few.
+ */
+function RemoveOwned({ table, alias, on, read, readAlias }: TargetedRows): Sql {
+  const matched = join(
+    on.map(({ written, selected }) => sql`${written} = ${selected}`),
+    AND,
+  );
+  return sql`DELETE ${ident(alias)} FROM (${read}) AS ${ident(readAlias)} INNER LOOP JOIN ${table} ON ${matched}`;
+}
+
 /** The keys an insert answers, which the server puts in a table first: it answers none itself beside a trigger. */
 interface Answer {
   readonly before: Sql;
@@ -224,6 +236,7 @@ export const WRITES: WriteSyntax = {
   },
   update: Update,
   remove: (rows) => sql`DELETE ${ident(rows.alias)} FROM ${Joined(rows)}`,
+  removeOwned: RemoveOwned,
   insert: Insert,
   answersInserts: true,
   updateRows: ({ table, alias, where }, set) =>
