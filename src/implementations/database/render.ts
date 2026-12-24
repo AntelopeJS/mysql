@@ -404,7 +404,8 @@ export function Nested(relation: Relation, context: DecodingContext): Relation {
   return NestedBeside(relation, [], "", context).relation;
 }
 
-function KeyBeside(relation: Relation): readonly Sql[] {
+/** The row key a value of the relation's rows would lose, empty where it yields rows or they have none. */
+export function KeyBeside(relation: Relation): readonly Sql[] {
   const { projection, distinct, aggregated, table, rowKey } = relation;
   if (!projection || !rowKey || distinct || aggregated) {
     return [];
