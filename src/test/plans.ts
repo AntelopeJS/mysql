@@ -1,6 +1,7 @@
-import { type Sql, sql } from "../statement";
+import { type Sql, lit, sql } from "../statement";
 import { AcquireConnection, type HeldConnection, Read } from "../connection";
 import { IsDocument, IsString } from "../implementations/database/guards";
+import { OpenElsewhere } from "./elsewhere";
 import { NativeSql, OnPostgres, OnSqlite, OnSqlServer } from "./native-sql";
 import { ReadOn } from "./tables";
 
@@ -399,6 +400,26 @@ export async function RowsReadByDelete(statement: Sql): Promise<number> {
     return (await RowsReadSoFar(held)) - before;
   } finally {
     held.release();
+  }
+}
+
+/** One of MariaDB's counters of a session that holds nothing another test left, once it runs a statement. */
+export async function Counted(
+  counter: "Handler_tmp_write" | "Handler_read_key" | "Max_memory_used",
+  statement: Sql,
+): Promise<number> {
+  const elsewhere = await OpenElsewhere();
+  const held = await elsewhere.acquire();
+  try {
+    await held.apply(sql`FLUSH STATUS`);
+    await held.read(statement);
+    const [row] = await held.read(
+      sql`SHOW SESSION STATUS LIKE ${lit(counter)}`,
+    );
+    return Number(row.get("Value"));
+  } finally {
+    held.release();
+    await elsewhere.end();
   }
 }
 

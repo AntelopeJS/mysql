@@ -1,5 +1,10 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
+import type { ValueProxy } from "@antelopejs/interface-database";
+
+import { GetDialect } from "../connection";
+import { Compiled } from "./compiled";
+import { Counted } from "./plans";
 
 const INSTANCE = "one";
 
@@ -15,6 +20,24 @@ const schema = new Schema<{ rows: Doc }>("merge_map_stages", {
 const Rows = () => schema.instance(INSTANCE).table("rows");
 
 const Plucked = () => Rows().orderBy("_id").pluck("_id", "n");
+
+const Later = (row: ValueProxy<Doc>) =>
+  Rows()
+    .filter((other) => other.key("_id").gt(row.key("_id")))
+    .orderBy("_id");
+
+const WithTrueList = () =>
+  Rows().filter((row) => {
+    const listed = row.merge({
+      later: Later(row).map((other) => other.key("n")),
+    });
+    return listed
+      .merge({ untrue: listed.key("later").not() })
+      .key("untrue")
+      .eq(false);
+  });
+
+const TRUE_LIST_BYTES = 100_000_000;
 
 const Sorted = (lists: readonly (readonly unknown[])[]) =>
   lists.map((list) => list.map(String).sort());
@@ -110,6 +133,30 @@ describe("a map stage that walks a merged object", function () {
       ["_id", "c", "m", "n"],
       ["_id", "c", "m", "n"],
     ]);
+  });
+
+  it("filters on the not() of a row a nested query merges into each", async () => {
+    const last = await Rows()
+      .filter((row) => {
+        const followed = row.merge({ next: Later(row).nth(0) });
+        return followed.merge({ last: followed.key("next").not() }).key("last");
+      })
+      .run();
+    expect(last.map(({ _id }) => _id)).to.deep.equal(["b"]);
+  });
+
+  it("takes an empty merged list for true", async () => {
+    const kept = await WithTrueList().run();
+    expect(kept.map(({ _id }) => _id)).to.have.members(["a", "b"]);
+  });
+
+  it("takes MariaDB little memory to filter on the not() of a merged list", async function () {
+    if (GetDialect().id !== "mariadb") {
+      this.skip();
+    }
+    expect(
+      await Counted("Max_memory_used", Compiled(WithTrueList())),
+    ).to.be.within(1, TRUE_LIST_BYTES);
   });
 
   it("filters on the keys of a merged row", async () => {
