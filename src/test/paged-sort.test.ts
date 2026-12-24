@@ -6,7 +6,7 @@ import { AcquireConnection, GetDialect } from "../connection";
 import { Bind, lit, type Sql, sql } from "../statement";
 import { GetTablePlan } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnSqlServer } from "./native-sql";
+import { OnPostgres, OnSqlServer } from "./native-sql";
 import { IndexesRead, IndexName } from "./plans";
 import { Analyze, Run } from "./tables";
 
@@ -131,6 +131,20 @@ function SharingLabel(row: Labelable) {
     other.key("state").eq(row.key("label").default("none")),
   );
   return { sharing: sharing.count() };
+}
+
+const HIGH_RANK = 290;
+/** A cut that starts among the tickets with a slug and reaches those without, or the other way round. */
+const [SKIPPED, TAKEN] = [15, 8];
+
+/** The tickets ranked over `rank`, by slug, the ones without where the engine sorts a missing value. */
+function RankedOver(rank: number, direction: Direction): string[] {
+  const missing = OnPostgres() ? "~" : "";
+  const ids = TICKETS.filter((ticket) => ticket.rank > rank)
+    .map(({ _id, slug }) => ({ _id, key: `${slug ?? missing} ${_id}` }))
+    .sort((a, b) => (a.key < b.key ? -1 : 1))
+    .map(({ _id }) => _id);
+  return direction === "asc" ? ids : ids.reverse();
 }
 
 const NESTED = {
@@ -295,6 +309,41 @@ function TestSortedDefaults(): void {
   });
 }
 
+function TestNestedCuts(): void {
+  for (const direction of ["asc", "desc"] as const) {
+    it(`cuts a nested query of the outer row, sorted on a unique field, ${direction}`, async () => {
+      const listed = await Tickets()
+        .filter((row) => row.key("rank").gt(HIGH_RANK))
+        .map((row) => {
+          const cut = Tickets()
+            .filter((other) => other.key("rank").gt(row.key("rank")))
+            .orderBy("slug", direction)
+            .slice(SKIPPED, TAKEN);
+          return {
+            rank: row.key("rank"),
+            over: cut.map((other) => other.key("_id")),
+            named: cut
+              .filter((other) => other.key("_id").ne(row.key("_id")))
+              .map((other) => other.key("_id")),
+          };
+        })
+        .run();
+
+      expect(listed).to.have.length(RankedOver(HIGH_RANK, "asc").length);
+      for (const { rank, over, named } of listed) {
+        const expected = RankedOver(rank, direction).slice(
+          SKIPPED,
+          SKIPPED + TAKEN,
+        );
+        expect({ over, named }, `over ${rank}`).to.deep.equal({
+          over: expected,
+          named: expected,
+        });
+      }
+    });
+  }
+}
+
 describe("a sorted list read page by page, where rows share the sorted value", function () {
   this.timeout(120_000);
 
@@ -347,6 +396,8 @@ describe("a sorted list read page by page, where rows share the sorted value", f
       ]).to.deep.include(tied);
     });
   }
+
+  TestNestedCuts();
 
   it("sorts by the value merged over a field the table stores", async () => {
     const page = await Tickets()

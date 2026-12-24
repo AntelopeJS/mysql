@@ -66,11 +66,17 @@ export function SlicesTableRows(relation: Relation): boolean {
   );
 }
 
+/** Whether the rows that tie are in descending order of their key, as a descending sort leaves them. */
+function TiesDescend(relation: Relation): boolean {
+  return relation.orderBy.some((term) => term.breaksTie && term.descending);
+}
+
 /** The relation's rows in their order made total by each row's identity, which no two rows share. */
 function TotallyOrdered(relation: Relation): Relation {
+  const descending = TiesDescend(relation);
   const identity = IdentityColumns(relation).map((column): OrderTerm => ({
     sql: column,
-    descending: false,
+    descending,
   }));
   return {
     ...relation,
@@ -195,7 +201,8 @@ function Within(
   upper: boolean,
 ): Sql {
   const row = sql`(${join(IdentityColumns(relation), COMMA)})`;
-  const identity = sql`${row} ${upper ? sql`<=` : sql`>=`} ${edge.identity}`;
+  const isBelow = upper !== TiesDescend(relation);
+  const identity = sql`${row} ${isBelow ? sql`<=` : sql`>=`} ${edge.identity}`;
   return terms.reduceRight((later, term) => {
     const value = edge.value(term.sortedBy);
     const [first, second] = upper ? [term.sql, value] : [value, term.sql];

@@ -37,6 +37,7 @@ import {
   ReadsRelation,
 } from "./sql";
 import { HasFixedSize, OPAQUE } from "./types";
+import { InPlaceFor } from "./wrap";
 
 const AND = sql` AND `;
 const COMMA = sql`, `;
@@ -501,9 +502,23 @@ function KeysOfPage(
 }
 
 /**
+ * Whether the engine could not choose the page's keys in a derived table, since one of its conditions
+ * may read the row of a query outside it.
+ */
+function ReadsOuterRowApart(
+  relation: Relation,
+  context: DecodingContext,
+): boolean {
+  return (
+    InPlaceFor(context, context.readsOuterRow) !== undefined &&
+    !relation.where.every((condition) => context.readsNoOuterRow(condition))
+  );
+}
+
+/**
  * A page of a sort that an index serves, still read through that index, and on an engine that chooses
  * the keys of a page first, any page but one an index starts with. Any other relation is returned as
- * it is.
+ * it is, and so is a page the engine could not read apart for the outer row it reads.
  */
 export function SortedPage(
   relation: Relation,
@@ -511,7 +526,12 @@ export function SortedPage(
 ): Relation {
   const { rowKey } = relation;
   const { sortedPage } = relation.dialect.sql.rows;
-  if (!sortedPage || !rowKey || !SlicesTableRows(relation)) {
+  if (
+    !sortedPage ||
+    !rowKey ||
+    !SlicesTableRows(relation) ||
+    ReadsOuterRowApart(relation, context)
+  ) {
     return relation;
   }
   const index = ServingIndex(relation);
