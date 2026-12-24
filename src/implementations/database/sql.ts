@@ -1,6 +1,7 @@
 import type { Dialect } from "../../dialect";
 import type { Conversion } from "../../dialect/external";
 import type { ConstantJson } from "../../dialect/sql-types";
+import type { ListMember } from "./member";
 import type { KeyColumn, ValueKey } from "./paths";
 import { BOOL, FLOAT, type SqlType, TEXT, TIMESTAMP } from "./types";
 import { Identity, type Sql, ident, join, sql } from "../../statement";
@@ -127,6 +128,8 @@ export interface Compiled {
   isNative?: true;
   /** What `sql` was assembled from, where it is a document or a list literal with a member. */
   parts?: CompiledParts;
+  /** The list `sql` binds, where the value is one the caller wrote. */
+  list?: ListMember;
   /** Set on a list a stage built, for the next stage to read without the test around it. */
   built?: BuiltList;
   /** Set on a document that is an object on every row. */

@@ -48,6 +48,8 @@ A declared index becomes a real index that keys on the columns themselves, or on
 
 [What reaches an index](../indexes.md#what-reaches-an-index) lists the operations. A `lookup` also reaches one when the looked-up query only plucked its columns, because the module tests the key below that projection. After a projection that computed its members, a `map`, a `slice` or a `distinct`, each row on the left scans the other table once.
 
+A `filter` on `ValueProxy.constant(list).includes(row.key("price"))` reaches the index of `price` when every value of the list has the type of the field. It compiles to `price = ANY (…)`. A list that holds a `null`, a value of another type or a number beyond `Number.MAX_SAFE_INTEGER` is compared as JSON instead, and reaches no index.
+
 ## Schema convergence
 
 The [table of changes](../storage.md#schema-convergence) holds on PostgreSQL, apart from its key column and trigger rows. PostgreSQL applies a changed index by building the new one beside the old one.

@@ -2,6 +2,10 @@ import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { AcquireConnection } from "../../connection";
+import { sql } from "../../statement";
+import { StoredTable } from "../tables";
+
 type Scalar = string | number | boolean | Date;
 
 interface Row {
@@ -61,6 +65,21 @@ async function FoundIn(list: Scalar[], field: Field): Promise<Scalar[]> {
   return VALUES[field].filter((_, index) => answers.get(`${field}-${index}`));
 }
 
+/** Gives the text column a collation that ignores case, as a column of an external database can have. */
+async function IgnoreCase(): Promise<void> {
+  const held = await AcquireConnection();
+  try {
+    await held.apply(
+      sql`CREATE COLLATION ignores_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false)`,
+    );
+    await held.apply(
+      sql`ALTER TABLE ${StoredTable(SCHEMA_ID, "rows")} ALTER COLUMN text TYPE text COLLATE ignores_case`,
+    );
+  } finally {
+    held.release();
+  }
+}
+
 describe("a constant list that includes a column", () => {
   before(async () => {
     await schema.createInstance(INSTANCE).run();
@@ -118,5 +137,10 @@ describe("a constant list that includes a column", () => {
         expect(withNull.get(id), `${field} ${id}`).to.equal(true);
       }
     }
+  });
+
+  it("tells two cases apart in a column whose collation ignores case", async () => {
+    await IgnoreCase();
+    expect(await FoundIn(["a", "b"], "text")).to.deep.equal(["a"]);
   });
 });

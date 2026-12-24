@@ -133,14 +133,12 @@ function DecodeArray(list: ListMember, context: DecodingContext): Compiled {
   const constant = list.constant();
   if (constant) {
     const type = ArrayOf(UnifyAll(constant.map(ConstantType)));
-    return JsonParam(context.dialect, constant, type);
+    return { ...JsonParam(context.dialect, constant, type), list };
   }
-  return ListOf(
-    context.dialect,
-    list
-      .items()
-      .map((item) => DecodeValue(item, context) ?? NullJson(context.dialect)),
-  );
+  const values = list
+    .items()
+    .map((item) => DecodeValue(item, context) ?? NullJson(context.dialect));
+  return { ...ListOf(context.dialect, values), list };
 }
 
 function ListOf(dialect: Dialect, values: readonly Compiled[]): Compiled {

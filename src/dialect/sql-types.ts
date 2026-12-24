@@ -19,6 +19,9 @@ export type JsonKind =
 /** The kinds a scalar SQL value can be read as. */
 export type ScalarKind = Exclude<SqlType["kind"], "json" | "array">;
 
+/** A constant that one scalar SQL value holds; a date is a valid one. */
+export type ScalarConstant = string | number | boolean | Date;
+
 /** JSON a statement can bind whole. */
 export type ConstantJson =
   | null
@@ -341,6 +344,15 @@ export interface ScalarSyntax {
    */
   cast(value: Sql, kind: ScalarKind, from?: ScalarKind): Sql;
   readonly bind: BindSyntax;
+  /**
+   * Whether a list of constants of `kind` holds a value of that kind, false where the value is SQL
+   * NULL, as an index on the value serves it. Absent where {@link JsonSyntax.includes} answers it.
+   */
+  readonly isListed?: (
+    value: Sql,
+    list: readonly ScalarConstant[],
+    kind: ScalarKind,
+  ) => Sql;
   /** Text read as a number where it spells a decimal literal, SQL NULL otherwise. */
   parseNumber(text: Sql): Sql;
   /** A boolean as the number JavaScript reads it as, 1 or 0. */

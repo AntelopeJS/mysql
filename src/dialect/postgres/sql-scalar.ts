@@ -2,6 +2,7 @@ import type {
   BindSyntax,
   Int32Syntax,
   RegexSyntax,
+  ScalarConstant,
   ScalarKind,
   ScalarSyntax,
 } from "../sql-types";
@@ -45,6 +46,33 @@ const BIND: BindSyntax = {
       : sql`(${param(InstantText(value))}::timestamptz)`,
   json: (value) => sql`(${param(JSON.stringify(value))}::jsonb)`,
 };
+
+/** Text compares by its characters, as `jsonb` compares it, whatever the collation of its column. */
+const LISTS: Record<ScalarKind, Sql> = {
+  text: sql`text[] COLLATE "default"`,
+  float: sql`double precision[]`,
+  bool: sql`boolean[]`,
+  timestamp: sql`timestamptz[]`,
+};
+
+/** One element of an array as the server reads it, quoted so that no text is a delimiter or a NULL. */
+function ArrayElement(value: ScalarConstant): string {
+  const text = value instanceof Date ? InstantText(value) : String(value);
+  return `"${text.replace(/["\\]/g, "\\$&")}"`;
+}
+
+/**
+ * The list is one constant array, which the server hashes. `= ANY` is NULL for a NULL value; the
+ * second test makes that false and leaves the first to the index, where a `COALESCE` would hide it.
+ */
+function IsListed(
+  value: Sql,
+  list: readonly ScalarConstant[],
+  kind: ScalarKind,
+): Sql {
+  const array = param(`{${list.map(ArrayElement).join(",")}}`);
+  return sql`(${value} = ANY (${array}::${LISTS[kind]}) AND ${value} IS NOT NULL)`;
+}
 
 const TWO_POW_32 = sql`4294967296::numeric`;
 const LOW_32_BITS = sql`4294967295`;
@@ -99,6 +127,7 @@ export const SCALAR: ScalarSyntax = {
   cast: (value, kind) => CASTS[kind](value),
   boolNumber: (value) => sql`((${value})::int::double precision)`,
   bind: BIND,
+  isListed: IsListed,
   parseNumber: (text) =>
     sql`(CASE WHEN ${text} ~ ${NUMERIC_TEXT} THEN ((${text})::double precision) END)`,
   modulo: (left, right) =>
