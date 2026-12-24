@@ -56,7 +56,7 @@ The `SUPER` message also ends a registration that has to swap the triggers of a 
 | Pointed the adapter at a table it did not create                              | `Table '{table}' already exists and was not created by @antelopejs/sql for '{schema}.{table}'; rename or drop it, or set another schemaPrefix`                                                                |
 | A convergence step that kept failing                                          | `Converging table '{table}' of '{schema}.{table}' failed at {step} '{target}': {cause}`                                                                                                                       |
 
-A registration error fails the whole schema, and every query on it answers the same message. A tables-phase step fails registration when a lock it needs stays held for 6 attempts (`a lock it needs stayed held`), or when the catalog does not change after it runs (`the catalog did not change after it ran`). A failed index step logs a warning, and the next registration tries again.
+A refused registration fails the whole schema, and every query on it answers the same message. A tables-phase step fails registration when a lock it needs stays held for 6 attempts (`a lock it needs stayed held`), or when the catalog does not change after it runs (`the catalog did not change after it ran`). A failed index step logs a warning, and the next registration tries again.
 
 ## Selecting rows
 

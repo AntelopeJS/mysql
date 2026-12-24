@@ -7,7 +7,12 @@ import type {
 
 import { Logger } from "../../logger";
 import { GetOptions, IsExternal } from "../../config";
-import { GetDialect, GetSchemaPrefix, PoolGeneration } from "../../connection";
+import {
+  GetDialect,
+  GetSchemaPrefix,
+  IsUnacquired,
+  PoolGeneration,
+} from "../../connection";
 import {
   BuildIndexes,
   StopSchemaIndexBuilds,
@@ -43,6 +48,17 @@ const uniqueGates = new Map<string, Promise<UniqueGate>>();
 interface Unconverged {
   readonly schema: SchemaDefinition;
   readonly generation: number | undefined;
+  /** Set once the registration failed for want of a connection to the database. */
+  wasUnreachable?: boolean;
+}
+
+/** Whether a failure, or what caused it, is a connection that could not be had or that ended. */
+function IsUnreachable(failure: Error): boolean {
+  return (
+    IsUnacquired(failure) ||
+    GetDialect().ddl.failure(failure) === "disconnected" ||
+    (failure.cause instanceof Error && IsUnreachable(failure.cause))
+  );
 }
 
 /**
@@ -230,6 +246,10 @@ async function initialize(
  * the same id has already succeeded and installed its own definition, shape and gate; deleting
  * unconditionally there would wipe the live schema.
  *
+ * **A registration the database could not be reached for is tried again.** The next call to
+ * {@link WaitForSchemaReady} registers it anew, and every call made while that runs waits for it.
+ * Any other failure stands.
+ *
  * **A registration outlives the pool it started on.** Until it converges, its index phase
  * included, it stays in {@link unconverged} with the pool it started on, and once another pool is
  * open {@link WaitForSchemaReady} registers it again there, whether the first run failed, still
@@ -247,6 +267,10 @@ export const Schemas = {
       schema,
       registration,
     ).catch((err: unknown) => {
+      registration.wasUnreachable =
+        PoolGeneration() !== undefined &&
+        err instanceof Error &&
+        IsUnreachable(err);
       if (ready.get(schemaId) === pending) {
         definitions.delete(schemaId);
         schemaModels.delete(schemaId);
@@ -286,14 +310,18 @@ function MissingTable(schemaId: string, tableId: string): string {
 }
 
 /**
- * Settles once the schema's registration has, and rethrows its failure. A registration that has not
- * converged on a pool since ended is registered again here on the pool now open; while none is open,
- * its outcome stands.
+ * Settles once the schema's registration has, and rethrows its failure. A registration that could
+ * not reach the database, or has not converged on a pool since ended, is registered again here on
+ * the pool now open; while none is open, its outcome stands.
  */
 export function WaitForSchemaReady(schemaId: string): Promise<void> {
   const stale = unconverged.get(schemaId);
   const open = PoolGeneration();
-  if (stale && open !== undefined && stale.generation !== open) {
+  if (
+    stale &&
+    open !== undefined &&
+    (stale.wasUnreachable || stale.generation !== open)
+  ) {
     return Schemas.register(schemaId, stale.schema);
   }
   return ready.get(schemaId) ?? Promise.resolve();

@@ -269,6 +269,14 @@ function WarnSlowAcquire(waited: Driver) {
   Logger.Warn(SlowAcquire(waited));
 }
 
+/** The failures to hand out a connection, which ran no statement. */
+const unacquired = new WeakSet<Error>();
+
+/** Whether a failure is that no connection could be had: the database ran nothing to refuse. */
+export function IsUnacquired(failure: Error): boolean {
+  return unacquired.has(failure);
+}
+
 /**
  * Takes a connection out of the pool for the caller to own; the caller releases it.
  *
@@ -281,10 +289,17 @@ export async function AcquireConnection(): Promise<HeldConnection> {
   const current = GetDriver();
   const slow = setTimeout(WarnSlowAcquire, SLOW_ACQUIRE_MS, current);
   slow.unref();
-  return current.acquire().finally(() => {
+  try {
+    return await current.acquire();
+  } catch (err) {
+    if (err instanceof Error) {
+      unacquired.add(err);
+    }
+    throw err;
+  } finally {
     clearTimeout(slow);
     isWaiting = false;
-  });
+  }
 }
 
 /** Runs one statement on a pooled connection taken for it alone. */

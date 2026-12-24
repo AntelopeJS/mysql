@@ -96,6 +96,8 @@ Declared indexes, the key columns that let JSON paths and text reach an index on
 
 Registration reconciles the declared schema with what the database holds.
 
+If it cannot reach the database, the next query runs it again, and the queries made meanwhile wait for that one attempt. A registration that is refused stays refused until a restart, and every query on the schema answers its message.
+
 | Change                                  | `safe` (default)                                            | `destructive`                            |
 | --------------------------------------- | ----------------------------------------------------------- | ---------------------------------------- |
 | New table                               | Created                                                     | Same                                     |
