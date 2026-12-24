@@ -37,10 +37,83 @@ const WithTrueList = () =>
       .eq(false);
   });
 
-const TRUE_LIST_BYTES = 100_000_000;
+const Others = (row: ValueProxy<Doc>) =>
+  Rows()
+    .filter((other) => other.key("_id").ne(row.key("_id")))
+    .orderBy("_id");
+
+const Listed = (row: ValueProxy<Doc>) =>
+  row.merge({ others: Others(row).map((other) => other.key("n")) });
+
+const CountedOthers = (row: ValueProxy<Doc>) =>
+  row.merge({ others: Others(row).count() });
+
+const COMPARED = {
+  "gt() of a merged answer": {
+    merged: () =>
+      Rows().map((row) => {
+        const next = row.merge({ other: Others(row).nth(0).key("n") });
+        return next.merge({ again: next.key("other").gt(row.key("n")) });
+      }),
+    page: { a: true, b: false },
+  },
+  "eq() of a merged list": {
+    merged: () =>
+      Rows().map((row) => {
+        const listed = Listed(row);
+        return listed.merge({ again: listed.key("others").eq([1]) });
+      }),
+    page: { b: true, a: false },
+  },
+  "ne() of a merged count": {
+    merged: () =>
+      Rows().map((row) => {
+        const counted = CountedOthers(row);
+        return counted.merge({ again: counted.key("others").ne(row.key("n")) });
+      }),
+    page: { b: true, a: false },
+  },
+  "a count of the rows unlike a count merged twice": {
+    merged: () =>
+      Rows().map((row) => {
+        const counted = CountedOthers(row);
+        const tagged = counted.merge({ tag: counted.key("others") });
+        const unlike = Later(row).filter((other) =>
+          other.key("n").ne(tagged.key("tag")),
+        );
+        return tagged.merge({ again: unlike.count() });
+      }),
+    page: { a: 1, b: 0 },
+  },
+};
+
+const NESTED_BYTES = 100_000_000;
 
 const Sorted = (lists: readonly (readonly unknown[])[]) =>
   lists.map((list) => list.map(String).sort());
+
+function TestComparedPages(): void {
+  for (const [name, { merged, page }] of Object.entries(COMPARED)) {
+    const sorted = () => merged().orderBy("again", "desc").slice(0, 2);
+
+    it(`sorts a page on ${name}`, async () => {
+      const rows = await sorted().run();
+      expect(rows.map(({ _id, again }) => [_id, again])).to.deep.equal(
+        Object.entries(page),
+      );
+    });
+
+    it(`takes MariaDB little memory to sort a page on ${name}`, async function () {
+      if (GetDialect().id !== "mariadb") {
+        this.skip();
+      }
+      expect(await Counted("Max_memory_used", Compiled(sorted()))).to.be.within(
+        1,
+        NESTED_BYTES,
+      );
+    });
+  }
+}
 
 describe("a map stage that walks a merged object", function () {
   this.timeout(60_000);
@@ -156,8 +229,10 @@ describe("a map stage that walks a merged object", function () {
     }
     expect(
       await Counted("Max_memory_used", Compiled(WithTrueList())),
-    ).to.be.within(1, TRUE_LIST_BYTES);
+    ).to.be.within(1, NESTED_BYTES);
   });
+
+  TestComparedPages();
 
   it("filters on the keys of a merged row", async () => {
     const count = await Rows()
