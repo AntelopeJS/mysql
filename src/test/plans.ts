@@ -372,6 +372,19 @@ async function PostgresRowsOfOneStep(statement: Sql): Promise<number> {
   }
 }
 
+/** A step that sorts the rows a write selects, or locks them. */
+const SELECTS_KEYS = /Sort$|^LockRows$/;
+
+/** The most times one step that selects the keys of a write ran, as PostgreSQL runs the statement. */
+export async function RunsOfKeySelection(statement: Sql): Promise<number> {
+  const nodes = await Explained(sql`EXPLAIN (ANALYZE, FORMAT JSON)`, statement);
+  return Math.max(
+    ...nodes
+      .filter((node) => SELECTS_KEYS.test(node["Node Type"]))
+      .map((node) => node["Actual Loops"] ?? 0),
+  );
+}
+
 const ROWS_READ = /\bActualRowsRead="(\d+)"/g;
 
 /**

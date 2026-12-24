@@ -7,10 +7,10 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { type Sql, int, sql } from "../../statement";
-import { AcquireConnection } from "../../connection";
+import { AcquireConnection, type HeldConnection } from "../../connection";
 import { WaitForIndexes } from "../../implementations/database/schema";
 import { CompiledWrite } from "../compiled";
-import { RowsReadByWrite } from "../plans";
+import { RowsReadByWrite, RunsOfKeySelection } from "../plans";
 import { Analyze, Run, StoredTable } from "../tables";
 
 interface Event {
@@ -35,9 +35,16 @@ type Events = ReturnType<typeof events>;
 type Selection = ReturnType<Events["filter"]>;
 
 /** Adds rows `from` to `to` less one, each a second after the last, in the instance an expression of `k` names. */
-function Seed(instance: Sql, status: Sql, from: number, to: number) {
+function Seed(
+  instance: Sql,
+  status: Sql,
+  from: number,
+  to: number,
+  held?: HeldConnection,
+) {
   return Run(
     sql`INSERT INTO ${StoredTable(SCHEMA_ID, "events")} (_instance, _id, at, status, n) SELECT ${instance}, md5(k::text), to_timestamp(${int(START / 1000)} + k), ${status}, k FROM generate_series(${int(from)}, ${int(to - 1)}) AS k`,
+    held,
   );
 }
 
@@ -49,10 +56,9 @@ const WRITES = {
 /** A write reads each row of its range a few times at most, and a scan of an instance reads far more. */
 const MOST_READ = 4000;
 
-/** How long a write of rows the statistics do not know of may take. It took under 5 s when written. */
+/** How long a write of rows the statistics do not know of may take. */
 const LIMIT_MS = 20_000;
 
-/** Runs a statement the server stops at the limit, and answers how many rows it wrote. */
 async function Limited(statement: Sql): Promise<number> {
   const held = await AcquireConnection();
   try {
@@ -109,6 +115,54 @@ describe("the plan of a write of a few rows", function () {
         );
       });
     }
+  }
+});
+
+describe("a write of a table vacuumed while the insert that refills it is open", function () {
+  this.timeout(60_000);
+
+  const ROWS = 300;
+  const WRITTEN = 30;
+  const stored = StoredTable(SCHEMA_ID, "events");
+
+  const Selected = () =>
+    events("i0")
+      .orderBy("at")
+      .slice(0, events("i0").count())
+      .filter((row) => row.key("n").lt(WRITTEN));
+
+  before(async () => {
+    await WaitForIndexes(SCHEMA_ID);
+    await Run(sql`ALTER TABLE ${stored} SET (autovacuum_enabled = false)`);
+  });
+
+  after(() => events(CROSS_INSTANCE).delete().run());
+
+  beforeEach(async () => {
+    await Run(sql`TRUNCATE ${stored}`);
+    await Seed(sql`'i0'`, sql`'old'`, 0, ROWS);
+    await Run(sql`DELETE FROM ${stored}`);
+    const refill = await AcquireConnection();
+    try {
+      await refill.begin("session");
+      await Seed(sql`'i0'`, sql`'old'`, 0, ROWS, refill);
+      await Run(sql`VACUUM ANALYZE ${stored}`);
+      await refill.commit();
+    } finally {
+      refill.release();
+    }
+  });
+
+  for (const [name, Write] of Object.entries(WRITES)) {
+    it(`selects its keys once, in ${name} by a computed bound and a filter`, async () => {
+      const { statement } = CompiledWrite(Write(Selected()));
+      expect(await RunsOfKeySelection(statement)).to.equal(1);
+    });
+
+    it(`selects its keys once as it runs again, in ${name} by a computed bound and a filter`, async () => {
+      const { again } = CompiledWrite(Write(Selected()));
+      expect(await RunsOfKeySelection(again?.() ?? sql``)).to.equal(1);
+    });
   }
 });
 

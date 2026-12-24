@@ -35,7 +35,6 @@ function Winner(tableId: keyof Tables, set: Sql): Sql {
   return sql`UPDATE ${StoredTable(SCHEMA_ID, tableId)} SET ${set} WHERE _instance = ${param(INSTANCE)} AND _id = ${param(ID)}`;
 }
 
-/** {@link CompeteFor} a row of one table. */
 function Compete<T>(
   tableId: keyof Tables,
   winner: Sql,

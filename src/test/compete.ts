@@ -14,7 +14,6 @@ const POLL_MS = 150;
 /** Long enough for a write to take its place behind the transaction that is open, which no catalog of SQLite shows. */
 const QUEUED_MS = 50;
 
-/** Whether a statement whose text is like `pattern` waits for a lock another transaction holds. */
 function Waits(pattern: string): Sql {
   return PerFamily({
     mysql: sql`SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT' AND trx_query LIKE ${param(pattern)}`,
@@ -40,7 +39,7 @@ async function UntilWaiting(pattern: string): Promise<void> {
 
 /**
  * Answers what `query` does to a row `winner` changed in a transaction that commits once a statement
- * whose text is like `pattern` waits for it.
+ * whose text is like `pattern` waits for it, or after a pause on SQLite, which shows no waiting statement.
  */
 export async function CompeteFor<T>(
   pattern: string,
