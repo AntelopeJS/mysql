@@ -23,13 +23,17 @@ function Waits(pattern: string): Sql {
   });
 }
 
-async function UntilWaiting(pattern: string): Promise<void> {
+/** Resolves once `ready` holds and a statement whose text is like `pattern` waits for a lock. */
+export async function UntilWaiting(
+  pattern: string,
+  ready: () => boolean = () => true,
+): Promise<void> {
   if (OnSqlite()) {
     await Pause(QUEUED_MS);
     return;
   }
   const deadline = Date.now() + WAIT_DEADLINE_MS;
-  while ((await Read(Waits(pattern))).length === 0) {
+  while (!ready() || (await Read(Waits(pattern))).length === 0) {
     if (Date.now() > deadline) {
       throw new Error("the competing write never waited for the row's lock");
     }

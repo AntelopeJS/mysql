@@ -5,8 +5,9 @@ import { int, sql } from "../statement";
 import { GetDialect, OnDedicatedConnection, Read } from "../connection";
 import type { Failure } from "../dialect/error-types";
 import { WaitForSchemaReady } from "../implementations/database/schema";
-import { OnPostgres, OnSqlite, Padded } from "./native-sql";
-import { AsRead, Numbers, Run, StoredTable } from "./tables";
+import { UntilWaiting } from "./compete";
+import { OnPostgres, OnSqlite, OnSqlServer, Padded } from "./native-sql";
+import { AsRead, Numbers, PhysicalTable, Run, StoredTable } from "./tables";
 import { Pause } from "./watch";
 
 interface Item {
@@ -34,17 +35,17 @@ const DELETED_FROM = 900;
  */
 const RunsTheReadAgain = () => !OnPostgres();
 
+/**
+ * Whether an update of several rows gives up its first wait for one and runs again. Only the wait of
+ * a later run keeps the rows the update has locked until the other transaction asks for one.
+ */
+const GivesUpFirstWait = () => OnPostgres() || OnSqlServer();
+
 /** The rows each writer of a claim queue takes. */
 const CLAIMED = 5;
 
 /** More rows than a write split into statements of a thousand keys would change in one. */
 const PAST_ONE_STATEMENT = 1500;
-
-/**
- * Long enough for an update to reach the row lock it waits on. PostgreSQL gives up the first wait
- * after 250 ms and runs the update again, which is the wait that stays.
- */
-const LOCK_REACHED_MS = 500;
 
 /**
  * Longer than PostgreSQL's `deadlock_timeout`. A wait looks for a deadlock once, that long after it
@@ -66,9 +67,9 @@ function Failures(outcomes: PromiseSettledResult<unknown>[]): string[] {
   );
 }
 
-/** The kind of each server error the module reads while `work` runs. */
+/** The kind of each server error the module reads while `work` runs, which `work` can watch grow. */
 async function FailuresRead(
-  work: () => Promise<void>,
+  work: (kinds: readonly Failure["kind"][]) => Promise<void>,
 ): Promise<Failure["kind"][]> {
   const { errors } = GetDialect();
   const original = { ...errors };
@@ -79,7 +80,7 @@ async function FailuresRead(
     return failure;
   };
   try {
-    await work();
+    await work(kinds);
   } finally {
     Object.assign(errors, original);
   }
@@ -136,7 +137,7 @@ describe("writes that contend for rows", function () {
     if (OnSqlite()) {
       this.skip();
     }
-    const failures = await FailuresRead(() =>
+    const failures = await FailuresRead((read) =>
       OnDedicatedConnection((gate) =>
         OnDedicatedConnection(async (other) => {
           await gate.begin("session");
@@ -157,7 +158,10 @@ describe("writes that contend for rows", function () {
               (count) => count,
               (err: unknown) => String(err),
             );
-          await Pause(LOCK_REACHED_MS);
+          await UntilWaiting(
+            `%${PhysicalTable(SCHEMA_ID, "items")}%`,
+            () => !GivesUpFirstWait() || read.includes("lockWait"),
+          );
           await Promise.all([
             Run(
               sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id = '0000'`,
