@@ -150,10 +150,11 @@ An absent-only `{ kind: "missing" }` revision condition works on undeclared fiel
 
 ## Coming from MongoDB or RethinkDB
 
-|                                              |                                                                                     |
-| -------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `avg` of an empty stream                     | `null`. MongoDB answers `undefined`, RethinkDB raises. `sum` of nothing is `0`      |
-| `nth` past the end                           | `null`, as the interface declares. RethinkDB raises and MongoDB answers `undefined` |
-| `hasfields` on a value that is not an object | `false`. MongoDB and RethinkDB raise                                                |
-| An undeclared or nested `undefined` written  | Left out, except by `conflict: "update"`. MongoDB stores `null`                     |
-| A schema that declares `_id` as a field      | Accepted, as `string` and no other type. It adds no column                          |
+|                                                                  |                                                                                     |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `avg` of an empty stream                                         | `null`. MongoDB answers `undefined`, RethinkDB raises. `sum` of nothing is `0`      |
+| `nth` past the end                                               | `null`, as the interface declares. RethinkDB raises and MongoDB answers `undefined` |
+| `hasfields` on a value that is not an object                     | `false`. MongoDB and RethinkDB raise                                                |
+| An undeclared or nested `undefined` written                      | Left out, except by `conflict: "update"`. MongoDB stores `null`                     |
+| `DuplicateKeyError` from a `replace` or `update` of several rows | No row changes. MongoDB keeps the rows already written                              |
+| A schema that declares `_id` as a field                          | Accepted, as `string` and no other type. It adds no column                          |
