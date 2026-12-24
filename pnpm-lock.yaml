@@ -49,8 +49,8 @@ importers:
         specifier: ~0.2.14
         version: 0.2.14(@types/node@22.20.8)
       '@antelopejs/postgres':
-        specifier: ~0.4.12
-        version: 0.4.12
+        specifier: ~0.4.13
+        version: 0.4.13
       '@antelopejs/tooling-configs':
         specifier: ~0.12.0
         version: 0.12.0(knip@6.56.2(@clack/prompts@1.9.0))(oxfmt@0.84.0)(oxlint@1.99.0(oxlint-tsgolint@7.1.2000))
@@ -167,8 +167,8 @@ packages:
     resolution: {integrity: sha512-DY8TwBt6H0+co+ARPb2KtlCmlyqWX85Zw7xWRMPBtg6CuK0OVNwaxiFd96/LXiDN/YH1vQ6HaVfxCFIMqL4GCQ==}
     engines: {node: '>=22'}
 
-  '@antelopejs/postgres@0.4.12':
-    resolution: {integrity: sha512-mMgbWua0CuOdtxNx98lNk538wlAG5q7oEyS9ho6WfuR2mNW4q/GmHcqTdU5Cqzij0taKaVdZZmXi1JPL4VU56g==}
+  '@antelopejs/postgres@0.4.13':
+    resolution: {integrity: sha512-9AxD0Ahd4URb5xFGZAjJDIhIxg8lMZebEgvP3BK7y3Qsrk0GsaVPKFxXhHxxH5olAjNqR7YL1UX0w4RyvPIhdQ==}
     engines: {node: '>=22'}
 
   '@antelopejs/tooling-configs@0.12.0':
@@ -2821,7 +2821,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/node'
 
-  '@antelopejs/postgres@0.4.12':
+  '@antelopejs/postgres@0.4.13':
     dependencies:
       '@antelopejs/interface-core': 0.5.5
       '@antelopejs/interface-database': 0.4.6(@antelopejs/interface-core@0.5.5)
