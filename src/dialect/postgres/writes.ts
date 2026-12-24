@@ -64,6 +64,25 @@ function Update(rows: TargetedRows, { set, where }: RowChange): Sql {
   return sql`UPDATE ${rows.table} SET ${set} WHERE ${join([Targeted(rows), ...where], AND)}`;
 }
 
+function Remove(rows: TargetedRows): Sql {
+  return sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`;
+}
+
+/**
+ * Within one instance, takes the keys read as one array, which the primary key finds row by row. A
+ * join with them reads the whole table where the planner hashes it. The keys are read once, so a row
+ * that left the selection while the statement waited for it is still deleted, as `Remove` deletes it.
+ * Rows of several instances are named by pairs, which no array of an index condition holds.
+ */
+function RemoveOwned(rows: TargetedRows, instance?: Sql): Sql {
+  if (instance === undefined) {
+    return Remove(rows);
+  }
+  const [byInstance, byId] = rows.on;
+  const ids = sql`SELECT ${byId.selected} FROM (${rows.read}) AS ${ident(rows.readAlias)}`;
+  return sql`DELETE FROM ${rows.table} WHERE ${byInstance.written} = ${instance} AND ${byId.written} = ANY (ARRAY(${ids}))`;
+}
+
 /** `OFFSET 0` keeps the planner from copying the document into the read of each column. */
 const Assignments: WriteSyntax["assignments"] = (
   rows,
@@ -122,7 +141,8 @@ export const WRITES: WriteSyntax = {
   assignment: Assignment,
   assignments: Assignments,
   update: Update,
-  remove: (rows) => sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`,
+  remove: Remove,
+  removeOwned: RemoveOwned,
   insert: (parts) => PlainInsert(parts, sql`DEFAULT VALUES`),
   answersInserts: true,
   ...PLAIN_KEYED_WRITES,

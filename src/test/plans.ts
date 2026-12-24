@@ -23,11 +23,14 @@ async function PostgresIndexes(statement: Sql): Promise<IndexScan[]> {
 /** A node of a JSON plan of PostgreSQL. */
 export interface PlanNode {
   readonly "Node Type": string;
+  readonly "Relation Name"?: string;
   readonly "Index Name"?: string;
   readonly "Index Cond"?: string;
   readonly "Total Cost": number;
   /** How often the node ran, in a plan that did. */
   readonly "Actual Loops"?: number;
+  /** The rows each run handed on, in a plan that ran. */
+  readonly "Actual Rows"?: number;
   /** The rows each run read and then dropped, in a plan that ran. */
   readonly "Rows Removed by Filter"?: number;
   readonly Plans?: readonly PlanNode[];
@@ -52,7 +55,10 @@ function IsNode(value: unknown): value is PlanNode {
     IsString(value["Node Type"]) &&
     typeof value["Total Cost"] === "number" &&
     IsCount(value["Actual Loops"]) &&
+    IsCount(value["Actual Rows"]) &&
     IsCount(value["Rows Removed by Filter"]) &&
+    (value["Relation Name"] === undefined ||
+      IsString(value["Relation Name"])) &&
     (value["Index Name"] === undefined || IsString(value["Index Name"])) &&
     (value["Index Cond"] === undefined || IsString(value["Index Cond"])) &&
     (value.Plans === undefined ||
@@ -335,6 +341,61 @@ export async function RowsRead(statement: Sql): Promise<number> {
   try {
     const before = await RowsReadSoFar(held);
     await ReadOn(statement, held);
+    return (await RowsReadSoFar(held)) - before;
+  } finally {
+    held.release();
+  }
+}
+
+/** The most rows one step of PostgreSQL's plan reads from a table, as it runs the statement. */
+async function PostgresRowsOfOneStep(statement: Sql): Promise<number> {
+  const held = await AcquireConnection();
+  try {
+    const nodes = await Explained(
+      sql`EXPLAIN (ANALYZE, FORMAT JSON)`,
+      statement,
+      held,
+    );
+    return Math.max(
+      ...nodes
+        .filter((node) => node["Relation Name"] !== undefined)
+        .map(
+          (node) =>
+            ((node["Actual Rows"] ?? 0) +
+              (node["Rows Removed by Filter"] ?? 0)) *
+            (node["Actual Loops"] ?? 0),
+        ),
+    );
+  } finally {
+    held.release();
+  }
+}
+
+const ROWS_READ = /\bActualRowsRead="(\d+)"/g;
+
+/**
+ * Runs a delete and answers how many rows it read: the most one step of its plan read on
+ * PostgreSQL and SQL Server, and all it read on MySQL and MariaDB. SQLite counts none, so it
+ * answers none where every step finds its rows through an index, and runs nothing.
+ */
+export async function RowsReadByDelete(statement: Sql): Promise<number> {
+  if (OnPostgres()) {
+    return PostgresRowsOfOneStep(statement);
+  }
+  if (OnSqlite()) {
+    const reads = await SqliteReads(statement);
+    return reads.every(({ index }) => index !== null) ? 0 : Infinity;
+  }
+  if (OnSqlServer()) {
+    const plan = await SqlServerPlan(statement);
+    return Math.max(
+      ...[...plan.matchAll(ROWS_READ)].map(([, rows]) => Number(rows)),
+    );
+  }
+  const held = await AcquireConnection();
+  try {
+    const before = await RowsReadSoFar(held);
+    await held.write(statement);
     return (await RowsReadSoFar(held)) - before;
   } finally {
     held.release();

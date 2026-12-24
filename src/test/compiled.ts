@@ -1,16 +1,27 @@
 import type { StagedObject } from "@antelopejs/interface-database/common";
+import type { Query } from "@antelopejs/interface-database";
 
 import { GetDialect } from "../connection";
 import type { Sql } from "../statement";
 import { DecodingContext } from "../implementations/database/context";
 import { CompileExpression } from "../implementations/database/expression";
 import { CompileSubquery } from "../implementations/database/subquery";
-import { CompileRelation } from "../implementations/database/pipeline";
+import {
+  ApplyStages,
+  CompileRelation,
+} from "../implementations/database/pipeline";
+import { BuildRoot } from "../implementations/database/selection";
+import {
+  CompileWrite,
+  SplitWrite,
+  WriteRead,
+} from "../implementations/database/writes";
+import { WriteTargetOf } from "../implementations/database/writes-shared";
+import { Assert } from "../implementations/database/guards";
 import { Render } from "../implementations/database/render";
 
-/** A statement compiled as `RunQuery` compiles a read, against the live registry. */
-export function Compiled(query: StagedObject): Sql {
-  const context = new DecodingContext(
+function Context(): DecodingContext {
+  return new DecodingContext(
     {
       expression: CompileExpression,
       subquery: CompileSubquery,
@@ -18,5 +29,31 @@ export function Compiled(query: StagedObject): Sql {
     },
     GetDialect(),
   );
+}
+
+/** A statement compiled as `RunQuery` compiles a read, against the live registry. */
+export function Compiled(query: StagedObject): Sql {
+  const context = Context();
   return Render(CompileRelation(query.build(), context));
+}
+
+/** The statement a write compiles to, as `RunQuery` compiles it, against the live registry. */
+export function CompiledDelete(query: Query<number>): Sql {
+  const context = Context();
+  const stages = query.build();
+  const root = BuildRoot(stages, context);
+  const split = SplitWrite(root.rest);
+  const relation = ApplyStages(
+    WriteRead(root.relation, split),
+    split.pipeline,
+    context,
+  );
+  Assert(split.write, () => "The query writes nothing");
+  const write = CompileWrite(
+    WriteTargetOf(root, relation),
+    split.write,
+    context,
+  );
+  Assert(write.kind === "count", () => "The query is no delete");
+  return write.statement;
 }

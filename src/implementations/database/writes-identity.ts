@@ -3,6 +3,7 @@ import {
   type QueryStage,
   UpdatesByFunction,
 } from "@antelopejs/interface-database/common";
+import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
 import type { TargetedRows } from "../../dialect/write-types";
@@ -384,9 +385,15 @@ export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
 export const DeleteWrite: WriteCompiler = (target, _stage, context) => {
   const rows = RowsOf(target, context.nextAlias());
   const { writes } = context.dialect.sql;
+  const instance =
+    target.instance === CROSS_INSTANCE ? undefined : target.instance.sql;
   return {
     kind: "count",
-    ...InTurn(target, rows, (inTurn) => writes.remove(inTurn)),
+    ...InTurn(target, rows, (inTurn) =>
+      writes.removeOwned
+        ? writes.removeOwned(inTurn, instance)
+        : writes.remove(inTurn),
+    ),
     sets: [],
   };
 };
