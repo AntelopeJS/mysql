@@ -3,6 +3,8 @@ interface Pooled {
   /** Whether it still takes statements, as far as the client knows. */
   readonly isOpen: boolean;
   close(): void;
+  /** Closes it while nothing runs on it, for a client whose server takes part in that. */
+  end?(): Promise<void>;
 }
 
 /** The connections cursors and transactions hold, at most `limit` at once, the idle ones kept open. */
@@ -43,11 +45,17 @@ export class Connections<Handle extends Pooled> {
   }
 
   /** Closes the idle connections, and each held one as it is given back. */
-  public close(): void {
+  public async close(): Promise<void> {
     this.#isClosed = true;
-    for (const handle of this.#idle.splice(0)) {
-      handle.close();
-    }
+    await Promise.all(
+      this.#idle.splice(0).map(async (handle) => {
+        if (handle.end) {
+          await handle.end();
+        } else {
+          handle.close();
+        }
+      }),
+    );
   }
 
   /** Opens a connection, and gives its place to the next where it cannot be opened. */

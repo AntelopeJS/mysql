@@ -156,9 +156,6 @@ export async function Open({
         await stop();
       };
     },
-    end: () => {
-      connections.close();
-      return Promise.resolve();
-    },
+    end: () => connections.close(),
   };
 }

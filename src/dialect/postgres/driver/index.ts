@@ -1,8 +1,12 @@
+import { Socket } from "node:net";
+import type { Duplex } from "node:stream";
+
 import { type ClientBase, Pool } from "pg";
 
 import type { ResolvedOptions } from "../../../config";
 import type { Driver } from "../../../driver";
 import { Logger } from "../../../logger";
+import { Closed } from "../../sockets";
 import { postgres } from "..";
 import type { PostgresPoolSettings } from "../options";
 import { CELLS } from "./cells";
@@ -35,19 +39,32 @@ function Pin(client: ClientBase) {
  * out. The pool gets an `error` listener before its first connection: it emits `error` for an idle
  * client whose connection died, and an `error` event with no listener ends the process. The pool
  * drops that client itself, so logging is the whole handling.
+ *
+ * `pg` counts a pool as ended once it asked each connection to end, so the driver waits for their
+ * sockets itself: whoever ended the pool may then open another in its place.
  */
 export async function Open({
   url,
   pool: settings,
   statementTimeoutMs,
 }: ResolvedOptions<PostgresPoolSettings>): Promise<Driver> {
+  const sockets = new Set<Duplex>();
   const pool = new Pool({
     connectionString: url,
     statement_timeout: statementTimeoutMs,
     ...settings,
     types: CELLS,
     onConnect: Pin,
+    stream: () => {
+      const socket = settings.stream?.() ?? new Socket();
+      sockets.add(socket);
+      return socket.once("close", () => sockets.delete(socket));
+    },
   });
+  const end = async () => {
+    await pool.end();
+    await Closed(sockets);
+  };
   pool.on("error", (err) => {
     Logger.Warn("a pooled PostgreSQL connection failed while it was idle", err);
   });
@@ -55,7 +72,7 @@ export async function Open({
     const client = await pool.connect();
     client.release();
   } catch (err) {
-    await pool.end();
+    await end();
     throw err;
   }
   return {
@@ -65,6 +82,6 @@ export async function Open({
     acquire: async () => new PostgresConnection(await pool.connect()),
     idle: IdleClients(pool),
     listen: (channel, heard) => ListenOn(url, channel, heard),
-    end: () => pool.end(),
+    end,
   };
 }
