@@ -69,6 +69,26 @@ function Remove(rows: TargetedRows): Sql {
 }
 
 /**
+ * True of every key, though the planner counts a third of the rows for each column. It prices a lookup
+ * in the primary key as a read from disk, and with all the keys counted reads the whole table to
+ * delete one row in a hundred. With a ninth counted it does from about one in twenty, where that is as
+ * fast. The "C" collation keeps it from reading an index of the module for the condition.
+ */
+function Undercounted(on: readonly RowMatch[]): Sql {
+  return join(
+    on.map(({ selected }) => sql`${selected} COLLATE "C" >= (SELECT '')`),
+    AND,
+  );
+}
+
+/**
+ * Lets the hash table of the keys take 8 times `work_mem`, or what the server allows where that is
+ * more. The server sizes the table for the keys counted, and splits it again on disk as more arrive,
+ * which makes a large delete slower. The setting ends with the statement's transaction.
+ */
+const HOLDS_KEYS = sql`(SELECT set_config('hash_mem_multiplier', greatest(current_setting('hash_mem_multiplier')::float8, 8)::text, true)) IS NOT NULL`;
+
+/**
  * Within one instance, takes the keys read as one array, which the primary key finds row by row. A
  * join with them reads the whole table where the planner hashes it. The keys are read once, so a row
  * that left the selection while the statement waited for it is still deleted, as `Remove` deletes it.
@@ -76,7 +96,7 @@ function Remove(rows: TargetedRows): Sql {
  */
 function RemoveOwned(rows: TargetedRows, instance?: Sql): Sql {
   if (instance === undefined) {
-    return Remove(rows);
+    return sql`DELETE FROM ${rows.table} WHERE (${Keys(rows.on, "written")}) IN (${Selected(rows)} WHERE ${Undercounted(rows.on)} AND ${HOLDS_KEYS})`;
   }
   const [byInstance, byId] = rows.on;
   const ids = sql`SELECT ${byId.selected} FROM (${rows.read}) AS ${ident(rows.readAlias)}`;
