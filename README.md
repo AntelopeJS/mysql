@@ -27,7 +27,7 @@ The database interface pages document schemas, tables, queries, change feeds and
 
 <!-- antelopejs-docs-node:start -->
 
-This package requires Node.js `>=22`.
+This package requires Node.js `>=24`.
 <!-- antelopejs-docs-node:end -->
 
 The module supports the MySQL and MariaDB LTS releases that `images` pins in `scripts/test.sh`: `mysql:8.4`, `mysql:9.7`, `mariadb:11.8` and `mariadb:12.3`. `pnpm test` runs every suite on all four. It reads the server's version when it connects and picks the MySQL or the MariaDB dialect. [MariaDB](./docs/mariadb.md) lists every behaviour that differs between the two.
