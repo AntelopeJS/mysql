@@ -2,7 +2,8 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { int, sql } from "../statement";
-import { OnDedicatedConnection, Read } from "../connection";
+import { GetDialect, OnDedicatedConnection, Read } from "../connection";
+import type { Failure } from "../dialect/error-types";
 import { WaitForSchemaReady } from "../implementations/database/schema";
 import { OnPostgres, OnSqlite, Padded } from "./native-sql";
 import { AsRead, Numbers, Run, StoredTable } from "./tables";
@@ -65,6 +66,26 @@ function Failures(outcomes: PromiseSettledResult<unknown>[]): string[] {
   );
 }
 
+/** The kind of each server error the module reads while `work` runs. */
+async function FailuresRead(
+  work: () => Promise<void>,
+): Promise<Failure["kind"][]> {
+  const { errors } = GetDialect();
+  const original = { ...errors };
+  const kinds: Failure["kind"][] = [];
+  errors.classify = (error) => {
+    const failure = original.classify(error);
+    kinds.push(failure.kind);
+    return failure;
+  };
+  try {
+    await work();
+  } finally {
+    Object.assign(errors, original);
+  }
+  return kinds;
+}
+
 /**
  * The thousand rows of the indexed table, sorted by the index ascending for writer `i` and
  * descending for the next, as the block a later `filter` nests.
@@ -115,38 +136,41 @@ describe("writes that contend for rows", function () {
     if (OnSqlite()) {
       this.skip();
     }
-    await OnDedicatedConnection((gate) =>
-      OnDedicatedConnection(async (other) => {
-        await gate.begin("session");
-        await Run(
-          sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id = '0050'`,
-          gate,
-        );
-        await other.begin("session");
-        await Run(
-          sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id >= '0500' AND _id < '0600'`,
-          other,
-        );
-        const update = items()
-          .getAll(["0000", "0050", "0500"])
-          .update({ n: -1 })
-          .run()
-          .then(
-            (count) => count,
-            (err: unknown) => String(err),
+    const failures = await FailuresRead(() =>
+      OnDedicatedConnection((gate) =>
+        OnDedicatedConnection(async (other) => {
+          await gate.begin("session");
+          await Run(
+            sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id = '0050'`,
+            gate,
           );
-        await Pause(LOCK_REACHED_MS);
-        await Promise.all([
-          Run(
-            sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id = '0000'`,
+          await other.begin("session");
+          await Run(
+            sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id >= '0500' AND _id < '0600'`,
             other,
-          ),
-          Pause(PAST_DEADLOCK_CHECK_MS).then(() => gate.commit()),
-        ]);
-        await other.commit();
-        expect(await update).to.equal(3);
-      }),
+          );
+          const update = items()
+            .getAll(["0000", "0050", "0500"])
+            .update({ n: -1 })
+            .run()
+            .then(
+              (count) => count,
+              (err: unknown) => String(err),
+            );
+          await Pause(LOCK_REACHED_MS);
+          await Promise.all([
+            Run(
+              sql`UPDATE ${table()} SET n = n + 1 WHERE _instance = '' AND _id = '0000'`,
+              other,
+            ),
+            Pause(PAST_DEADLOCK_CHECK_MS).then(() => gate.commit()),
+          ]);
+          await other.commit();
+          expect(await update).to.equal(3);
+        }),
+      ),
     );
+    expect(failures).to.include("deadlock");
   });
 
   it("lets concurrent updates and deletes of overlapping rows all succeed", async () => {
