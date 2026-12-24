@@ -94,10 +94,10 @@ export type WriteCompiler = (
 ) => WriteStatement;
 
 /**
- * The alias a write statement gives the table it targets. It must stay disjoint from the aliases
- * the context hands out, so the derived table of the read can be addressed beside it: an inner
- * alias equal to this one would compare every row against itself. The read of the table itself takes it
- * where the engine `checksWritten`, so its conditions name the written row outside that read.
+ * The alias a write statement gives the table it targets. The derived table of the read stands beside
+ * it, so that one takes an alias the context hands out: one equal to this would compare every row
+ * against itself. Inside that derived table, the read of the table takes this alias where the engine
+ * `checksWritten`, so that its conditions name the written row when they stand outside it.
  */
 export const WRITE_ALIAS = "w0";
 

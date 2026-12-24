@@ -21,7 +21,7 @@ export interface TargetedRows {
   readonly read: Sql;
   readonly readAlias: string;
   readonly on: readonly RowMatch[];
-  /** Set where the engine {@link WriteSyntax.checksWritten} and the read selects rows of the table itself. */
+  /** Set where the engine {@link WriteSyntax.checksWritten} and no stage of the read nests its table. */
   readonly selection?: WrittenSelection;
 }
 

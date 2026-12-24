@@ -52,15 +52,20 @@ function Undercounted(on: readonly RowMatch[]): Sql {
  */
 const HOLDS_KEYS = sql`(SELECT set_config('hash_mem_multiplier', greatest(current_setting('hash_mem_multiplier')::float8, 8)::text, true)) IS NOT NULL`;
 
+/**
+ * Has the keys the read selects. They are computed once and kept: where the planner counts about one
+ * row in a full table, it would otherwise run the read again for each row of the table.
+ */
 function Keyed(rows: TargetedRows): Sql {
-  return sql`(${Keys(rows.on, "written")}) IN (${Selected(rows)} WHERE ${Undercounted(rows.on)} AND ${HOLDS_KEYS})`;
+  return sql`(${Keys(rows.on, "written")}) IN (WITH selected AS MATERIALIZED (${Selected(rows)} WHERE ${Undercounted(rows.on)} AND ${HOLDS_KEYS}) SELECT * FROM selected)`;
 }
 
 /**
  * What the written row meets. The server checks it again on a row that changed while the write waited
- * for it, but does not select the keys again, so the conditions of the read stand on the row itself.
- * Alone they also need no join of the table with itself, which the server may run as one scan of the
- * instance per row where its statistics are older than the rows.
+ * for it, but does not select the keys again, so the conditions of the read stand on the row itself
+ * where it has a {@link TargetedRows.selection}. Conditions that select the rows by themselves also need
+ * no join of the table with itself, which the server may run as one scan of the instance per row where
+ * its statistics are older than the rows.
  *
  * A read that bounds its rows needs their keys as well. A `CASE` then keeps the planner from reading
  * an index for the conditions, which would bring that scan per row back.
@@ -103,7 +108,6 @@ function After(isDone: Sql, rows: TargetedRows): TargetedRows {
  */
 const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
 
-/** The rows a write targets, each locked in the order of their key. */
 function Locked(rows: TargetedRows, selected: Sql): Sql {
   return sql`SELECT ${selected} FROM ${rows.table}${Where(Targeted(rows))} ORDER BY ${Keys(rows.on, "written")} FOR UPDATE`;
 }
@@ -112,7 +116,7 @@ function Locked(rows: TargetedRows, selected: Sql): Sql {
  * A write that runs again locks its rows in the order of their key, then changes them. Locking each
  * row first costs a bulk write up to half its time, so only a write held up does it. Rows that
  * conditions select alone are found by them again, and rows chosen with a bound by the keys locked,
- * which the planner already counts low.
+ * which the planner already counts low. The locked keys are kept for the reason those of {@link Keyed} are.
  */
 const TURNS: WriteSyntax["turns"] = {
   first: (rows, write) => write(After(GIVES_UP, rows)),
@@ -129,7 +133,7 @@ const TURNS: WriteSyntax["turns"] = {
               isWhole: true,
               conditions: [
                 HOLDS_KEYS,
-                sql`(${Keys(rows.on, "written")}) IN (${Locked(rows, Keys(rows.on, "written"))})`,
+                sql`(${Keys(rows.on, "written")}) IN (WITH locked AS MATERIALIZED (${Locked(rows, Keys(rows.on, "written"))}) SELECT * FROM locked)`,
               ],
             },
           },

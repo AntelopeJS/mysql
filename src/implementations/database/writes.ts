@@ -96,7 +96,6 @@ export function SplitWrite(stages: QueryStage[]): WriteSplit {
   return { pipeline, write: last };
 }
 
-/** Whether a query writes, on an engine that reads the table at the alias of the written one. */
 function ReadsWritten(stages: QueryStage[], context: DecodingContext): boolean {
   const last = stages.at(-1);
   return (
