@@ -23,7 +23,7 @@ envOverrides: { ERP_DATABASE_URL: "modules.sql-erp.config.url" },
 
 A project that needs both kinds of table runs two instances of this module, one owned and one external. It pins each consumer to one instance through `importOverrides`.
 
-This page names what is specific to MySQL and MariaDB. [PostgreSQL](./external-mode-postgres.md), [SQLite](./sqlite.md#external-mode) and [SQL Server](./sqlserver.md#external-mode) have pages of their own.
+This page names what is specific to MySQL and MariaDB. [PostgreSQL](./engines/postgresql.md#external-mode), [SQLite](./engines/sqlite.md#external-mode) and [SQL Server](./engines/sqlserver.md#external-mode) have pages of their own.
 
 ## The schema mirrors the database
 
@@ -44,7 +44,7 @@ Registration reads the engine's catalog once per declared table. On MySQL and Ma
 - A declared field whose column does not exist.
 - A declared type that the column cannot be read as, such as `number` over a `VARCHAR`, and a column of a type no field type reads, such as `BLOB` or `GEOMETRY` on MySQL, or `bytea` on PostgreSQL.
 
-On MySQL and MariaDB, registration reads privileges as the server works them out for the session. That covers grants made globally, on the database, on the table or on columns, both to the account and to the roles enabled for the session. A role a role holds counts too. A role counts only while it is enabled, so make it a default role of the account (`SET DEFAULT ROLE`). A table is readable when the server would prepare `SELECT *` on it. On PostgreSQL, the module reads them with `has_table_privilege`, as [External mode on PostgreSQL](./external-mode-postgres.md#the-account-and-its-grants) describes.
+On MySQL and MariaDB, registration reads privileges as the server works them out for the session. That covers grants made globally, on the database, on the table or on columns, both to the account and to the roles enabled for the session. A role a role holds counts too. A role counts only while it is enabled, so make it a default role of the account (`SET DEFAULT ROLE`). A table is readable when the server would prepare `SELECT *` on it. On PostgreSQL, the module reads them with `has_table_privilege`, as [External mode on PostgreSQL](./engines/postgresql.md#the-account-and-its-grants) describes.
 
 Registration accepts some pairings with a warning, because reading them loses something. The warning reads `Field '{path}' over {native type} is read lossily: {reason}`. On MySQL and MariaDB, the pairings are these:
 
@@ -108,7 +108,7 @@ The module reads a relation with no key at all without `_id`: a table without a 
 - The module checks every value it can against its column's exact type before it writes anything. A value that does not fit refuses the write and names the field. On MySQL and MariaDB, the module checks because the server rounds silently where it could refuse: a string too long for `VARCHAR(n)`, a string an `ENUM` would read as a label's position, such as `"1"` or `" 2"`, unless it is a label itself, a fraction or an out-of-range number for an integer, too many integer digits for a `DECIMAL`, a date out of range for its column, and text the column's character set cannot hold, such as an emoji for a `utf8mb3` column or `日本` for a `latin1` one. Strict mode refuses the rest, and that error is mapped the same way. That includes a string that names no `ENUM` label, which the column's collation decides: under `utf8mb4_0900_ai_ci`, `"red"` names the label `Réd` and `"id"` the label `ID`.
 - A column keeps its stored value when the written value equals what a read of it answers. A row that you read and write back whole therefore loses nothing that a read could not spell, such as a 64-bit integer beyond 2^53 read as a number, or microseconds. A write that changes nothing changes no row and answers 0. Text compares code point for code point here, whatever the column's collation equates, so writing `"ABC"` over `"Abc"`, `"café"` over `"cafe"` or `"b"` over `"b  "` changes the row. On MySQL and MariaDB, an `ENUM` is the exception, because it stores one of its labels and never the text written. Under a collation that ignores case, writing `"red"` over the label `Red` stores `Red` again, so it changes nothing and answers 0.
 - `insert` answers each new row's `_id` in input order, keys that the database generates included. On MySQL and MariaDB, each document is one `INSERT`, all in one transaction. On PostgreSQL, all the documents go in one statement.
-- `update` and `delete` run one statement in a transaction of its own, at the session's isolation level, once. A statement that fails after it wrote, such as one through a `merge()` that [MariaDB 11.8 refuses](./mariadb-repeated-keys.md), changes no row on a table whose engine rolls back. On a MyISAM table the rows it wrote stay written.
+- `update` and `delete` run one statement in a transaction of its own, at the session's isolation level, once. A statement that fails after it wrote, such as one through a `merge()` that [MariaDB 11.8 refuses](./engines/mariadb-queries.md#repeated-keys), changes no row on a table whose engine rolls back. On a MyISAM table the rows it wrote stay written.
 - `insert` with a conflict mode updates the row its key names, or inserts it. On MySQL and MariaDB, it locks the row by its key first. On PostgreSQL, it is one `INSERT … ON CONFLICT` on the key columns. A clash on another unique index still fails, as `duplicate`.
 - A constraint that the database enforces surfaces as an `ExternalWriteError`. Its `kind` is `invalid`, `missing`, `duplicate`, `reference`, `referenced`, `check` or `forbidden`, and it names the field or the constraint concerned. [Errors and refusals](./errors.md#external-write-errors) lists the server error behind each kind.
 
@@ -121,7 +121,7 @@ Each of these fails with a message that names what was refused:
 - Writes to a relation without a key, and `atomicMutation`.
 - `update` with an expression mapper, such as `update(row => …)`.
 - `changes()`.
-- A named instance, `createInstance` and `destroyInstance`. `listInstances` answers an empty list. External tables have no instances, so the default instance and `CROSS_INSTANCE` both read every row. With [`instanceDatabases`](./instance-databases.md), a named instance is a database of the server.
+- A named instance, `createInstance` and `destroyInstance`. `listInstances` answers an empty list. External tables have no instances, so the default instance and `CROSS_INSTANCE` both read every row. With [`instanceDatabases`](./configuration.md#one-database-per-instance), a named instance is a database of the server.
 
 A read does not refuse a field that the declaration does not name. The field is absent, as on any document that lacks it.
 
@@ -136,7 +136,7 @@ GRANT INSERT, UPDATE, DELETE ON sales.orders TO 'dms_client'@'%';
 GRANT INSERT, UPDATE, DELETE ON sales.customers TO 'dms_client'@'%';
 ```
 
-[External mode on PostgreSQL](./external-mode-postgres.md#the-account-and-its-grants) gives the grants for PostgreSQL, and [SQL Server](./sqlserver.md#the-account-and-its-grants) those for SQL Server. A write to a table that the account was not granted fails as `forbidden`. The module never needs more. With such an account, a module wired by mistake to an owned instance on this URL fails at its first `CREATE` and does not change the client's database. Set `statementTimeoutMs` too, because these are someone else's production tables. On MySQL and MariaDB, it bounds reads only. On PostgreSQL it bounds every statement, and on SQL Server every statement but a cursor.
+[External mode on PostgreSQL](./engines/postgresql.md#the-account-and-its-grants) gives the grants for PostgreSQL, and [SQL Server](./engines/sqlserver.md#the-account-and-its-grants) those for SQL Server. A write to a table that the account was not granted fails as `forbidden`. The module never needs more. With such an account, a module wired by mistake to an owned instance on this URL fails at its first `CREATE` and does not change the client's database. Set `statementTimeoutMs` too, because these are someone else's production tables. On MySQL and MariaDB, it bounds reads only. On PostgreSQL it bounds every statement, and on SQL Server every statement but a cursor.
 
 ## Checking an account before you connect
 

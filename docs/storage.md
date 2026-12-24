@@ -4,7 +4,7 @@ description: What a registered schema becomes in PostgreSQL, MySQL, MariaDB, SQL
 mode: reference
 ---
 
-How a registered schema becomes tables, which field types map to which column types, and how registration reconciles the declared schema with the database. [Storage on PostgreSQL](./storage-postgres.md), [SQLite](./sqlite.md#storage-layout) and [SQL Server](./sqlserver.md#storage-layout) list what only those engines do.
+How a registered schema becomes tables, which field types map to which column types, and how registration reconciles the declared schema with the database. [Storage on PostgreSQL](./engines/postgresql.md), [SQLite](./engines/sqlite.md#storage-layout) and [SQL Server](./engines/sqlserver.md#storage-layout) list what only those engines do.
 
 ## Storage layout
 
@@ -28,7 +28,7 @@ CREATE TABLE `shop__items` (
   COMMENT='antelopejs:1:table:["shop","items"]';
 ```
 
-MariaDB takes the same table with [a few other types](./mariadb.md). PostgreSQL takes [`"shop"."items"`](./storage-postgres.md#storage-layout), in a PostgreSQL schema named after the schema id. SQLite takes [`"shop__items"`](./sqlite.md#storage-layout), and SQL Server [`[shop__items]`](./sqlserver.md#storage-layout).
+MariaDB takes the same table with [a few other types](./engines/mariadb.md). PostgreSQL takes [`"shop"."items"`](./engines/postgresql.md#storage-layout), in a PostgreSQL schema named after the schema id. SQLite takes [`"shop__items"`](./engines/sqlite.md#storage-layout), and SQL Server [`[shop__items]`](./engines/sqlserver.md#storage-layout).
 
 These rules hold on every engine:
 
@@ -66,7 +66,7 @@ Every table, every text column, `_id`, `_instance` and every key column is `utf8
 - **NO PAD.** Trailing spaces are significant. `utf8mb4_bin` is a PAD SPACE collation, so `"a"` and `"a "` would be one primary key there.
 - **One collation on both sides.** A literal in another collation than its column's stops the index from serving the comparison. The server default, `utf8mb4_0900_ai_ci`, never reaches a comparison.
 
-On PostgreSQL, text follows the collation of the database, so choose it when you create the database. On SQLite, text compares by code point too, and trailing spaces are significant. On SQL Server, it compares by UTF-16 unit, and [a key ignores trailing spaces](./sqlserver.md#indexes).
+On PostgreSQL, text follows the collation of the database, so choose it when you create the database. On SQLite, text compares by code point too, and trailing spaces are significant. On SQL Server, it compares by UTF-16 unit, and [a key ignores trailing spaces](./engines/sqlserver.md#indexes).
 
 ## Field types
 
@@ -90,7 +90,7 @@ A field name longer than the engine allows gets a shortened column name, as tabl
 
 ## Indexes
 
-Declared indexes, the key columns that let JSON paths and text reach an index on MySQL and MariaDB, and which queries an index serves are on their own page: [Indexes](./indexes.md). PostgreSQL's are under [Storage on PostgreSQL](./storage-postgres.md#indexes).
+Declared indexes, the key columns that let JSON paths and text reach an index on MySQL and MariaDB, and which queries an index serves are on their own page: [Indexes](./indexes.md). PostgreSQL's are under [Storage on PostgreSQL](./engines/postgresql.md#indexes).
 
 ## Schema convergence
 
@@ -119,7 +119,7 @@ A type mismatch is fatal under `safe` because it would otherwise be a failure at
 
 **Several processes may converge the same schema at once.** A lock per schema serializes the tables phase. The process that goes second waits for the first, reads the catalog again, and finds nothing left to do. The index phase takes a second lock. A process that finds it held waits for the holder to finish, then reads the catalog and builds what the holder's plan left out, such as an index only its own schema declares. It drops no index then, because the holder may run a newer definition.
 
-The rest of this section is about MySQL and MariaDB. [Storage on PostgreSQL](./storage-postgres.md#schema-convergence), [SQLite](./sqlite.md#schema-convergence) and [SQL Server](./sqlserver.md#schema-convergence) say how those engines do the same work in one transaction.
+The rest of this section is about MySQL and MariaDB. [Storage on PostgreSQL](./engines/postgresql.md#schema-convergence), [SQLite](./engines/sqlite.md#schema-convergence) and [SQL Server](./engines/sqlserver.md#schema-convergence) say how those engines do the same work in one transaction.
 
 **The module moves a new column's values out of `_extra` in chunks.** The new column is added with the comment `antelopejs:1:pending`. The module then moves the existing values from `_extra` into it, 1000 rows per statement in key order, and clears the comment. Until it is cleared, the next registration moves values again, so a stop part way finishes on the next start. A value that the column cannot hold, such as a string under a declared `number`, a date string that names no real day, or a JSON `null`, stays in `_extra` and is not coerced. A read through the module does not answer it, because the declared column wins over an `_extra` key of the same name and the column is NULL. SQL still reads it in `_extra`.
 

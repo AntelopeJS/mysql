@@ -4,7 +4,7 @@ description: How change feeds work, triggers that fill one log and a pull-based 
 mode: explanation
 ---
 
-A change feed is triggers that fill one log, and a pull-based reader. This page covers the ordering guarantee, the retention contract, and what a feed cannot see by design. The interface is the same on every engine, and the log is not. The sections on capture, numbering, delivery and the log describe MySQL and MariaDB. [Change feeds on PostgreSQL](./change-feeds-postgres.md), [SQLite](./sqlite.md#change-feeds) and [SQL Server](./sqlserver.md#change-feeds) describe the same parts there.
+A change feed is triggers that fill one log, and a pull-based reader. This page covers the ordering guarantee, the retention contract, and what a feed cannot see by design. The interface is the same on every engine, and the log is not. The sections on capture, numbering, delivery and the log describe MySQL and MariaDB. [Change feeds on PostgreSQL](./engines/postgresql-change-feeds.md), [SQLite](./engines/sqlite.md#change-feeds) and [SQL Server](./engines/sqlserver.md#change-feeds) describe the same parts there.
 
 `table.changes()` returns an async iterable of `{ changeType, oldValue?, newValue? }`. You must iterate it, and it must be the last stage of a query.
 
@@ -21,7 +21,7 @@ for await (const change of table
 - **Every committed change, once.** A feed delivers each change to its table that commits after the feed opened, also when its transaction began before. A change committed before the open is not delivered.
 - **Per-row order.** Two writers of one row serialize on its lock, so their events arrive in commit order.
 - **No commit order across rows.** Changes that committed by the time the log is looked at come in the order they were written. A transaction that writes first and commits last arrives after the ones that a feed read meanwhile.
-- **No wait for a long transaction.** It delays only its own events, except on SQL Server, where it [delays every feed of the database](./sqlserver.md#change-feeds).
+- **No wait for a long transaction.** It delays only its own events, except on SQL Server, where it [delays every feed of the database](./engines/sqlserver.md#change-feeds).
 - **Never a silent gap.** A feed that lost events ends with an error.
 
 ## Capture on MySQL and MariaDB
@@ -34,7 +34,7 @@ Convergence keeps a watched table's triggers in step with its columns. The trigg
 
 ## What the account needs
 
-This section is about MySQL and MariaDB. PostgreSQL has [a rule of its own](./change-feeds-postgres.md#what-the-account-needs).
+This section is about MySQL and MariaDB. PostgreSQL has [a rule of its own](./engines/postgresql-change-feeds.md#what-the-account-needs).
 
 Creating a trigger takes the `TRIGGER` privilege, which [the README](../README.md#what-the-account-needs) lists with the others. On a server with binary logging on, which is MySQL's default, it takes one more thing. MySQL treats a trigger as a stored program that the binary log replays, so it accepts `CREATE TRIGGER` only from an account that holds `SUPER`, unless the global `log_bin_trust_function_creators` is `1`. The rule is in MySQL's [Stored Program Binary Logging](https://dev.mysql.com/doc/refman/8.4/en/stored-programs-logging.html). A server run with the `mysql` image defaults, 8.4 or 9.7, has binary logging on and the variable at `0`.
 
@@ -86,12 +86,12 @@ The stages accepted before `changes()` are `filter`, `map`, `pluck`, `without`, 
 
 ## Feeds never time out
 
-A quiet table and an abandoned consumer look the same to the module. A feed holds no connection between reads, so there is nothing to reclaim. Only three things end a feed: you close it, it loses events, or, on MySQL and MariaDB, it reaches a document the server cannot build, as the next section describes. On PostgreSQL, a server restart or crash [loses the log](./change-feeds-postgres.md#when-the-log-is-emptied), so it ends every open feed. A read that fails, for example on a dropped connection, is logged and tried again, because reading again from the watermark is idempotent.
+A quiet table and an abandoned consumer look the same to the module. A feed holds no connection between reads, so there is nothing to reclaim. Only three things end a feed: you close it, it loses events, or, on MySQL and MariaDB, it reaches a document the server cannot build, as the next section describes. On PostgreSQL, a server restart or crash [loses the log](./engines/postgresql-change-feeds.md#when-the-log-is-emptied), so it ends every open feed. A read that fails, for example on a dropped connection, is logged and tried again, because reading again from the watermark is idempotent.
 
 ## What a feed cannot see
 
 `TRUNCATE` fires no row triggers, and neither does a destructive migration that retypes or drops a column. `destroyInstance` deletes rows with `DELETE`, so a watched table delivers a `removed` event for each of them. An external instance has no change log, and refuses `changes()`.
 
-A feed builds each event's documents in SQL, and only for an event it delivers. PostgreSQL sets no limit on how deep a document nests. MySQL refuses to build a JSON document nested more than 100 levels deep. A declared `object` or `array` field nested the full 100 levels is stored and logged, but the row's document around it is one level deeper, so a feed cannot deliver that event. A stage can nest a document past the limit too, such as a `map` that wraps a deep field. The poll that would build such a document fails. The feed then reads one event at a time, delivers every event before that one, and ends with an error that names the `seq` it stopped after. A feed whose stages never build the deep field, such as a `pluck` that leaves it out, delivers the event. So does a feed whose `filter` the event fails on both sides, which skips it. An undeclared field, which sits in `_extra`, is delivered at every depth MySQL stores. MariaDB 11.8 has a lower limit and answers SQL NULL with a warning instead of failing. A feed reads that warning as the failure and ends the same way, as [MariaDB](./mariadb.md) describes.
+A feed builds each event's documents in SQL, and only for an event it delivers. PostgreSQL sets no limit on how deep a document nests. MySQL refuses to build a JSON document nested more than 100 levels deep. A declared `object` or `array` field nested the full 100 levels is stored and logged, but the row's document around it is one level deeper, so a feed cannot deliver that event. A stage can nest a document past the limit too, such as a `map` that wraps a deep field. The poll that would build such a document fails. The feed then reads one event at a time, delivers every event before that one, and ends with an error that names the `seq` it stopped after. A feed whose stages never build the deep field, such as a `pluck` that leaves it out, delivers the event. So does a feed whose `filter` the event fails on both sides, which skips it. An undeclared field, which sits in `_extra`, is delivered at every depth MySQL stores. MariaDB 11.8 has a lower limit and answers SQL NULL with a warning instead of failing. A feed reads that warning as the failure and ends the same way, as [MariaDB](./engines/mariadb.md) describes.
 
 The contract has no `includeInitial`. A consumer that builds a mirror must open the feed first, then read the table, then remove duplicates. Reading first races the feed and loses every write in between.

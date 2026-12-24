@@ -5,7 +5,7 @@ description: Generated-input check that merge(), key reads and update() of @ante
 
 # Formal check: merge and key reads on repeated keys
 
-MySQL keeps only the last member of an object that names one key twice when it stores the document. MariaDB stores every member as written, so `{"é": "x", "é": "g"}` holds two members there, and the module rebuilds MySQL's answer. `docs/mariadb-repeated-keys.md` states the promise: a merge keeps the last member once, and a merge whose operand MariaDB 11.8 cannot list fails as nested too deep, changing no row.
+MySQL keeps only the last member of an object that names one key twice when it stores the document. MariaDB stores every member as written, so `{"é": "x", "é": "g"}` holds two members there, and the module rebuilds MySQL's answer. `docs/engines/mariadb-queries.md` states the promise: a merge keeps the last member once, and a merge whose operand MariaDB 11.8 cannot list fails as nested too deep, changing no row.
 
 **The property.** For a stored row with two generated objects `o` and `p`, each holding keys with escapes, control characters, Unicode and a key written twice in different spellings, nested from 1 to 40 levels, every read agrees with a JavaScript reader that parses the text and keeps the last member of each key: `o` and `p` as the whole document, `o.merge(p)`, `o.merge(<constant>)`, a constant key and a computed key of a merge, and, where the object names no key twice, a member and a path of 40 hops of the stored `o`. An `update()` that stores the merge writes that value, or fails as nested too deep and leaves the row's text as it was.
 
@@ -46,7 +46,7 @@ A read may fail as nested too deep only on MariaDB 11.8, for a pair whose deeper
 
 None at the sync commit. Every property holds on all four engines for 1500 scenarios.
 
-A read of a member of the stored `o` that names a key twice is not checked: `docs/mariadb-repeated-keys.md` documents that MariaDB reads the first member spelled as the path spells it there, so that read is a documented difference and not a promise.
+A read of a member of the stored `o` that names a key twice is not checked: `docs/engines/mariadb-queries.md` documents that MariaDB reads the first member spelled as the path spells it there, so that read is a documented difference and not a promise.
 
 ## Scope and assumptions
 
@@ -59,7 +59,7 @@ Sync commit: `0328962`. Move it forward only after you confirm the check still d
 
 - Only MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3 are run, one at a time.
 - A leaf is a string, a boolean, a null or a one-element array of one; no number is drawn, since `formal-json-value-identity` covers numbers.
-- On MariaDB a plain ASCII key is never written escaped: `docs/mariadb.md` says the key is then not read there, and no common JSON writer does it. A key with a non-ASCII character, `/`, `<`, a quote, a backslash or a control character is escaped half the time.
+- On MariaDB a plain ASCII key is never written escaped: `docs/engines/mariadb-queries.md` says the key is then not read there, and no common JSON writer does it. A key with a non-ASCII character, `/`, `<`, a quote, a backslash or a control character is escaped half the time.
 - One row of two objects and one constant a scenario; no index, no declared field, no cursor, no feed.
 
 ## Confirm the check can fail

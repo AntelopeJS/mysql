@@ -80,7 +80,7 @@ CREATE TABLE [shop__items] (
 
 ## Indexes
 
-SQL Server keys an index on columns, and on no text of any length. So each part of an index that is not a declared number, boolean or date, or `_id`, is one or two computed columns named `__k_<field>_<digest>`, as [on MySQL](./indexes.md#key-columns). The extended property `antelopejs` of a column or an index holds its definition, and tells the module that it made it.
+SQL Server keys an index on columns, and on no text of any length. So each part of an index that is not a declared number, boolean or date, or `_id`, is one or two computed columns named `__k_<field>_<digest>`, as [on MySQL](../indexes.md#key-columns). The extended property `antelopejs` of a column or an index holds its definition, and tells the module that it made it.
 
 - **Declare an index on a nested field that a query filters, sorts, groups or joins by.** JSON is text here, so without an index the server parses the document of every row. Over a large table, that can take more than twice as long as on PostgreSQL. A page of 20 rows out of 100,000, sorted by a nested field, takes 2 ms through an index and 200 to 390 ms without one.
 - **No index serves a sort after a `map`**, which reads every row. Sort first where you can.
@@ -95,7 +95,7 @@ SQL Server keys an index on columns, and on no text of any length. So each part 
 
 ## Schema convergence
 
-The [table of changes](./storage.md#schema-convergence) holds. Tables, columns and backfills converge in one transaction, so a stop part way leaves nothing behind.
+The [table of changes](../storage.md#schema-convergence) holds. Tables, columns and backfills converge in one transaction, so a stop part way leaves nothing behind.
 
 Under `destructive`, the module adds a column of the new type, copies the values, drops the old column and renames the new one, in the same transaction. The column then stands last in the table. A value that the new type cannot hold fails the registration, and the table stays as it was.
 
@@ -131,17 +131,17 @@ An `insert` of many documents binds them as one argument, and so does a `getAll`
 
 ## Change feeds
 
-The first feed on a table creates three triggers on it, one each for inserts, updates and deletes. Each adds one row per changed row to `__antelope_changes`, in the transaction of the write. [What every engine guarantees](./change-feeds.md#what-every-engine-guarantees) holds, with one exception:
+The first feed on a table creates three triggers on it, one each for inserts, updates and deletes. Each adds one row per changed row to `__antelope_changes`, in the transaction of the write. [What every engine guarantees](../change-feeds.md#what-every-engine-guarantees) holds, with one exception:
 
 - **A long transaction delays every feed of the database.** SQL Server numbers a logged row as it is written, and tells only the lowest number that an open transaction still holds. A feed reads up to that number, so no event is lost and none arrives twice. A transaction that wrote to a watched table and stays open holds back every event numbered after its first one, until it ends.
 - The changes of one statement arrive in the order of their `_id`, and not in the order the statement named them.
 - A write of this process wakes its feeds at once. For a write of another process, one more connection asks the server for that lowest number every `changePollIntervalMs` while a feed is open.
-- The log is a table of the database. A restart of the server keeps it, and [retention](./change-feeds.md#retention) empties it.
+- The log is a table of the database. A restart of the server keeps it, and [retention](../change-feeds.md#retention) empties it.
 - Any program that writes a watched table fires the triggers, so its changes reach the feeds too. `TRUNCATE TABLE` fires none.
 
 ## External mode
 
-[External mode](./external-mode.md) serves the tables of a database that the module does not own:
+[External mode](../external-mode.md) serves the tables of a database that the module does not own:
 
 ```typescript fragment
 {
@@ -204,7 +204,7 @@ A sorted page ends its sort with the primary key. An index holds that key only w
 
 ## The connection probe
 
-[The probe](./probe.md) signs in with the user and the password of the URL. `user` is `USER_NAME()`, the user of the database that the login maps to. `canWrite` counts a right to create a table in some schema of the database. The probe reads these rights and creates nothing.
+[The probe](../probe.md) signs in with the user and the password of the URL. `user` is `USER_NAME()`, the user of the database that the login maps to. `canWrite` counts a right to create a table in some schema of the database. The probe reads these rights and creates nothing.
 
 | What went wrong                                         | Answer                                                                    |
 | ------------------------------------------------------- | ------------------------------------------------------------------------- |

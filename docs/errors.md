@@ -134,7 +134,7 @@ A group's callback accepts `filter`, `map`, `distinct`, `count`, `sum`, `avg`, `
 | Queried with no configuration set                                                                                    | `PostgreSQL, MySQL, MariaDB, SQLite, or SQL Server adapter is not configured: construct() has not run yet`                                                                                                                            |
 | Queried with no pool open                                                                                            | `PostgreSQL, MySQL, MariaDB, SQLite, or SQL Server adapter is not connected: construct() has not run yet`                                                                                                                             |
 
-[SQLite](./sqlite.md#the-url-and-the-options) and [SQL Server](./sqlserver.md#the-url-and-the-options) refuse settings of their own.
+[SQLite](./engines/sqlite.md#the-url-and-the-options) and [SQL Server](./engines/sqlserver.md#the-url-and-the-options) refuse settings of their own.
 
 `construct()` clears the configuration and leaves no pool when it fails to reach the server, so a query answers these messages after a failed startup too, and after `destroy()`. An external instance that started without a connection answers `{engine} adapter is not connected: {reason}`, where `{engine}` is the engine `dialect` names. Under `auto`, it is the engine of the URL, `MySQL or MariaDB` for either of them. See [A connection that fails at startup](./external-mode.md#a-connection-that-fails-at-startup).
 
@@ -162,7 +162,7 @@ See [External mode](./external-mode.md).
 | `changes()`                                                                     | `changes() needs the adapter's change log, which {relation} does not have: it is an external relation, and the adapter installs nothing on it`                             |
 | `createInstance` or `destroyInstance`                                           | `The '{stage}' stage manages instances, and an external instance's relations have none: read them through the default instance`                                            |
 
-With `instanceDatabases`, a named instance is a database, and [One database per instance](./instance-databases.md#what-is-refused) lists what is refused there.
+With `instanceDatabases`, a named instance is a database, and [One database per instance](./configuration.md#what-is-refused) lists what is refused there.
 
 `{why}` is `a generated column`, `an identity column GENERATED ALWAYS` on PostgreSQL, or `a {type} column, read-only in this version`, as for `SET` on MySQL and MariaDB or an array on PostgreSQL.
 

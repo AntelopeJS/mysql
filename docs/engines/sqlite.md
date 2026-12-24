@@ -41,7 +41,7 @@ An owned instance creates the file and its folder when they do not exist. With `
 | A `url` with no path                                                       | `The URL '{url}' names no file: write sqlite:<path>, or sqlite::memory: for a database that ends with the process`         |
 | `mode: "external"` on a database in memory                                 | `mode "external" reads a database that already exists, and one in memory is empty when it opens: name its file in the url` |
 
-The other options keep the meaning and the defaults that [Configuration](./configuration.md) gives. `changePollIntervalMs` is 100 ms, and `cursorBatchSize` is 1,000 rows.
+The other options keep the meaning and the defaults that [Configuration](../configuration.md) gives. `changePollIntervalMs` is 100 ms, and `cursorBatchSize` is 1,000 rows.
 
 ## Files
 
@@ -91,7 +91,7 @@ SQLite joins by nested loops alone. Where no index serves a `joinInner` or a `lo
 
 ## Schema convergence
 
-The [table of changes](./storage.md#schema-convergence) holds. Tables, columns and backfills converge in one transaction, so a stop part way leaves nothing behind. SQLite builds an index in one statement, and every other writer of the file waits for it.
+The [table of changes](../storage.md#schema-convergence) holds. Tables, columns and backfills converge in one transaction, so a stop part way leaves nothing behind. SQLite builds an index in one statement, and every other writer of the file waits for it.
 
 SQLite changes the type of no column. Under `destructive`, the module renames the column, adds one of the new type, copies the values and drops the old one, in the same transaction. A value that the new type cannot hold fails the registration, and the table stays as it was.
 
@@ -124,11 +124,11 @@ One statement binds at most 32,766 values. Split a larger `insert` in the caller
 
 ## Change feeds
 
-The first feed on a table creates three row triggers on it. Each one adds a row to `__antelope_changes`, in the transaction of the write, with an image of the row before and after it. [What every engine guarantees](./change-feeds.md#what-every-engine-guarantees) holds, and SQLite gives one guarantee more: **events arrive in commit order, across rows and tables.** One transaction writes at a time, so the number an event takes follows the order of the commits.
+The first feed on a table creates three row triggers on it. Each one adds a row to `__antelope_changes`, in the transaction of the write, with an image of the row before and after it. [What every engine guarantees](../change-feeds.md#what-every-engine-guarantees) holds, and SQLite gives one guarantee more: **events arrive in commit order, across rows and tables.** One transaction writes at a time, so the number an event takes follows the order of the commits.
 
 - A write of this process wakes its feeds at once.
 - For a write of another process, the module reads [`PRAGMA data_version`](https://sqlite.org/pragma.html#pragma_data_version) every `changePollIntervalMs` while a feed is open. This counter changes when another connection commits, and reading it reads no table.
-- The log is a table of the file. A restart of the process keeps it, and [retention](./change-feeds.md#retention) empties it.
+- The log is a table of the file. A restart of the process keeps it, and [retention](../change-feeds.md#retention) empties it.
 - Any program that writes the file fires the triggers, so its changes reach the feeds too.
 - A log that is emptied or created again by hand ends every open feed with a loss.
 
@@ -169,7 +169,7 @@ SQLite takes any word as the type of a column, and stores a value of another typ
 
 ## The connection probe
 
-[The probe](./probe.md) opens the file to read it, and never creates one. It answers `signed-in` with `canWrite` as the file's permissions say, or `refused` with the refusal `database` for a path with nothing at it and for a file that is not a database.
+[The probe](../probe.md) opens the file to read it, and never creates one. It answers `signed-in` with `canWrite` as the file's permissions say, or `refused` with the refusal `database` for a path with nothing at it and for a file that is not a database.
 
 ## Limits
 
