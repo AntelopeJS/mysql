@@ -28,10 +28,7 @@ const schema = new Schema<{ entries: Entry; holders: Holder }>(SCHEMA_ID, {
 /** More rows than a slice holds the identities of, so a long slice is bounded by its edge rows. */
 const ROWS = 5000;
 
-/**
- * Ranks with ties, and rows without one, which sort first ascending and last descending. Most
- * ranks are tied, so no order of the rows decides which tied rows a slice keeps.
- */
+/** Ranks with ties, and rows without one, which sort first ascending and last descending. */
 const RANKS = Array.from({ length: ROWS }, (_, n) =>
   n % 7 === 0 ? undefined : (n * 37) % 50,
 );
@@ -88,22 +85,18 @@ async function Unseed(): Promise<void> {
   await schema.destroyInstance(INSTANCE).run();
 }
 
-function Sorted(ranks: readonly unknown[]): string[] {
-  return ranks.map((rank) => JSON.stringify(rank ?? null)).sort();
-}
-
 /**
- * A stage after an ordered slice of the outer row's rows keeps the ranks the same slice keeps at
- * the top, where no outer row is read: a slice whose edges compared ties, or absent ranks, out of
- * the order the engine sorts them in would keep other ranks, or more or fewer rows.
+ * A stage after an ordered slice of the outer row's rows keeps the rows the same slice keeps at the
+ * top, where no outer row is read: a slice whose edges compared ties, or absent ranks, out of the
+ * order the engine sorts them in would keep others, or more or fewer.
  */
-async function KeepsTheSlicedRanks(): Promise<void> {
+async function KeepsTheSlicedRows(): Promise<void> {
   for (const direction of DIRECTIONS) {
     for (const [offset, count] of SLICES) {
       const top = await Entries()
         .orderBy("rank", direction)
         .slice(offset, count)
-        .map((entry) => entry.key("rank"))
+        .map((entry) => entry.key("_id"))
         .run();
       const [nested] = await schema
         .instance(INSTANCE)
@@ -114,12 +107,10 @@ async function KeepsTheSlicedRanks(): Promise<void> {
             .orderBy("rank", direction)
             .slice(offset, count)
             .filter((entry) => entry.key("owner").eq(holder.key("_id")))
-            .map((entry) => entry.key("rank")),
+            .map((entry) => entry.key("_id")),
         )
         .run();
-      expect(Sorted(nested), `${direction} ${offset} ${count}`).to.deep.equal(
-        Sorted(top),
-      );
+      expect(nested, `${direction} ${offset} ${count}`).to.deep.equal(top);
     }
   }
 }
@@ -155,7 +146,7 @@ describe("a stage after an ordered slice of an outer row's rows", function () {
 
   after(Unseed);
 
-  it("keeps the ranks the slice keeps", KeepsTheSlicedRanks);
+  it("keeps the rows the slice keeps", KeepsTheSlicedRows);
 
   it("counts a slice sorted by long text", CountsALongTextSlice);
 });

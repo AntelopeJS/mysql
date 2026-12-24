@@ -2,7 +2,7 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { ident, sql } from "../statement";
+import { ident, int, sql } from "../statement";
 import { Compiled } from "../test/compiled";
 import { IndexesRead } from "../test/plans";
 import {
@@ -20,6 +20,8 @@ const INDEXED = {
 };
 const ACCOUNTS = 20_000;
 const ACCOUNTS_PAGE = 1_000;
+/** The revenue of all but the last six accounts, which each hold more than the one before. */
+const HIGH_REVENUE = 267_320;
 
 let sales: Schema<SalesTables>;
 
@@ -100,4 +102,30 @@ describe("a sorted list of an external relation read page by page, where rows sh
       expect((await IndexesRead(Compiled(page(0)))).join()).to.match(index);
     });
   }
+
+  it("cuts a nested query of the outer row, sorted on a unique column", async () => {
+    const accounts = () => sales.instance().table("accounts");
+    const listed = await accounts()
+      .filter((account) => account.key("revenue").gt(HIGH_REVENUE))
+      .map((account) => ({
+        revenue: account.key("revenue"),
+        from: accounts()
+          .filter((other) => other.key("revenue").ge(account.key("revenue")))
+          .orderBy("external_ref", "desc")
+          .slice(1, 2)
+          .map((other) => other.key("_id")),
+      }))
+      .run();
+
+    const ordered = await Native(
+      sql`SELECT id, revenue FROM sales.accounts WHERE revenue > ${int(HIGH_REVENUE)} ORDER BY external_ref DESC`,
+    );
+    expect(listed).to.have.length(ordered.length).above(2);
+    for (const { revenue, from } of listed) {
+      const ids = ordered
+        .filter((account) => Number(account.revenue) >= Number(revenue))
+        .map(({ id }) => String(id));
+      expect(from).to.deep.equal(ids.slice(1, 3));
+    }
+  });
 });
