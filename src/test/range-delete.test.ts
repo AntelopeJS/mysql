@@ -2,8 +2,8 @@ import { expect } from "chai";
 import { CROSS_INSTANCE, Schema } from "@antelopejs/interface-database/schema";
 
 import { WaitForIndexes } from "../implementations/database/schema";
-import { CompiledDelete } from "./compiled";
-import { RowsReadByDelete } from "./plans";
+import { CompiledWrite } from "./compiled";
+import { RowsReadByWrite } from "./plans";
 import { Analyze } from "./tables";
 
 interface Event {
@@ -67,7 +67,9 @@ describe("a delete over a time range", function () {
   });
 
   it("reads none of the rows it keeps", async () => {
-    const read = await RowsReadByDelete(CompiledDelete(Older(PURGED).delete()));
+    const read = await RowsReadByWrite(
+      CompiledWrite(Older(PURGED).delete()).statement,
+    );
     expect(read).to.be.at.most(MOST_READ);
   });
 
@@ -87,7 +89,9 @@ describe("a delete over a time range", function () {
       .instance(CROSS_INSTANCE)
       .table("events")
       .filter((row) => row.key("at").ge(cutoff));
-    const read = await RowsReadByDelete(CompiledDelete(newest.delete()));
+    const read = await RowsReadByWrite(
+      CompiledWrite(newest.delete()).statement,
+    );
     expect(read).to.be.at.most(MOST_READ);
   });
 });

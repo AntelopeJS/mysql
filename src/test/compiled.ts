@@ -16,7 +16,10 @@ import {
   SplitWrite,
   WriteRead,
 } from "../implementations/database/writes";
-import { WriteTargetOf } from "../implementations/database/writes-shared";
+import {
+  type WriteStatement,
+  WriteTargetOf,
+} from "../implementations/database/writes-shared";
 import { Assert } from "../implementations/database/guards";
 import { RenderStatement } from "../implementations/database/render";
 
@@ -37,8 +40,10 @@ export function Compiled(query: StagedObject): Sql {
   return RenderStatement(CompileRelation(query.build(), context), context);
 }
 
-/** The statement a write compiles to, as `RunQuery` compiles it, against the live registry. */
-export function CompiledDelete(query: Query<number>): Sql {
+/** What a write that answers a count compiles to, as `RunQuery` compiles it, against the live registry. */
+export function CompiledWrite(
+  query: Query<number>,
+): Extract<WriteStatement, { kind: "count" }> {
   const context = Context();
   const stages = query.build();
   const root = BuildRoot(stages, context);
@@ -54,6 +59,6 @@ export function CompiledDelete(query: Query<number>): Sql {
     split.write,
     context,
   );
-  Assert(write.kind === "count", () => "The query is no delete");
-  return write.statement;
+  Assert(write.kind === "count", () => "The write answers no count");
+  return write;
 }

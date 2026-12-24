@@ -375,11 +375,11 @@ async function PostgresRowsOfOneStep(statement: Sql): Promise<number> {
 const ROWS_READ = /\bActualRowsRead="(\d+)"/g;
 
 /**
- * Runs a delete and answers how many rows it read: the most one step of its plan read on
+ * Runs a write and answers how many rows it read: the most one step of its plan read on
  * PostgreSQL and SQL Server, and all it read on MySQL and MariaDB. SQLite counts none, so it
  * answers none where every step finds its rows through an index, and runs nothing.
  */
-export async function RowsReadByDelete(statement: Sql): Promise<number> {
+export async function RowsReadByWrite(statement: Sql): Promise<number> {
   if (OnPostgres()) {
     return PostgresRowsOfOneStep(statement);
   }

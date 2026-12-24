@@ -21,6 +21,9 @@ const ROWS = 1000;
 /** Long enough for a delete to reach the last row of the table. */
 const LOCK_REACHED_MS = 100;
 
+/** Long enough for a write to give up on a row, run again and wait for the row once more. */
+const RUN_AGAIN_MS = 600;
+
 const turns = new Schema<{ items: Item }>(SCHEMA_ID, {
   items: { fields: { n: "number", g: "number" }, indexes: { n: {} } },
 });
@@ -108,4 +111,36 @@ describe("writers that reach the rows of a table in opposite orders", function (
       other.release();
     }
   });
+
+  const SELECTIONS = {
+    "a filter": () => items().filter((row) => row.key("n").ge(0)),
+    "a filter, a sort and a bound": () =>
+      items()
+        .filter((row) => row.key("n").ge(0))
+        .orderBy("n")
+        .slice(0, ROWS),
+  };
+
+  for (const [selection, Selected] of Object.entries(SELECTIONS)) {
+    it(`leave a row that left ${selection} while they waited again`, async () => {
+      const other = await AcquireConnection();
+      try {
+        await Run(sql`BEGIN`, other);
+        await Run(
+          sql`UPDATE ${StoredTable(SCHEMA_ID, "items")} SET n = -1 WHERE n = 5`,
+          other,
+        );
+        const updated = Selected().update({ g: 1 }).run();
+        await Pause(RUN_AGAIN_MS);
+        await Run(sql`COMMIT`, other);
+        expect(await updated).to.equal(ROWS - 1);
+      } finally {
+        other.release();
+      }
+      const left = await items()
+        .filter((row) => row.key("n").eq(-1))
+        .run();
+      expect(left.map((row) => row.g ?? null)).to.deep.equal([null]);
+    });
+  }
 });
