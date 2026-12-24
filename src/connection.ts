@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { Logger } from "./logger";
 import type { Sql } from "./statement";
+import { Publish, Published } from "./diagnostics";
 import { ANY_ENGINE, DIALECTS, type Dialect } from "./dialect";
 import type { DriverModule } from "./dialect/families";
 import type { Driver, Heard, HeldConnection, Row } from "./driver";
@@ -290,7 +291,7 @@ export async function AcquireConnection(): Promise<HeldConnection> {
   const slow = setTimeout(WarnSlowAcquire, SLOW_ACQUIRE_MS, current);
   slow.unref();
   try {
-    return await current.acquire();
+    return Published(await current.acquire(), current.dialect);
   } catch (err) {
     if (err instanceof Error) {
       unacquired.add(err);
@@ -334,17 +335,19 @@ export async function OnDedicatedConnection<T>(
 
 /** {@link HeldConnection.read} on a pooled connection. */
 export function Read(statement: Sql): Promise<Row[]> {
-  const idle = CurrentDriver()?.idle?.();
-  return idle
-    ? idle.read(statement)
+  const current = CurrentDriver();
+  const idle = current?.idle?.();
+  return current && idle
+    ? Publish(current.dialect, statement, () => idle.read(statement))
     : OnPooled((connection) => connection.read(statement));
 }
 
 /** {@link HeldConnection.write} on a pooled connection. */
 export function Write(statement: Sql): Promise<number> {
-  const idle = CurrentDriver()?.idle?.();
-  return idle
-    ? idle.write(statement)
+  const current = CurrentDriver();
+  const idle = current?.idle?.();
+  return current && idle
+    ? Publish(current.dialect, statement, () => idle.write(statement))
     : OnPooled((connection) => connection.write(statement));
 }
 
