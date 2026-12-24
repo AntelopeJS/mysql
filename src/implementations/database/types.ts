@@ -66,6 +66,11 @@ export function IsJsonBacked(type: SqlType): type is ArrayType | JsonType {
   return type.kind === "json" || type.kind === "array";
 }
 
+/** Whether every value of the type takes the same few bytes: a number, a boolean or a date. */
+export function HasFixedSize(type: SqlType): boolean {
+  return type.kind !== "text" && !IsJsonBacked(type);
+}
+
 /**
  * Whether a declared type holds a *list* of values rather than one.
  *

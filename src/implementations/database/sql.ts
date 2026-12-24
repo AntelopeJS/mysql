@@ -137,6 +137,8 @@ export interface Compiled {
 export interface LaidMembers {
   readonly over: Compiled;
   readonly members: ReadonlyMap<string, Compiled>;
+  /** Every value laid, in order, those a later one of the same name replaced among them. */
+  readonly values: readonly Compiled[];
 }
 
 /** The members of a document or a list literal, each still in its own type. */
@@ -227,6 +229,11 @@ export function ReadsColumn(
   column: string,
 ): boolean {
   return Identity(fragment).includes(Identity(QualifiedColumn(alias, column)));
+}
+
+/** Whether a compiled fragment reads any column of an aliased relation. */
+export function ReadsRelation(fragment: Sql, alias: string): boolean {
+  return Identity(fragment).includes(Identity(sql`${ident(alias)}.`));
 }
 
 /** A bound text. */
