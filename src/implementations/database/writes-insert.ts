@@ -33,10 +33,13 @@ import {
   WriteTable,
 } from "./writes-shared";
 import type { DocumentView } from "./member";
+import { NullJson } from "./value";
 import { Assert } from "./guards";
 import { LockedRows } from "./render";
 
 const INSERTED: PayloadOptions = { id: ID_AS_KEY };
+/** An `update` of a taken key writes a field set to `undefined` as null, as MongoDB stores it. */
+const MERGED: PayloadOptions = { ...INSERTED, undefinedIsNull: true };
 const COMMA = sql`, `;
 
 /**
@@ -90,10 +93,11 @@ function InsertRowOf(
   document: DocumentView,
   model: TableModel,
   context: DecodingContext,
+  options: PayloadOptions,
 ): InsertRow {
   const supplied = SuppliedId(document);
   const id = supplied ?? randomUUID();
-  const split = SplitPayload(document, model, context, INSERTED);
+  const split = SplitPayload(document, model, context, options);
   const values = MembersByColumn(split);
   const key = values.get(ID_COLUMN) ?? TextParam(context.dialect, id);
   values.delete(ID_COLUMN);
@@ -311,9 +315,16 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
     instance: instance.sql,
   };
   const mode = ConflictModeOf(stage);
-  const rows = documents.map((document) =>
-    InsertRowOf(document, target.origin.model, context),
-  );
+  const compile = (options: PayloadOptions) =>
+    documents.map((document) =>
+      InsertRowOf(document, target.origin.model, context, options),
+    );
+  const rows =
+    mode === "update"
+      ? context.withUndefinedAs(NullJson(context.dialect), () =>
+          compile(MERGED),
+        )
+      : compile(INSERTED);
   const ids = rows.map((row) => row.id);
   if (!mode) {
     return {
