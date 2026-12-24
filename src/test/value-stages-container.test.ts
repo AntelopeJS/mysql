@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 
+import { Compiled } from "./compiled";
+import { Bind } from "../statement";
+import { GetDialect } from "../connection";
 import { OnMysql, OnPostgres } from "./native-sql";
 import { First, ValueStageTable } from "./value-stage-table";
 
@@ -141,10 +144,56 @@ describe("The array stages", function () {
   });
 });
 
+type Members = Record<string, string | null>;
+
+/** The values of an object, without its nulls, dropped by as many filters in a row. */
+function Kept<Value>(object: ValueProxy<Value>, filters: number) {
+  let list = object.cast<Members>().values().cast<(string | null)[]>();
+  for (let at = 0; at < filters; at++) {
+    list = list.filter((value) => value.ne(null));
+  }
+  return list;
+}
+
+function StatementLength(query: Parameters<typeof Compiled>[0]): number {
+  return Bind(Compiled(query), GetDialect().spelling).sql.length;
+}
+
 describe("The array stages that read each element", function () {
   this.timeout(30_000);
   before(() => table.setup());
   after(() => table.teardown());
+
+  it("spell the list a stage answers once in the stage after it, however many are chained", () => {
+    const meta = table.rows().key("meta");
+    const one = StatementLength(meta.map((object) => Kept(object, 1)));
+    const eight = StatementLength(meta.map((object) => Kept(object, 8)));
+    const empty = StatementLength(
+      meta.map((object) => Kept(object, 1).isempty()),
+    );
+    assert.ok(eight < one * 8, `${eight} characters, and ${one} for one`);
+    assert.ok(empty < one * 1.5, `${empty} characters, and ${one} without`);
+  });
+
+  it("answer whether a filter left nothing of an object's values, and NULL for a value that is no object", async () => {
+    assert.deepEqual(
+      await First(
+        table
+          .rows()
+          .map((row) => ({
+            some: Kept(row.key("meta"), 2).isempty(),
+            left: Kept(row.key("meta"), 2).count(),
+            nothing: Kept(
+              row.key("meta").key("empty").default({}),
+              2,
+            ).isempty(),
+            list: Kept(row.key("tags"), 2).isempty(),
+          }))
+          .run(),
+      ),
+      { some: false, left: 2, nothing: true, list: null },
+    );
+  });
 
   it("map and filter in the array's own order, keeping a null a callback answers", async () => {
     assert.deepEqual(
