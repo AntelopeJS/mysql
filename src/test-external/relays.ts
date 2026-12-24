@@ -48,8 +48,8 @@ function PortOf(server: Server): number {
   return address.port;
 }
 
-async function Listen(server: Server): Promise<number> {
-  await new Promise<void>((resolve) => server.listen(0, LOOPBACK, resolve));
+async function Listen(server: Server, port = 0): Promise<number> {
+  await new Promise<void>((resolve) => server.listen(port, LOOPBACK, resolve));
   return PortOf(server);
 }
 
@@ -83,6 +83,7 @@ async function StartRelay(
   targetPort: number,
   stall: Stall | undefined,
   ignoresGoodbye: boolean,
+  port?: number,
 ): Promise<Relay> {
   const clients = new Set<Socket>();
   const upstreams = new Set<Socket>();
@@ -116,7 +117,7 @@ async function StartRelay(
     pair.upstream.on("error", () => undefined);
   });
   return {
-    port: await Listen(server),
+    port: await Listen(server, port),
     openAfter: async (settleMs) => {
       const until = Date.now() + settleMs;
       while (clients.size > 0 && Date.now() < until) {
@@ -134,14 +135,16 @@ async function StartRelay(
 }
 
 /**
- * Forwards each connection to the server on `targetPort`. Once `stall` answers `true` for a
+ * Forwards each connection to the server on `targetPort`, listening on `port` or else on a free
+ * one. Once `stall` answers `true` for a
  * connection it forwards nothing more either way and closes nothing, as a server that hangs does.
  */
 export function StartRelayTo(
   targetPort: number,
   stall?: Stall,
+  port?: number,
 ): Promise<Relay> {
-  return StartRelay(targetPort, stall, false);
+  return StartRelay(targetPort, stall, false, port);
 }
 
 /**
