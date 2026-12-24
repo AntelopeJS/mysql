@@ -131,8 +131,9 @@ describe("an aggregate over a mapped column", () => {
     expect(nodes).to.not.include("Function Scan");
   });
 
-  it("holds the document a without tests and cuts, not building it for each", async () => {
-    const nodes = await NodeTypes(People().slice(0, 3).without("city"));
+  it("holds the stored value a without tests and cuts, not reading it for each", async () => {
+    const friends = People().key("friends").cast<Record<string, string>>();
+    const nodes = await NodeTypes(friends.without("name-1"));
     expect(nodes).to.include("Subquery Scan");
   });
 });

@@ -46,6 +46,11 @@ export interface RowSource {
     nextAlias?: () => string,
   ): Compiled;
   toJson(): Compiled;
+  /**
+   * {@link RowSource.toJson} less the members `names`, whose columns it never reads. Absent where the
+   * row is one value already, which holds them.
+   */
+  toJsonWithout?(names: readonly string[]): Compiled;
   keyTypes(): KeyTypes | undefined;
 }
 
@@ -321,9 +326,18 @@ export class ColumnRowSource implements RowSource {
   }
 
   public toJson(): Compiled {
-    const json = this.dialect.sql.json;
-    const overflow = sql`COALESCE(${this.overflow()}, ${json.emptyObject})`;
-    return BuildDocument(this.dialect, this.members(), overflow);
+    return this.toJsonWithout([]);
+  }
+
+  /** The overflow can hold a key of any name, so the names are removed from the document too. */
+  public toJsonWithout(names: readonly string[]): Compiled {
+    const { json } = this.dialect.sql;
+    const document = BuildDocument(
+      this.dialect,
+      this.members().filter(({ name }) => !names.includes(name)),
+      sql`COALESCE(${this.overflow()}, ${json.emptyObject})`,
+    );
+    return { ...document, sql: json.removeKeys(document.sql, names) };
   }
 
   public keyTypes(): KeyTypes {

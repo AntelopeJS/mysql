@@ -196,7 +196,14 @@ export class ExternalRowSource implements RowSource {
   }
 
   public toJson(): Compiled {
-    return BuildDocument(this.dialect, this.members());
+    return this.toJsonWithout([]);
+  }
+
+  public toJsonWithout(names: readonly string[]): Compiled {
+    return BuildDocument(
+      this.dialect,
+      this.members().filter(({ name }) => !names.includes(name)),
+    );
   }
 
   public keyTypes(): KeyTypes {
