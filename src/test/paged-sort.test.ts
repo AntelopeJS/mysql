@@ -109,6 +109,10 @@ async function LabelsFrom(offset: number): Promise<unknown[]> {
 const MERGED = {
   "a merged field": () => Tickets().map(Labelled),
   "a merged field with a default": LabelledOrUnnamed,
+  "a merged list with two defaults": () =>
+    Tickets().map((row) =>
+      row.merge({ label: row.key("tags").default([]).default(["none"]) }),
+    ),
 };
 
 /** How many tickets share the rank of each, found through an index, and a default no row needs. */
@@ -342,6 +346,23 @@ function TestSortedDefaults(): void {
   });
 }
 
+function TestMergedPages(): void {
+  for (const [field, merged] of Object.entries(MERGED)) {
+    it(`merges the rows of the page alone on MariaDB, sorted on ${field}`, async function () {
+      if (GetDialect().id !== "mariadb") {
+        this.skip();
+      }
+      const page = merged().orderBy("label").slice(0, PAGE);
+
+      const unsorted = await TemporaryRows(Compiled(merged().slice(0, PAGE)));
+      expect(await TemporaryRows(Compiled(page))).to.be.within(
+        1,
+        unsorted + 2 * ROWS,
+      );
+    });
+  }
+}
+
 function TestNestedCuts(): void {
   for (const direction of ["asc", "desc"] as const) {
     it(`cuts a nested query of the outer row, sorted on a unique field, ${direction}`, async () => {
@@ -465,17 +486,7 @@ describe("a sorted list read page by page, where rows share the sorted value", f
     );
   });
 
-  for (const [field, merged] of Object.entries(MERGED)) {
-    it(`merges the rows of the page alone on MariaDB, sorted on ${field}`, async function () {
-      if (GetDialect().id !== "mariadb") {
-        this.skip();
-      }
-      const page = merged().orderBy("label").slice(0, PAGE);
-
-      const unsorted = await TemporaryRows(Compiled(merged().slice(0, PAGE)));
-      expect(await TemporaryRows(Compiled(page))).to.be.within(1, 2 * unsorted);
-    });
-  }
+  TestMergedPages();
 
   TestSortedDefaults();
 

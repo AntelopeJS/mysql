@@ -495,6 +495,18 @@ function StartsAnIndex(
   );
 }
 
+/**
+ * Whether the page may merge every row it sorts: MariaDB can sort through a temporary table of the
+ * merged rows where a term of the sort holds a query.
+ */
+function MergesToSort({ dialect, projection, orderBy }: Relation): boolean {
+  return (
+    dialect.sql.rows.mergesPageLast === true &&
+    projection?.laid !== undefined &&
+    orderBy.some((term) => HoldsSubselect(term.sql))
+  );
+}
+
 function KeysOfPage(
   relation: Relation,
   key: readonly Sql[],
@@ -520,7 +532,8 @@ function KeysOfPage(
   if (index?.unique || (column && uniqueColumns.includes(column))) {
     return KeysApart(relation, key, offset, limit);
   }
-  return syntax.choosesKeys && !StartsAnIndex(relation, first.sql, column)
+  const choosesKeys = syntax.choosesKeys ?? MergesToSort(relation);
+  return choosesKeys && !StartsAnIndex(relation, first.sql, column)
     ? RenderColumns(relation, KeysNamed(key))
     : undefined;
 }

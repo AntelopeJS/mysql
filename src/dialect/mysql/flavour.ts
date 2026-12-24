@@ -82,6 +82,12 @@ export interface Flavour {
    * the orderings already compare two JSON values as JSON rather than as text.
    */
   readonly jsonEquals?: (left: Sql, right: Sql) => Sql;
+  /**
+   * `read` of JSON values, which may spell each many times over. MariaDB reserves memory for each
+   * select of a statement by the columns of the selects nested beside it, so copies of a nested query
+   * cost the square of their number: there a one-row table holds each value that holds a query.
+   */
+  heldOnce(values: readonly Sql[], read: (...held: Sql[]) => Sql): Sql;
   /** JSON text as a JSON value, one the JSON functions take whole rather than as a string. */
   json(text: Sql): Sql;
   /** Absent where the engine stores every key decoded, so a path finds a key however it was written. */
@@ -303,6 +309,7 @@ export const MYSQL: Flavour = {
     errno: 3819,
     named: /^Check constraint '((?:[^']|'')*)' is violated/,
   },
+  heldOnce: (values, read) => read(...values),
   json: (text) => sql`CAST(${text} AS JSON)`,
   present: (value) => sql`NULLIF(${value}, CAST('null' AS JSON))`,
   absent: (value) =>

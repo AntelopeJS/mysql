@@ -5,7 +5,16 @@ import type {
   HeldKeys,
   HeldTexts,
 } from "../sql-in-place-types";
-import { Bind, type Sql, ident, int, join, lit, sql } from "../../statement";
+import {
+  Bind,
+  HoldsSubselect,
+  type Sql,
+  ident,
+  int,
+  join,
+  lit,
+  sql,
+} from "../../statement";
 import { CATALOG } from "./catalog";
 import { ESCAPED_KEYS } from "./escaped-keys";
 import { BINARY_COLLATION, Json } from "./json-text";
@@ -101,10 +110,11 @@ function Includes(array: Sql, element: Sql): Sql {
   const member = ident("__member");
   const value = ident("value");
   const sought = sql`JSON_EXTRACT(JSON_ARRAY(${element}), '$[0]')`;
-  const elements = sql`JSON_TABLE(${array}, '$[*]' COLUMNS (${value} JSON PATH '$')) AS ${member}`;
-  const found = sql`EXISTS (SELECT 1 FROM ${elements} WHERE ${JsonEquals(sql`${member}.${value}`, sought)})`;
-  const itself = JsonEquals(array, sought);
-  return sql`(CASE WHEN ${array} IS NULL OR ${element} IS NULL THEN NULL WHEN JSON_TYPE(${array}) = 'ARRAY' THEN ${found} ELSE ${itself} END)`;
+  return HeldOnce([array, sought], (list, one) => {
+    const elements = sql`JSON_TABLE(${list}, '$[*]' COLUMNS (${value} JSON PATH '$')) AS ${member}`;
+    const found = sql`EXISTS (SELECT 1 FROM ${elements} WHERE ${JsonEquals(sql`${member}.${value}`, one)})`;
+    return sql`(CASE WHEN ${list} IS NULL OR ${element} IS NULL THEN NULL WHEN JSON_TYPE(${list}) = 'ARRAY' THEN ${found} ELSE ${JsonEquals(list, one)} END)`;
+  });
 }
 
 /**
@@ -313,6 +323,23 @@ function Hold(columns: readonly Held[]): Sql {
   return sql`JSON_TABLE(JSON_ARRAY(${values}), '$' COLUMNS (${join(definitions, sql`, `)}))`;
 }
 
+const HELD_ONCE = "__held";
+
+function HeldOnce(values: readonly Sql[], read: (...held: Sql[]) => Sql): Sql {
+  const columns: Held[] = [];
+  const held = values.map((value, position) => {
+    if (!HoldsSubselect(value)) {
+      return value;
+    }
+    const name = `v${position}`;
+    columns.push({ name, value, kind: "jsonText" });
+    return Json(sql`${ident(HELD_ONCE)}.${ident(name)}`);
+  });
+  return columns.length === 0
+    ? read(...held)
+    : sql`(SELECT ${read(...held)} FROM ${Hold(columns)} AS ${ident(HELD_ONCE)})`;
+}
+
 /**
  * The texts of a JSON array of `parts` texts, or of each such array a JSON array holds, read back
  * in the binary collation a table's columns compare in.
@@ -360,7 +387,8 @@ const MARIADB: Flavour = {
     errno: 4025,
     named: /^CONSTRAINT `((?:[^`]|``)*)` failed for /,
   },
-  jsonEquals: JsonEquals,
+  jsonEquals: (left, right) => HeldOnce([left, right], JsonEquals),
+  heldOnce: HeldOnce,
   json: Json,
   escapedKeys: ESCAPED_KEYS,
   memberKeys: (object) =>
@@ -370,7 +398,7 @@ const MARIADB: Flavour = {
   value: (document, path) => sql`JSON_VALUE(${document}, ${path})`,
   valueIsRead: false,
   number: JsonNumber,
-  canonicalNumber: CanonicalNumber,
+  canonicalNumber: (value) => HeldOnce([value], CanonicalNumber),
   keepsInText: (value) => !Object.is(value, -0),
   boolean: (truth) =>
     sql`(CASE ${truth} WHEN TRUE THEN ${Json(lit("true"))} WHEN FALSE THEN ${Json(lit("false"))} END)`,
@@ -396,7 +424,7 @@ const MARIADB: Flavour = {
   aggregatesGroupTerms: false,
   lateral: false,
   outerInTableFunction: true,
-  nestedLoopJoin: { jsonHash: JsonHash },
+  nestedLoopJoin: { jsonHash: (value) => HeldOnce([value], JsonHash) },
   hold: Hold,
   holdBare: (held) =>
     sql`JSON_TABLE(${held.value}, '$' COLUMNS (${ident(held.name)} JSON PATH '$'))`,

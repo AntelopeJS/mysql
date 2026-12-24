@@ -466,8 +466,11 @@ export class JsonRowSource implements RowSource {
   }
 }
 
-/** A member laid over an object by a `merge`, as the merged document answers it. */
+/** A member laid over an object by a `merge`, as the merged document answers it: a number, as it was laid. */
 export function MergedMember(dialect: Dialect, member: Compiled): Compiled {
+  if (member.type.kind === "float") {
+    return { sql: member.sql, type: member.type };
+  }
   const held = Cast(dialect, member, OPAQUE).sql;
   return Cast(
     dialect,

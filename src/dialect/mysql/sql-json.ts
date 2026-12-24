@@ -112,14 +112,17 @@ function Comparison(flavour: Flavour): JsonSyntax["compare"] {
   }
   const jsonTrue = flavour.json(lit("true"));
   return (left, right, operator) => {
-    const equal = jsonEquals(left, right);
     if (operator === "=") {
-      return equal;
+      return jsonEquals(left, right);
     }
     const inclusive = operator === "<=" || operator === ">=";
     const ranked = (value: Sql) =>
       sql`(${KindTagged(value)}, ${RankedNumber(value, jsonTrue)}, ${ExactInteger(flavour, value)})`;
-    return sql`(CASE WHEN ${equal} THEN ${inclusive ? sql`TRUE` : sql`FALSE`} ELSE ${ranked(left)} ${ORDERINGS[operator]} ${ranked(right)} END)`;
+    return flavour.heldOnce(
+      [left, right],
+      (one, other) =>
+        sql`(CASE WHEN ${jsonEquals(one, other)} THEN ${inclusive ? sql`TRUE` : sql`FALSE`} ELSE ${ranked(one)} ${ORDERINGS[operator]} ${ranked(other)} END)`,
+    );
   };
 }
 
@@ -128,7 +131,10 @@ function Ordered(flavour: Flavour): JsonSyntax["order"] {
     return (value) => [value];
   }
   const jsonTrue = flavour.json(lit("true"));
-  return (value) => [KindTagged(value), RankedNumber(value, jsonTrue)];
+  return (value) => [
+    flavour.heldOnce([value], KindTagged),
+    flavour.heldOnce([value], (held) => RankedNumber(held, jsonTrue)),
+  ];
 }
 
 function Sameness(flavour: Flavour): JsonSyntax["same"] {
@@ -137,7 +143,11 @@ function Sameness(flavour: Flavour): JsonSyntax["same"] {
     return (left, right) => sql`(${left} <=> ${right})`;
   }
   return (left, right) =>
-    sql`(CASE WHEN ${left} IS NULL OR ${right} IS NULL THEN ${left} IS NULL AND ${right} IS NULL ELSE ${jsonEquals(left, right)} END)`;
+    flavour.heldOnce(
+      [left, right],
+      (one, other) =>
+        sql`(CASE WHEN ${one} IS NULL OR ${other} IS NULL THEN ${one} IS NULL AND ${other} IS NULL ELSE ${jsonEquals(one, other)} END)`,
+    );
 }
 
 /**
@@ -402,7 +412,7 @@ export function JsonOf(flavour: Flavour): FamilyJson {
       flavour.escapedKeys?.computed(document, key, DynamicPath) ??
       sql`JSON_EXTRACT(${document}, ${DynamicPath(key)})`,
     is: Is,
-    as: (value, kind) => reads[kind](value),
+    as: (value, kind) => flavour.heldOnce([value], reads[kind]),
     keyColumns: KeyColumnsOf(flavour, reads),
     compare: Comparison(flavour),
     order: Ordered(flavour),
