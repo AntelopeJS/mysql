@@ -7,6 +7,7 @@ import type {
 } from "../sql-types";
 import { type Sql, int, join, lit, param, sql } from "../../statement";
 import { BOOLEAN_LOGIC } from "../boolean-logic";
+import { PatternTranslator } from "../javascript-pattern";
 
 /** A decimal literal with an optional sign, exponent and surrounding space, and nothing else. */
 const NUMERIC_TEXT = lit(
@@ -79,46 +80,18 @@ const INT32: Int32Syntax = {
     sql`((${value}::bigint & ${LOW_32_BITS}) >> ${ShiftCount(count)})`,
 };
 
-/** PostgreSQL's word boundaries. Its `\b` is a backspace, so a JavaScript one would match nothing. */
-const WORD_BOUNDARIES = new Map([
-  ["b", "\\y"],
-  ["B", "\\Y"],
-]);
+const BASIC_PLANE_END = 0xffff;
 
-const ESCAPE = "\\";
-const DOT = ".";
-const CLASS_OPEN = "[";
-const CLASS_CLOSE = "]";
-
-/** What JavaScript's `.` matches: PostgreSQL's also matches a line terminator. */
-const JS_DOT = "[^\n\r\u2028\u2029]";
-
-/** Rewrites a JavaScript pattern into PostgreSQL's advanced flavour, following escapes and classes. */
-function TranslatePattern(pattern: string): string {
-  let out = "";
-  let inClass = false;
-  for (let at = 0; at < pattern.length; at++) {
-    const char = pattern[at];
-    if (char === ESCAPE && at + 1 < pattern.length) {
-      const escaped = pattern[at + 1];
-      const boundary = inClass ? undefined : WORD_BOUNDARIES.get(escaped);
-      out += boundary ?? char + escaped;
-      at++;
-      continue;
-    }
-    if (char === DOT && !inClass) {
-      out += JS_DOT;
-      continue;
-    }
-    inClass = inClass ? char !== CLASS_CLOSE : char === CLASS_OPEN;
-    out += char;
-  }
-  return out;
+function CodePoint(code: number): string {
+  const hex = code.toString(16).toUpperCase();
+  return code > BASIC_PLANE_END
+    ? `\\U${hex.padStart(8, "0")}`
+    : `\\u${hex.padStart(4, "0")}`;
 }
 
 const REGEX: RegexSyntax = {
   matchesRendering: true,
-  translate: TranslatePattern,
+  translate: PatternTranslator({ codePoint: CodePoint, endOfInput: "$" }),
   matches: (text, pattern) => sql`(${text} ~ ${pattern})`,
 };
 

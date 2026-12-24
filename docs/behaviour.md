@@ -113,7 +113,7 @@ An absent-only `{ kind: "missing" }` revision condition works on undeclared fiel
 
 ## Matching text on MySQL and MariaDB
 
-[Matching text on PostgreSQL](./behaviour-postgres.md#matching-text) is another translation.
+PostgreSQL translates a literal pattern the same way. [Matching text on PostgreSQL](./behaviour-postgres.md#matching-text) lists what its engine lacks.
 
 | Behaviour                                                  | Detail                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
