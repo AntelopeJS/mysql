@@ -157,8 +157,10 @@ describe("an instance pool that ends", () => {
     try {
       await once(socket, "connect");
       socket.end();
-      await Closed([socket], SERVER_CLOSES_MS);
+      const told: Error[] = [];
+      await Closed([socket], (error) => told.push(error), SERVER_CLOSES_MS);
       expect(socket.destroyed).to.equal(true);
+      expect(told).to.have.length(1);
     } finally {
       await server.close();
     }

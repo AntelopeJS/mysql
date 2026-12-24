@@ -62,7 +62,10 @@ export class Client {
   #isEnding = false;
   #id = 0;
 
-  private constructor(public readonly native: Connection) {}
+  private constructor(
+    public readonly native: Connection,
+    private readonly failed: (error: Error) => void = () => undefined,
+  ) {}
 
   /** The server's id of the session. */
   public get id(): number {
@@ -88,10 +91,10 @@ export class Client {
       ...config,
       options: { appName: APP_NAME, ...config.options, ...MODULE_OPTIONS },
     });
-    const client = new Client(native);
+    const client = new Client(native, failed);
     native.on("error", (error: Error) => {
       if (!client.#isEnding) {
-        failed?.(error);
+        client.failed(error);
       }
     });
     const close = () => client.close();
@@ -130,7 +133,7 @@ export class Client {
     const { socket } = this.native;
     if (socket) {
       socket.end();
-      await Closed([socket]);
+      await Closed([socket], this.failed);
     }
   }
 }

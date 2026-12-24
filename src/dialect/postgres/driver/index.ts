@@ -63,7 +63,9 @@ export async function Open({
   });
   const end = async () => {
     await pool.end();
-    await Closed(sockets);
+    await Closed(sockets, (error) =>
+      Logger.Warn("a PostgreSQL pool did not close in time", error),
+    );
   };
   pool.on("error", (err) => {
     Logger.Warn("a pooled PostgreSQL connection failed while it was idle", err);

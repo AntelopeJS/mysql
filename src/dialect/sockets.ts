@@ -1,17 +1,17 @@
 import type { Duplex } from "node:stream";
 
-import { Logger } from "../logger";
-
 /** How long a server has to close its side of connections that end, before they are cut. */
 const CLOSE_LIMIT_MS = 5000;
 
 /**
  * Settles once sockets that are ending have closed, which waits for the server to close its side.
- * At the limit it destroys the ones still open and settles, whether they tell of their end or not,
- * so nothing the server leaves undone holds the caller up for longer.
+ * At the limit it destroys the ones still open, tells `late` and settles, whether they tell of their
+ * end or not, so nothing the server leaves undone holds the caller up for longer. The probe loads
+ * this file where the module's logger is not installed, so what is said of it is up to the caller.
  */
 export async function Closed(
   sockets: Iterable<Duplex>,
+  late: (error: Error) => void,
   limitMs = CLOSE_LIMIT_MS,
 ): Promise<void> {
   const open = Array.from(sockets).filter((socket) => !socket.closed);
@@ -23,12 +23,14 @@ export async function Closed(
   );
   const { promise: cut, resolve: giveUp } = Promise.withResolvers<void>();
   const limit = setTimeout(() => {
-    const late = open.filter((socket) => !socket.closed);
-    for (const socket of late) {
+    const left = open.filter((socket) => !socket.closed);
+    for (const socket of left) {
       socket.destroy();
     }
-    Logger.Warn(
-      `the server had not closed its side of a pool's connections ${limitMs} ms after they ended, so the module cut them: ${late.length}`,
+    late(
+      new Error(
+        `the server had not closed its side ${limitMs} ms after the connection ended, so the module cut it (${left.length} in all)`,
+      ),
     );
     giveUp();
   }, limitMs);
