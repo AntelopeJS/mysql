@@ -35,7 +35,11 @@ function LaidOver(
   if (!value.object || !parts?.names) {
     return undefined;
   }
-  const { over, members } = value.laid ?? { over: value, members: [] };
+  const { over, members, values } = value.laid ?? {
+    over: value,
+    members: [],
+    values: [],
+  };
   if (value.laid && context.readsMergedInside(over.sql)) {
     return undefined;
   }
@@ -43,7 +47,11 @@ function LaidOver(
   const literal = parts.names.map(
     (name, index) => [name, parts.values[index]] as const,
   );
-  return { over, members: new Map([...members, ...literal]) };
+  return {
+    over,
+    members: new Map([...members, ...literal]),
+    values: [...values, ...parts.values],
+  };
 }
 
 const MergeStage = Lift((value, args, stage, context) => {

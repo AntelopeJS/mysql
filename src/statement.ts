@@ -118,6 +118,30 @@ class Template extends Sql {
       : undefined;
   }
 
+  /** The fragment with `part` replaced wherever it is shared in it, each of its own parts read once. */
+  public static Replace(
+    fragment: Sql,
+    part: Sql,
+    by: Sql,
+    seen: Map<Sql, Sql> = new Map([[part, by]]),
+  ): Sql {
+    const known = seen.get(fragment);
+    if (known) {
+      return known;
+    }
+    let replaced = fragment;
+    if (fragment instanceof Template) {
+      const parts = fragment.fragments.map((each) =>
+        Template.Replace(each, part, by, seen),
+      );
+      if (parts.some((each, index) => each !== fragment.fragments[index])) {
+        replaced = new Template(fragment.texts, parts);
+      }
+    }
+    seen.set(fragment, replaced);
+    return replaced;
+  }
+
   protected writeTo(binder: Binder): void {
     const { texts, fragments } = this;
     binder.text(texts[0]);
@@ -271,6 +295,11 @@ export function OperandOf(call: Sql, opening: string): Sql | undefined {
   return Template.Operand(call, opening);
 }
 
+/** A fragment that reads `by` wherever it was composed from `part` itself. */
+export function Replaced(fragment: Sql, part: Sql, by: Sql): Sql {
+  return Template.Replace(fragment, part, by);
+}
+
 const MARKED_IDENTIFIER = "i";
 
 /** Frames each mark in {@link Identity} with a character no identifier, literal or template holds. */
@@ -318,5 +347,16 @@ export function IsOneTerm(statement: Sql): boolean {
 export function HoldsSubselect(statement: Sql): boolean {
   return Pieces(statement).some(
     (piece, place) => place % 2 === 0 && /\bSELECT\b/.test(piece),
+  );
+}
+
+/** Whether a fragment holds a query that reads a table, rather than a value it holds in one row. */
+export function ReadsTable(statement: Sql): boolean {
+  const pieces = Pieces(statement);
+  return pieces.some(
+    (piece, place) =>
+      place % 2 === 0 &&
+      /\bFROM $/.test(piece) &&
+      pieces[place + 1]?.startsWith(MARKED_IDENTIFIER),
   );
 }

@@ -8,6 +8,8 @@ import {
   ident,
   join,
   param,
+  ReadsTable,
+  Replaced,
   sql,
 } from "../../statement";
 import type { DecodingContext } from "./context";
@@ -28,8 +30,13 @@ import {
 } from "./render";
 import { RowsReadBy } from "./row-window";
 import { MergedMember, MergedRowSource, type RowSource } from "./row-source";
-import { type Compiled, QualifiedColumn, ReadsColumn } from "./sql";
-import { OPAQUE } from "./types";
+import {
+  type Compiled,
+  QualifiedColumn,
+  ReadsColumn,
+  ReadsRelation,
+} from "./sql";
+import { HasFixedSize, OPAQUE } from "./types";
 
 const AND = sql` AND `;
 const COMMA = sql`, `;
@@ -148,6 +155,62 @@ export function MergedAhead<T>(
   });
 }
 
+const SORTED = "_sorted";
+
+/**
+ * The rows joined to a derived table of their keys, each beside what a nested query answers for it,
+ * and the value the rows are sorted by read from there, where a later merge made that value of the
+ * answer, as a default does: the sort spells the value once per term and per kind it may be of, and
+ * the engine runs each query it finds. A value that reads the row too is held whole, in a second such
+ * table, since the engine merges every row to sort by columns of both sides of the join. Nothing for
+ * an answer or a value of any size, which the server would hold for every row.
+ */
+export function SortedBeside(
+  relation: Relation,
+  name: string,
+  value: Compiled,
+  context: DecodingContext,
+): { readonly relation: Relation; readonly value: Compiled } | undefined {
+  const { dialect, rowKey, joins, orderBy, projection } = relation;
+  const { keyedJoin } = dialect.sql.rows;
+  const { members, values = [] } = projection?.laid ?? {};
+  const answers = values.filter(
+    (laid) =>
+      laid !== members?.get(name) &&
+      HasFixedSize(laid.type) &&
+      ReadsTable(laid.sql),
+  );
+  if (!keyedJoin || !rowKey || joins.length > 0 || orderBy.length > 0) {
+    return undefined;
+  }
+  const alias = context.nextAlias();
+  const answer = QualifiedColumn(alias, SORTED);
+  const [read] = answers
+    .map(({ sql: queried }) => ({
+      queried,
+      sorted: Replaced(value.sql, queried, answer),
+    }))
+    .filter(({ sorted }) => sorted !== value.sql && !ReadsTable(sorted));
+  const readsRow = read && ReadsRelation(read.sorted, relation.alias);
+  if (!read || (readsRow && !HasFixedSize(value.type))) {
+    return undefined;
+  }
+  const joinedTo = (rows: Relation, held: Sql, as: string) => {
+    const columns = [...KeysNamed(rowKey), sql`${held} AS ${ident(SORTED)}`];
+    const keys = keyedJoin.unmerged(RenderColumns(rows, columns));
+    return ReadByKeys({ ...relation, where: [] }, rowKey, keys, as);
+  };
+  const beside = joinedTo(relation, read.queried, alias);
+  if (!readsRow) {
+    return { relation: beside, value: { sql: read.sorted, type: value.type } };
+  }
+  const outer = context.nextAlias();
+  return {
+    relation: joinedTo(beside, read.sorted, outer),
+    value: { sql: QualifiedColumn(outer, SORTED), type: value.type },
+  };
+}
+
 function OnlySortedName(relation: Relation): string | undefined {
   const sorted = relation.orderBy.filter((term) => !term.breaksTie);
   const names = new Set(sorted.map((term) => term.sortedBy?.name));
@@ -221,9 +284,8 @@ function ReadByKeys(
   relation: Relation,
   rowKey: readonly Sql[],
   keys: Sql,
-  context: DecodingContext,
+  alias: string,
 ): Relation {
-  const alias = context.nextAlias();
   const isCut = rowKey.map(
     (column, part) => sql`${column} = ${QualifiedColumn(alias, KeyName(part))}`,
   );
@@ -464,5 +526,7 @@ export function SortedPage(
     return relation;
   }
   const keys = KeysOfPage(relation, rowKey, index, sortedPage, readThrough);
-  return keys ? ReadByKeys(relation, rowKey, keys, context) : relation;
+  return keys
+    ? ReadByKeys(relation, rowKey, keys, context.nextAlias())
+    : relation;
 }

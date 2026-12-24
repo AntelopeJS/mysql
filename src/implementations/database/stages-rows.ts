@@ -39,7 +39,12 @@ import { IsString } from "./guards";
 import { NamedField } from "./stages-aggregate";
 import { ClassifyMember, StageOperand } from "./member";
 import { OptionsOf } from "./utils";
-import { MemberSortedAhead, SortedPage, TieBreak } from "./paging";
+import {
+  MemberSortedAhead,
+  SortedBeside,
+  SortedPage,
+  TieBreak,
+} from "./paging";
 import { ComparesIdWithOneValue } from "./join-key";
 
 /** An `ORDER BY` runs before the row bounds, so those and an aggregate are what block it. */
@@ -219,11 +224,15 @@ const OrderByStage: PipelineStage = (relation, stage, context, later) => {
     return mapped;
   }
   const ahead = MemberSortedAhead(relation, name, context, later);
+  const beside =
+    ahead &&
+    context.attempt(() => SortedBeside(relation, name, ahead, context));
   const prepared = ahead
-    ? relation
+    ? (beside?.relation ?? relation)
     : Prepare(relation, ORDER_BLOCKERS, context);
-  const sorted: OrderTerm[] = ahead
-    ? SortTerms(context.dialect, ahead).map((sql) => ({ sql, descending }))
+  const value = beside?.value ?? ahead;
+  const sorted: OrderTerm[] = value
+    ? SortTerms(context.dialect, value).map((sql) => ({ sql, descending }))
     : SortedTerms(ScanColumns(prepared, name), name, descending);
   prepared.orderBy.push(...TieBreak(prepared, sorted));
   prepared.orderBy.unshift(...sorted);

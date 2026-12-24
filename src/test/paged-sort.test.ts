@@ -3,7 +3,7 @@ import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { AcquireConnection, GetDialect } from "../connection";
-import { Bind, type Sql, sql } from "../statement";
+import { Bind, lit, type Sql, sql } from "../statement";
 import { GetTablePlan } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
 import { OnSqlServer } from "./native-sql";
@@ -111,6 +111,18 @@ const MERGED = {
   "a merged field with a default": LabelledOrUnnamed,
 };
 
+/** How many tickets share the rank of each, found through an index, and a default no row needs. */
+function RankedOrNone() {
+  return Tickets()
+    .map((row) => {
+      const ranked = Tickets().filter((other) =>
+        other.key("rank").eq(row.key("rank")),
+      );
+      return row.merge({ peers: ranked.count() });
+    })
+    .map((row) => row.merge({ peers: row.key("peers").default(0) }));
+}
+
 type Labelable = ValueProxy<Ticket & { label: string | null }>;
 
 /** How many other tickets have the label of this one, which a query nested in the merge reads. */
@@ -194,13 +206,16 @@ function TiedIds(listed: readonly Listed[]): string[][] {
   return [...tied.values()];
 }
 
-/** How many rows MariaDB writes to temporary tables for a statement, one for each key a merge walks among them. */
-async function TemporaryRows(statement: Sql): Promise<number> {
+/** What a statement adds to one of MariaDB's counters of the rows it handles. */
+async function Handled(
+  counter: "Handler_tmp_write" | "Handler_read_key",
+  statement: Sql,
+): Promise<number> {
   const held = await AcquireConnection();
   try {
     const written = async () => {
       const [row] = await held.read(
-        sql`SHOW SESSION STATUS LIKE 'Handler_tmp_write'`,
+        sql`SHOW SESSION STATUS LIKE ${lit(counter)}`,
       );
       return Number(row.get("Value"));
     };
@@ -210,6 +225,11 @@ async function TemporaryRows(statement: Sql): Promise<number> {
   } finally {
     held.release();
   }
+}
+
+/** How many rows MariaDB writes to temporary tables for a statement, one for each key a merge walks among them. */
+function TemporaryRows(statement: Sql): Promise<number> {
+  return Handled("Handler_tmp_write", statement);
 }
 
 describe("a page sorted on what a nested query answers from a merged field", () => {
@@ -245,6 +265,48 @@ function TestSortedDefaults(): void {
     );
   });
 }
+
+describe("a page sorted on the default of what a nested query answers", function () {
+  this.timeout(120_000);
+
+  before(async () => {
+    await schema.createInstance(INSTANCE).run();
+    await Tickets().insert(TICKETS).run();
+    await Analyze(SCHEMA_ID, "tickets");
+  });
+
+  after(async () => {
+    await schema.destroyInstance(INSTANCE).run();
+  });
+
+  it("runs the query once a row on MariaDB", async function () {
+    if (GetDialect().id !== "mariadb") {
+      this.skip();
+    }
+    const page = RankedOrNone().orderBy("peers").slice(0, SHORT_PAGE);
+
+    expect(await Handled("Handler_read_key", Compiled(page))).to.be.within(
+      ROWS,
+      3 * ROWS,
+    );
+  });
+
+  it("sorts by what the query answers", async () => {
+    const peers = TICKETS.map(
+      ({ rank }) => TICKETS.filter((other) => other.rank === rank).length,
+    ).sort((a, b) => b - a);
+    const lastOfMost = peers.lastIndexOf(peers[0]);
+
+    const page = await RankedOrNone()
+      .orderBy("peers", "desc")
+      .slice(lastOfMost, PAGE)
+      .run();
+
+    expect(page.map((row) => row.peers)).to.deep.equal(
+      peers.slice(lastOfMost, lastOfMost + PAGE),
+    );
+  });
+});
 
 describe("a sorted list read page by page, where rows share the sorted value", function () {
   this.timeout(120_000);
