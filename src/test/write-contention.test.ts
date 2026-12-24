@@ -27,8 +27,9 @@ const NESTED_ROWS = 200;
 const DELETED_FROM = 900;
 
 /**
- * Whether a write that waited for a row selects it again as the row now stands. PostgreSQL only
- * computes the new values from it, as docs/behaviour.md says.
+ * Whether a write that waited for a row selects it again as the row now stands. PostgreSQL tests the
+ * filters on it again, though not always one that follows a slice, and takes no other row in its
+ * place, as docs/engines/postgresql.md says.
  */
 const RunsTheReadAgain = () => !OnPostgres();
 

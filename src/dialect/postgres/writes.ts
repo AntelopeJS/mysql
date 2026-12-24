@@ -32,51 +32,15 @@ function Selected({ on, read, readAlias }: TargetedRows): Sql {
   return sql`SELECT ${Keys(on, "selected")} FROM (${read}) AS ${ident(readAlias)}`;
 }
 
-function Targeted(rows: TargetedRows): Sql {
-  return sql`(${Keys(rows.on, "written")}) IN (${Selected(rows)})`;
-}
-
-/**
- * How long a write waits for a row before it runs again, locking its rows in order. The server looks
- * for a deadlock only after `deadlock_timeout`, a second by default, which only a superuser sets.
- * The setting ends with the statement's transaction, and a subquery of its own runs before the
- * statement reaches a row.
- */
-const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
-
-/**
- * A write that runs again locks its rows in the order of their key, then changes them. Locking each
- * row first costs a bulk write up to half its time, so only a write held up does it.
- */
-const TURNS: WriteSyntax["turns"] = {
-  first: (rows, write) =>
-    write({ ...rows, read: sql`${Selected(rows)} WHERE ${GIVES_UP}` }),
-  again: (rows, write) => {
-    const keys = Keys(rows.on, "written");
-    return write({
-      ...rows,
-      read: sql`SELECT ${keys} FROM ${rows.table} WHERE ${Targeted(rows)} ORDER BY ${keys} FOR UPDATE`,
-    });
-  },
-};
-
-function Update(rows: TargetedRows, { set, where }: RowChange): Sql {
-  return sql`UPDATE ${rows.table} SET ${set} WHERE ${join([Targeted(rows), ...where], AND)}`;
-}
-
-function Remove(rows: TargetedRows): Sql {
-  return sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`;
-}
-
 /**
  * True of every key, though the planner counts a third of the rows for each column. It prices a lookup
  * in the primary key as a read from disk, and with all the keys counted reads the whole table to
- * delete one row in a hundred. With a ninth counted it does from about one in twenty, where that is as
+ * write one row in a hundred. With a ninth counted it does from about one in twenty, where that is as
  * fast. The "C" collation keeps it from reading an index of the module for the condition.
  */
 function Undercounted(on: readonly RowMatch[]): Sql {
   return join(
-    on.map(({ selected }) => sql`${selected} COLLATE "C" >= (SELECT '')`),
+    on.map(({ selected }) => sql`${selected}::text COLLATE "C" >= (SELECT '')`),
     AND,
   );
 }
@@ -84,23 +48,100 @@ function Undercounted(on: readonly RowMatch[]): Sql {
 /**
  * Lets the hash table of the keys take 8 times `work_mem`, or what the server allows where that is
  * more. The server sizes the table for the keys counted, and splits it again on disk as more arrive,
- * which makes a large delete slower. The setting ends with the statement's transaction.
+ * which makes a large write slower. The setting ends with the statement's transaction.
  */
 const HOLDS_KEYS = sql`(SELECT set_config('hash_mem_multiplier', greatest(current_setting('hash_mem_multiplier')::float8, 8)::text, true)) IS NOT NULL`;
 
+function Keyed(rows: TargetedRows): Sql {
+  return sql`(${Keys(rows.on, "written")}) IN (${Selected(rows)} WHERE ${Undercounted(rows.on)} AND ${HOLDS_KEYS})`;
+}
+
 /**
- * Within one instance, takes the keys read as one array, which the primary key finds row by row. A
- * join with them reads the whole table where the planner hashes it. The keys are read once, so a row
- * that left the selection while the statement waited for it is still deleted, as `Remove` deletes it.
- * Rows of several instances are named by pairs, which no array of an index condition holds.
+ * What the written row meets. The server checks it again on a row that changed while the write waited
+ * for it, but does not select the keys again, so the conditions of the read stand on the row itself.
+ * Alone they also need no join of the table with itself, which the server may run as one scan of the
+ * instance per row where its statistics are older than the rows.
+ *
+ * A read that bounds its rows needs their keys as well. A `CASE` then keeps the planner from reading
+ * an index for the conditions, which would bring that scan per row back.
  */
-function RemoveOwned(rows: TargetedRows, instance?: Sql): Sql {
-  if (instance === undefined) {
-    return sql`DELETE FROM ${rows.table} WHERE (${Keys(rows.on, "written")}) IN (${Selected(rows)} WHERE ${Undercounted(rows.on)} AND ${HOLDS_KEYS})`;
+function Targeted(rows: TargetedRows): readonly Sql[] {
+  const { selection } = rows;
+  if (selection?.isWhole) {
+    return selection.conditions;
   }
-  const [byInstance, byId] = rows.on;
-  const ids = sql`SELECT ${byId.selected} FROM (${rows.read}) AS ${ident(rows.readAlias)}`;
-  return sql`DELETE FROM ${rows.table} WHERE ${byInstance.written} = ${instance} AND ${byId.written} = ANY (ARRAY(${ids}))`;
+  return selection === undefined || selection.conditions.length === 0
+    ? [Keyed(rows)]
+    : [
+        Keyed(rows),
+        sql`(CASE WHEN ${join(selection.conditions, AND)} THEN TRUE END)`,
+      ];
+}
+
+function Where(conditions: readonly Sql[]): Sql {
+  return conditions.length === 0 ? sql`` : sql` WHERE ${join(conditions, AND)}`;
+}
+
+/** The rows, none of them reached before the server has run the subquery of `isDone`, which is always true. */
+function After(isDone: Sql, rows: TargetedRows): TargetedRows {
+  const { selection } = rows;
+  return selection?.isWhole
+    ? {
+        ...rows,
+        selection: {
+          ...selection,
+          conditions: [isDone, ...selection.conditions],
+        },
+      }
+    : { ...rows, read: sql`${Selected(rows)} WHERE ${isDone}` };
+}
+
+/**
+ * How long a write waits for a row before it runs again, locking its rows in order. The server looks
+ * for a deadlock only after `deadlock_timeout`, a second by default, which only a superuser sets.
+ * The setting ends with the statement's transaction.
+ */
+const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
+
+/** The rows a write targets, each locked in the order of their key. */
+function Locked(rows: TargetedRows, selected: Sql): Sql {
+  return sql`SELECT ${selected} FROM ${rows.table}${Where(Targeted(rows))} ORDER BY ${Keys(rows.on, "written")} FOR UPDATE`;
+}
+
+/**
+ * A write that runs again locks its rows in the order of their key, then changes them. Locking each
+ * row first costs a bulk write up to half its time, so only a write held up does it. Rows that
+ * conditions select alone are found by them again, and rows chosen with a bound by the keys locked,
+ * which the planner already counts low.
+ */
+const TURNS: WriteSyntax["turns"] = {
+  first: (rows, write) => write(After(GIVES_UP, rows)),
+  again: (rows, write) =>
+    write(
+      rows.selection?.isWhole
+        ? After(
+            sql`(SELECT COUNT(*) FROM (${Locked(rows, sql`1`)}) AS ${ident(rows.readAlias)}) IS NOT NULL`,
+            rows,
+          )
+        : {
+            ...rows,
+            selection: {
+              isWhole: true,
+              conditions: [
+                HOLDS_KEYS,
+                sql`(${Keys(rows.on, "written")}) IN (${Locked(rows, Keys(rows.on, "written"))})`,
+              ],
+            },
+          },
+    ),
+};
+
+function Update(rows: TargetedRows, { set, where }: RowChange): Sql {
+  return sql`UPDATE ${rows.table} SET ${set}${Where([...Targeted(rows), ...where])}`;
+}
+
+function Remove(rows: TargetedRows): Sql {
+  return sql`DELETE FROM ${rows.table}${Where(Targeted(rows))}`;
 }
 
 /** `OFFSET 0` keeps the planner from copying the document into the read of each column. */
@@ -156,13 +197,13 @@ const CONFLICT: ConflictSyntax = {
 
 export const WRITES: WriteSyntax = {
   locksRead: false,
+  checksWritten: true,
   transacts: false,
   before: "written",
   assignment: Assignment,
   assignments: Assignments,
   update: Update,
   remove: Remove,
-  removeOwned: RemoveOwned,
   insert: (parts) => PlainInsert(parts, sql`DEFAULT VALUES`),
   answersInserts: true,
   ...PLAIN_KEYED_WRITES,

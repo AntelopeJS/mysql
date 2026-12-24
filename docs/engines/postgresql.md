@@ -107,9 +107,13 @@ The server logs `canceling statement due to lock timeout` for each write that ga
 
 A batch `insert` with a conflict mode writes its documents in the order of their `_id`, so two batches of the same keys queue too. Under `conflict: "update"`, documents that name different fields go in separate groups, each in that order. It still answers the ids in the order you gave them. A deadlock with a transaction from outside the module still runs the write again, up to [twelve attempts](../behaviour.md#writing).
 
-A `delete` under `CROSS_INSTANCE` also sets `hash_mem_multiplier` to 8 for itself, or keeps yours where it is higher. The keys of a large delete can then take 8 times `work_mem` in memory, which is 32 MB with the default settings.
+A write with a `slice` also sets `hash_mem_multiplier` to 8 for itself, or keeps yours if higher. Its keys can then take 32 MB with the default `work_mem`.
 
-A write reads its selection once, when its statement starts. When it then waits for a row and the row leaves the selection meanwhile, it writes the row anyway, with new values computed from the row as it now stands. A statement that gave up and runs again reads its selection again. So a `filter(…).slice(0, 5).update(…)` that several workers use to claim jobs can give one job to two of them. Claim a job with [`atomicMutation`](../behaviour.md#atomic-single-record-mutations), which tests its condition on the row it has locked.
+When a row changes while a write waits for it, the server tests the instance and the filters again. A row that left the selection is neither written nor counted. Any other gets values computed from the changed row.
+
+A write with a `slice` picks its rows before it waits. No other row replaces one that left the selection, and the order is not tested again. So workers that claim jobs with `filter(…).slice(0, 5).update(…)` never claim one twice when the update makes it leave the filter, but can get fewer than five.
+
+A `filter` after a `slice` is not always tested again, nor are the filters before that `slice`. Put every filter before the `slice`, or write one row with [`atomicMutation`](../behaviour.md#atomic-single-record-mutations).
 
 ## Matching text
 

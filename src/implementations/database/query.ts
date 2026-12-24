@@ -28,7 +28,7 @@ import {
   type WriteTarget,
   WriteTargetOf,
 } from "./writes-shared";
-import { CompileWrite, SplitWrite, type WriteSplit, WriteRead } from "./writes";
+import { CompileWrite, type SplitQuery, SplitRoot } from "./writes";
 import { ATOMIC_MUTATION, ExecuteAtomicWrite } from "./writes-atomic";
 import { Atomically, InTransaction, Rerunning } from "./transaction";
 import { ID_COLUMN, OptionsOf } from "./utils";
@@ -41,7 +41,6 @@ import {
   BuildRoot,
   CollectSchemaIds,
   type OriginResolver,
-  type RootSelection,
   SCHEMA_STAGE,
 } from "./selection";
 import { IsString } from "./guards";
@@ -55,10 +54,8 @@ import { RunExternalWrite } from "./external-writes";
 type WriteAnswer = string[] | number | AtomicMutationOutcome;
 
 /** The root, the terminal write split off after it, and the fold over what was left. */
-interface CompiledQuery {
+interface CompiledQuery extends SplitQuery {
   context: DecodingContext;
-  root: RootSelection;
-  split: WriteSplit;
   relation: Relation;
 }
 
@@ -271,13 +268,8 @@ function CompileQuery(
   if (stages.at(-1)?.stage === ATOMIC_MUTATION) {
     ValidateAtomicMutationTable(stages.slice(0, -1));
   }
-  const root = BuildRoot(stages, context);
-  const split = SplitWrite(root.rest);
-  const relation = ApplyStages(
-    WriteRead(root.relation, split),
-    split.pipeline,
-    context,
-  );
+  const { root, split } = SplitRoot(stages, context);
+  const relation = ApplyStages(root.relation, split.pipeline, context);
   return { context, root, split, relation };
 }
 

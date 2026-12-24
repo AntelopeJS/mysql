@@ -41,7 +41,12 @@ import {
 import { ExternalInsert } from "./external-insert";
 import { ExternalWriteFailure, InvalidValues } from "./external-errors";
 import { Atomically, InTransaction } from "./transaction";
-import { Assignment, WRITE_ALIAS, type WriteTarget } from "./writes-shared";
+import {
+  Assignment,
+  SelectionOf,
+  WRITE_ALIAS,
+  type WriteTarget,
+} from "./writes-shared";
 import { ClassifyMember, type DocumentView, StageOperand } from "./member";
 import { Assert } from "./guards";
 
@@ -163,6 +168,7 @@ function RowsOf(
   const id = target.relation.source.field(ID_COLUMN);
   const native = id.native;
   const single = key.length === 1 && native !== undefined;
+  const selection = SelectionOf(target.relation);
   const projected = SetProjection(
     target.relation,
     single ? { ...id, sql: native.sql } : id,
@@ -176,6 +182,7 @@ function RowsOf(
     on: single
       ? [{ written: WriteColumn(key[0].column), selected: value }]
       : MatchedKey(dialect, key, value, native !== undefined),
+    selection,
   };
 }
 

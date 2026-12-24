@@ -79,6 +79,7 @@ const Assignments: WriteSyntax["assignments"] = (
  */
 export const WRITES: WriteSyntax = {
   locksRead: true,
+  checksWritten: false,
   transacts: true,
   before: "read",
   assignment: Assignment,

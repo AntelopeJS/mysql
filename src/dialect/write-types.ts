@@ -6,6 +6,13 @@ export interface RowMatch {
   readonly selected: Sql;
 }
 
+/** What selects the rows of a write, as conditions on the written row itself. */
+interface WrittenSelection {
+  readonly conditions: readonly Sql[];
+  /** Whether every row that meets the conditions is selected, so that they can stand for the read. */
+  readonly isWhole: boolean;
+}
+
 /** The rows a write changes: those of `table`, at `alias`, that match a row `read` selects, at `readAlias`. */
 export interface TargetedRows {
   /** The written table, already at `alias`. */
@@ -14,6 +21,8 @@ export interface TargetedRows {
   readonly read: Sql;
   readonly readAlias: string;
   readonly on: readonly RowMatch[];
+  /** Set where the engine {@link WriteSyntax.checksWritten} and the read selects rows of the table itself. */
+  readonly selection?: WrittenSelection;
 }
 
 /** What an update does to the rows it targets. */
@@ -92,10 +101,15 @@ export interface WriteSyntax {
   /**
    * Whether the read must lock each row exclusively as it reaches it. An engine where it need not
    * computes a write from the row as it stands once its lock is held, so a lone statement loses no
-   * concurrent change. It does not run the read again: a row that left the selection while the
-   * statement waited for it is still written.
+   * concurrent change.
    */
   readonly locksRead: boolean;
+  /**
+   * Whether the read names its table by the alias of the written one, so that the write can put the
+   * conditions of the read on the row it writes. An engine that does not run the read again for a row
+   * it waited for tests only those again.
+   */
+  readonly checksWritten: boolean;
   /** Whether a write whose read locks its rows runs in a transaction of its own, rather than alone. */
   readonly transacts: boolean;
   /** Which side holds a row as it was before the statement, for the values a write computes from it. */
@@ -112,11 +126,10 @@ export interface WriteSyntax {
   update(rows: TargetedRows, change: RowChange): Sql;
   remove(rows: TargetedRows): Sql;
   /**
-   * {@link remove} for a table the module owns, whose rows `on` names by their instance, then their
-   * `_id`. `instance` is the one they are all of, and absent under `CROSS_INSTANCE`. Set where the
-   * plan of `remove` can read rows of the table it does not delete.
+   * {@link remove} for a table the module owns. Set where the plan of `remove` can read rows of the
+   * table it does not delete.
    */
-  readonly removeOwned?: (rows: TargetedRows, instance?: Sql) => Sql;
+  readonly removeOwned?: (rows: TargetedRows) => Sql;
   insert(parts: InsertParts): Sql;
   /** Whether an insert can answer values of the rows it wrote. */
   readonly answersInserts: boolean;

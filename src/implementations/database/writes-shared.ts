@@ -2,7 +2,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
-import type { KeyedRows } from "../../dialect/write-types";
+import type { KeyedRows, TargetedRows } from "../../dialect/write-types";
 import { type Sql, ident, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
@@ -10,6 +10,7 @@ import type { InstanceScope, RootSelection } from "./selection";
 import { TableReference } from "../../dialect/names";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { type Relation, RequireOrigin, type TableOrigin } from "./relation";
+import { HasFlag, WHERE_BLOCKERS } from "./render";
 import { AliasedColumns, ColumnRowSource, type RowSource } from "./row-source";
 import type { OverflowMembers } from "./payload";
 import { FIRST_OPERAND } from "./stage";
@@ -95,7 +96,8 @@ export type WriteCompiler = (
 /**
  * The alias a write statement gives the table it targets. It must stay disjoint from the aliases
  * the context hands out, so the derived table of the read can be addressed beside it: an inner
- * alias equal to this one would compare every row against itself.
+ * alias equal to this one would compare every row against itself. The read of the table itself takes it
+ * where the engine `checksWritten`, so its conditions name the written row outside that read.
  */
 export const WRITE_ALIAS = "w0";
 
@@ -105,6 +107,21 @@ export const IDENTITY: readonly string[] = [INSTANCE_COLUMN, ID_COLUMN];
 /** The table a write targets, under the alias the rest of its statement refers to it by. */
 export function WriteTable(origin: TableOrigin): Sql {
   return sql`${TableReference(origin.plan)} AS ${ident(WRITE_ALIAS)}`;
+}
+
+/**
+ * What selects the relation's rows, as conditions on the written row. Only a relation that still reads
+ * the table has {@link WRITE_ALIAS}: a stage that nests it reads the rows that come out at another. A
+ * join chooses the page of a sort, whose rows still meet the conditions.
+ */
+export function SelectionOf(relation: Relation): TargetedRows["selection"] {
+  const { alias, joins, where } = relation;
+  return alias === WRITE_ALIAS
+    ? {
+        conditions: where,
+        isWhole: joins.length === 0 && !HasFlag(relation, WHERE_BLOCKERS),
+      }
+    : undefined;
 }
 
 /** The rows of the written table that `where` keeps. */

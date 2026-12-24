@@ -163,13 +163,14 @@ function ExternalRoot(
   external: ExternalRelation,
   instance: QueryStage,
   context: DecodingContext,
+  alias: string,
 ): Relation {
   RefuseNamedInstance(external, instance);
   const from = TableReference({
     namespace: external.schema,
     table: external.table,
   });
-  return TableRelation(context.dialect, from, context.nextAlias(), origin);
+  return TableRelation(context.dialect, from, alias, origin);
 }
 
 /** Whether a table query reads its table whole: the root prefix, and no stage after it. */
@@ -179,11 +180,12 @@ export function IsTableRead(stages: readonly QueryStage[]): boolean {
 
 /**
  * Consumes the `schema` / `instance` / `table` prefix every table query opens with, and returns
- * the base relation alongside the pipeline stages that follow it.
+ * the base relation, at `alias`, alongside the pipeline stages that follow it.
  */
 export function BuildRoot(
   stages: QueryStage[],
   context: DecodingContext,
+  alias = context.nextAlias(),
 ): RootSelection {
   const [schema, instance, table] = ROOT_STAGES.map((expected, index) =>
     RootStage(stages, expected, index),
@@ -193,10 +195,9 @@ export function BuildRoot(
   const rest = stages.slice(ROOT_STAGES.length);
   const external = origin.model.external;
   if (external) {
-    const relation = ExternalRoot(origin, external, instance, context);
+    const relation = ExternalRoot(origin, external, instance, context, alias);
     return { relation, rest, instance: CROSS_INSTANCE, external };
   }
-  const alias = context.nextAlias();
   const relation = TableRelation(
     context.dialect,
     TableReference(origin.plan),

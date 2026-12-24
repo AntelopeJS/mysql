@@ -10,12 +10,7 @@ import {
   ApplyStages,
   CompileRelation,
 } from "../implementations/database/pipeline";
-import { BuildRoot } from "../implementations/database/selection";
-import {
-  CompileWrite,
-  SplitWrite,
-  WriteRead,
-} from "../implementations/database/writes";
+import { CompileWrite, SplitRoot } from "../implementations/database/writes";
 import {
   type WriteStatement,
   WriteTargetOf,
@@ -45,14 +40,8 @@ export function CompiledWrite(
   query: Query<number>,
 ): Extract<WriteStatement, { kind: "count" }> {
   const context = Context();
-  const stages = query.build();
-  const root = BuildRoot(stages, context);
-  const split = SplitWrite(root.rest);
-  const relation = ApplyStages(
-    WriteRead(root.relation, split),
-    split.pipeline,
-    context,
-  );
+  const { root, split } = SplitRoot(query.build(), context);
+  const relation = ApplyStages(root.relation, split.pipeline, context);
   Assert(split.write, () => "The query writes nothing");
   const write = CompileWrite(
     WriteTargetOf(root, relation),
