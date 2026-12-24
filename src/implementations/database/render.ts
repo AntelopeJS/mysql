@@ -349,8 +349,9 @@ export function IsBounded({ limit, offset }: Relation): boolean {
  *
  * It answers no row past the last its reader reads, and that bound keeps it unmerged. Without one it
  * is fenced. An engine that stores a fenced table computes every row before the first is read, so
- * there only a subselect is worth it, and only where the query answers every row. Over a table that
- * is unmerged already MariaDB finds no outer column in a subselect it merges, so there it always is.
+ * there only a subselect is worth it, and only where the query answers or groups every row. Over a
+ * table that is unmerged already MariaDB finds no outer column in a subselect it merges, so there it
+ * always is.
  */
 export function Fenced(
   relation: Relation,
