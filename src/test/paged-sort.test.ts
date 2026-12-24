@@ -137,11 +137,18 @@ const HIGH_RANK = 290;
 /** A cut that starts among the tickets with a slug and reaches those without, or the other way round. */
 const [SKIPPED, TAKEN] = [15, 8];
 
-/** The tickets ranked over `rank`, by slug, the ones without where the engine sorts a missing value. */
-function RankedOver(rank: number, direction: Direction): string[] {
+/** The tickets ranked over `rank`, by a field, the ones without where the engine sorts a missing value. */
+function RankedOver(
+  rank: number,
+  name: "slug" | "queue",
+  direction: Direction,
+): string[] {
   const missing = OnPostgres() ? "~" : "";
   const ids = TICKETS.filter((ticket) => ticket.rank > rank)
-    .map(({ _id, slug }) => ({ _id, key: `${slug ?? missing} ${_id}` }))
+    .map((ticket) => ({
+      _id: ticket._id,
+      key: `${ticket[name] ?? missing} ${ticket._id}`,
+    }))
     .sort((a, b) => (a.key < b.key ? -1 : 1))
     .map(({ _id }) => _id);
   return direction === "asc" ? ids : ids.reverse();
@@ -329,9 +336,11 @@ function TestNestedCuts(): void {
         })
         .run();
 
-      expect(listed).to.have.length(RankedOver(HIGH_RANK, "asc").length);
+      expect(listed).to.have.length(
+        RankedOver(HIGH_RANK, "slug", "asc").length,
+      );
       for (const { rank, over, named } of listed) {
-        const expected = RankedOver(rank, direction).slice(
+        const expected = RankedOver(rank, "slug", direction).slice(
           SKIPPED,
           SKIPPED + TAKEN,
         );
@@ -340,6 +349,24 @@ function TestNestedCuts(): void {
           named: expected,
         });
       }
+    });
+
+    it(`cuts a nested merge of the outer row, tied rows in one _id order, ${direction}`, async () => {
+      const listed = await Tickets()
+        .filter((row) => row.key("rank").gt(HIGH_RANK))
+        .map((row) =>
+          Tickets()
+            .filter((other) => other.key("rank").gt(HIGH_RANK))
+            .map((other) => other.merge({ from: row.key("_id") }))
+            .orderBy("queue", direction)
+            .slice(SKIPPED, TAKEN)
+            .map((other) => other.key("_id")),
+        )
+        .run();
+
+      const ranked = RankedOver(HIGH_RANK, "queue", direction);
+      const expected = ranked.slice(SKIPPED, SKIPPED + TAKEN);
+      expect(listed).to.deep.equal(ranked.map(() => expected));
     });
   }
 }
