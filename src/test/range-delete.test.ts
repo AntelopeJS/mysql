@@ -1,5 +1,5 @@
 import { expect } from "chai";
-import { Schema } from "@antelopejs/interface-database/schema";
+import { CROSS_INSTANCE, Schema } from "@antelopejs/interface-database/schema";
 
 import { WaitForIndexes } from "../implementations/database/schema";
 import { CompiledDelete } from "./compiled";
@@ -23,7 +23,10 @@ const START = Date.UTC(2026, 0, 1);
 
 const schema = () =>
   new Schema<{ events: Event }>(SCHEMA_ID, {
-    events: { fields: { at: "date" }, indexes: { at: {} } },
+    events: {
+      fields: { at: "date" },
+      indexes: { at: { crossInstance: true } },
+    },
   });
 
 let events: ReturnType<
@@ -76,5 +79,15 @@ describe("a delete over a time range", function () {
         .run(),
     ).to.equal(PURGED);
     expect(await events.count().run()).to.equal(ROW_COUNT - 2 * PURGED);
+  });
+
+  it("reads none of the rows it keeps, across instances", async () => {
+    const cutoff = new Date(START + (ROW_COUNT - PURGED) * 1000);
+    const newest = schema()
+      .instance(CROSS_INSTANCE)
+      .table("events")
+      .filter((row) => row.key("at").ge(cutoff));
+    const read = await RowsReadByDelete(CompiledDelete(newest.delete()));
+    expect(read).to.be.at.most(MOST_READ);
   });
 });
