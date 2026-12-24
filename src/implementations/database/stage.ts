@@ -7,7 +7,7 @@ import { IsJsonBacked, TEXT } from "./types";
 import { DecodeValue } from "./value";
 import { Text } from "./readings";
 import type { DecodingContext } from "./context";
-import { JsonRowSource, MergedRowSource, type RowSource } from "./row-source";
+import { JsonRowSource, LaidRowSource, type RowSource } from "./row-source";
 import { IsString } from "./guards";
 import { ClassifyMember, StageOperand } from "./member";
 
@@ -65,7 +65,7 @@ export function AsSource(state: ExpressionState, dialect: Dialect): RowSource {
     return current;
   }
   return current.laid && dialect.sql.rows.mergesPageLast
-    ? new MergedRowSource(dialect, current, current.laid)
+    ? new LaidRowSource(dialect, current, current.laid)
     : new JsonRowSource(dialect, current);
 }
 

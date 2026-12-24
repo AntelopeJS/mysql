@@ -477,22 +477,18 @@ export function MergedMember(dialect: Dialect, member: Compiled): Compiled {
 }
 
 /**
- * A merged row whose members are read from what it was merged from, so that a read merges nothing.
- * `onMerged` hears of each read that takes a merged member.
+ * A merged row whose laid members are read as the values the `merge` laid, and whose other known
+ * members are read from what it was merged from, so that such a read merges nothing. A key neither
+ * knows is read from the merged row, which holds the last member of a repeated key, where a read of
+ * what it was merged from takes the first on MariaDB.
  */
-export class MergedRowSource extends JsonRowSource {
+export class LaidRowSource extends JsonRowSource {
   public constructor(
     dialect: Dialect,
     merged: Compiled,
-    private readonly laid: LaidMembers,
-    private readonly onMerged?: () => void,
+    protected readonly laid: LaidMembers,
   ) {
     super(dialect, merged);
-  }
-
-  public override toJson(): Compiled {
-    this.onMerged?.();
-    return super.toJson();
   }
 
   public override field(
@@ -501,16 +497,46 @@ export class MergedRowSource extends JsonRowSource {
     nextAlias?: () => string,
   ): Compiled {
     const member = this.laid.members.get(name);
-    if (!member) {
+    if (member) {
+      const value = MergedMember(this.dialect, member);
+      return WithDefault(this.dialect, value, def, nextAlias);
+    }
+    const over = new JsonRowSource(this.dialect, this.laid.over);
+    return Object.hasOwn(over.keyTypes() ?? {}, name)
+      ? over.field(name, def, nextAlias)
+      : super.field(name, def, nextAlias);
+  }
+}
+
+/**
+ * A merged row whose members are all read from what it was merged from, so that a read merges nothing.
+ * `onMerged` hears of each read that takes a merged member.
+ */
+export class MergedRowSource extends LaidRowSource {
+  public constructor(
+    dialect: Dialect,
+    merged: Compiled,
+    laid: LaidMembers,
+    private readonly onMerged: () => void,
+  ) {
+    super(dialect, merged, laid);
+  }
+
+  public override toJson(): Compiled {
+    this.onMerged();
+    return super.toJson();
+  }
+
+  public override field(
+    name: string,
+    def?: Compiled,
+    nextAlias?: () => string,
+  ): Compiled {
+    if (!this.laid.members.has(name)) {
       const over = new JsonRowSource(this.dialect, this.laid.over);
       return over.field(name, def, nextAlias);
     }
-    this.onMerged?.();
-    return WithDefault(
-      this.dialect,
-      MergedMember(this.dialect, member),
-      def,
-      nextAlias,
-    );
+    this.onMerged();
+    return super.field(name, def, nextAlias);
   }
 }

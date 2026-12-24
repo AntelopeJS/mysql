@@ -166,10 +166,8 @@ const NESTED = {
     }),
 };
 
-/** Few tickets, and more of some states than of others. */
 const FEW_TICKETS = TICKETS.slice(0, 30);
 const FEW_SKIPPED = 3;
-/** Four such pages at once stay under 1 GB of server memory. */
 const PAGE_BYTES = 250_000_000;
 
 /** How many tickets have another state than the label a first merge of the same callback lays, or than 1. */
