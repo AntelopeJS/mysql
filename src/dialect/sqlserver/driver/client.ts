@@ -1,5 +1,6 @@
 import { Connection, type ConnectionConfiguration } from "tedious";
 
+import { Closed } from "../../sockets";
 import { Run } from "./requests";
 
 /**
@@ -58,9 +59,13 @@ interface Watched {
 /** One signed-in connection of `tedious`, and whether it still is one. */
 export class Client {
   #isOpen = true;
+  #isEnding = false;
   #id = 0;
 
-  private constructor(public readonly native: Connection) {}
+  private constructor(
+    public readonly native: Connection,
+    private readonly failed: (error: Error) => void = () => undefined,
+  ) {}
 
   /** The server's id of the session. */
   public get id(): number {
@@ -86,8 +91,12 @@ export class Client {
       ...config,
       options: { appName: APP_NAME, ...config.options, ...MODULE_OPTIONS },
     });
-    const client = new Client(native);
-    native.on("error", (error: Error) => failed?.(error));
+    const client = new Client(native, failed);
+    native.on("error", (error: Error) => {
+      if (!client.#isEnding) {
+        client.failed(error);
+      }
+    });
     const close = () => client.close();
     signal?.addEventListener("abort", close, { once: true });
     native.on("errorMessage", (error: { class: number }) => {
@@ -111,5 +120,20 @@ export class Client {
   public close(): void {
     this.#isOpen = false;
     this.native.close();
+  }
+
+  /**
+   * Closes the connection while no request runs on it, and settles once the server has closed its
+   * side. After {@link close}, the server may keep the connection for a while longer. `tedious`
+   * takes the server's side closing for a failure, which this one is not.
+   */
+  public async end(): Promise<void> {
+    this.#isOpen = false;
+    this.#isEnding = true;
+    const { socket } = this.native;
+    if (socket) {
+      socket.end();
+      await Closed([socket], this.failed);
+    }
   }
 }

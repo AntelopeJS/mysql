@@ -139,13 +139,17 @@ export async function CreateTenants(): Promise<void> {
   await AsOwner(Drift(Schema("drifted")), DatabaseOf("drifted"));
 }
 
-/** The databases of named tenants a session is connected to, each as often as it has sessions. */
+/**
+ * The databases of named tenants a session is connected to, each as often as it has sessions. On SQL
+ * Server these are the module's own connections: the server's telemetry opens every database in turn,
+ * and a session stays listed for a while after its connection closed.
+ */
 export async function TenantSessions(): Promise<string[]> {
   const connected = PerFamily({
     mysql: sql`SELECT DB AS name FROM information_schema.PROCESSLIST`,
     postgres: sql`SELECT datname AS name FROM pg_stat_activity WHERE datname IS NOT NULL`,
     sqlite: sql`SELECT NULL AS name`,
-    sqlserver: sql`SELECT DB_NAME(database_id) AS name FROM sys.dm_exec_sessions WHERE is_user_process = 1`,
+    sqlserver: sql`SELECT DB_NAME(s.database_id) AS name FROM sys.dm_exec_connections AS c JOIN sys.dm_exec_sessions AS s ON s.session_id = c.session_id WHERE s.program_name = '@antelopejs/sql'`,
   });
   return (await Read(connected))
     .map((row) => String(row.get("name")))

@@ -53,6 +53,8 @@ A query whose joins or subqueries name two instances is refused, and so is `CROS
 A connection to PostgreSQL or to SQL Server reads one database, so each instance database gets a pool of its own on its first use, with the options of `pool`. The server sees at most `maxOpenPools` times `pool.max` connections for instances, or `pool.connectionLimit` on SQL Server, beside those of the pool of `url`.
 
 - With `maxOpenPools` pools open, a statement for another database closes the pool that has been idle longest and takes its place.
+- The pool that takes the place opens once the other has closed its connections. When the server has not closed its side of them after 5 seconds, the module cuts them and logs a warning.
+- `maxOpenPools` counts the pools the module holds. SQL Server may list a session a few milliseconds after its connection closed, and at times for 200 ms, so its views can show the databases of more pools for that long.
 - While every pool is in use, the statement waits. It fails after 30 seconds with a message that names the setting. A cursor uses its pool until you have read it to its end or closed it.
 - `list.database` takes one of the pools while `list.query` runs there.
 

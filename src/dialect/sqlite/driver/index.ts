@@ -133,10 +133,9 @@ export async function Open({
         return Promise.resolve();
       };
     },
-    end: () => {
-      connections.close();
+    end: async () => {
+      await connections.close();
       main.close();
-      return Promise.resolve();
     },
   };
 }
