@@ -26,8 +26,10 @@ import {
   SetPlainProjection,
   SetProjection,
 } from "./relation";
+import { MergedAhead } from "./paging";
 import { HasFlag, type RelationFlag } from "./render";
 import type { Compiled } from "./sql";
+import type { DecodingContext, OuterRowRead } from "./context";
 import { RowsReadBy } from "./row-window";
 import { Prepare } from "./wrap";
 
@@ -80,29 +82,45 @@ function MappedRows(
   };
 }
 
-/**
- * Applies the mapper to each row, binding the relation's own source as its parameter, which keeps
- * `map(d => d.key("name"))` a bare column. The parameter ranges over the rows {@link MappedRows}
- * answers.
- */
-const MapStage: PipelineStage = (relation, stage, context, later) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
+/** What the mapper makes of each row, its parameter bound to `source` over the rows {@link MappedRows} answers. */
+function MappedValue(
+  prepared: Relation,
+  source: RowSource,
+  stage: QueryStage,
+  context: DecodingContext,
+  later: readonly QueryStage[],
+): OuterRowRead<Compiled | undefined> {
   const rows = MappedRows(prepared, later, context.readsOuterRow);
   const windowed =
     prepared.orderBy.length > 0 ||
     [prepared, rows].some(
       (each) => each?.limit !== undefined || (each?.offset ?? 0) > 0,
     );
-  const { value: body, readsOuterRow } = context.readingOuterRow(() =>
+  return context.readingOuterRow(() =>
     context.mappingRows(windowed, () =>
       DecodeFunction(
         RecordedLambda(stage, FIRST_OPERAND),
         context,
-        [prepared.source],
+        [source],
         rows,
       ),
     ),
   );
+}
+
+/**
+ * Applies the mapper to each row, binding the relation's own source as its parameter, which keeps
+ * `map(d => d.key("name"))` a bare column.
+ */
+const MapStage: PipelineStage = (relation, stage, context, later) => {
+  const ahead = MergedAhead(relation, context, later, (source) =>
+    MappedValue(relation, source, stage, context, later),
+  );
+  const prepared = ahead
+    ? relation
+    : Prepare(relation, PROJECTION_BLOCKERS, context, later);
+  const { value: body, readsOuterRow } =
+    ahead ?? MappedValue(prepared, prepared.source, stage, context, later);
   const value = RequireOperand(body, stage, FIRST_OPERAND);
   if (readsOuterRow) {
     return SetProjection(

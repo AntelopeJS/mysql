@@ -129,8 +129,14 @@ export interface Compiled {
   parts?: CompiledParts;
   /** Set on a document that is an object on every row. */
   object?: true;
-  /** The members a `merge` lays over such a document, by name, where every name is known. */
-  laid?: ReadonlyMap<string, Compiled>;
+  /** What such a document was merged from, where the name of every member laid over it is known. */
+  laid?: LaidMembers;
+}
+
+/** An object, and the members one `merge` or several in a row lay over it, the last of a name kept. */
+export interface LaidMembers {
+  readonly over: Compiled;
+  readonly members: ReadonlyMap<string, Compiled>;
 }
 
 /** The members of a document or a list literal, each still in its own type. */

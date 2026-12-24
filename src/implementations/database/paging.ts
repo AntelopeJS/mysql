@@ -10,7 +10,6 @@ import {
   param,
   sql,
 } from "../../statement";
-import { Cast } from "./coerce";
 import type { DecodingContext } from "./context";
 import { SlicesTableRows } from "./edge";
 import { KeyColumnsOf, TextCapacity } from "./paths";
@@ -28,6 +27,7 @@ import {
   RowKeyOf,
 } from "./render";
 import { RowsReadBy } from "./row-window";
+import { MergedMember, MergedRowSource, type RowSource } from "./row-source";
 import { type Compiled, QualifiedColumn, ReadsColumn } from "./sql";
 import { OPAQUE } from "./types";
 
@@ -96,7 +96,7 @@ export function MemberSortedAhead(
   later: readonly QueryStage[],
 ): Compiled | undefined {
   const { dialect, projection } = relation;
-  const member = projection?.laid?.get(name);
+  const member = projection?.laid?.members.get(name);
   if (
     !member ||
     !dialect.sql.rows.mergesPageLast ||
@@ -107,15 +107,45 @@ export function MemberSortedAhead(
   ) {
     return undefined;
   }
-  const held = Cast(dialect, member, OPAQUE).sql;
-  return Cast(
-    dialect,
-    {
-      sql: sql`COALESCE(${held}, ${dialect.sql.json.null})`,
-      type: OPAQUE,
-    },
-    member.type,
+  return MergedMember(dialect, member);
+}
+
+/**
+ * What `build` makes of the rows a `merge` yields, read ahead of that merge, where the page that
+ * follows is sorted by a member {@link MemberSortedAhead} can read: the sort would merge every row to
+ * read what a mapper made of a merged one. Nothing where another stage comes between the two, nor
+ * over rows that are {@link Fenced}: a default holds its value in a subselect, which there the sort
+ * reads from the merged row. Nothing either where a nested query of `build` reads a merged field,
+ * since the sort would spell that query many times over, and the server holds each.
+ */
+export function MergedAhead<T>(
+  relation: Relation,
+  context: DecodingContext,
+  later: readonly QueryStage[],
+  build: (rows: RowSource) => T,
+): T | undefined {
+  const { dialect, projection } = relation;
+  const laid = projection?.laid;
+  const [sort, ...paged] = later;
+  if (
+    !laid ||
+    !dialect.sql.rows.mergesPageLast ||
+    context.depth > 0 ||
+    sort?.stage !== "orderBy" ||
+    HasFlag(relation, SORT_BLOCKERS) ||
+    relation.overUnmerged ||
+    RowsReadBy(paged)?.limit === undefined
+  ) {
+    return undefined;
+  }
+  const over = laid.over.sql;
+  const rows = new MergedRowSource(dialect, projection, laid, () =>
+    context.readMerged(over),
   );
+  return context.attempt(() => {
+    const built = build(rows);
+    return context.readsMergedInside(over) ? undefined : built;
+  });
 }
 
 function OnlySortedName(relation: Relation): string | undefined {
