@@ -85,6 +85,8 @@ interface TurnSyntax {
   first(rows: TargetedRows, write: (rows: TargetedRows) => Sql): Sql;
   /** The write as one that does not meet the others that run again in a deadlock. */
   again(rows: TargetedRows, write: (rows: TargetedRows) => Sql): Sql;
+  /** Makes the later statements of its transaction give up on a lock as early as `first` does. */
+  readonly givesUp?: Sql;
 }
 
 /** How an engine changes the rows a read of the same table selects. */

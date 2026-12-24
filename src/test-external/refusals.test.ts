@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import "@antelopejs/interface-database/batch";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../statement";
@@ -95,6 +96,22 @@ describe("what an external relation refuses", function () {
     expect(message)
       .to.contain("changes()")
       .and.to.contain(Quoted("sales", "accounts"));
+  });
+
+  it("refuses a batch, naming the relation, and writes nothing", async () => {
+    const message = await Refusal(async () => {
+      await sales
+        .instance()
+        .batch([
+          Accounts().get("1").update({ name: "Acct one" }),
+          Accounts().get("2"),
+        ])
+        .run();
+    });
+    expect(message)
+      .to.contain("A batch is not supported on")
+      .and.to.contain(Quoted("sales", "accounts"));
+    await AccountsUnchanged();
   });
 
   it("refuses creating and destroying an instance", async () => {

@@ -48,6 +48,7 @@
     "test:decorators": "pnpm run build && scripts/decorators.sh",
     "test:unit": "pnpm run build && mocha \"dist/test/unit/**/*.spec.js\" --timeout 30000",
     "test:bench": "rimraf bench/dist && tsc -p bench/tsconfig.json && mocha \"bench/dist/**/*.spec.js\" --timeout 30000",
+    "demo:batch": "pnpm run build && MYSQL_TEST_URL=${MYSQL_TEST_URL:-sqlite:memory} ajs module test . --timeout 30000 -f dist/test/batch-demo.js",
     "bench": "pnpm run build && rimraf bench/dist && tsc -p bench/tsconfig.json && node bench/dist/orchestrate.js",
     "typecheck": "tsc --noEmit",
     "prepare": "node -e \"const{existsSync}=require('fs'),{spawnSync}=require('child_process');const env=Object.assign({},process.env,{GIT_DIR:'.git',GIT_WORK_TREE:'.'});const run=(command,stdio)=>spawnSync(command,{env,stdio,shell:true}).status;if(existsSync('.git')&&run('git rev-parse --git-dir','ignore')===0&&run('lefthook version','ignore')===0)process.exitCode=run('lefthook install','inherit')\"",
@@ -64,7 +65,7 @@
   },
   "dependencies": {
     "@antelopejs/interface-core": "~0.5.1",
-    "@antelopejs/interface-database": "~0.4.6",
+    "@antelopejs/interface-database": "https://pkg.pr.new/@antelopejs/interface-database@2f9abbb",
     "@antelopejs/interface-database-catalog": "~0.1.1",
     "mysql2": "^3.24.6",
     "pg": "^8.23.1",

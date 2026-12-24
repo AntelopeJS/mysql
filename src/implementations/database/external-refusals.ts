@@ -20,6 +20,13 @@ export function ExternalFeedRefusal(external: ExternalRelation): Error {
   );
 }
 
+/** Refuses a batch, since each write to an external relation runs in a transaction of its own. */
+export function ExternalBatchRefusal(external: ExternalRelation): Error {
+  return new Error(
+    `A batch is not supported on ${external.label}, an external relation: run its queries one by one`,
+  );
+}
+
 /** Refuses an instance lifecycle stage, since an external relation has no instances to manage. */
 export function ExternalInstanceRefusal(stage: string): Error {
   return new Error(
