@@ -26,7 +26,12 @@ import {
   GetSchema,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
-import { NativeSql, OnSqlite, PerFamily } from "../test/native-sql";
+import {
+  NativeSql,
+  OnSqlServer,
+  OnSqlite,
+  PerFamily,
+} from "../test/native-sql";
 import { BIG_EVENTS_ROWS } from "./fixture";
 import { Native, NativeCount, WhileLocked } from "./sales";
 
@@ -79,6 +84,7 @@ describe("the catalog of an external instance", function () {
         mysql: { engine: mysql, database: pathname.slice(1), role },
         postgres: { engine: "postgresql", database: pathname.slice(1), role },
         sqlite: { engine: "sqlite", database: pathname, role: "" },
+        sqlserver: { engine: "sqlserver", database: pathname.slice(1), role },
       }),
     );
   });
@@ -113,13 +119,14 @@ describe("the catalog of an external instance", function () {
         mysql: "partitioned",
         postgres: "partitioned",
         sqlite: "table",
+        sqlserver: "partitioned",
       }),
     );
     expect(Named(listed, "accounts").kind).to.equal("table");
     expect(Named(listed, "big_accounts").kind).to.equal("view");
   });
 
-  it("estimates a table's rows from the server's statistics where it keeps them, and a view's by plan", async () => {
+  it("estimates a table's rows from the server's statistics where it keeps them, and a view's by plan, which SQL Server shows no reader", async () => {
     const listed = await ListRelations([SALES]);
     const accounts = Named(listed, "accounts");
     expect(accounts.estimate).to.equal(
@@ -127,6 +134,7 @@ describe("the catalog of an external instance", function () {
         mysql: "statistics",
         postgres: "statistics",
         sqlite: "plan",
+        sqlserver: "live-tuples",
       }),
     );
     expect(accounts.estimatedRows).to.be.closeTo(
@@ -134,6 +142,10 @@ describe("the catalog of an external instance", function () {
       20000 * ESTIMATE_TOLERANCE,
     );
     const view = Named(listed, "big_accounts");
+    if (OnSqlServer()) {
+      expect(view.estimatedRows).to.equal(null);
+      return;
+    }
     expect(view.estimate).to.equal("plan");
     expect(view.estimatedRows).to.be.above(0);
   });
@@ -167,7 +179,9 @@ describe("the relations the catalog describes", function () {
       return;
     }
     const status = accounts.columns.find((column) => column.name === "status");
-    expect(status?.enumLabels).to.deep.equal(["lead", "active", "churned"]);
+    expect(status?.enumLabels ?? null).to.deep.equal(
+      OnSqlServer() ? null : ["lead", "active", "churned"],
+    );
     expect(accounts.comment).to.equal("Customer accounts");
     expect(
       accounts.columns.find((column) => column.name === "name")?.comment,
@@ -184,6 +198,7 @@ describe("the relations the catalog describes", function () {
         mysql: ["upper_code", "perms"],
         postgres: ["id", "upper_code", "tags"],
         sqlite: ["upper_code"],
+        sqlserver: ["id", "upper_code"],
       }),
     );
     expect(
@@ -193,6 +208,7 @@ describe("the relations the catalog describes", function () {
         mysql: "by default",
         postgres: "always",
         sqlite: "by default",
+        sqlserver: "always",
       }),
     );
   });
@@ -287,7 +303,7 @@ describe("a profile of an external relation", function () {
     );
     expect(status?.traits).to.include("enum-like");
     const native = await Native(
-      sql`SELECT ${NativeSql().text(sql`status`)} AS status, COUNT(*) AS n FROM sales.accounts GROUP BY 1`,
+      sql`SELECT ${NativeSql().text(sql`status`)} AS status, COUNT(*) AS n FROM sales.accounts GROUP BY ${NativeSql().text(sql`status`)}`,
     );
     expect(status?.categories).to.deep.include({ status: "ok" });
     const value =
@@ -379,10 +395,14 @@ describe("a measure of an external relation", function () {
     const outcome = await WithMeasures((session) =>
       session.measure(sql`INSERT INTO sales.w_big VALUES (987654321, 'x')`),
     );
-    expect(outcome).to.deep.equal({
-      status: "error",
-      code: PerFamily({ mysql: "1792", postgres: "25006", sqlite: "8" }),
-    });
+    expect(outcome).to.deep.equal(
+      PerFamily({
+        mysql: { status: "error", code: "1792" },
+        postgres: { status: "error", code: "25006" },
+        sqlite: { status: "error", code: "8" },
+        sqlserver: { status: "ok", value: [] },
+      }),
+    );
     expect(
       await NativeCount(
         sql`SELECT COUNT(*) FROM sales.w_big WHERE id = 987654321`,

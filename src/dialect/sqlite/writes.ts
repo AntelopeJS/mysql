@@ -4,6 +4,7 @@ import type {
   TargetedRows,
   WriteSyntax,
 } from "../write-types";
+import { PLAIN_KEYED_WRITES, PlainInsert } from "../plain-writes";
 import { type Sql, ident, join, sql } from "../../statement";
 
 const AND = sql` AND `;
@@ -23,11 +24,6 @@ function Targeted({ on, read, readAlias }: TargetedRows): Sql {
 }
 
 const CONFLICT: ConflictSyntax = {
-  clause: (key, set) =>
-    sql`ON CONFLICT (${join(
-      key.map((column) => ident(column)),
-      COMMA,
-    )}) DO UPDATE SET ${set}`,
   incoming: (column) => sql`excluded.${ident(column)}`,
   merged: (stored, incoming) => sql`ajs_merge(${stored}, ${incoming})`,
   together: (statements) => statements,
@@ -40,6 +36,7 @@ const CONFLICT: ConflictSyntax = {
  */
 export const WRITES: WriteSyntax = {
   locksRead: false,
+  transacts: false,
   before: "written",
   assignment: (_alias, column, value) => sql`${ident(column)} = ${value}`,
   assignments: (rows, columns, document, values) => {
@@ -55,6 +52,8 @@ export const WRITES: WriteSyntax = {
   update: (rows, { set, where }) =>
     sql`UPDATE ${rows.table} SET ${set} WHERE ${join([Targeted(rows), ...where], AND)}`,
   remove: (rows) => sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`,
-  defaults: sql`DEFAULT VALUES`,
+  insert: (parts) => PlainInsert(parts, sql`DEFAULT VALUES`),
+  answersInserts: true,
+  ...PLAIN_KEYED_WRITES,
   conflict: CONFLICT,
 };

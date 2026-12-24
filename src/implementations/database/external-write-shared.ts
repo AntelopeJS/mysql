@@ -23,7 +23,7 @@ import { Assert } from "./guards";
  */
 export interface ExternalInsertRow {
   readonly insert: Sql;
-  /** The insert answering the written row's `_id`, where the engine has `RETURNING`. */
+  /** The insert answering the written row's `_id`, where the engine's inserts answer. */
   readonly returning?: Sql;
   readonly readId: Sql;
   readonly upsert?: { readonly lock: Sql; readonly update?: Sql };

@@ -18,7 +18,7 @@ import {
   StartRelayIgnoringGoodbye,
   StartRelayTo,
   WatchClientSockets,
-} from "./relays";
+} from "../relays";
 
 const CLOSE_SETTLE_MS = 1000;
 /** Past the 250 ms grace with room to spare, but short of what a longer grace would need. */

@@ -5,7 +5,7 @@ import { GetDialect, Read } from "../connection";
 import { type Sql, sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnPostgres, OnSqlite } from "./native-sql";
+import { OnMysql } from "./native-sql";
 import { IndexesRead, IndexName } from "./plans";
 import { Analyze } from "./tables";
 
@@ -49,7 +49,7 @@ const ELEMENTS_PART = /as char\(512\) array/;
  * the rows are tested one by one.
  */
 async function ElementsRead(query: Parameters<typeof Compiled>[0]) {
-  if (OnPostgres() || OnSqlite()) {
+  if (!OnMysql()) {
     const indexes = await IndexesRead(Compiled(query));
     return indexes.filter((index) => index === IndexName("items", "tags"))
       .length;

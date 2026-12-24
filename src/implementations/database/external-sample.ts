@@ -5,7 +5,8 @@ import type {
 
 import { GetDialect } from "../../connection";
 import type { RelationRow, SamplingSyntax } from "../../dialect/external";
-import { type Sql, ident, int, sql } from "../../statement";
+import { type Sql, ident, sql } from "../../statement";
+import { FirstRows } from "./render";
 import { QualifiedColumn } from "./sql";
 
 /** Above this many estimated rows a relation is sampled rather than read whole. */
@@ -70,8 +71,12 @@ export function SourceFor(
   const percent = Math.min(PERCENT, (SAMPLE_TARGET_ROWS / estimate) * PERCENT);
   const sample = { percent, rows: 0 };
   if (UNSTORED.includes(row.kind)) {
+    const first = FirstRows(GetDialect(), sql`*`, sql`FROM ${table}`, {
+      count: SAMPLE_TARGET_ROWS,
+      ordered: false,
+    });
     return {
-      from: sql`(SELECT * FROM ${table} LIMIT ${int(SAMPLE_TARGET_ROWS)}) AS ${ident(alias)}`,
+      from: sql`(${first}) AS ${ident(alias)}`,
       sample,
     };
   }

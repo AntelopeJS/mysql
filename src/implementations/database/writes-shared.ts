@@ -2,6 +2,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
+import type { KeyedRows } from "../../dialect/write-types";
 import { type Sql, ident, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
@@ -104,6 +105,11 @@ export const IDENTITY: readonly string[] = [INSTANCE_COLUMN, ID_COLUMN];
 /** The table a write targets, under the alias the rest of its statement refers to it by. */
 export function WriteTable(origin: TableOrigin): Sql {
   return sql`${TableReference(origin.plan)} AS ${ident(WRITE_ALIAS)}`;
+}
+
+/** The rows of the written table that `where` keeps. */
+export function KeyedWrite(origin: TableOrigin, where: Sql): KeyedRows {
+  return { table: WriteTable(origin), alias: WRITE_ALIAS, where };
 }
 
 /** The row the values a write computes read, at the `alias` that holds it as it was before the statement. */

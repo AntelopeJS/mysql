@@ -11,7 +11,14 @@ import { AcquireConnection, Read } from "../connection";
 import { GetOptions, type Options } from "../config";
 import { CountOpenCursors } from "../implementations/database/cursors";
 import { Schemas } from "../implementations/database/schema";
-import { EndSession, NativeSql, OnSqlite, Padded, PoolOf } from "./native-sql";
+import {
+  EndSession,
+  NativeSql,
+  OnSqlServer,
+  OnSqlite,
+  Padded,
+  PoolOf,
+} from "./native-sql";
 import { IsInMemory } from "./sqlite/file";
 import { StreamingSessions, WaitingAlters } from "./table-sessions";
 import {
@@ -240,7 +247,7 @@ describe("a DDL statement on a table with an open cursor", function () {
     expect((await cursor.next()).done).to.equal(false);
     const connection = await AcquireConnection();
     const altering = connection.apply(
-      sql`ALTER TABLE ${StoredTable(schemaId, "items")} ADD COLUMN added INT`,
+      sql`ALTER TABLE ${StoredTable(schemaId, "items")} ADD ${OnSqlServer() ? sql`` : sql`COLUMN `}added INT`,
     );
     await UntilWaitingOnLock(physical);
     expect(

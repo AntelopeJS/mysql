@@ -10,7 +10,7 @@ import {
   OnDedicatedConnection,
 } from "../connection";
 import { ReapOnce } from "../implementations/database/reaper";
-import { OnSqlite } from "./native-sql";
+import { OnSqlServer, OnSqlite } from "./native-sql";
 import {
   LogTable,
   LoggedBy,
@@ -38,6 +38,12 @@ const POLL_INTERVAL_MS = 100;
 function RetentionMs(): number {
   return LogsWholeRows() ? 3 * POLL_INTERVAL_MS : 1;
 }
+
+/** Whether a feed delivers nothing past an open transaction: one writes at a time, or none is told apart. */
+function WaitsForTransactions(): boolean {
+  return OnSqlite() || OnSqlServer();
+}
+
 const PAUSE_MS = 20;
 const REAP_DEADLINE_MS = 10_000;
 
@@ -74,26 +80,29 @@ describe("the order a change feed delivers in", function () {
     return sql`UPDATE ${table} SET label = ${param(label)} WHERE _instance = '' AND _id = ${param(id)}`;
   }
 
-  it("delivers a write held up by an open transaction after that transaction's own, where one writes at a time", async function () {
-    if (!OnSqlite()) {
+  it("delivers a later write after an open transaction's own, where a feed waits for the transaction", async function () {
+    if (!WaitsForTransactions()) {
       this.skip();
     }
     await first.begin("session");
     await Run(Insert("held", "a"), first);
     const waiting = Run(Insert("later", "b"), second);
-    await Pause(QUIET_MS);
+    const next = feed.next();
+    expect(await SettlesWithin(next, QUIET_MS)).to.equal(false);
     await first.commit();
     await waiting;
-    for (const id of ["held", "later"]) {
-      expect(await Delivered(feed.next())).to.have.nested.property(
-        "newValue._id",
-        id,
-      );
-    }
+    expect(await Delivered(next)).to.have.nested.property(
+      "newValue._id",
+      "held",
+    );
+    expect(await Delivered(feed.next())).to.have.nested.property(
+      "newValue._id",
+      "later",
+    );
   });
 
   it("delivers a later commit first while an earlier transaction holds its row, then the held row once it commits", async function () {
-    if (OnSqlite()) {
+    if (WaitsForTransactions()) {
       this.skip();
     }
     await first.begin("session");
@@ -159,7 +168,7 @@ describe("the order a change feed delivers in", function () {
       1,
     );
     await Run(Meta('{"b": [2], "a": 1}'));
-    if (LogsWholeRows() || OnSqlite()) {
+    if (LogsWholeRows() || OnSqlite() || OnSqlServer()) {
       const reordered = await Delivered(feed.next());
       expect(reordered.newValue).to.deep.equal(reordered.oldValue);
     }

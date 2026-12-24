@@ -3,6 +3,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 import { param, sql } from "../statement";
 import { GetDialect, Read } from "../connection";
+import { OnSqlServer } from "./native-sql";
 import { LogsWholeRows, Run, StoredTable } from "./tables";
 import {
   Delivered,
@@ -44,7 +45,9 @@ async function Nests(levels: number): Promise<boolean> {
   const text = `${"[".repeat(levels)}${"]".repeat(levels)}`;
   const isBuilt = LogsWholeRows()
     ? sql`(${GetDialect().sql.json.parse(param(text))} IS NOT NULL)::int`
-    : sql`JSON_VALID(${param(text)})`;
+    : OnSqlServer()
+      ? sql`ISJSON(${param(text)})`
+      : sql`JSON_VALID(${param(text)})`;
   const [row] = await Read(sql`SELECT ${isBuilt} AS valid`);
   return Number(row.get("valid")) === 1;
 }
@@ -245,11 +248,11 @@ describe("a change feed reaching a document deeper than the server builds", func
       const tree = Hollow(depths.inColumn);
       await rows
         .insert([
-          { _id: "shallow", label: "before" },
+          { _id: "before", label: "before" },
           { _id: "hollowest", tree },
         ])
         .run();
-      expect(await DeliveredRow(feed, "shallow")).to.have.nested.property(
+      expect(await DeliveredRow(feed, "before")).to.have.nested.property(
         "newValue.label",
         "before",
       );

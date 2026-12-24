@@ -1,7 +1,7 @@
 import { type Sql, sql } from "../statement";
 import { AcquireConnection, type HeldConnection, Read } from "../connection";
 import { IsDocument, IsString } from "../implementations/database/guards";
-import { NativeSql, OnPostgres, OnSqlite } from "./native-sql";
+import { NativeSql, OnPostgres, OnSqlite, OnSqlServer } from "./native-sql";
 import { ReadOn } from "./tables";
 
 /**
@@ -143,13 +143,94 @@ async function SqliteJoin(statement: Sql): Promise<string> {
     .join(" ");
 }
 
+/** A read of an index in SQL Server's plan: its attributes, and what stands inside it. */
+const INDEX_SCAN = /<IndexScan\b([^>]*)>(.*?)<\/IndexScan>/gs;
+const SCANNED =
+  /<Object\b[^>]*\bSchema="\[(\w+)\]"[^>]*\bIndex="\[([^"]*)\]"([^>]*)/;
+const SEEK = /<SeekPredicates>.*?<SeekKeys>(.*?)<\/SeekKeys>/s;
+const SOUGHT = /<RangeColumns>(.*?)<\/RangeColumns>/gs;
+const COLUMN = /<ColumnReference\b[^>]*\bColumn="([^"]*)"/g;
+/** The name the server makes up for a primary key that has none. */
+const KEY_NAME = /^PK__/;
+
+/** An index SQL Server reads a stored table through, and the columns of its key it finds the rows by. */
+interface SqlServerRead {
+  readonly index: string | null;
+  readonly sought: readonly string[];
+}
+
+/** The indexes a plan reads, those it only takes the rest of a row from left out. */
+function ReadsOf(plan: string): SqlServerRead[] {
+  return [...plan.matchAll(INDEX_SCAN)].flatMap(([, attributes, scan]) => {
+    const [, schema, name, kind] = SCANNED.exec(scan) ?? [];
+    if (/\bLookup="(?:1|true)"/.test(attributes) || !name || schema === "sys") {
+      return [];
+    }
+    const [, keys = ""] = SEEK.exec(scan) ?? [];
+    const sought = [...keys.matchAll(SOUGHT)].flatMap(([, columns]) =>
+      [...columns.matchAll(COLUMN)].map(([, column]) => column),
+    );
+    const isWhole = sought.length === 0 && kind.includes('"Clustered"');
+    const index = KEY_NAME.test(name) ? NativeSql().primaryKey("") : name;
+    return [{ index: isWhole ? null : index, sought }];
+  });
+}
+
+/** What SQL Server calls the column of a plan it answers beside a statement's rows. */
+const PLAN_COLUMN = /XML Showplan$/;
+
+/** The plan SQL Server runs a statement by, with its arguments, as the plan depends on them. */
+async function SqlServerPlan(statement: Sql): Promise<string> {
+  const held = await AcquireConnection();
+  try {
+    await held.apply(sql`SET STATISTICS XML ON`);
+    const rows = await held.read(statement);
+    return rows
+      .flatMap((row) =>
+        [...row.entries()].flatMap(([name, plan]) =>
+          PLAN_COLUMN.test(name) ? [String(plan)] : [],
+        ),
+      )
+      .join("\n");
+  } finally {
+    await held.apply(sql`SET STATISTICS XML OFF`);
+    held.release();
+  }
+}
+
+/** The indexes whose rows a plan of SQL Server finds by the instance and one value more. */
+function LookupsOf(plan: string): string[] {
+  return ReadsOf(plan)
+    .filter(({ sought }) => new Set(sought).size > 1)
+    .map(({ index }) => String(index));
+}
+
+/** The indexes SQL Server finds a statement's rows in by their key, one it reads whole left out. */
+export async function IndexesSought(statement: Sql): Promise<string[]> {
+  return ReadsOf(await SqlServerPlan(statement)).flatMap(({ index, sought }) =>
+    index !== null && sought.length > 0 ? [index] : [],
+  );
+}
+
+/** A step of SQL Server's plan that holds the inner rows of a join, so that it reads them once for every outer row. */
+const HELD_ROWS =
+  /<RelOp\b[^>]*\bPhysicalOp="(?:(?:Hash Match|Merge Join)" LogicalOp="Inner Join"|(?:Table|Index) Spool")/;
+
+/** What {@link JoinRead} answers for a join of SQL Server that holds its inner rows. */
+const READ_ONCE = "read once";
+
 /**
  * How the plan PostgreSQL or SQLite picks joins: PostgreSQL's outermost join and then the indexes
- * under it, and the index SQLite, which joins by nested loops alone, looks each row up through.
+ * under it, and the index SQLite, which joins by nested loops alone, or SQL Server looks each row up
+ * through. SQL Server's says so where it holds the inner rows instead.
  */
 export async function JoinRead(statement: Sql): Promise<string> {
   if (OnSqlite()) {
     return SqliteJoin(statement);
+  }
+  if (OnSqlServer()) {
+    const plan = await SqlServerPlan(statement);
+    return HELD_ROWS.test(plan) ? READ_ONCE : LookupsOf(plan).join(" ");
   }
   const nodes = await PlanNodes(statement);
   const join = nodes.find((node) => JOINS.has(node["Node Type"]));
@@ -205,6 +286,10 @@ export async function IndexesRead(statement: Sql): Promise<string[]> {
   if (OnSqlite()) {
     return (await SqliteReads(statement)).map(({ index }) => String(index));
   }
+  if (OnSqlServer()) {
+    const plan = await SqlServerPlan(statement);
+    return ReadsOf(plan).map(({ index }) => String(index));
+  }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
   return plan
     .filter((row) => !TABLE_FUNCTION.test(String(row.get("Extra"))))
@@ -226,6 +311,9 @@ export async function LookedUpThrough(statement: Sql): Promise<string[]> {
     return (await SqliteReads(statement))
       .filter(({ terms }) => terms.startsWith(`${ONE_INSTANCE} AND `))
       .map(({ index }) => String(index));
+  }
+  if (OnSqlServer()) {
+    return LookupsOf(await SqlServerPlan(statement));
   }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${statement}`);
   return plan

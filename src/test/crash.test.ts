@@ -28,7 +28,13 @@ import {
   PlanTriggerSwap,
 } from "../implementations/database/change-log";
 import { Observe } from "../implementations/database/observe";
-import { BuiltObject, OnPostgres, OnSqlite, Padded } from "./native-sql";
+import {
+  BuiltObject,
+  OnPostgres,
+  OnSqlite,
+  OnSqlServer,
+  Padded,
+} from "./native-sql";
 import { Numbers, Snapshot } from "./tables";
 
 /** What a session that dies mid-convergence throws in place of its next statement. */
@@ -248,7 +254,7 @@ async function Converge(
 ): Promise<void> {
   const isTransactional = GetDialect().ddl.transactional !== undefined;
   if (isTransactional) {
-    await holder.apply(sql`BEGIN`);
+    await holder.apply(sql`BEGIN TRANSACTION`);
   }
   const observed = await Observe(session, plan);
   await ConvergeTable(session, { plan, observed }, mode);
@@ -270,6 +276,8 @@ async function Die(session: ConvergenceSession): Promise<void> {
     await session.read(sql`SELECT pg_advisory_unlock_all()::text`);
   } else if (OnSqlite()) {
     await session.apply(sql`ROLLBACK`).catch(AssertNoTransaction);
+  } else if (OnSqlServer()) {
+    await session.apply(sql`IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION`);
   } else {
     await session.apply(sql`UNLOCK TABLES`);
   }
@@ -343,7 +351,7 @@ describe("convergence stopped after any statement", function () {
   });
 
   after(() => {
-    connection.release();
+    connection.destroy();
   });
 
   for (const crash of CASES) {

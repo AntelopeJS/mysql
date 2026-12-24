@@ -149,7 +149,7 @@ function Upper(
   const { tagged } = KeyColumnsIn(dialect);
   switch (high.kind) {
     case "null":
-      return sql`FALSE`;
+      return dialect.sql.scalar.logic.never;
     case "region":
       return sql`${reference.text} < ${tagged(high.rank + 1)}`;
     case "ordered":

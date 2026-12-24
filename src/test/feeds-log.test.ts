@@ -5,7 +5,7 @@ import { sql } from "../statement";
 import { AcquireConnection, GetDialect, Read } from "../connection";
 import { Native } from "./native";
 import { Schemas } from "../implementations/database/schema";
-import { OnSqlite, PerFamily } from "./native-sql";
+import { OnMysql, OnSqlite } from "./native-sql";
 import { LogTable, LogsWholeRows, Run } from "./tables";
 import { DeliveredRow, Opened, Pause, QUIET_MS, type Row } from "./watch";
 
@@ -36,8 +36,7 @@ function EmptyLog(): Promise<void> {
 }
 
 /** Whether the engine's catalog dates a table, so a log altered or copied by hand reads as another one. */
-const DatesTables = () =>
-  PerFamily({ mysql: true, postgres: false, sqlite: false });
+const DatesTables = OnMysql;
 
 async function RunText(statement: string): Promise<void> {
   const connection = await AcquireConnection();

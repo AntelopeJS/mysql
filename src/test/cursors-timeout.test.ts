@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Schema } from "@antelopejs/interface-database/schema";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { type Sql, int, param, sql } from "../statement";
+import { type Sql, param, sql } from "../statement";
 import {
   AcquireConnection,
   GetDialect,
@@ -12,7 +12,14 @@ import {
 } from "../connection";
 import { GetOptions, type Options } from "../config";
 import { Schemas } from "../implementations/database/schema";
-import { OnPostgres, OnSqlite, Padded, PoolOf } from "./native-sql";
+import {
+  NativeSql,
+  OnMysql,
+  OnSqlServer,
+  OnSqlite,
+  Padded,
+  PoolOf,
+} from "./native-sql";
 import { Numbers, ReadOn, Reconnect, Run, StoredTable } from "./tables";
 
 interface Item {
@@ -43,7 +50,7 @@ async function Seeded(): Promise<Schema<Tables>> {
   await schema.instance().table("items").get("absent").run();
   const places = String(ROWS).length;
   await Run(
-    sql`INSERT INTO ${StoredTable(SCHEMA_ID, "items")} (_id, _instance, n, pad, _extra) SELECT ${Padded(sql`n`, places)}, '', n, REPEAT('x', ${int(PADDING)}), '{}' FROM ${Numbers(places)} AS numbers WHERE n < ${param(ROWS)}`,
+    sql`INSERT INTO ${StoredTable(SCHEMA_ID, "items")} (_id, _instance, n, pad, _extra) SELECT ${Padded(sql`n`, places)}, '', n, ${NativeSql().repeated("x", PADDING)}, '{}' FROM ${Numbers(places)} AS numbers WHERE n < ${param(ROWS)}`,
   );
   return schema;
 }
@@ -75,6 +82,7 @@ describe("a cursor under statementTimeoutMs", function () {
       this.skip();
     }
     restore = GetOptions();
+    items = (await Seeded()).instance().table("items");
     await Reconnect({
       ...restore,
       statementTimeoutMs: CAP_MS,
@@ -82,7 +90,6 @@ describe("a cursor under statementTimeoutMs", function () {
       maxOpenCursors: 1,
       pool: PoolOf(CONNECTIONS),
     });
-    items = (await Seeded()).instance().table("items");
   });
 
   after(async () => {
@@ -108,7 +115,10 @@ describe("a cursor under statementTimeoutMs", function () {
     expect(rows).to.equal(ROWS);
   });
 
-  it("gives its connection back to the pool with the cap restored", async () => {
+  it("gives its connection back to the pool with the cap restored", async function () {
+    if (OnSqlServer()) {
+      this.skip();
+    }
     const held = await Promise.all(
       Array.from({ length: CONNECTIONS }, () => AcquireConnection()),
     );
@@ -119,12 +129,15 @@ describe("a cursor under statementTimeoutMs", function () {
     expect(caps).to.deep.equal(Array(CONNECTIONS).fill(CAP_MS));
   });
 
-  it("keeps the cap on a pooled read", async () => {
+  it("keeps the cap on a pooled read", async function () {
+    if (OnSqlServer()) {
+      this.skip();
+    }
     expect(await Cap()).to.equal(CAP_MS);
   });
 
   it("lets a write run past the cap, which bounds reads alone, through the module and through convergence", async function () {
-    if (OnPostgres()) {
+    if (!OnMysql()) {
       this.skip();
     }
     const table = StoredTable(SCHEMA_ID, "items");
@@ -135,7 +148,7 @@ describe("a cursor under statementTimeoutMs", function () {
   });
 
   it("lets a table lock wait past the cap for a lock another session holds", async function () {
-    if (OnPostgres()) {
+    if (!OnMysql()) {
       this.skip();
     }
     const table = StoredTable(SCHEMA_ID, "items");

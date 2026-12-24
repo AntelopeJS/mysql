@@ -2,7 +2,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
-images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3 postgres:18-alpine sqlite:file sqlite:memory}
+images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3 postgres:18-alpine sqlite:file sqlite:memory $(printf 'mcr.microsoft.com/mssql/server:%s-latest ' 2017 2019 2022 2025)}
 parallel=${MYSQL_TEST_PARALLEL:-2}
 servers=${MYSQL_TEST_SERVERS:-4}
 record=${MYSQL_TEST_TIMES:-}
@@ -41,6 +41,7 @@ family_of() {
   case "$1" in
     postgres*) echo postgres ;;
     sqlite*) echo sqlite ;;
+    sqlserver* | */mssql/*) echo sqlserver ;;
     *) echo mysql ;;
   esac
 }
@@ -138,6 +139,19 @@ start_postgres() {
   echo "postgres://postgres:$password@127.0.0.1:${port##*:}/postgres"
 }
 
+# SQL Server asks for 2 GB, so the groups of tests share one, each on databases of its own.
+start_sqlserver() {
+  local image=$1 name=$2 tries=0 port sa="Ajs-$password-1"
+  docker run -d --rm --name "$name" -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD="$sa" -p 127.0.0.1::1433 "$image" >/dev/null || return 1
+  until docker logs "$name" 2>&1 | grep -q 'Recovery is complete'; do
+    tries=$((tries + 1))
+    [[ $tries -gt 180 ]] && return 1
+    sleep 1
+  done
+  port=$(docker port "$name" 1433/tcp | head -n 1)
+  echo "sqlserver://sa:$sa@127.0.0.1:${port##*:}/master?trustServerCertificate=true"
+}
+
 start_server() {
   local image=$1 name=$2 tries=0 port client=mysql args=()
   case "$(family_of "$image")" in
@@ -147,6 +161,10 @@ start_server() {
       ;;
     sqlite)
       echo "$image"
+      return
+      ;;
+    sqlserver)
+      start_sqlserver "$image" "$name"
       return
       ;;
   esac
@@ -173,12 +191,30 @@ run_server() {
   docker rm -f "$name" >/dev/null 2>&1
 }
 
-run_image() {
-  local image=$1 label=${1//[^a-zA-Z0-9]/-} bin
+run_shared() {
+  local image=$1 label=$2 name="$prefix-$2-$$" url bin
+  echo "$name" >>"$logs/containers"
+  if ! url=$(start_server "$image" "$name" 2>"$logs/$label.server.log"); then
+    echo "$label.server" >>"$logs/failed"
+    return
+  fi
   for ((bin = 1; bin <= servers; bin++)); do
-    run_server "$image" "$label" "$bin" &
+    run_bin "$url" "$label" "$bin" &
   done
   wait
+  docker rm -f "$name" >/dev/null 2>&1
+}
+
+run_image() {
+  local image=$1 label=${1//[^a-zA-Z0-9]/-} bin
+  if [[ $(family_of "$image") == sqlserver ]]; then
+    run_shared "$image" "$label"
+  else
+    for ((bin = 1; bin <= servers; bin++)); do
+      run_server "$image" "$label" "$bin" &
+    done
+    wait
+  fi
   report "$label"
 }
 

@@ -103,7 +103,7 @@ describe("a query sent before its schema is defined again", function () {
     await release();
 
     expect(await answer).to.contain(
-      `the schema declares ${PerFamily({ mysql: "double", postgres: "double precision", sqlite: "real" })}`,
+      `the schema declares ${PerFamily({ mysql: "double", postgres: "double precision", sqlite: "real", sqlserver: "float" })}`,
     );
   });
 

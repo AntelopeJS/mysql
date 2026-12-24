@@ -8,7 +8,7 @@ import {
   WaitForIndexes,
 } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnPostgres, OnSqlite } from "./native-sql";
+import { OnMysql } from "./native-sql";
 import { Analyze } from "./tables";
 
 const SCHEMA_ID = "relational";
@@ -240,7 +240,7 @@ async function LookupOrderedListInNestedQuery(): Promise<void> {
 
 /** PostgreSQL serves a path below a field declared as an object only where the declaration types it. */
 async function LookupPlan(this: Mocha.Context): Promise<void> {
-  if (OnPostgres() || OnSqlite()) {
+  if (!OnMysql()) {
     this.skip();
   }
   const index = GetTablePlan(SCHEMA_ID, "articles").indexes.find(
@@ -255,8 +255,8 @@ async function LookupPlan(this: Mocha.Context): Promise<void> {
 }
 
 /**
- * PostgreSQL always refuses a bare column outside the group, MySQL and MariaDB refuse it in this mode,
- * and SQLite never does.
+ * PostgreSQL and SQL Server always refuse a bare column outside the group, MySQL and MariaDB refuse it
+ * in this mode, and SQLite never does.
  */
 async function GroupFullMode(): Promise<void> {
   const statement = Compiled(
@@ -269,7 +269,7 @@ async function GroupFullMode(): Promise<void> {
   );
   const held = await AcquireConnection();
   try {
-    if (!OnPostgres() && !OnSqlite()) {
+    if (OnMysql()) {
       await held.apply(
         sql`SET SESSION sql_mode = CONCAT(@@sql_mode, ',ONLY_FULL_GROUP_BY')`,
       );

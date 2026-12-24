@@ -3,6 +3,7 @@ import type {
   CompilerSyntax,
   Int32Syntax,
   JsonSyntax,
+  LogicSyntax,
   RegexSyntax,
   ScalarSyntax,
 } from "../../dialect/sql-types";
@@ -39,6 +40,7 @@ const MASKED_JSON: JsonSyntax = {
   keyColumns: {
     name: (words) => words.join("_"),
     budgetBytes: 3072,
+    bytesPerChar: 4,
     held: (_read, value) => Marked(value),
     ranks: { null: 0, number: 1, string: 2, object: 3, array: 4, boolean: 5 },
     tagged: (_rank, text) => Marked(...Present(text)),
@@ -77,7 +79,9 @@ const MASKED_JSON: JsonSyntax = {
     from: Marked(source),
     ordinal: Marked(),
     value: Marked(),
-    aggregate: (select, where) => Marked(source, select, ...Present(where)),
+    aggregate: (operand, reduce, where) =>
+      Marked(source, reduce(operand), ...Present(where)),
+    select: (selected, where) => Marked(source, selected, ...Present(where)),
   }),
 };
 
@@ -98,6 +102,15 @@ const MASKED_REGEX: RegexSyntax = {
   matches: (text, pattern) => Marked(text, pattern),
 };
 
+const MASKED_LOGIC: LogicSyntax = {
+  truth: (condition) => Marked(condition),
+  holds: (value) => Marked(value),
+  certain: (condition) => Marked(condition),
+  untrue: (condition) => Marked(condition),
+  always: Marked(),
+  never: Marked(),
+};
+
 const MASKED_SCALAR: ScalarSyntax = {
   cast: (value) => Marked(value),
   bind: {
@@ -114,6 +127,7 @@ const MASKED_SCALAR: ScalarSyntax = {
   documentFloat: (value) => Marked(value),
   exactText: (value) => Marked(value),
   truncate: (value) => Marked(value),
+  ceiling: (value) => Marked(value),
   greatest: (left, right) => Marked(left, right),
   least: (left, right) => Marked(left, right),
   characters: (text) => Marked(text),
@@ -121,12 +135,13 @@ const MASKED_SCALAR: ScalarSyntax = {
   lower: (text) => Marked(text),
   concat: (parts) => Marked(...parts),
   left: (text) => Marked(text),
+  logic: MASKED_LOGIC,
   int32: MASKED_INT32,
   regex: MASKED_REGEX,
 };
 
 const MASKED_TIME: TimeSyntax = {
-  part: (moment, _part, zone) => Marked(moment, ...Present(zone)),
+  part: (moment) => Marked(moment),
   isoText: (value) => Marked(value),
   toEpochMs: (value) => Marked(value),
   fromEpochMs: (value) => Marked(value),
@@ -138,7 +153,8 @@ const MASKED_ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => Marked(left, right),
   alwaysReading: (value) => Marked(value),
   concatenated: (left, right) => Marked(left, right),
-  limit: () => Marked(),
+  limit: () => ({ tail: Marked() }),
+  lock: { clause: Marked() },
   lookup: (subselect) => ({ join: Marked(subselect), value: Marked() }),
   joinScope: (column, value) => Marked(column, value),
   nestedLoopJoin: false,
@@ -152,7 +168,6 @@ const MASKED_ROWS: RowSyntax = {
     ordersById: false,
   },
   nullFields: "absent",
-  returning: false,
   aggregatesGroupTerms: false,
   countsDistinct: false,
   termOfGroup: (term) => Marked(term),
@@ -166,6 +181,7 @@ function Matches(on: readonly RowMatch[]): Sql[] {
 
 const MASKED_WRITES: WriteSyntax = {
   locksRead: false,
+  transacts: false,
   before: "written",
   assignment: (_alias, _column, value) => Marked(value),
   assignments: (rows, _columns, document, values) => ({
@@ -176,13 +192,16 @@ const MASKED_WRITES: WriteSyntax = {
     Marked(table, read, ...Matches(on), set, ...where),
   remove: ({ table, read, on }) => Marked(table, read, ...Matches(on)),
   conflict: {
-    clause: (_key, set) => Marked(set),
     incoming: () => Marked(),
     merged: (stored, incoming) => Marked(stored, incoming),
     together: (statements) => [Marked(...statements)],
     answered: (inserts) => [Marked(...inserts)],
   },
-  defaults: Marked(),
+  insert: ({ table, rows, taken }) =>
+    Marked(table, ...rows.flat(), ...Present(taken?.set)),
+  answersInserts: false,
+  updateRows: ({ table, where }, set) => Marked(table, set, where),
+  removeRows: ({ table, where }) => Marked(table, where),
 };
 
 const MASKED_SYNTAX: CompilerSyntax = {

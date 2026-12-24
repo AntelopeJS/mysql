@@ -11,7 +11,7 @@ import {
   createServer,
 } from "node:net";
 
-import { IsObject } from "../../implementations/database/guards";
+import { IsObject } from "../implementations/database/guards";
 
 /**
  * What a relay asks of each chunk of one connection, from the client or from the server: `true`

@@ -306,6 +306,13 @@ export function IsQualifiedName(statement: Sql): boolean {
   );
 }
 
+/** Whether a fragment is one name, constant or argument, which a statement repeats at no cost. */
+export function IsOneTerm(statement: Sql): boolean {
+  return Pieces(statement).every(
+    (piece, place) => place % 2 !== 0 || !/[\s(]/.test(piece),
+  );
+}
+
 /** Whether a fragment holds a query of its own. */
 export function HoldsSubselect(statement: Sql): boolean {
   return Pieces(statement).some(

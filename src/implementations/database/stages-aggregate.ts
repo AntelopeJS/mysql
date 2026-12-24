@@ -5,8 +5,15 @@ import type { Dialect } from "../../dialect";
 import type { Compiled } from "./sql";
 import { IsJsonBacked, type SqlType } from "./types";
 import { AsFloat, Numeric } from "./readings";
+import type { DecodingContext } from "./context";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
-import { CurrentValue, type Relation, SetProjection } from "./relation";
+import {
+  CurrentValue,
+  type Lift,
+  LiftInto,
+  type Relation,
+  SetProjection,
+} from "./relation";
 import { AbsorbOrder, HasFlag, type RelationFlag } from "./render";
 import { Prepare } from "./wrap";
 import { Assert, IsString } from "./guards";
@@ -32,6 +39,7 @@ const AGGREGATE_BLOCKERS: readonly RelationFlag[] = [
 interface AggregatedRows {
   readonly distinct?: boolean;
   readonly kept?: Sql;
+  readonly lift?: Lift;
 }
 
 export type Aggregation = (
@@ -76,10 +84,12 @@ function Applied(
   dialect: Dialect,
   func: Sql,
   argument: Sql,
-  { distinct, kept }: AggregatedRows = {},
+  { distinct, kept, lift }: AggregatedRows = {},
 ): Sql {
-  const call = (operand: Sql) =>
-    distinct ? sql`${func}(DISTINCT ${operand})` : sql`${func}(${operand})`;
+  const call = (operand: Sql) => {
+    const read = lift ? lift(operand) : operand;
+    return distinct ? sql`${func}(DISTINCT ${read})` : sql`${func}(${read})`;
+  };
   return kept
     ? dialect.sql.rows.aggregateOf(call, argument, kept)
     : call(argument);
@@ -149,12 +159,21 @@ function SetAggregate(relation: Relation, value: Compiled): Relation {
   return aggregate;
 }
 
+function LiftOf(
+  relation: Relation,
+  context: DecodingContext,
+): Lift | undefined {
+  return LiftInto(relation.joins, context.dialect, () => context.nextAlias());
+}
+
 function AggregateStage(aggregate: Aggregation): PipelineStage {
   return (relation, stage, context) => {
     const prepared = Prepare(relation, AGGREGATE_BLOCKERS, context);
     return SetAggregate(
       prepared,
-      aggregate(context.dialect, Operand(prepared, stage)),
+      aggregate(context.dialect, Operand(prepared, stage), {
+        lift: LiftOf(prepared, context),
+      }),
     );
   };
 }
@@ -170,9 +189,9 @@ const DEDUP_COUNT_BLOCKERS: readonly RelationFlag[] = [
  * The number of distinct values, SQL NULL counted as one of them as a dedup keeps it, in the select
  * that reads the rows rather than over a derived table of the dedup.
  */
-function DistinctTally(dialect: Dialect, value: Compiled): Compiled {
-  const absent = sql`(CASE WHEN COUNT(*) > COUNT(${value.sql}) THEN 1 ELSE 0 END)`;
-  return AsFloat(dialect, sql`COUNT(DISTINCT ${value.sql}) + ${absent}`);
+function DistinctTally(dialect: Dialect, value: Sql): Compiled {
+  const absent = sql`(CASE WHEN COUNT(*) > COUNT(${value}) THEN 1 ELSE 0 END)`;
+  return AsFloat(dialect, sql`COUNT(DISTINCT ${value}) + ${absent}`);
 }
 
 /** What a count of a field takes: the contract asserts `count("car")` against `new Set(cars).size`. */
@@ -189,13 +208,20 @@ const CountStage: PipelineStage = (relation, stage, context) => {
     !HasFlag(relation, DEDUP_COUNT_BLOCKERS)
   ) {
     relation.distinct = false;
-    return SetAggregate(relation, DistinctTally(context.dialect, deduped));
+    const lift = LiftOf(relation, context);
+    return SetAggregate(
+      relation,
+      DistinctTally(context.dialect, lift ? lift(deduped.sql) : deduped.sql),
+    );
   }
   const prepared = Prepare(relation, AGGREGATE_BLOCKERS, context);
   const counted =
     field === undefined
       ? AsFloat(context.dialect, sql`COUNT(*)`)
-      : Tally(context.dialect, prepared.source.field(field), DISTINCT_VALUES);
+      : Tally(context.dialect, prepared.source.field(field), {
+          ...DISTINCT_VALUES,
+          lift: LiftOf(prepared, context),
+        });
   return SetAggregate(prepared, counted);
 };
 

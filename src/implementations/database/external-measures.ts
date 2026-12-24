@@ -84,8 +84,10 @@ export function WithMeasures<T>(
       for (const statement of measures.open(statementTimeoutMs)) {
         await connection.apply(statement);
       }
+      connection.limit?.(statementTimeoutMs);
       return await work(SessionOver(connection));
     } finally {
+      connection.limit?.(0);
       const closed = await connection.apply(measures.close).then(
         () => true,
         () => false,

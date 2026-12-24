@@ -2,6 +2,7 @@ import { mysql } from "./mysql";
 import { mariadb } from "./mariadb";
 import { postgres } from "./postgres";
 import { sqlite } from "./sqlite";
+import { sqlserver } from "./sqlserver";
 
 export type { Dialect } from "./types";
 export type { NamingSyntax, TableName } from "./names";
@@ -12,6 +13,7 @@ export type {
   ObservedColumn,
   ObservedIndex,
   ObservedTable,
+  RetypedColumn,
   RowKey,
 } from "./ddl";
 export type { CapturedColumn, ChangeOperation } from "./capture";
@@ -21,7 +23,13 @@ export type { CapturedColumn, ChangeOperation } from "./capture";
  * compiler, planner or runtime file names an engine. MariaDB is MySQL's family, so its directory
  * holds only what it spells its own way.
  */
-export const DIALECTS = { postgres, mysql, mariadb, sqlite } as const;
+export const DIALECTS = {
+  postgres,
+  mysql,
+  mariadb,
+  sqlite,
+  sqlserver,
+} as const;
 
 export type DialectId = keyof typeof DIALECTS;
 

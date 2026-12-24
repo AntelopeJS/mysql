@@ -21,6 +21,7 @@ import {
 } from "./external-measures";
 import { type Source, SOURCE_ALIAS } from "./external-sample";
 import { AcceptedDeclarations } from "./external-declarations";
+import { FirstRows } from "./render";
 import { DecodeCell } from "./result";
 import { QualifiedColumn } from "./sql";
 import { TIMESTAMP, type SqlType } from "./types";
@@ -270,14 +271,18 @@ function CategoryOf(column: ProfiledColumn, row: Row): CategoryCount {
  * statement, so a rare value never leaves the database.
  */
 function CategoriesSql(column: ProfiledColumn, source: Source): Sql {
-  const named = IsInteger(column)
-    ? CategoryValue(column, sql`top.category_key`)
-    : sql`top.category_key`;
-  return sql`SELECT CASE WHEN top.category_rows >= ${int(CATEGORY_MIN_ROWS)} THEN ${named} END AS category,
-      SUM(top.category_rows) AS category_rows
-    FROM (SELECT ${CountedKey(column)} AS category_key, COUNT(*) AS category_rows FROM ${source.from}
-      WHERE ${column.quoted} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${int(CATEGORY_LIMIT + 1)}) AS top
-    GROUP BY 1 ORDER BY 2 DESC, 1`;
+  const key = sql`ranked.category_key`;
+  const named = IsInteger(column) ? CategoryValue(column, key) : key;
+  const ranked = FirstRows(
+    GetDialect(),
+    sql`counted.category_key, COUNT(*) AS category_rows`,
+    sql`FROM (SELECT ${CountedKey(column)} AS category_key FROM ${source.from} WHERE ${column.quoted} IS NOT NULL) AS counted GROUP BY counted.category_key ORDER BY 2 DESC, 1`,
+    { count: CATEGORY_LIMIT + 1, ordered: true },
+  );
+  return sql`SELECT named.category, SUM(named.category_rows) AS category_rows
+    FROM (SELECT CASE WHEN ranked.category_rows >= ${int(CATEGORY_MIN_ROWS)} THEN ${named} END AS category, ranked.category_rows
+      FROM (${ranked}) AS ranked) AS named
+    GROUP BY named.category ORDER BY 2 DESC, 1`;
 }
 
 /** Each named row as a category; the `NULL` row, when there is one, is `other`. */
@@ -319,8 +324,12 @@ async function MeasureMonths(
   }
   const month = GetDialect().external.measures.month(column.read);
   const measured = await session.measure(
-    sql`SELECT ${month} AS month, COUNT(*) AS month_rows FROM ${source.from}
-      WHERE ${column.read} IS NOT NULL GROUP BY 1 ORDER BY 1 DESC LIMIT ${int(MONTH_LIMIT)}`,
+    FirstRows(
+      GetDialect(),
+      sql`counted.month, COUNT(*) AS month_rows`,
+      sql`FROM (SELECT ${month} AS month FROM ${source.from} WHERE ${column.read} IS NOT NULL) AS counted GROUP BY counted.month ORDER BY 1 DESC`,
+      { count: MONTH_LIMIT, ordered: true },
+    ),
   );
   return Mapped(measured, (rows) =>
     rows

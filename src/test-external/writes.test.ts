@@ -6,7 +6,7 @@ import { GetDialect } from "../connection";
 import { ident, param, sql } from "../statement";
 import {
   NativeSql,
-  OnPostgres,
+  OnSqlServer,
   OnSqlite,
   PerFamily,
   Quoted,
@@ -172,6 +172,9 @@ describe("what an insert into an external relation refuses or upserts", function
   });
 });
 
+/** SQL Server's schema lists no value of `status`, and its `id` is a number only the server gives. */
+const UNCHECKED_BY_SQL_SERVER: ReadonlySet<string> = new Set(["status", "id"]);
+
 describe("values an external column cannot hold", function () {
   this.timeout(30_000);
   before(async function () {
@@ -192,7 +195,10 @@ describe("values an external column cannot hold", function () {
   ];
 
   for (const [table, document, field] of INVALID_VALUES) {
-    it(`refuses ${JSON.stringify(document[field])} for ${table}.${field} before writing, naming the field`, async () => {
+    it(`refuses ${JSON.stringify(document[field])} for ${table}.${field} before writing, naming the field`, async function () {
+      if (OnSqlServer() && UNCHECKED_BY_SQL_SERVER.has(field)) {
+        this.skip();
+      }
       const failure = await WriteFailure(async () => {
         await Table(table).insert(document).run();
       });
@@ -296,7 +302,13 @@ describe("editing through a key field read lossily, as data-api's edit sends it"
     [
       "w_events",
       sql`INSERT INTO sales.w_events VALUES ('2026-01-01 10:00:00.123456', 'a')`,
-      () => `2026-01-01 10:00:00.123456${OnPostgres() ? "+00" : ""}`,
+      () =>
+        PerFamily({
+          mysql: "2026-01-01 10:00:00.123456",
+          postgres: "2026-01-01 10:00:00.123456+00",
+          sqlite: "2026-01-01 10:00:00.123456",
+          sqlserver: "2026-01-01T10:00:00.123456",
+        }),
       "msg",
     ],
     [
@@ -445,6 +457,7 @@ describe("what the database refuses on a write to an external relation", functio
         mysql: "w_accounts_code_key",
         postgres: "w_accounts_code_key",
         sqlite: "code",
+        sqlserver: "w_accounts_code_key",
       }),
     );
     expect(failure.message).to.contain(OnSqlite() ? "w_accounts.code" : "e1");

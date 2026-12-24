@@ -16,7 +16,7 @@ import {
   CLEARTEXT_PASSWORD_REQUEST,
   ClosedPort,
   StartRecordingServer,
-} from "./relays";
+} from "../relays";
 
 function WithoutPassword(url: string): string {
   return Altered(url, (target) => {

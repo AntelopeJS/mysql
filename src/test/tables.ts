@@ -12,7 +12,7 @@ import {
   type Row,
   type HeldConnection,
 } from "../connection";
-import { OnPostgres, OnSqlite, Quoted } from "./native-sql";
+import { OnPostgres, OnSqlite, PerFamily, Quoted } from "./native-sql";
 
 const DIGITS = sql`(SELECT 0 AS d UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)`;
 
@@ -82,7 +82,12 @@ export async function Analyze(
   if (OnSqlite()) {
     return;
   }
-  const verb = OnPostgres() ? sql`ANALYZE` : sql`ANALYZE TABLE`;
+  const verb = PerFamily({
+    mysql: sql`ANALYZE TABLE`,
+    postgres: sql`ANALYZE`,
+    sqlite: sql`ANALYZE`,
+    sqlserver: sql`UPDATE STATISTICS`,
+  });
   await Run(sql`${verb} ${StoredTable(schemaId, tableId)}`);
 }
 
@@ -178,6 +183,15 @@ function SqliteCatalog({ table }: TableName): CatalogReads {
   };
 }
 
+function SqlServerCatalog(name: TableName): CatalogReads {
+  const relation = sql`OBJECT_ID(${param(Quoted(name.table))})`;
+  return {
+    columns: sql`SELECT c.name, TYPE_NAME(c.user_type_id) AS type, c.max_length, c.collation_name, c.is_nullable, k.definition, k.is_persisted FROM sys.columns AS c LEFT JOIN sys.computed_columns AS k ON k.object_id = c.object_id AND k.column_id = c.column_id WHERE c.object_id = ${relation} ORDER BY c.column_id`,
+    indexes: sql`SELECT CASE i.is_primary_key WHEN 1 THEN 'PRIMARY' ELSE i.name END AS name, i.is_unique, i.is_disabled, k.key_ordinal, COL_NAME(k.object_id, k.column_id) AS part, CONVERT(nvarchar(4000), p.value) AS signature FROM sys.indexes AS i JOIN sys.index_columns AS k ON k.object_id = i.object_id AND k.index_id = i.index_id LEFT JOIN sys.extended_properties AS p ON p.class = 7 AND p.major_id = i.object_id AND p.minor_id = i.index_id WHERE i.object_id = ${relation} ORDER BY 1, k.key_ordinal`,
+    triggers: sql`SELECT t.name, e.type_desc FROM sys.triggers AS t JOIN sys.trigger_events AS e ON e.object_id = t.object_id WHERE t.parent_id = ${relation} ORDER BY t.name`,
+  };
+}
+
 /** Cells that name `table` as every table's do, for a catalog whose objects are named after their table. */
 function Unnamed(cells: string[][], { table }: TableName): string[][] {
   return OnSqlite()
@@ -186,10 +200,13 @@ function Unnamed(cells: string[][], { table }: TableName): string[][] {
 }
 
 function CatalogOf(table: TableName): CatalogReads {
-  if (OnSqlite()) {
-    return SqliteCatalog(table);
-  }
-  return OnPostgres() ? PostgresCatalog(table) : MysqlCatalog(table);
+  const read = PerFamily({
+    mysql: MysqlCatalog,
+    postgres: PostgresCatalog,
+    sqlite: SqliteCatalog,
+    sqlserver: SqlServerCatalog,
+  });
+  return read(table);
 }
 
 /** The names of what the catalog lists on a table: its columns in their order, or its triggers. */

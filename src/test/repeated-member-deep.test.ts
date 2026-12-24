@@ -3,7 +3,7 @@ import type { Stream } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect, Read } from "../connection";
-import { ListsShallowOnly } from "./native-sql";
+import { ListsShallowOnly, OnSqlServer } from "./native-sql";
 import { ident, param, sql } from "../statement";
 import { Run, StoredTable } from "./tables";
 import { HandedOver, InBatchesOfOne } from "./batches";
@@ -248,7 +248,7 @@ describe("a merge operand that spells a key escaped and nests deep", function ()
       answer: refuses ? "too deep" : 1,
       tableless: 1,
       kept: row._id,
-      merged: refuses ? undefined : "g",
+      merged: refuses ? undefined : OnSqlServer() ? "x" : "g",
     });
   });
 

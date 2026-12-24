@@ -46,6 +46,7 @@ function FormattedDay(): Sql {
     mysql: sql`DATE_FORMAT(d, '%Y-%m-%dT%H:%i:%s.%f')`,
     postgres: sql`to_char(d, 'YYYY-MM-DD"T"HH24:MI:SS.US')`,
     sqlite: sql`strftime('%Y-%m-%dT%H:%M:%f000', d / 1000.0, 'unixepoch')`,
+    sqlserver: sql`CONVERT(nvarchar(30), CAST(d AS datetime2(6)), 126)`,
   });
 }
 

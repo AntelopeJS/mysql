@@ -1,5 +1,5 @@
 import type { TimePart, TimeSyntax } from "../sql-time-types";
-import { type Sql, sql } from "../../statement";
+import { type Sql, param, sql } from "../../statement";
 
 const UTC = sql`'UTC'`;
 
@@ -27,8 +27,9 @@ const FIELDS: Record<Exclude<TimePart, "timeOfDay">, Sql> = {
 };
 
 /** Reads the wall clock of a named zone, UTC included, so no reading depends on the session's. */
-function Part(moment: Sql, part: TimePart, zone: Sql = UTC): Sql {
-  const local = sql`(${moment} AT TIME ZONE ${zone})`;
+function Part(moment: Sql, part: TimePart, zone?: string): Sql {
+  const named = zone === undefined ? UTC : sql`(${param(zone)}::text)`;
+  const local = sql`(${moment} AT TIME ZONE ${named})`;
   return part === "timeOfDay"
     ? sql`EXTRACT(EPOCH FROM (${local} - date_trunc('day', ${local})))`
     : sql`EXTRACT(${FIELDS[part]} FROM ${local})`;

@@ -21,7 +21,12 @@ describe("the client library a project loads", function () {
       },
     });
     expect(stdout.split("\n").at(-1)).to.equal(
-      PerFamily({ mysql: "mysql2", postgres: "pg", sqlite: "" }),
+      PerFamily({
+        mysql: "mysql2",
+        postgres: "pg",
+        sqlite: "",
+        sqlserver: "tedious",
+      }),
     );
   });
 });

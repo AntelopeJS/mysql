@@ -14,12 +14,12 @@ import { Run, StoredTable } from "../tables";
 import { Pause } from "../watch";
 import {
   BATCH_SIZE,
-  BegunWithXid,
   NextReqId,
   PolledFeed,
   ReadEvents,
   ReapEverything,
-} from "./polled-feed";
+} from "../polled-feed";
+import { BegunWithXid } from "./begun";
 
 interface Order {
   _id: string;

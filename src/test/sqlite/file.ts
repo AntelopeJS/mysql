@@ -2,10 +2,11 @@ import { DatabaseSync } from "node:sqlite";
 
 import { GetOptions } from "../../config";
 import { LocationOf } from "../../dialect/sqlite/options";
+import { OnSqlite } from "../native-sql";
 
-/** Whether the suite runs in memory, where no other connection reaches the database. */
+/** Whether the suite runs on a database in memory, which no other connection reaches. */
 export function IsInMemory(): boolean {
-  return LocationOf(GetOptions().url).kind === "memory";
+  return OnSqlite() && LocationOf(GetOptions().url).kind === "memory";
 }
 
 /** A connection of another program to the file under test, which knows nothing of the module. */

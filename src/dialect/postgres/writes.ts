@@ -5,6 +5,7 @@ import type {
   TargetedRows,
   WriteSyntax,
 } from "../write-types";
+import { PLAIN_KEYED_WRITES, PlainInsert } from "../plain-writes";
 import { type Sql, ident, int, join, sql } from "../../statement";
 
 const AND = sql` AND `;
@@ -43,18 +44,19 @@ function Targeted(rows: TargetedRows): Sql {
  */
 const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
 
-/** Locking each row first costs a bulk write up to half its time, so only a write held up does it. */
+/**
+ * A write that runs again locks its rows in the order of their key, then changes them. Locking each
+ * row first costs a bulk write up to half its time, so only a write held up does it.
+ */
 const TURNS: WriteSyntax["turns"] = {
-  first: (rows) => ({
-    ...rows,
-    read: sql`${Selected(rows)} WHERE ${GIVES_UP}`,
-  }),
-  again: (rows) => {
+  first: (rows, write) =>
+    write({ ...rows, read: sql`${Selected(rows)} WHERE ${GIVES_UP}` }),
+  again: (rows, write) => {
     const keys = Keys(rows.on, "written");
-    return {
+    return write({
       ...rows,
       read: sql`SELECT ${keys} FROM ${rows.table} WHERE ${Targeted(rows)} ORDER BY ${keys} FOR UPDATE`,
-    };
+    });
   },
 };
 
@@ -107,11 +109,6 @@ function Answered(inserts: readonly Sql[], column: string): Sql {
 }
 
 const CONFLICT: ConflictSyntax = {
-  clause: (key, set) =>
-    sql`ON CONFLICT (${join(
-      key.map((column) => ident(column)),
-      COMMA,
-    )}) DO UPDATE SET ${set}`,
   incoming: (column) => sql`EXCLUDED.${ident(column)}`,
   merged: (stored, incoming) => sql`(${stored} || ${incoming})`,
   together: (statements) => [Together(statements)],
@@ -120,12 +117,15 @@ const CONFLICT: ConflictSyntax = {
 
 export const WRITES: WriteSyntax = {
   locksRead: false,
+  transacts: false,
   before: "written",
   assignment: Assignment,
   assignments: Assignments,
   update: Update,
   remove: (rows) => sql`DELETE FROM ${rows.table} WHERE ${Targeted(rows)}`,
-  defaults: sql`DEFAULT VALUES`,
+  insert: (parts) => PlainInsert(parts, sql`DEFAULT VALUES`),
+  answersInserts: true,
+  ...PLAIN_KEYED_WRITES,
   turns: TURNS,
   conflict: CONFLICT,
 };

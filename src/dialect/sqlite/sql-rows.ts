@@ -46,7 +46,9 @@ export const ROWS: RowSyntax = {
   alwaysReading: (value) => sql`(${value} IS NULL OR 1)`,
   concatenated: (left, right) =>
     sql`(SELECT * FROM (${left}) UNION ALL SELECT * FROM (${right}))`,
-  limit: Limit,
+  dropsUnreadValue: true,
+  limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
+  lock: {},
   lookup: (subselect) => ({ value: sql`(${subselect})` }),
   among: {
     test: (value, rows) => sql`(${value} IN ${rows})`,
@@ -67,7 +69,6 @@ export const ROWS: RowSyntax = {
   holdBare: Hold,
   nullFields: "absent",
   fence: { clause: UNFLATTENED, streams: true },
-  returning: true,
   aggregatesGroupTerms: false,
   countsDistinct: true,
   termOfGroup: (term) => InSubselect(sql`min(${term})`),

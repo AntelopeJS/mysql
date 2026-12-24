@@ -4,13 +4,13 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnSqlite, PerFamily } from "./native-sql";
+import { OnMysql, OnSqlServer, OnSqlite, PerFamily } from "./native-sql";
 import { IndexesRead, IndexName } from "./plans";
 import { Analyze } from "./tables";
 
 const SCHEMA_ID = "untyped_index";
 const INSTANCE = "one";
-const FILLER_ROWS = 600;
+const FILLER_ROWS = 3000;
 
 type Stored =
   | string
@@ -64,7 +64,7 @@ const NAMED = VALUES.map(([id]) => id);
 const POSTGRES_ORDER =
   "null s10 s5 sA sb sTrue neg n5 n9 n10 n100 f t arr obj absent".split(" ");
 
-/** The same rows in the order SQLite sorts what the module keys each value by. */
+/** The same rows in the order SQLite and SQL Server sort what the module keys each value by. */
 const SQLITE_ORDER =
   "absent null neg n5 n9 n10 n100 s10 s5 sA sb sTrue f t arr obj".split(" ");
 
@@ -197,6 +197,7 @@ describe("an index over a value of no declared type", function () {
       mysql: NAMED,
       postgres: POSTGRES_ORDER,
       sqlite: SQLITE_ORDER,
+      sqlserver: SQLITE_ORDER,
     });
     const present = NAMED.filter((id) => id !== "absent" && id !== "null");
     for (const direction of ["asc", "desc"] as const) {
@@ -324,7 +325,7 @@ describe("a unique index over a value of no declared type", function () {
     expect(Ids(await Unique().run())).to.include("absent2");
   });
 
-  it("takes a second null on MySQL and MariaDB, and refuses it on PostgreSQL and SQLite, whose index holds a JSON null", async () => {
+  it("takes a second null on MySQL, MariaDB and SQL Server, and refuses it on PostgreSQL and SQLite, whose index holds a JSON null", async () => {
     const failure = await Unique()
       .insert({ _id: "null2", sku: null })
       .run()
@@ -332,8 +333,6 @@ describe("a unique index over a value of no declared type", function () {
         () => undefined,
         (err: unknown) => err,
       );
-    expect(IsDuplicateKeyError(failure)).to.equal(
-      PerFamily({ mysql: false, postgres: true, sqlite: true }),
-    );
+    expect(IsDuplicateKeyError(failure)).to.equal(!OnMysql() && !OnSqlServer());
   });
 });

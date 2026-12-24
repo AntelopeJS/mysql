@@ -8,6 +8,9 @@ import { Is, Unquoted } from "./sql-json-kinds";
 /** InnoDB's key length limit with the DYNAMIC row format, in bytes. */
 const KEY_BUDGET_BYTES = 3072;
 
+/** The most bytes a character takes in `utf8mb4`. */
+const BYTES_PER_CHAR = 4;
+
 /** MySQL's own order of JSON kinds, lowest first, as `ORDER BY` sorts a JSON column. */
 const RANKS: Readonly<Record<JsonKind, number>> = {
   null: 0,
@@ -65,6 +68,7 @@ export function KeyColumnsOf(
   return {
     name: KeyColumnName,
     budgetBytes: KEY_BUDGET_BYTES,
+    bytesPerChar: BYTES_PER_CHAR,
     held: (read, value) => held[read](value),
     ranks: RANKS,
     tagged: Tagged,

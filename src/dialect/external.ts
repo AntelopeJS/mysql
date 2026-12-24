@@ -272,7 +272,10 @@ export type SamplingSyntax =
 
 /** The statements a profile's read-only session runs, and the errors that mean it ran out of time. */
 export interface ExternalMeasureSyntax {
-  /** Opens a read-only transaction whose reads stop after `timeoutMs` and wait for no lock long. */
+  /**
+   * Opens a read-only transaction whose reads stop after `timeoutMs`, where the server counts the
+   * time, and wait for no lock long.
+   */
   open(timeoutMs: number): readonly Sql[];
   readonly close: Sql;
   /** Whether `close` undoes what `open` set, so the connection is as the pool lent it. */

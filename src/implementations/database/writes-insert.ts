@@ -3,7 +3,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { DuplicateKeyError } from "@antelopejs/interface-database";
 
 import type { Dialect } from "../../dialect";
-import type { ConflictSyntax } from "../../dialect/write-types";
+import type { ConflictSyntax, InsertParts } from "../../dialect/write-types";
 import { type Sql, ident, join, sql } from "../../statement";
 import { TableReference } from "../../dialect/names";
 import type { TableOrigin } from "./relation";
@@ -25,6 +25,7 @@ import {
   ExistingExtra,
   IDENTITY,
   InsertedDocuments,
+  KeyedWrite,
   MergeExtra,
   RequireInstance,
   WRITE_ALIAS,
@@ -33,6 +34,7 @@ import {
 } from "./writes-shared";
 import type { DocumentView } from "./member";
 import { Assert } from "./guards";
+import { LockedRows } from "./render";
 
 const INSERTED: PayloadOptions = { id: ID_AS_KEY };
 const COMMA = sql`, `;
@@ -116,41 +118,40 @@ interface InsertPlan {
  * One row's values, naming the batch's columns rather than its own, since widths must match. The
  * overflow column is `NOT NULL`, so a row with no undeclared keys writes an empty document.
  */
-function RowTuple(plan: InsertPlan, row: InsertRow, columns: string[]): Sql {
+function RowValues(
+  plan: InsertPlan,
+  row: InsertRow,
+  columns: readonly string[],
+): Sql[] {
   const declared = columns.map(
     (column) => row.values.get(column)?.sql ?? NULL_VALUE,
   );
-  const values = PhysicalOrder(
+  return PhysicalOrder(
     row.key.sql,
     plan.instance,
     declared,
     row.extra?.document.sql ?? plan.dialect.sql.json.emptyObject,
   );
-  return sql`(${join(values, COMMA)})`;
 }
 
-/** One `INSERT` into `table` of the rows given, naming the declared `columns`. */
+/** One `INSERT` of the rows given, naming the declared `columns`. */
 function InsertInto(
-  table: Sql,
   plan: InsertPlan,
   rows: readonly InsertRow[],
   columns: string[],
+  settled?: Pick<InsertParts, "alias" | "taken">,
 ): Sql {
-  const named = PhysicalOrder(
-    ID_COLUMN,
-    INSTANCE_COLUMN,
-    columns,
-    EXTRA_COLUMN,
-  ).map((column) => ident(column));
-  const tuples = rows.map((row) => RowTuple(plan, row, columns));
-  return sql`INSERT INTO ${table} (${join(named, COMMA)}) VALUES ${join(tuples, COMMA)}`;
+  return plan.dialect.sql.writes.insert({
+    table: TableReference(plan.origin.plan),
+    columns: PhysicalOrder(ID_COLUMN, INSTANCE_COLUMN, columns, EXTRA_COLUMN),
+    rows: rows.map((row) => RowValues(plan, row, columns)),
+    ...settled,
+  });
 }
 
 /** One `INSERT` of the rows given, naming exactly the columns those rows write. */
 function InsertStatement(plan: InsertPlan, rows: readonly InsertRow[]): Sql {
-  const { origin } = plan;
-  const columns = BatchColumns(origin.model, rows);
-  return InsertInto(TableReference(origin.plan), plan, rows, columns);
+  return InsertInto(plan, rows, BatchColumns(plan.origin.model, rows));
 }
 
 /**
@@ -183,7 +184,7 @@ function ConflictInsert(
   plan: InsertPlan,
   rows: readonly InsertRow[],
   mode: ConflictMode,
-  { clause, incoming, merged }: ConflictSyntax,
+  { incoming, merged }: ConflictSyntax,
 ): Sql {
   const { dialect, origin } = plan;
   const replaces = mode === "replace";
@@ -199,7 +200,10 @@ function ConflictInsert(
       replaces ? extra : merged(ExistingExtra(dialect), extra),
     ),
   ];
-  return sql`${InsertInto(WriteTable(origin), plan, rows, columns)} ${clause(IDENTITY, join(set, COMMA))}`;
+  return InsertInto(plan, rows, columns, {
+    alias: WRITE_ALIAS,
+    taken: { key: IDENTITY, set: join(set, COMMA) },
+  });
 }
 
 /**
@@ -224,7 +228,12 @@ function LockStatement(plan: InsertPlan, rows: readonly InsertRow[]): Sql {
     rows.map((row) => row.key.sql),
     COMMA,
   );
-  return sql`SELECT ${id} AS ${ident(ID_COLUMN)} FROM ${WriteTable(plan.origin)} WHERE ${instance} = ${plan.instance} AND ${id} IN (${keys}) FOR UPDATE`;
+  return LockedRows(
+    plan.dialect,
+    sql`${id} AS ${ident(ID_COLUMN)}`,
+    WriteTable(plan.origin),
+    sql`${instance} = ${plan.instance} AND ${id} IN (${keys})`,
+  );
 }
 
 /**
@@ -267,7 +276,13 @@ function UpdateStatement(
   const id = QualifiedColumn(WRITE_ALIAS, ID_COLUMN);
   const instance = QualifiedColumn(WRITE_ALIAS, INSTANCE_COLUMN);
   const assignments = join(ConflictAssignments(plan, row, mode), COMMA);
-  return sql`UPDATE ${WriteTable(plan.origin)} SET ${assignments} WHERE ${instance} = ${plan.instance} AND ${id} = ${row.key.sql}`;
+  return plan.dialect.sql.writes.updateRows(
+    KeyedWrite(
+      plan.origin,
+      sql`${instance} = ${plan.instance} AND ${id} = ${row.key.sql}`,
+    ),
+    assignments,
+  );
 }
 
 /** The order a batch settles its taken keys in, so that two batches of the same keys queue instead of deadlocking. */

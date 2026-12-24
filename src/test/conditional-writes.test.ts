@@ -5,7 +5,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { type Sql, param, sql } from "../statement";
 import { AcquireConnection, Read } from "../connection";
 import { WaitForIndexes } from "../implementations/database/schema";
-import { BuiltObject, OnPostgres, OnSqlite } from "./native-sql";
+import { BuiltObject, OnPostgres, OnSqlite, PerFamily } from "./native-sql";
 import { PhysicalTable, Run, StoredTable } from "./tables";
 import { Pause } from "./watch";
 
@@ -46,9 +46,12 @@ const QUEUED_MS = 50;
 /** Whether a write of the table waits for a lock another transaction holds. */
 function Waits(tableId: keyof Tables): Sql {
   const pattern = `%${PhysicalTable(SCHEMA_ID, tableId)}%`;
-  return OnPostgres()
-    ? sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE ${param(pattern)}`
-    : sql`SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT' AND trx_query LIKE ${param(pattern)}`;
+  return PerFamily({
+    mysql: sql`SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT' AND trx_query LIKE ${param(pattern)}`,
+    postgres: sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE ${param(pattern)}`,
+    sqlite: sql`SELECT 1`,
+    sqlserver: sql`SELECT 1 AS waits FROM sys.dm_exec_requests AS r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t WHERE r.blocking_session_id <> 0 AND t.text LIKE ${param(pattern)}`,
+  });
 }
 
 async function UntilWaiting(tableId: keyof Tables): Promise<void> {
@@ -94,7 +97,7 @@ const Stale = () => records().filter((row) => row.key("revision").eq("old"));
 
 /**
  * What a filtered write answers for the row that stopped matching while the write waited for it.
- * PostgreSQL still writes it, as docs/behaviour.md says, and InnoDB reads it again first.
+ * PostgreSQL still writes it, as docs/behaviour.md says, and the other engines read it again first.
  */
 const Unmatched = () => (OnPostgres() ? 1 : 0);
 

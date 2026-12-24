@@ -79,8 +79,8 @@ function InTurn(
   return turns === undefined || target.relation.single
     ? { statement: write(rows) }
     : {
-        statement: write(turns.first(rows)),
-        again: () => write(turns.again(rows)),
+        statement: turns.first(rows, write),
+        again: () => turns.again(rows, write),
       };
 }
 

@@ -5,6 +5,7 @@ import type {
   ScalarSyntax,
 } from "../sql-types";
 import { type Sql, int, join, param, sql } from "../../statement";
+import { BOOLEAN_LOGIC } from "../boolean-logic";
 import { JsonConstant } from "./sql-json";
 
 const CASTS: Record<ScalarKind, (value: Sql) => Sql> = {
@@ -65,6 +66,7 @@ export const SCALAR: ScalarSyntax = {
     sql`(CASE WHEN abs(${value}) < 9e999 THEN ${value} END)`,
   exactText: (value) => sql`(${value} COLLATE BINARY)`,
   truncate: (value) => sql`trunc(${value})`,
+  ceiling: (value) => sql`CEIL(${value})`,
   greatest: (left, right) => sql`max(${left}, ${right})`,
   least: (left, right) => sql`min(${left}, ${right})`,
   characters: (text) => sql`length(${text})`,
@@ -72,6 +74,7 @@ export const SCALAR: ScalarSyntax = {
   lower: (text) => sql`ajs_lower(${text})`,
   concat: (parts) => sql`(${join(parts, sql` || `)})`,
   left: (text, width) => sql`substr(${text}, 1, ${int(width)})`,
+  logic: BOOLEAN_LOGIC,
   int32: INT32,
   regex: {
     matchesRendering: true,

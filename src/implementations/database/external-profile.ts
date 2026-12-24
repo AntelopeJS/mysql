@@ -82,13 +82,6 @@ async function MeasuredRows(
   return rows;
 }
 
-function ColumnTuple(alias: string, columns: readonly string[]): Sql {
-  return sql`(${join(
-    columns.map((column) => QualifiedColumn(alias, column)),
-    COMMA,
-  )})`;
-}
-
 function TableOf(relation: string): Sql {
   const dot = relation.indexOf(".");
   return sql`${ident(relation.slice(0, dot))}.${ident(relation.slice(dot + 1))}`;
@@ -97,20 +90,26 @@ function TableOf(relation: string): Sql {
 function FanOutSql(reference: Reference): Sql {
   const child = TableOf(reference.from.relation);
   const parent = TableOf(reference.to.relation);
-  const childKey = ColumnTuple("c", reference.from.columns);
-  const parentKey = ColumnTuple("p", reference.to.columns);
+  const childKey = reference.from.columns.map((column) =>
+    QualifiedColumn("c", column),
+  );
   const filled = join(
-    reference.from.columns.map(
-      (column) => sql`${QualifiedColumn("c", column)} IS NOT NULL`,
+    childKey.map((column) => sql`${column} IS NOT NULL`),
+    AND,
+  );
+  const isChild = join(
+    reference.to.columns.map(
+      (column, index) =>
+        sql`${childKey[index]} = ${QualifiedColumn("p", column)}`,
     ),
     AND,
   );
-  const counts = sql`SELECT COUNT(*) AS n FROM ${child} AS c WHERE ${filled} GROUP BY ${childKey}`;
+  const counts = sql`SELECT COUNT(*) AS n FROM ${child} AS c WHERE ${filled} GROUP BY ${join(childKey, COMMA)}`;
   return sql`SELECT
-    (SELECT AVG(g.n) FROM (${counts}) AS g) AS average,
+    (SELECT AVG(1e0 * g.n) FROM (${counts}) AS g) AS average,
     (SELECT MAX(g.n) FROM (${counts}) AS g) AS most,
     (SELECT COUNT(*) FROM ${parent} AS p WHERE NOT EXISTS (
-      SELECT 1 FROM ${child} AS c WHERE ${childKey} = ${parentKey})) AS childless`;
+      SELECT 1 FROM ${child} AS c WHERE ${isChild})) AS childless`;
 }
 
 async function ProfileReference(

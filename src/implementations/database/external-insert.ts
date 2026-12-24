@@ -36,8 +36,9 @@ import {
   type WriteTarget,
 } from "./writes-shared";
 import type { Dialect } from "../../dialect";
-import type { ConflictSyntax } from "../../dialect/write-types";
+import type { ConflictSyntax, InsertParts } from "../../dialect/write-types";
 import { Assert, IsString } from "./guards";
+import { LockedRows } from "./render";
 
 const CONFLICT_MODES: readonly string[] = ["update", "replace"];
 const AND = sql` AND `;
@@ -184,31 +185,33 @@ function UpsertSets(
   return sets;
 }
 
-function InsertStatement(
+function InsertOf(
   external: ExternalRelation,
   columns: InsertedColumn[],
-  { sql: { writes } }: Dialect,
+): InsertParts {
+  return {
+    table: Table(external),
+    columns: columns.map((column) => column.column),
+    rows: [columns.map((column) => column.value)],
+  };
+}
+
+/** The insert answering the written row's `_id`, on an engine whose inserts answer. */
+function Answering(
+  insert: InsertParts,
+  key: ColumnDescriptor[],
+  dialect: Dialect,
 ): Sql {
-  if (columns.length === 0) {
-    return sql`INSERT INTO ${Table(external)} ${writes.defaults}`;
-  }
-  const names = join(
-    columns.map((column) => ident(column.column)),
-    COMMA,
-  );
-  const values = join(
-    columns.map((column) => column.value),
-    COMMA,
-  );
-  return sql`INSERT INTO ${Table(external)} (${names}) VALUES (${values})`;
+  return dialect.sql.writes.insert({
+    ...insert,
+    answers: {
+      value: (column) => IdOfWrittenRow(dialect, key, column),
+      as: ID_COLUMN,
+    },
+  });
 }
 
-/** An insert answering the written row's `_id`, on an engine that has `RETURNING`. */
-function Returning(insert: Sql, key: ColumnDescriptor[], dialect: Dialect) {
-  return sql`${insert} RETURNING ${IdOfWrittenRow(dialect, key, ident)} AS ${ident(ID_COLUMN)}`;
-}
-
-/** An upsert's mode, and the clause its insert settles a taken key by. */
+/** An upsert's mode, and how its insert settles a taken key. */
 interface Upsert {
   readonly conflict: Conflict;
   readonly syntax: ConflictSyntax;
@@ -226,9 +229,9 @@ function SettledInsert(
   dialect: Dialect,
 ): Sql {
   const external = ExternalOf(target);
-  const insert = InsertStatement(external, columns, dialect);
+  const insert = InsertOf(external, columns);
   if (!upsert) {
-    return Returning(insert, key, dialect);
+    return Answering(insert, key, dialect);
   }
   const { conflict, syntax } = upsert;
   const sets = UpsertSets(target, key, columns, conflict, dialect);
@@ -246,11 +249,11 @@ function SettledInsert(
       ),
     );
   }
-  const clause = syntax.clause(
-    key.map((part) => part.column),
-    join(sets, COMMA),
-  );
-  return Returning(sql`${insert} ${clause}`, key, dialect);
+  const taken = {
+    key: key.map((part) => part.column),
+    set: join(sets, COMMA),
+  };
+  return Answering({ ...insert, taken }, key, dialect);
 }
 
 function InsertRow(
@@ -265,9 +268,11 @@ function InsertRow(
   const match = KeyMatch(values);
   const from = AliasedTable(external);
   const readId = sql`SELECT ${IdOfWrittenRow(context.dialect, key)} AS ${ident(ID_COLUMN)} FROM ${from} WHERE ${match}`;
-  const insert = InsertStatement(external, columns, context.dialect);
-  const returning = context.dialect.sql.rows.returning
-    ? Returning(insert, key, context.dialect)
+  const { writes } = context.dialect.sql;
+  const parts = InsertOf(external, columns);
+  const insert = writes.insert(parts);
+  const returning = writes.answersInserts
+    ? Answering(parts, key, context.dialect)
     : undefined;
   const supplied = [...values.values()].every(
     (value) => value !== GENERATED_KEY,
@@ -281,11 +286,14 @@ function InsertRow(
     returning,
     readId,
     upsert: {
-      lock: sql`SELECT 1 AS found FROM ${from} WHERE ${match} FOR UPDATE`,
+      lock: LockedRows(context.dialect, sql`1 AS found`, from, match),
       update:
         sets.length === 0
           ? undefined
-          : sql`UPDATE ${from} SET ${join(sets, COMMA)} WHERE ${match}`,
+          : writes.updateRows(
+              { table: from, alias: WRITE_ALIAS, where: match },
+              join(sets, COMMA),
+            ),
     },
   };
 }
@@ -296,7 +304,7 @@ function InsertRow(
  *
  * Where an insert settles a taken key by itself, every document goes in one statement that answers
  * the keys, those the server generated included. Elsewhere each is a statement of its own, in one
- * transaction: the insert answers the row's `_id` where the engine has `RETURNING`, and on MySQL
+ * transaction: the insert answers the row's `_id` where the engine's inserts answer, and on MySQL
  * it is read back right after the insert, by the key the payload gave or the one the server
  * generated. An upsert then finds the row by its key, locking it, and updates it instead.
  */

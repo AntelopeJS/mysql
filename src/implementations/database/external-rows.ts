@@ -10,12 +10,13 @@ import {
 
 import { GetDialect, type Row } from "../../connection";
 import type { CatalogColumn } from "../../dialect/external";
-import { type Sql, ident, join, param, sql } from "../../statement";
+import { type Sql, ident, join, sql } from "../../statement";
 import { ReadColumns, ReadIndexes } from "./external-catalog";
 import { EstimateOf, KeyFrom, RelationName } from "./external-discovery";
 import { WithMeasures } from "./external-measures";
 import { Chosen, NamedRow } from "./external-profile";
 import { SOURCE_ALIAS, SourceFor } from "./external-sample";
+import { FirstRows } from "./render";
 import { QualifiedColumn } from "./sql";
 
 interface SampledColumn {
@@ -96,7 +97,10 @@ export async function SampleRelationRows(
   const select = join(columns.map(Expression), sql`, `);
   const measured = await WithMeasures((session) =>
     session.measure(
-      sql`SELECT ${select} FROM ${source.from} LIMIT ${param(limit)}`,
+      FirstRows(GetDialect(), select, sql`FROM ${source.from}`, {
+        count: limit,
+        ordered: false,
+      }),
     ),
   );
   if (measured.status !== "ok") {

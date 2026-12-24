@@ -9,7 +9,9 @@ const DEPTH = 14;
 const SHALLOW = 5;
 /**
  * Twenty times the chain's run time, about 25 ms, and a fifth of a chain evaluating each link's
- * value twice, 2^14 reads per row: 2.8 s on MySQL 8.4 and 29 s on MariaDB 11.8.
+ * value twice, 2^14 reads per row: 2.8 s on MySQL 8.4 and 29 s on MariaDB 11.8. It bounds a second
+ * run, since the first one waits for the plan: 40 ms on an idle SQL Server, and 971 ms beside the
+ * other suites, for 51 ms of reads.
  */
 const BUDGET_MS = 500;
 /** MariaDB 11.8's deepest JSON value: a row whose member is nested one level less. */
@@ -89,6 +91,7 @@ describe("a chain of computed-key reads each followed by default()", function ()
   });
 
   it("reads each link's value once", async () => {
+    await Chain().run();
     const start = performance.now();
     const read = await Chain().run();
     const elapsed = performance.now() - start;

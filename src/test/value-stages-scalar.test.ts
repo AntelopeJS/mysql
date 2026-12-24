@@ -1,11 +1,30 @@
 import assert from "node:assert/strict";
 import { ValueProxy } from "@antelopejs/interface-database";
 
-import { Mismatches, type PatternCase } from "./match-patterns";
-import { OnPostgres, PerFamily } from "./native-sql";
+import { KnowsPatterns, Mismatches, type PatternCase } from "./match-patterns";
+import { OnMysql, OnPostgres, OnSqlServer } from "./native-sql";
 import { First, ValueStageTable } from "./value-stage-table";
 
 const table = ValueStageTable("value-stages-scalar");
+
+/** Whole and fractional, on both sides of the digits a decimal, a bigint and a double each hold. */
+const WIDE_NUMBERS: readonly number[] = [
+  0.1,
+  1e-7,
+  -7.25,
+  1e15,
+  1e15 + 0.5,
+  -1234567890123456,
+  2 ** 53,
+  2 ** 53 + 4,
+  -(2 ** 53 + 4),
+  123456789012345680,
+  1e18,
+  2 ** 60,
+  2 ** 63,
+  1e21,
+  1.7976931348623157e308,
+];
 
 const INT32_OPERANDS: readonly (readonly [number, number])[] = [
   [5, 3],
@@ -62,6 +81,20 @@ describe("The numeric stages", function () {
         await Bitwise(left, right),
         Expected(left, right),
         `${left} and ${right}`,
+      );
+    }
+  });
+
+  it("keep every digit of a number in a document the server builds", async () => {
+    for (const number of WIDE_NUMBERS) {
+      assert.deepEqual(
+        await First(
+          table
+            .rows()
+            .map(() => ({ number: ValueProxy.constant(number).mul(1) }))
+            .run(),
+        ),
+        { number },
       );
     }
   });
@@ -185,7 +218,7 @@ describe("The date stages", function () {
     );
   });
 
-  it("read the offsets the engine takes, MySQL's from -14:00 to +14:00 but not -00:00, and no instant for any other", async () => {
+  it("read the offsets the engine takes, MySQL's from -14:00 to +14:00 but not -00:00, SQL Server's those and -00:00, and no instant for any other", async () => {
     const offsets = ["-14:00", "+14:00", "-00:00", "+14:01", "+05:60"];
     const read = await First(
       table
@@ -202,12 +235,10 @@ describe("The date stages", function () {
     assert.deepEqual(read, [
       Date.parse("2024-06-01T12:00:00-14:00") / 1000,
       Date.parse("2024-06-01T12:00:00+14:00") / 1000,
-      ...(PerFamily({ mysql: false, postgres: true, sqlite: true })
-        ? [
-            Date.parse("2024-06-01T12:00:00Z") / 1000,
-            Date.parse("2024-06-01T11:59:00+14:00") / 1000,
-          ]
-        : [null, null]),
+      OnMysql() ? null : Date.parse("2024-06-01T12:00:00Z") / 1000,
+      OnMysql() || OnSqlServer()
+        ? null
+        : Date.parse("2024-06-01T11:59:00+14:00") / 1000,
       null,
     ]);
   });
@@ -232,6 +263,8 @@ describe("The date stages", function () {
   });
 });
 
+/** What the module refuses on a database that has no regular expressions. */
+const WORD_BOUNDARY = "\\b";
 const NEXT_LINE = String.fromCodePoint(0x85);
 const VERTICAL_TAB = String.fromCodePoint(0x0b);
 
@@ -270,19 +303,25 @@ describe("The string stages", function () {
   });
 
   it("match a JavaScript pattern the way JavaScript does: `.` stops at four line terminators, `$` at the end", async () => {
-    assert.deepEqual(await Mismatches(table, LINE_CASES), []);
+    const isRead = await KnowsPatterns();
+    const cases = LINE_CASES.filter(
+      ([, pattern]) => isRead || !pattern.includes(WORD_BOUNDARY),
+    );
+    assert.deepEqual(await Mismatches(table, cases), []);
   });
 
-  it("match against a pattern the statement computes, bound as it is", async () => {
-    assert.equal(
-      await First(
-        table
-          .rows()
-          .map((row) => row.key("name").match(row.key("name")))
-          .run(),
-      ),
-      true,
+  it("match against a pattern the statement computes, bound as it is, or refuse it where the database has no regular expressions", async () => {
+    const matched = First(
+      table
+        .rows()
+        .map((row) => row.key("name").match(row.key("name")))
+        .run(),
     );
+    if (await KnowsPatterns()) {
+      assert.equal(await matched, true);
+    } else {
+      await assert.rejects(matched, /on SQL Server 2025 only/);
+    }
   });
 
   it("concatenate with CONCAT, and answer NULL where an operand is NULL, never an OR", async () => {

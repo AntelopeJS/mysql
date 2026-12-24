@@ -13,11 +13,13 @@ import type { DecodingContext } from "./context";
 import {
   type Compiled,
   type Equality,
+  PartsOf,
   QualifiedColumn,
   type ValueReference,
 } from "./sql";
 import {
   Compare,
+  DecidingKey,
   Compared,
   Contains,
   EqualityKey,
@@ -45,8 +47,8 @@ import { Prepare } from "./wrap";
 import { Assert, IsString } from "./guards";
 import { ClassifyMember, IsList, StageOperand } from "./member";
 
-const NO_KEYS = sql`FALSE`;
 const COMMA = sql`, `;
+const AND = sql` AND `;
 const SINGLE_FIELD = 1;
 
 /**
@@ -230,6 +232,28 @@ function Row(parts: readonly Sql[]): Sql {
     : sql`(${join(parts, COMMA)})`;
 }
 
+/** Whether a row of columns equals one of several rows of values, or nothing where the engine lists none. */
+function OneOf(
+  { context, parts }: KeySelection,
+  columns: readonly Sql[],
+  rows: readonly (readonly Sql[])[],
+): Sql | undefined {
+  const { compared, oneOf } = context.dialect.sql.rows;
+  if (compared && columns.some(PartsOf)) {
+    return undefined;
+  }
+  const isNative = parts.some(({ value }) => value.native || value.isNative);
+  return oneOf
+    ? oneOf(columns, rows, isNative)
+    : sql`${Row(columns)} IN (${join(rows.map(Row), COMMA)})`;
+}
+
+/** Whether every equality of one of several rows holds. */
+function AnyOf(rows: readonly (readonly Sql[])[]): Sql {
+  const matches = rows.map((equalities) => sql`(${join(equalities, AND)})`);
+  return sql`(${join(matches, sql` OR `)})`;
+}
+
 /**
  * The equalities that hold on every row a key tuple names: through a typed key column, through a
  * value key's columns for the key's kind, or through the value itself where no index keys the part.
@@ -259,19 +283,28 @@ function TupleEqualities(
  * the form an index serves as one lookup per tuple. Keys of different kinds name different columns
  * of a value key, so a list of them is one such test per kind.
  */
-function EqualitySets(bounds: readonly (readonly Equality[])[]): Sql {
+function EqualitySets(
+  selection: KeySelection,
+  bounds: readonly (readonly Equality[])[],
+): Sql {
   const byColumns = new Map<string, (readonly Equality[])[]>();
   for (const bound of bounds) {
     const columns = Identity(Row(bound.map((equality) => equality.column)));
     byColumns.set(columns, [...(byColumns.get(columns) ?? []), bound]);
   }
-  const sets = [...byColumns.values()].map((group) => {
-    const columns = Row(group[0].map((equality) => equality.column));
-    const rows = group.map((bound) =>
-      Row(bound.map((equality) => equality.value)),
-    );
-    return sql`${columns} IN (${join(rows, COMMA)})`;
-  });
+  const sets = [...byColumns.values()].map(
+    (group) =>
+      OneOf(
+        selection,
+        group[0].map((equality) => equality.column),
+        group.map((bound) => bound.map((equality) => equality.value)),
+      ) ??
+      AnyOf(
+        group.map((bound) =>
+          bound.map(({ column, value }) => sql`${column} = ${value}`),
+        ),
+      ),
+  );
   return sets.length === SINGLE_FIELD
     ? sets[0]
     : sql`(${join(sets, sql` OR `)})`;
@@ -286,33 +319,53 @@ function Matching(
   tuples: readonly (readonly KeyOperand[])[],
 ): Sql {
   const parts = selection.parts;
-  if (!parts.some((part) => IsJsonBacked(part.value.type))) {
-    return sql`${Row(parts.map((part) => part.value.sql))} IN (${join(
-      tuples.map((tuple) => Row(tuple.map((operand) => operand.compared.sql))),
-      COMMA,
-    )})`;
-  }
   const dialect = selection.context.dialect;
-  const matches = tuples.map((tuple) => {
-    const equalities = tuple.map((operand, position) =>
-      Compared(dialect, parts[position].value, operand.compared, "="),
-    );
-    return sql`(${join(equalities, sql` AND `)})`;
-  });
-  return sql`(${join(matches, sql` OR `)})`;
+  const listed = parts.some((part) => IsJsonBacked(part.value.type))
+    ? undefined
+    : OneOf(
+        selection,
+        parts.map((part) => part.value.sql),
+        tuples.map((tuple) => tuple.map((operand) => operand.compared.sql)),
+      );
+  return (
+    listed ??
+    AnyOf(
+      tuples.map((tuple) =>
+        tuple.map((operand, position) =>
+          Compared(dialect, parts[position].value, operand.compared, "="),
+        ),
+      ),
+    )
+  );
+}
+
+/** A part's value, or the key column that holds it where every tuple's key is one the column decides alone. */
+function Deciding(
+  { context: { dialect } }: KeySelection,
+  { value }: SelectedPart,
+  tuples: readonly (readonly KeyOperand[])[],
+  position: number,
+): Compiled {
+  const [first, ...rest] = tuples.map((tuple) =>
+    DecidingKey(dialect, value, tuple[position].compared.sql),
+  );
+  return first && rest.every((one) => one !== undefined) ? first : value;
 }
 
 /**
  * The parts compared against a list of key tuples, and the tuples: through the key columns or the
  * stored column where a part has one, so the index narrows the rows, and then through the values
- * themselves, which decide them.
+ * themselves, which decide them. Where every part is a stored column, those columns decide.
  */
 function InList(
   selection: KeySelection,
   tuples: readonly (readonly KeyOperand[])[],
 ): Sql {
-  const parts = selection.parts;
-  const plain = Matching(selection, tuples);
+  const parts = selection.parts.map((part, position) => ({
+    ...part,
+    value: Deciding(selection, part, tuples, position),
+  }));
+  const plain = Matching({ ...selection, parts }, tuples);
   if (
     !parts.some((part) => part.value.key || part.value.stored || part.ranked)
   ) {
@@ -323,16 +376,18 @@ function InList(
     return plain;
   }
   const present = parts.flatMap((part) => part.value.stored?.present ?? []);
-  return join([...present, EqualitySets(bounds), plain], sql` AND `);
+  const narrowed = [...present, EqualitySets(selection, bounds)];
+  const isDecided = present.length === parts.length;
+  return join(isDecided ? narrowed : [...narrowed, plain], AND);
 }
 
 /**
  * Matches a key list against one column, or a list of key tuples against a row of them.
- * An empty list is `FALSE`; a column declared as an array takes {@link Contained} instead.
+ * An empty list matches no row; a column declared as an array takes {@link Contained} instead.
  */
 function KeySet(selection: KeySelection, keys: readonly QueryValue[]): Sql {
   if (keys.length === 0) {
-    return NO_KEYS;
+    return selection.context.dialect.sql.scalar.logic.never;
   }
   const parts = selection.parts;
   if (parts.length === SINGLE_FIELD && IsArray(parts[0].value.type)) {

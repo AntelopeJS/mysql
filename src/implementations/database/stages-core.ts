@@ -3,11 +3,11 @@ import { IsQueryStage } from "@antelopejs/interface-database/common";
 
 import { type Sql, join, sql } from "../../statement";
 import type { Dialect } from "../../dialect";
-import type { Compiled } from "./sql";
-import { AsJson, Holds, Predicate } from "./readings";
+import { type Compiled, Truth } from "./sql";
+import { AsJson, ConditionOf, Holds } from "./readings";
 import { IsNullJson, ParameterKey } from "./value";
-import { Compare, Compared, type Ordering } from "./json";
-import { BOOL, IsJsonBacked, IsOpaque, OPAQUE } from "./types";
+import { Compare, Compared, type Ordering, SameOrAbsent } from "./json";
+import { IsJsonBacked, IsOpaque, OPAQUE } from "./types";
 import { type CompiledPair, UnifyOperands, WithDefault } from "./coerce";
 import {
   AsSource,
@@ -84,10 +84,9 @@ const DefaultStage = Lift((value, args, _stage, context) =>
  * Negates a condition the way JavaScript's `!` does, where the operand may be neither true nor
  * false: `NOT NULL` is NULL and would drop the row, so `IS NOT TRUE` is the total spelling.
  */
-const NotStage = Lift((value, _args, _stage, context) => ({
-  sql: sql`(${Holds(context.dialect, value)} IS NOT TRUE)`,
-  type: BOOL,
-}));
+const NotStage = Lift((value, _args, _stage, { dialect }) =>
+  Truth(dialect, dialect.sql.scalar.logic.untrue(Holds(dialect, value))),
+);
 
 /** `and` or `or`. The connective over the sides' `holds` is true on the rows it is true on over their `sql`. */
 function BooleanStage(operator: Sql): StageHandler {
@@ -98,11 +97,11 @@ function BooleanStage(operator: Sql): StageHandler {
       value.holds || other.holds
         ? sql`(${Holds(dialect, value)} ${operator} ${Holds(dialect, other)})`
         : undefined;
-    return {
-      sql: sql`(${Predicate(dialect, value).sql} ${operator} ${Predicate(dialect, other).sql})`,
-      type: BOOL,
+    return Truth(
+      dialect,
+      sql`(${ConditionOf(dialect, value)} ${operator} ${ConditionOf(dialect, other)})`,
       holds,
-    };
+    );
   });
 }
 
@@ -126,14 +125,22 @@ function TextBound(
   if (type.kind !== "text" || left.key || right.key || pair.converted) {
     return undefined;
   }
-  const tests =
-    left.texts?.map((text) =>
-      Compared(dialect, { sql: text, type }, right, operator),
-    ) ??
-    right.texts?.map((text) =>
-      Compared(dialect, left, { sql: text, type }, operator),
-    );
-  return tests && sql`(${join(tests, sql` OR `)})`;
+  const texts = left.texts ?? right.texts;
+  if (!texts) {
+    return undefined;
+  }
+  const compare = (text: Sql) =>
+    left.texts
+      ? Compared(dialect, { sql: text, type }, right, operator)
+      : Compared(dialect, left, { sql: text, type }, operator);
+  const other = left.texts ? right : left;
+  return (
+    dialect.sql.json.texts?.mayHold?.(
+      texts,
+      compare,
+      operator === "=" ? other.sql : undefined,
+    ) ?? sql`(${join(texts.map(compare), sql` OR `)})`
+  );
 }
 
 /** The equality on the column a side is stored in, which an index of that column serves. */
@@ -161,11 +168,7 @@ function Comparison(
   const bound =
     (operator === "=" ? StoredBound(pair) : undefined) ??
     TextBound(dialect, pair, operator);
-  return {
-    sql: compared,
-    type: BOOL,
-    holds: bound && sql`(${bound} AND ${compared})`,
-  };
+  return Truth(dialect, compared, bound && sql`(${bound} AND ${compared})`);
 }
 
 /** `value.eq(other)` between two operands that are both values, neither of them `null`. */
@@ -203,12 +206,15 @@ const Distinct: Equality = (dialect, value, other) => {
   const pair = Distinguishable(dialect, value, other);
   if (pair.converted) {
     const same = sql`(${Compared(dialect, pair.left, pair.right, "=")})`;
-    return { sql: sql`(${WherePresent(pair, same)} IS NOT TRUE)`, type: BOOL };
+    return Truth(
+      dialect,
+      dialect.sql.scalar.logic.untrue(WherePresent(pair, same)),
+    );
   }
   const same = IsJsonBacked(pair.type)
     ? dialect.sql.json.same(pair.left.sql, pair.right.sql)
-    : dialect.sql.rows.nullSafeEqual(pair.left.sql, pair.right.sql);
-  return { sql: sql`(NOT ${same})`, type: BOOL };
+    : SameOrAbsent(dialect, pair.left, pair.right);
+  return Truth(dialect, sql`(NOT ${same})`);
 };
 
 const EQUALITY_OPERATORS = {
@@ -228,7 +234,7 @@ function NullTest(
   const test = IsJsonBacked(value.type)
     ? dialect.sql.json.absent(value.sql)
     : sql`(${value.sql} IS NULL)`;
-  return { sql: negated ? sql`(NOT ${test})` : test, type: BOOL };
+  return Truth(dialect, negated ? sql`(NOT ${test})` : test);
 }
 
 function EqualityStage(operator: EqualityOperator): StageHandler {

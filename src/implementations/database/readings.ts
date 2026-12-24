@@ -1,6 +1,6 @@
 import type { Dialect } from "../../dialect";
 import { type Sql, sql } from "../../statement";
-import type { Compiled } from "./sql";
+import { type Compiled, Truth } from "./sql";
 import { Cast, WithDefault } from "./coerce";
 import {
   type ArrayType,
@@ -26,8 +26,10 @@ type Rendering = (dialect: Dialect, value: Sql) => Sql;
 
 const RENDERING: Partial<Record<SqlType["kind"], Rendering>> = {
   timestamp: (dialect, value) => dialect.sql.time.isoText(value),
-  bool: (_dialect, value) =>
-    sql`(CASE WHEN ${value} THEN 'true' WHEN NOT ${value} THEN 'false' END)`,
+  bool: (dialect, value) => {
+    const held = dialect.sql.scalar.logic.holds(value);
+    return sql`(CASE WHEN ${held} THEN 'true' WHEN NOT ${held} THEN 'false' END)`;
+  },
 };
 
 /**
@@ -102,7 +104,7 @@ export function Moment(dialect: Dialect, value: Compiled): Compiled {
 }
 
 const TRUTHINESS: Record<SqlType["kind"], Rendering> = {
-  bool: (_dialect, value) => value,
+  bool: (dialect, value) => dialect.sql.scalar.logic.holds(value),
   float: (_dialect, value) => sql`(${value} <> 0)`,
   text: (_dialect, value) => sql`(${value} <> '')`,
   timestamp: (_dialect, value) => sql`(${value} IS NOT NULL)`,
@@ -118,8 +120,16 @@ const TRUTHINESS: Record<SqlType["kind"], Rendering> = {
  * alike. SQL NULL stays NULL, which is what makes the three-valued logic agree with JavaScript's
  * `undefined`.
  */
-export function Predicate(dialect: Dialect, value: Compiled): Compiled {
-  return { sql: TRUTHINESS[value.type.kind](dialect, value.sql), type: BOOL };
+function Predicate(dialect: Dialect, value: Compiled): Compiled {
+  if (value.type.kind === "bool") {
+    return { sql: value.sql, type: BOOL, condition: value.condition };
+  }
+  return Truth(dialect, ConditionOf(dialect, value));
+}
+
+/** A value's {@link Predicate} as a condition, not as a value. */
+export function ConditionOf(dialect: Dialect, value: Compiled): Sql {
+  return value.condition ?? TRUTHINESS[value.type.kind](dialect, value.sql);
 }
 
 /**
@@ -127,7 +137,7 @@ export function Predicate(dialect: Dialect, value: Compiled): Compiled {
  * `IS NOT TRUE` use it: the value's `holds` where it has one, its {@link Predicate} otherwise.
  */
 export function Holds(dialect: Dialect, value: Compiled): Sql {
-  return value.holds ?? Predicate(dialect, value).sql;
+  return value.holds ?? ConditionOf(dialect, value);
 }
 
 type Reading = (dialect: Dialect, value: Compiled) => Compiled;

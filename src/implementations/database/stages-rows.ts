@@ -10,22 +10,33 @@ import type { SqlType } from "./types";
 import type { DecodingContext } from "./context";
 import { SortTerms } from "./json";
 import { DecodeFunction, DecodeValue, RecordedLambda } from "./value";
+import { SortedRecord } from "./mapped-record";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import { Holds, Numeric } from "./readings";
 import { FIRST_OPERAND, RequireOperand, SECOND_OPERAND } from "./stage";
 import {
   CurrentValue,
+  type Lift,
+  LiftInto,
   type OrderTerm,
   ScanColumns,
   SortedTerms,
   type Relation,
   SetProjection,
+  TableRelation,
   ValueRelation,
 } from "./relation";
-import { Numbered, type RelationFlag, Render, WHERE_BLOCKERS } from "./render";
+import {
+  ComputedOnce,
+  Numbered,
+  type RelationFlag,
+  Render,
+  WHERE_BLOCKERS,
+} from "./render";
 import { ConstantCount, SINGLE_ROW } from "./row-window";
 import { ConcatenatedInPlace, InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";
+import { NamedField } from "./stages-aggregate";
 import { ClassifyMember, StageOperand } from "./member";
 import { OptionsOf } from "./utils";
 import { MemberSortedAhead, SortedPage, TieBreak } from "./paging";
@@ -107,6 +118,13 @@ function CountOf(dialect: Dialect, bound: RowBound): Sql {
     : dialect.sql.scalar.bind.float(bound.count);
 }
 
+/** A bound the statement computes as a column beside the rows it bounds, where the engine would compute it for each. */
+function Held(bound: RowBound, lift: Lift | undefined): RowBound {
+  return bound.kind === "computed" && lift
+    ? { kind: "computed", count: lift(bound.count) }
+    : bound;
+}
+
 /** The numbered rows after `offset` and within `count` of them. */
 function RowRange(
   dialect: Dialect,
@@ -144,8 +162,16 @@ function Bounded(
     ? Walked(Prepare(relation, BOUND_BLOCKERS, context), inPlace, context)
     : Numbered(Prepare(relation, NUMBERING_BLOCKERS, context), context);
   numbered.relation.orderBy = [{ sql: numbered.rowNumber, descending: false }];
+  const lift = LiftInto(numbered.relation.joins, context.dialect, () =>
+    context.nextAlias(),
+  );
   numbered.relation.where.push(
-    RowRange(context.dialect, numbered.rowNumber, offset, count),
+    RowRange(
+      context.dialect,
+      numbered.rowNumber,
+      Held(offset, lift),
+      Held(count, lift),
+    ),
   );
   return numbered.relation;
 }
@@ -187,6 +213,11 @@ function SortName(stage: QueryStage): string {
 const OrderByStage: PipelineStage = (relation, stage, context, later) => {
   const descending = OptionsOf(stage)?.direction === DESCENDING;
   const name = SortName(stage);
+  const mapped = SortedRecord(relation, name, descending);
+  if (mapped) {
+    mapped.orderBy.push(...TieBreak(relation, mapped.orderBy));
+    return mapped;
+  }
   const ahead = MemberSortedAhead(relation, name, context, later);
   const prepared = ahead
     ? relation
@@ -230,7 +261,7 @@ function Sided(relation: Relation): UnionSide {
 /** Renders one side of a union as a single-column `SELECT` of the type both sides meet at. */
 function Materialize(side: UnionSide, type: SqlType) {
   const value = Cast(side.relation.dialect, side.value, type);
-  return Render(SetProjection(side.relation, value));
+  return Render(ComputedOnce(SetProjection(side.relation, value)));
 }
 
 /** Compiles the query the union concatenates, from its own `schema`/`instance`/`table` root. */
@@ -243,17 +274,61 @@ function Concatenated(stage: QueryStage, context: DecodingContext): Relation {
   return context.relation(other.build());
 }
 
+/** The stages that leave a bare count of the rows as it is, or add rows to it without reading one. */
+const COUNTED_THROUGH: ReadonlySet<string> = new Set(["union", "orderBy"]);
+
+/** Whether the stages `later` read how many rows there are, and no value of any. */
+function OnlyCounts(later: readonly QueryStage[]): boolean {
+  const next = later.find(({ stage }) => !COUNTED_THROUGH.has(stage));
+  return next?.stage === "count" && NamedField(next) === undefined;
+}
+
+/** Two selects of the rows of one table, concatenated as rows of it, or nothing where a side yields another shape. */
+function ConcatenatedRows(
+  left: Relation,
+  right: Relation,
+  context: DecodingContext,
+): Relation | undefined {
+  const { dialect } = context;
+  const { origin } = left;
+  if (
+    !origin ||
+    origin.model !== right.origin?.model ||
+    left.projection ||
+    right.projection
+  ) {
+    return undefined;
+  }
+  return TableRelation(
+    dialect,
+    dialect.sql.rows.concatenated(Render(left), Render(right)),
+    context.nextAlias(),
+    origin,
+    "output",
+  );
+}
+
 /**
- * Concatenates two streams, keeping every row of both, as an ordinary value-mode relation.
+ * Concatenates two streams, keeping every row of both: as rows where both sides read one table, and
+ * else as an ordinary value-mode relation, which some engines count for less.
  * The type is the {@link Widen} of the two sides, since each row carries only its own side's keys.
  * Once the subquery compiling now has read its outer row, an engine that reads no outer column
  * inside a derived table concatenates them in place.
  */
-const UnionStage: PipelineStage = (relation, stage, context) => {
-  const left = Sided(relation);
-  const right = Sided(Concatenated(stage, context));
-  const type = Widen(left.value.type, right.value.type);
+const UnionStage: PipelineStage = (relation, stage, context, later) => {
+  const other = Concatenated(stage, context);
   const inPlace = InPlaceFor(context, context.readsOuterRow);
+  const { dropsUnreadValue } = context.dialect.sql.rows;
+  const rows =
+    inPlace || (dropsUnreadValue && OnlyCounts(later))
+      ? undefined
+      : ConcatenatedRows(relation, other, context);
+  if (rows) {
+    return rows;
+  }
+  const left = Sided(relation);
+  const right = Sided(other);
+  const type = Widen(left.value.type, right.value.type);
   if (inPlace) {
     return ConcatenatedInPlace(
       [left.relation, right.relation],

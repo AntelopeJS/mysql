@@ -1,8 +1,7 @@
 import type { ScalarSyntax } from "../../dialect/sql-types";
-import { sql } from "../../statement";
-import { TextParam } from "./sql";
+import { TextParam, Truth } from "./sql";
 import { AsFloat } from "./readings";
-import { ArrayOf, BOOL, IsJsonBacked, TEXT } from "./types";
+import { ArrayOf, IsJsonBacked, TEXT } from "./types";
 import { IsString } from "./guards";
 import { OptionsOf } from "./utils";
 import { StageOperand } from "./member";
@@ -67,23 +66,27 @@ const MatchStage = LiftRaw((value, stage, context) => {
     !IsJsonBacked(value.type) &&
     !dialect.sql.scalar.regex.matchesRendering
   ) {
-    return { sql: sql`FALSE`, type: BOOL };
+    return Truth(dialect, dialect.sql.scalar.logic.never);
   }
+  const { logic, regex } = dialect.sql.scalar;
   const raw = StageOperand(stage, FIRST_OPERAND);
+  if (IsString(raw) && regex.matchesLiteral) {
+    const test = regex.matchesLiteral(TextOf(value, context).sql, raw);
+    return Truth(dialect, logic.certain(test));
+  }
   const pattern = IsString(raw)
-    ? TextParam(dialect, dialect.sql.scalar.regex.translate(raw))
+    ? TextParam(dialect, regex.translate(raw))
     : RequireOperand(
         DecodeOperand(stage, FIRST_OPERAND, context),
         stage,
         FIRST_OPERAND,
       );
-  return {
-    sql: sql`COALESCE(${dialect.sql.scalar.regex.matches(
-      TextOf(value, context).sql,
-      TextOf(pattern, context).sql,
-    )}, FALSE)`,
-    type: BOOL,
-  };
+  return Truth(
+    dialect,
+    logic.certain(
+      regex.matches(TextOf(value, context).sql, TextOf(pattern, context).sql),
+    ),
+  );
 });
 
 /** `NaN` names no bound at all, and `Infinity` is every piece. */

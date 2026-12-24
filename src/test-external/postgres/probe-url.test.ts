@@ -18,7 +18,7 @@ import {
   type RecordingServer,
   SIGNED_IN,
   StartRecordingServer,
-} from "./relays";
+} from "../relays";
 
 /** Short, so a URL parameter that lifts a bound shows as an answer far past it. */
 const BOUND_MS = 300;

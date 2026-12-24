@@ -9,12 +9,15 @@ import { FAMILY as POSTGRES } from "./postgres/family";
 import type { PostgresPoolSettings } from "./postgres/options";
 import { FAMILY as SQLITE } from "./sqlite/family";
 import type { SqlitePoolSettings } from "./sqlite/options";
+import { FAMILY as SQLSERVER } from "./sqlserver/family";
+import type { SqlServerPoolSettings } from "./sqlserver/options";
 
 /** The pool options of the engine's client library a project may set: connection limits, timeouts, TLS. */
 export type PoolSettings =
   | MysqlPoolSettings
   | PostgresPoolSettings
-  | SqlitePoolSettings;
+  | SqlitePoolSettings
+  | SqlServerPoolSettings;
 
 /** What an engine's options are where a project leaves them out. */
 interface EngineDefaults {
@@ -59,7 +62,7 @@ export interface EngineFamily {
 }
 
 /** Every family. A new client library is one entry here and one directory beside this file. */
-const FAMILIES: readonly EngineFamily[] = [POSTGRES, MYSQL, SQLITE];
+const FAMILIES: readonly EngineFamily[] = [POSTGRES, MYSQL, SQLITE, SQLSERVER];
 
 /** The family of an instance that names neither a URL nor a dialect. */
 export const DEFAULT_FAMILY = MYSQL;
