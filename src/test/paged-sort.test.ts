@@ -166,6 +166,23 @@ const NESTED = {
     }),
 };
 
+/** Few tickets, and more of some states than of others. */
+const FEW_TICKETS = TICKETS.slice(0, 30);
+const FEW_SKIPPED = 3;
+/** Four such pages at once stay under 1 GB of server memory. */
+const PAGE_BYTES = 250_000_000;
+
+/** How many tickets have another state than the label a first merge of the same callback lays, or than 1. */
+function CountingOthers() {
+  return Tickets().map((row) => {
+    const labelled = Labelled(row);
+    const others = Tickets().filter((other) =>
+      other.key("state").ne(labelled.key("label").default(1)),
+    );
+    return labelled.merge({ others: others.count() });
+  });
+}
+
 function WithoutId(row: ValueProxy<Ticket>) {
   return { ticket: row.key("_id"), label: row.key("queue") };
 }
@@ -227,22 +244,19 @@ function TiedIds(listed: readonly Listed[]): string[][] {
   return [...tied.values()];
 }
 
-/** What a statement adds to one of MariaDB's counters of the rows it handles. */
-async function Handled(
-  counter: "Handler_tmp_write" | "Handler_read_key",
+/** One of MariaDB's counters of a session, once its counters start over and it runs a statement. */
+async function Counted(
+  counter: "Handler_tmp_write" | "Handler_read_key" | "Max_memory_used",
   statement: Sql,
 ): Promise<number> {
   const held = await AcquireConnection();
   try {
-    const written = async () => {
-      const [row] = await held.read(
-        sql`SHOW SESSION STATUS LIKE ${lit(counter)}`,
-      );
-      return Number(row.get("Value"));
-    };
-    const before = await written();
+    await held.apply(sql`FLUSH STATUS`);
     await held.read(statement);
-    return (await written()) - before;
+    const [row] = await held.read(
+      sql`SHOW SESSION STATUS LIKE ${lit(counter)}`,
+    );
+    return Number(row.get("Value"));
   } finally {
     held.release();
   }
@@ -250,16 +264,48 @@ async function Handled(
 
 /** How many rows MariaDB writes to temporary tables for a statement, one for each key a merge walks among them. */
 function TemporaryRows(statement: Sql): Promise<number> {
-  return Handled("Handler_tmp_write", statement);
+  return Counted("Handler_tmp_write", statement);
 }
 
 describe("a page sorted on what a nested query answers from a merged field", () => {
   before(async () => {
     await schema.createInstance(INSTANCE).run();
+    await Tickets().insert(FEW_TICKETS).run();
   });
 
   after(async () => {
     await schema.destroyInstance(INSTANCE).run();
+  });
+
+  it("answers the page of the rows sorted on it, tied rows in _id order", async () => {
+    const page = await CountingOthers()
+      .orderBy("others")
+      .slice(FEW_SKIPPED, SMALL_PAGE)
+      .run();
+
+    const counted = FEW_TICKETS.map(({ _id, state }) => ({
+      _id,
+      label: state,
+      others: FEW_TICKETS.filter((other) => other.state !== (state ?? 1))
+        .length,
+    })).sort((a, b) => a.others - b.others || (a._id < b._id ? -1 : 1));
+    expect(
+      page.map(({ _id, label, others }) => ({ _id, label, others })),
+    ).to.deep.equal(counted.slice(FEW_SKIPPED, FEW_SKIPPED + SMALL_PAGE));
+  });
+
+  it("takes MariaDB little memory, merged and read in one callback", async function () {
+    if (GetDialect().id !== "mariadb") {
+      this.skip();
+    }
+    const page = CountingOthers()
+      .orderBy("others")
+      .slice(FEW_SKIPPED, SMALL_PAGE);
+
+    expect(await Counted("Max_memory_used", Compiled(page))).to.be.within(
+      1,
+      PAGE_BYTES,
+    );
   });
 
   for (const [field, merged] of Object.entries(NESTED)) {
@@ -293,7 +339,7 @@ function TestSortedDefaults(): void {
     }
     const page = RankedOrNone().orderBy("peers").slice(0, SHORT_PAGE);
 
-    expect(await Handled("Handler_read_key", Compiled(page))).to.be.within(
+    expect(await Counted("Handler_read_key", Compiled(page))).to.be.within(
       ROWS,
       3 * ROWS,
     );
