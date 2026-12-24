@@ -485,13 +485,13 @@ export class MergedRowSource extends JsonRowSource {
     dialect: Dialect,
     merged: Compiled,
     private readonly laid: LaidMembers,
-    private readonly onMerged: () => void,
+    private readonly onMerged?: () => void,
   ) {
     super(dialect, merged);
   }
 
   public override toJson(): Compiled {
-    this.onMerged();
+    this.onMerged?.();
     return super.toJson();
   }
 
@@ -505,7 +505,7 @@ export class MergedRowSource extends JsonRowSource {
       const over = new JsonRowSource(this.dialect, this.laid.over);
       return over.field(name, def, nextAlias);
     }
-    this.onMerged();
+    this.onMerged?.();
     return WithDefault(
       this.dialect,
       MergedMember(this.dialect, member),

@@ -107,6 +107,7 @@ export function MemberSortedAhead(
   const member = projection?.laid?.members.get(name);
   if (
     !member ||
+    projection?.laid?.readByQuery ||
     !dialect.sql.rows.mergesPageLast ||
     context.depth > 0 ||
     HasFlag(relation, SORT_BLOCKERS) ||
@@ -137,6 +138,7 @@ export function MergedAhead<T>(
   const [sort, ...paged] = later;
   if (
     !laid ||
+    laid.readByQuery ||
     !dialect.sql.rows.mergesPageLast ||
     context.depth > 0 ||
     sort?.stage !== "orderBy" ||

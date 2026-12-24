@@ -147,6 +147,11 @@ export interface LaidMembers {
   readonly members: ReadonlyMap<string, Compiled>;
   /** Every value laid, in order, those a later one of the same name replaced among them. */
   readonly values: readonly Compiled[];
+  /**
+   * Whether a query nested in a value laid reads a member laid before it. A sort by a member would
+   * spell that query many times over, so the rows are sorted by the merged object instead.
+   */
+  readonly readByQuery: boolean;
 }
 
 /** The members of a document or a list literal, each still in its own type. */
