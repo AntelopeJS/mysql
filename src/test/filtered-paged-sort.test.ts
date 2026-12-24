@@ -3,7 +3,8 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect } from "../connection";
 import { Compiled } from "./compiled";
-import { RowsRead } from "./plans";
+import { OnSqlServer } from "./native-sql";
+import { IndexName, IndexesRead, RowsRead } from "./plans";
 import { Analyze } from "./tables";
 
 const SCHEMA_ID = "filtered_paged_sort";
@@ -101,5 +102,21 @@ describe("a list sorted on one index and filtered on another, read page by page"
     const page = RankedBelow(RANKS).orderBy("state").slice(0, PAGE);
 
     expect(await RowsRead(Compiled(page))).to.be.below(ROWS);
+  });
+
+  it("reads a page by the index its own filter calls for, whichever value came first, on SQL Server", async function () {
+    if (!OnSqlServer()) {
+      this.skip();
+    }
+    const page = (rank: number) =>
+      RankedBelow(rank).orderBy("state").slice(0, PAGE);
+    await page(0).run();
+
+    expect(await IndexesRead(Compiled(page(RANKS)))).to.deep.equal([
+      IndexName("tickets", "state"),
+    ]);
+    expect(await IndexesRead(Compiled(page(0)))).to.deep.equal([
+      IndexName("tickets", "rank"),
+    ]);
   });
 });
