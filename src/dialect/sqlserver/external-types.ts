@@ -5,7 +5,14 @@ import type {
   ExternalTypeSyntax,
   NativeFamily,
 } from "../external";
-import { HoldsSubselect, type Sql, join, lit, sql } from "../../statement";
+import {
+  HoldsSubselect,
+  type Sql,
+  join,
+  lit,
+  sql,
+  stored,
+} from "../../statement";
 import {
   BOOL,
   FLOAT,
@@ -317,6 +324,26 @@ function Held(
   );
 }
 
+/** `NEWSEQUENTIALID` is refused outside a `DEFAULT`, and `NEXT VALUE FOR` in a `WHERE`. */
+const SEQUENCE_DEFAULT = /next value for|newsequentialid/i;
+
+/**
+ * The default brought into the column's type, so that a decimal default is rounded to its scale.
+ * `json` also names an `nvarchar` column that a check holds to JSON, which no `CAST` takes.
+ */
+function DefaultRead(
+  column: CatalogColumn,
+  read: Value,
+): ColumnReading["defaultRead"] {
+  const { defaultExpression, native } = column;
+  if (defaultExpression === null || SEQUENCE_DEFAULT.test(defaultExpression)) {
+    return undefined;
+  }
+  const type = native === "json" ? sql`nvarchar(max)` : TypeOf(column);
+  const held = read(sql`CAST(${stored(defaultExpression)} AS ${type})`);
+  return () => held;
+}
+
 function Described(
   kind: SqlType,
   family: SqlServerFamily,
@@ -328,6 +355,7 @@ function Described(
     family,
     value: reading.value(column),
     unchanged: UnchangedOf(kind, family),
+    defaultRead: DefaultRead(column, reading.value(column)),
     lossy: reading.lossy?.(column),
     conversion: Held(reading.conversion?.(column), kind),
     numeric: kind.kind === "float" && EXACT_TYPES.has(column.dataType),

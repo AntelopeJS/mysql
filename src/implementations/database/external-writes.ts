@@ -87,13 +87,25 @@ function SameRead(assignment: ExternalAssignment): Sql {
   return descriptor.unchanged(read, assignment.value.sql);
 }
 
-/** Rows whose read differs from the incoming values: an unchanged write touches no row, and counts 0. */
+/** Whether the column already reads as its default does; nothing where no column can. */
+function AtDefault({ descriptor }: ExternalAssignment): Sql | undefined {
+  const { column, defaultRead } = descriptor;
+  const stored = WriteColumn(column);
+  return (
+    defaultRead &&
+    descriptor.unchanged(descriptor.value(stored), defaultRead(stored))
+  );
+}
+
+/** Rows whose read differs from what is written: an unchanged write touches no row, and counts 0. */
 function Changed(assignments: ExternalAssignment[]): Sql[] {
-  if (assignments.length === 0) {
-    return [];
-  }
-  const same = assignments.map(SameRead);
-  return [sql`(NOT (${join(same, AND)}))`];
+  const same = assignments.map((assignment) =>
+    assignment.toDefault ? AtDefault(assignment) : SameRead(assignment),
+  );
+  const compared = same.filter((each) => each !== undefined);
+  return compared.length === 0 || compared.length < same.length
+    ? []
+    : [sql`(NOT (${join(compared, AND)}))`];
 }
 
 /**
@@ -208,7 +220,7 @@ function ChangeStatement(
       Assertion(asserted, context),
     ),
     ...payload.keyFields.map((claim) => KeyFieldAssertion(claim, context)),
-    ...Changed(assignments.filter((assignment) => !assignment.toDefault)),
+    ...Changed(assignments),
   ];
   const set = join(
     assignments.map((assignment) => GuardedAssignment(dialect, assignment)),

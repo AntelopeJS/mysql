@@ -345,6 +345,7 @@ const MARIADB: Flavour = {
   warnsTooDeep: true,
   heldNesting: 1,
   multiValuedIndex: false,
+  namesExpressionDefaults: true,
   pinned: [
     sql`group_concat_max_len = ${int(UNBOUNDED_AGGREGATE_BYTES)}`,
     sql`max_sort_length = ${int(SORT_BYTES)}`,

@@ -65,6 +65,8 @@ export interface Flavour {
   readonly heldNesting: number;
   /** Whether a `multi` index over a JSON array can be built as a multi-valued index. */
   readonly multiValuedIndex: boolean;
+  /** Whether `DEFAULT(column)` names a default that is an expression, and not only a literal one. */
+  readonly namesExpressionDefaults: boolean;
   /** Session assignments of the engine's own that the pin adds to the family's. */
   readonly pinned: readonly Sql[];
   /** The session assignment that stops a read after `ms`, where 0 leaves reads unbounded. */
@@ -292,6 +294,7 @@ export const MYSQL: Flavour = {
   warnsTooDeep: false,
   heldNesting: 0,
   multiValuedIndex: true,
+  namesExpressionDefaults: false,
   pinned: [],
   readTimeout: (ms) => sql`max_execution_time = ${int(ms)}`,
   uncapped: (statement) => statement,
