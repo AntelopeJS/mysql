@@ -20,7 +20,11 @@ const MAX_PAUSE_MS = 400;
 /** The first pause's bound, which doubles with each attempt. */
 const FIRST_PAUSE_MS = 5;
 
-export type TransactionUnit<T> = (connection: HeldConnection) => Promise<T>;
+/** What a transaction runs on its connection. Its attempts are numbered from 1. */
+export type TransactionUnit<T> = (
+  connection: HeldConnection,
+  attempt: number,
+) => Promise<T>;
 
 /** Decides whether a failed attempt is run again, beyond the deadlocks and lock waits always are. */
 export type RetryPredicate = (error: Error) => boolean;
@@ -61,11 +65,12 @@ async function Abandon(connection: HeldConnection): Promise<void> {
 async function Attempt<T>(
   unit: TransactionUnit<T>,
   isolation: Isolation,
+  attempt = 1,
 ): Promise<T> {
   const connection = await AcquireConnection();
   try {
     await connection.begin(isolation);
-    const result = await unit(connection);
+    const result = await unit(connection, attempt);
     await connection.commit();
     connection.release();
     return result;
@@ -104,7 +109,10 @@ export function InTransaction<T>(
   unit: TransactionUnit<T>,
   retries: RetryPredicate = NEVER,
 ): Promise<T> {
-  return Rerunning(() => Attempt(unit, "read-committed"), retries);
+  return Rerunning(
+    (attempt) => Attempt(unit, "read-committed", attempt),
+    retries,
+  );
 }
 
 /**

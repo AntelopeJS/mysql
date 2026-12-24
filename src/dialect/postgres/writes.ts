@@ -39,18 +39,22 @@ function Targeted(rows: TargetedRows): Sql {
 /**
  * How long a write waits for a row before it runs again, locking its rows in order. The server looks
  * for a deadlock only after `deadlock_timeout`, a second by default, which only a superuser sets.
- * The setting ends with the statement's transaction, and a subquery of its own runs before the
- * statement reaches a row.
+ * The setting ends with the transaction. In a statement's `WHERE`, a subquery of its own runs before
+ * the statement reaches a row.
  */
-const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
+const GIVES_UP = sql`SELECT set_config('lock_timeout', '250ms', true)`;
 
 /**
  * A write that runs again locks its rows in the order of their key, then changes them. Locking each
  * row first costs a bulk write up to half its time, so only a write held up does it.
  */
 const TURNS: WriteSyntax["turns"] = {
+  givesUp: GIVES_UP,
   first: (rows, write) =>
-    write({ ...rows, read: sql`${Selected(rows)} WHERE ${GIVES_UP}` }),
+    write({
+      ...rows,
+      read: sql`${Selected(rows)} WHERE (${GIVES_UP}) IS NOT NULL`,
+    }),
   again: (rows, write) => {
     const keys = Keys(rows.on, "written");
     return write({

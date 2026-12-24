@@ -1,9 +1,22 @@
-import type { QueryStage } from "@antelopejs/interface-database/common";
+import {
+  IsQueryStage,
+  type QueryStage,
+} from "@antelopejs/interface-database/common";
 import type { AtomicMutationOutcome } from "@antelopejs/interface-database";
 import { ValidateAtomicMutationTable } from "@antelopejs/interface-database/atomic";
+import {
+  BatchNotAppliedError,
+  BatchQueries,
+} from "@antelopejs/interface-database/batch";
 
 import { HasInstanceDatabases, IsExternal } from "../../config";
-import { GetDialect, Read, type Row, Write } from "../../connection";
+import {
+  GetDialect,
+  type HeldConnection,
+  Read,
+  type Row,
+  Write,
+} from "../../connection";
 import type { Sql } from "../../statement";
 import { ListInstanceIds } from "../../instance-databases";
 import { InInstance, StreamIn } from "./instance-route";
@@ -46,6 +59,7 @@ import {
 } from "./selection";
 import { IsString } from "./guards";
 import {
+  ExternalBatchRefusal,
   ExternalFeedRefusal,
   ExternalInstanceRefusal,
   ExternalWriteRefusal,
@@ -170,16 +184,30 @@ function LockedIds(rows: Row[]): Set<string> {
 /** Runs statements that apply all or none: one on its own, several in one transaction. */
 async function WriteTogether(statements: readonly Sql[]): Promise<void> {
   if (statements.length > 1) {
-    await Atomically(async (connection) => {
-      for (const statement of statements) {
-        await connection.write(statement);
-      }
-    });
+    await Atomically((connection) => WriteEach(connection, statements));
     return;
   }
   for (const statement of statements) {
     await Write(statement);
   }
+}
+
+async function WriteEach(
+  connection: HeldConnection,
+  statements: readonly Sql[],
+): Promise<void> {
+  for (const statement of statements) {
+    await connection.write(statement);
+  }
+}
+
+/** Updates the keys of an upsert that exist and inserts the others, in the transaction `connection` holds. */
+async function SelectThenWrite(
+  connection: HeldConnection,
+  { lock, write }: WriteStatement & { kind: "upsert" },
+): Promise<void> {
+  const existing = LockedIds(await connection.read(lock));
+  await WriteEach(connection, write(existing));
 }
 
 /** Runs a compiled write and answers what its stage promised. */
@@ -208,16 +236,26 @@ async function Execute(
     }
     case "upsert":
       await InTransaction(
-        async (connection) => {
-          const existing = LockedIds(await connection.read(statement.lock));
-          for (const one of statement.write(existing)) {
-            await connection.write(one);
-          }
-        },
+        (connection) => SelectThenWrite(connection, statement),
         (err) => IsPrimaryKeyDuplicate(err, target.origin, dialect),
       );
       return statement.ids;
   }
+}
+
+/** Compiles a write, once every unique index it must satisfy is built. */
+async function ReadyWrite(
+  target: WriteTarget,
+  stage: QueryStage,
+  context: DecodingContext,
+): Promise<WriteStatement> {
+  const statement = CompileWrite(target, stage, context);
+  RefuseUnbuiltUnique(
+    await WaitForUniqueIndexes(target.origin.schemaId),
+    target.origin,
+    statement.sets,
+  );
+  return statement;
 }
 
 /**
@@ -233,12 +271,7 @@ async function RunWrite(
   if (target.origin.model.external) {
     return RunExternalWrite(target, stage, context);
   }
-  const statement = CompileWrite(target, stage, context);
-  RefuseUnbuiltUnique(
-    await WaitForUniqueIndexes(target.origin.schemaId),
-    target.origin,
-    statement.sets,
-  );
+  const statement = await ReadyWrite(target, stage, context);
   try {
     const answer = await Execute(statement, target);
     NudgeChanges();
@@ -297,9 +330,150 @@ export async function RunQuery(
   if (lifecycle) {
     return lifecycle;
   }
+  const [schema] = stages;
+  const batch = BatchQueries(stages);
   return InInstance(stages, (resolveOrigin) =>
-    RunCompiled(stages, resolveOrigin),
+    batch && IsQueryStage(schema, SCHEMA_STAGE)
+      ? RunBatch(schema.options.id, batch, resolveOrigin)
+      : RunCompiled(stages, resolveOrigin),
   );
+}
+
+/** One query of a batch, compiled, which runs in the transaction of the batch. */
+interface BatchStep {
+  run(connection: HeldConnection, attempt: number): Promise<RowValue>;
+  /** Whether a failure is a lost race for a key, which the batch settles as it runs again. */
+  isLostRace(err: Error): boolean;
+  /** The error the query answers for a failure the server reported. */
+  failure(err: Error): Error;
+}
+
+function ReadStep({ relation, context }: CompiledQuery): BatchStep {
+  const statement = RenderStatement(relation, context);
+  return {
+    run: async (connection) =>
+      DecodeResult(relation, await connection.read(statement)),
+    isLostRace: () => false,
+    failure: (err) => err,
+  };
+}
+
+async function ExecuteIn(
+  connection: HeldConnection,
+  statement: WriteStatement,
+  attempt: number,
+): Promise<WriteAnswer> {
+  switch (statement.kind) {
+    case "count":
+      return connection.write(
+        attempt > 1 && statement.again
+          ? statement.again()
+          : statement.statement,
+      );
+    case "atomic":
+      return (await connection.write(statement.statement)) === 0
+        ? "not-applied"
+        : "applied";
+    case "insert":
+      await WriteEach(connection, statement.statements);
+      return statement.ids;
+    case "upsert":
+      await SelectThenWrite(connection, statement);
+      return statement.ids;
+  }
+}
+
+async function WriteStep(
+  { root, relation, context }: CompiledQuery,
+  stage: QueryStage,
+  position: number,
+): Promise<BatchStep> {
+  const { dialect } = context;
+  const target = WriteTargetOf(root, relation);
+  const statement = await ReadyWrite(target, stage, context);
+  return {
+    run: async (connection, attempt) => {
+      const answer = await ExecuteIn(connection, statement, attempt);
+      if (answer === "not-applied") {
+        throw new BatchNotAppliedError(position);
+      }
+      return answer;
+    },
+    isLostRace: (err) =>
+      statement.kind === "upsert" &&
+      IsPrimaryKeyDuplicate(err, target.origin, dialect),
+    failure: (err) => DuplicateKeyFailure(err, target.origin, dialect),
+  };
+}
+
+async function ReadyStep(
+  stages: QueryStage[],
+  position: number,
+  resolveOrigin?: OriginResolver,
+): Promise<BatchStep> {
+  const compiled = await ReadyQuery(stages, QueryContext(resolveOrigin));
+  if (compiled.root.external) {
+    throw ExternalBatchRefusal(compiled.root.external);
+  }
+  const { write } = compiled.split;
+  return write ? WriteStep(compiled, write, position) : ReadStep(compiled);
+}
+
+/**
+ * Shortens the wait of two batches that lock the same rows in opposite orders. A first attempt gives up
+ * early, on an engine whose `turns` say how. The later attempts of a schema's batches go one after the
+ * other, on an engine that has a lock for the length of a transaction.
+ */
+async function TakeTurn(
+  connection: HeldConnection,
+  schemaId: string,
+  attempt: number,
+): Promise<void> {
+  const { ddl, session, sql } = GetDialect();
+  const givesUp = sql.writes.turns?.givesUp;
+  if (attempt === 1) {
+    if (givesUp) {
+      await connection.read(givesUp);
+    }
+  } else if (ddl.transactional) {
+    const name = session.lockName("batch", schemaId);
+    await connection.read(ddl.transactional.lock(name));
+  }
+}
+
+/**
+ * Runs the queries of a batch in order in one transaction, so all of them apply or none. They are
+ * compiled, and every index they need is built, before the transaction begins: it would otherwise
+ * hold its locks through that wait. A deadlock or a lock wait runs the whole batch again.
+ */
+async function RunBatch(
+  schemaId: string,
+  queries: QueryStage[][],
+  resolveOrigin?: OriginResolver,
+): Promise<RowValue[]> {
+  const steps = await Promise.all(
+    queries.map((stages, at) => ReadyStep(stages, at + 1, resolveOrigin)),
+  );
+  let running: BatchStep | undefined;
+  try {
+    const answers = await InTransaction(
+      async (connection, attempt) => {
+        await TakeTurn(connection, schemaId, attempt);
+        const answered: RowValue[] = [];
+        for (const step of steps) {
+          running = step;
+          answered.push(await step.run(connection, attempt));
+        }
+        running = undefined;
+        return answered;
+      },
+      (err) => running?.isLostRace(err) ?? false,
+    );
+    NudgeChanges();
+    return answers;
+  } catch (err) {
+    throw err instanceof Error && running ? running.failure(err) : err;
+  }
 }
 
 /** Compiles and runs a query on the database its statements reach here. */

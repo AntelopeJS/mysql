@@ -3,6 +3,7 @@ packages:
 allowBuilds:
   lefthook: false
 overrides:
+  "@antelopejs/interface-database": "https://pkg.pr.new/@antelopejs/interface-database@2f9abbb"
   "@antelopejs/postgres>@antelopejs/interface-database-catalog": ">=0.1.0 <0.2.0"
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
