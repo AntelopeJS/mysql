@@ -36,7 +36,7 @@ import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
 import { CloseOneFeed, ReadFeedEvents } from "./feeds";
 import { NudgeChanges } from "./change-loop";
 import { OUTPUT_COLUMN, type Relation, RequireOrigin } from "./relation";
-import { Render } from "./render";
+import { RenderStatement } from "./render";
 import {
   BuildRoot,
   CollectSchemaIds,
@@ -309,7 +309,9 @@ async function RunCompiled(
 ): Promise<RowValue> {
   const compiled = await ReadyQuery(stages, QueryContext(resolveOrigin));
   if (!compiled.split.write) {
-    const rows = await Read(Render(compiled.relation));
+    const rows = await Read(
+      RenderStatement(compiled.relation, compiled.context),
+    );
     return DecodeResult(compiled.relation, rows);
   }
   const external = compiled.root.external;
@@ -343,7 +345,7 @@ async function CompileCursor(
   }
   const relation = compiled.relation;
   return {
-    statement: Render(relation),
+    statement: RenderStatement(relation, compiled.context),
     decode: (rows) => DecodeRows(relation, rows),
   };
 }

@@ -321,6 +321,15 @@ export function Render(relation: Relation): Sql {
   return RenderClauses(relation, CLAUSES);
 }
 
+/** The statement that reads a relation, with what its compilation asked the whole of it to end with. */
+export function RenderStatement(
+  relation: Relation,
+  { ending }: DecodingContext,
+): Sql {
+  const read = Render(relation);
+  return ending ? sql`${read} ${ending}` : read;
+}
+
 /** The relation's rows, each answered as `columns` rather than as the relation's own output. */
 export function RenderColumns(
   relation: Relation,

@@ -4,7 +4,7 @@ description: Reference for running on Microsoft SQL Server, from the URL and the
 mode: reference
 ---
 
-This page lists what the module does on Microsoft SQL Server that it does differently on the other engines. It runs on SQL Server 2017, 2019, 2022 and 2025, the versions that Microsoft supports and ships as a container image. The module connects through [`tedious`](https://tediousjs.github.io/tedious/), and loads it for a SQL Server URL only.
+This page lists what the module does differently on Microsoft SQL Server. It runs on the versions 2017, 2019, 2022 and 2025. The module connects through [`tedious`](https://tediousjs.github.io/tedious/), and loads it for a SQL Server URL only.
 
 The database needs compatibility level 130 or higher, because SQL Server reads JSON from that level on. `construct` refuses a lower one, and names the statement that raises it.
 
@@ -84,6 +84,7 @@ SQL Server keys an index on columns, and on no text of any length. So each part 
 
 - **Declare an index on a nested field that a query filters, sorts, groups or joins by.** JSON is text here, so without an index the server parses the document of every row. Over a large table, that can take more than twice as long as on PostgreSQL. A page of 20 rows out of 100,000, sorted by a nested field, takes 2 ms through an index and 200 to 390 ms without one.
 - **No index serves a sort after a `map`**, which reads every row. Sort first where you can.
+- **A page that one index sorts and another filters is planned on every run**, which takes 3 to 7 ms.
 - An index entry spans at most 1,700 bytes, which is 850 characters. An index over a longer text keys on its first characters, and the query compares the whole text. A `unique` index refuses a value that is too long for it.
 - **A string of more than 4,000 characters under an indexed JSON path fails the write.** SQL Server cannot read a longer one in a computed column, and answers `String value in the specified JSON path would be truncated`. A declared `string` field has no such limit.
 - A `unique` index ends in one more computed column, `__k_<index>_apart_<digest>`. It keeps rows that lack a field of the key apart, because SQL Server takes two NULLs for equal.
