@@ -281,6 +281,28 @@ function ServingColumn(relation: Relation): string | undefined {
     : undefined;
 }
 
+/** Whether one index serves the sort of a page and another its filter, so that how many rows the filter keeps tells which to read. */
+function PicksAnIndex(
+  relation: Relation,
+  serving: IndexPlan | undefined,
+): boolean {
+  if (serving) {
+    return IsFoundOtherwise(relation, serving);
+  }
+  const { lookupColumns = [] } = relation.origin?.model.external ?? {};
+  const sorted = ServingColumn(relation);
+  return (
+    sorted !== undefined &&
+    lookupColumns.some(
+      (column) =>
+        column !== sorted &&
+        relation.where.some((condition) =>
+          ReadsColumn(condition, relation.alias, column),
+        ),
+    )
+  );
+}
+
 function ReadByKeys(
   relation: Relation,
   rowKey: readonly Sql[],
@@ -535,10 +557,12 @@ export function SortedPage(
     return relation;
   }
   const index = ServingIndex(relation);
-  const readThrough =
-    sortedPage.kind === "apart" && index
-      ? sortedPage.through?.(index.name)
-      : undefined;
+  const { through, plannedAlone } =
+    sortedPage.kind === "apart" ? sortedPage : {};
+  if (plannedAlone && PicksAnIndex(relation, index)) {
+    context.ending = plannedAlone;
+  }
+  const readThrough = index && through?.(index.name);
   if (readThrough && index && !IsFoundOtherwise(relation, index)) {
     return { ...relation, readThrough };
   }

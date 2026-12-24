@@ -104,7 +104,8 @@ interface FenceSyntax {
  *   table's alias to read it through an index which holds the row key last, though the optimizer does
  *   not count on it. The server refuses the statement where the index is missing. `choosesKeys` is set
  *   where the engine's sort carries every column the statement selects, so that a page is chosen by
- *   its row keys and its rows are read once chosen.
+ *   its row keys and its rows are read once chosen. `plannedAlone` ends a statement the server is to
+ *   plan for its own values, where it would else run it by the plan it made for the first ones.
  * - `value`: the index does not hold the row key.
  */
 export type SortedPageSyntax =
@@ -112,6 +113,7 @@ export type SortedPageSyntax =
       readonly kind: "apart";
       readonly through?: (index: string) => Sql;
       readonly choosesKeys?: true;
+      readonly plannedAlone?: Sql;
     }
   | { readonly kind: "value" };
 

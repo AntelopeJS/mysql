@@ -133,6 +133,8 @@ export class DecodingContext {
   private readonly mergedInside = new Set<string>();
   private aliasCounter = 0;
   private undefinedAs?: Compiled;
+  /** What the whole statement ends with, which no query nested in it may. */
+  public ending?: Sql;
 
   /**
    * @param compilers The nested compilations this statement's layers reach back for.

@@ -104,7 +104,11 @@ export const ROWS: RowSyntax = {
   concatenated: (left, right) =>
     sql`(SELECT * FROM (${left}) AS l UNION ALL SELECT * FROM (${right}) AS r)`,
   limit: Limit,
-  sortedPage: { kind: "apart", choosesKeys: true },
+  sortedPage: {
+    kind: "apart",
+    choosesKeys: true,
+    plannedAlone: sql`OPTION (RECOMPILE)`,
+  },
   tieKey: (id) => id,
   sortsOnce: true,
   anyOrder: sql`(SELECT NULL)`,

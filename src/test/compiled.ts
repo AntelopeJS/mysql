@@ -18,7 +18,7 @@ import {
 } from "../implementations/database/writes";
 import { WriteTargetOf } from "../implementations/database/writes-shared";
 import { Assert } from "../implementations/database/guards";
-import { Render } from "../implementations/database/render";
+import { RenderStatement } from "../implementations/database/render";
 
 function Context(): DecodingContext {
   return new DecodingContext(
@@ -34,7 +34,7 @@ function Context(): DecodingContext {
 /** A statement compiled as `RunQuery` compiles a read, against the live registry. */
 export function Compiled(query: StagedObject): Sql {
   const context = Context();
-  return Render(CompileRelation(query.build(), context));
+  return RenderStatement(CompileRelation(query.build(), context), context);
 }
 
 /** The statement a write compiles to, as `RunQuery` compiles it, against the live registry. */

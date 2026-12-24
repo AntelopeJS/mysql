@@ -32,9 +32,12 @@ const PARTS: Record<TimePart, (moment: Sql) => Sql> = {
     sql`(DATEDIFF(millisecond, CAST(CAST(${moment} AS date) AS datetime2(3)), ${moment}) / 1000e0)`,
 };
 
-/** An instant as `Date.prototype.toISOString` spells it. */
+/**
+ * An instant as `Date.prototype.toISOString` spells it. The style that puts the `T` in leaves out the
+ * milliseconds of a whole second.
+ */
 export function IsoText(value: Sql): Sql {
-  return sql`(CONVERT(nvarchar(23), ${value}, 126) + N'Z')`;
+  return sql`(STUFF(CONVERT(nvarchar(23), ${value}, 121), 11, 1, N'T') + N'Z')`;
 }
 
 /**
