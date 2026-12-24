@@ -256,6 +256,7 @@ describe("a page sorted on what a nested query answers from a merged field", () 
   }
 });
 
+/** Run over the list's own rows: PostgreSQL plans its pages otherwise once a second seeding leaves dead rows. */
 function TestSortedDefaults(): void {
   it("sorts by the default a second merge lays over a merged field", async () => {
     const lastNamed = ROWS / 2 - 1;
@@ -264,22 +265,8 @@ function TestSortedDefaults(): void {
       LABELS.slice(lastNamed, lastNamed + PAGE),
     );
   });
-}
 
-describe("a page sorted on the default of what a nested query answers", function () {
-  this.timeout(120_000);
-
-  before(async () => {
-    await schema.createInstance(INSTANCE).run();
-    await Tickets().insert(TICKETS).run();
-    await Analyze(SCHEMA_ID, "tickets");
-  });
-
-  after(async () => {
-    await schema.destroyInstance(INSTANCE).run();
-  });
-
-  it("runs the query once a row on MariaDB", async function () {
+  it("runs a nested query once a row on MariaDB, sorted on its default", async function () {
     if (GetDialect().id !== "mariadb") {
       this.skip();
     }
@@ -291,7 +278,7 @@ describe("a page sorted on the default of what a nested query answers", function
     );
   });
 
-  it("sorts by what the query answers", async () => {
+  it("sorts by the default laid over what a nested query answers", async () => {
     const peers = TICKETS.map(
       ({ rank }) => TICKETS.filter((other) => other.rank === rank).length,
     ).sort((a, b) => b - a);
@@ -306,7 +293,7 @@ describe("a page sorted on the default of what a nested query answers", function
       peers.slice(lastOfMost, lastOfMost + PAGE),
     );
   });
-});
+}
 
 describe("a sorted list read page by page, where rows share the sorted value", function () {
   this.timeout(120_000);
