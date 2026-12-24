@@ -29,40 +29,34 @@ CREATE INDEX CONCURRENTLY "items_name" ON "shop"."items" ("_instance", "name");
 
 - **One PostgreSQL schema per AntelopeJS schema id.** Its name is `<schemaPrefix><schemaId>`, and the table keeps the name of the interface table. Set `schemaPrefix` when several applications share one database.
 - **PostgreSQL limits a name to 63 bytes.** The module cuts a longer schema, table, column or index name to 55 bytes, then adds `_` and 7 hex digits of the SHA-256 of the whole name. Registration refuses two objects that reach one name. Names compare with case, so `Price` and `price` are two columns.
-- **`_id` and `_instance` are `text`.** The module sets no limit on the length of either.
 - **The module keeps its own tables in a schema named `__antelope`.** `instances` is the instance registry. `changes` and `changes_reaped` belong to [change feeds](./postgresql-change-feeds.md).
+- **The module sets no limit on the length of `_id` or `_instance`**, which are `text`.
 - **A table that has an `_id` column counts as the module's.** Registration refuses any other table, and any view, at a name it derives.
 
 Arrays are `jsonb`, not native `text[]`. The `jsonb` operator `->` counts from 0, as the interface's array indexing does. `jsonb_array_elements` handles nested and mixed arrays the same way, and one GIN index serves containment over any of them.
-
-**A number keeps the double you wrote**, except a negative zero in `jsonb`, which has no sign for it. `-0` reads back as `0`.
 
 ## Indexes
 
 A declared index becomes a real index that keys on the columns themselves, or on the expression that a read of the field compiles to. There are no generated columns. The key of one row, `_id` included, must fit in a btree index entry, about 2,700 bytes after compression, and PostgreSQL refuses a write past that.
 
-- **Secondary btree indexes lead with `_instance`**, because every read that is not `CROSS_INSTANCE` carries `WHERE _instance = $1`. An index on `("_instance", "price")` serves `_instance = '' AND price > 1000` as one range scan. Its name is `<table>_<index>`.
+- **A secondary btree index is named `<table>_<index>`**, and leads with `_instance`.
 - **`crossInstance: true` adds an unprefixed twin**, `<table>_<index>__g`, over the same keys without `_instance`.
 - **`unique: true` makes the `_instance`-led index a `UNIQUE` one.** Rows that lack a field of the key hold NULL there and never conflict. A JSON null under an undeclared field is a value, so the index refuses a second one in the same instance.
 - **`multi: true` maps to GIN** over one declared field that `jsonb` holds: a list, a nested record, an `object` or an `any`. A GIN index keys on the column alone, with no leading `_instance`. It already serves both kinds of read, so `crossInstance` changes nothing for it. `multi` over any other field is a btree index. Registration refuses `unique` with `multi` over a `jsonb` field, because GIN cannot be unique.
-- **A dotted name is a nested path**, as on every engine. The index keys on the same expression the read compiles to, so it serves that read. A `date` member below a declared field is the exception. PostgreSQL cannot index its typed read, so the index keys on the stored JSON member. It still enforces `unique`, and it serves no read.
+- **An index on a `date` member below a declared field serves no read.** PostgreSQL cannot index the typed read of one, so the index keys on the stored JSON member. It still enforces `unique`.
 - **An index keys on at most 32 columns**, `_instance` included. Registration logs a warning for an index that needs more, and builds the rest.
 
-These operations reach an index: `filter` and `orderBy` on a declared field, `get`, `getAll`, `between`, a `joinInner` condition, and a `lookup` through its other key. A `lookup` also reaches the index when the looked-up query only plucked its columns, because the module tests the key below that projection. After a projection that computed its members, a `map`, a `slice` or a `distinct`, each row on the left scans the other table once.
-
-A `lookup` whose local key is a list looks each element up in an index when the other key is `_id` or a declared scalar field. Against an undeclared other key, and under `CROSS_INSTANCE`, it tests every row it reads against each list.
-
-An undeclared key has no declared type to compare by. Without a declared index over it, a read of it scans the instance's rows.
+[What reaches an index](../indexes.md#what-reaches-an-index) lists the operations. A `lookup` also reaches one when the looked-up query only plucked its columns, because the module tests the key below that projection. After a projection that computed its members, a `map`, a `slice` or a `distinct`, each row on the left scans the other table once.
 
 ## Schema convergence
 
 The [table of changes](../storage.md#schema-convergence) holds on PostgreSQL, apart from its key column and trigger rows. PostgreSQL applies a changed index by building the new one beside the old one.
 
-**Schemas, tables, columns and backfills converge in one transaction.** A schema is ready for queries as soon as that transaction commits, and a stop part way leaves nothing behind. When you add a field to a schema that already has rows, the existing values move from `_extra` into the new column in the same transaction. A value that the column cannot hold, such as the wrong JSON type for the declared one, stays in `_extra`, where a read of the whole row still answers it. The statement timeout does not apply to convergence.
+**Schemas, tables, columns and backfills converge in one transaction.** A schema is ready for queries as soon as that transaction commits, and a stop part way leaves nothing behind. When you add a field to a schema that already has rows, the existing values move from `_extra` into the new column in the same transaction. A value that the column cannot hold, such as the wrong JSON type for the declared one, stays in `_extra`. The statement timeout does not apply to convergence.
 
-**A transaction-scoped advisory lock per schema serializes that phase between processes.** The process that goes second waits for the first to commit, reads the catalog again, and finds nothing left to do. When another process is building an index on a table that the transaction has to alter, the transaction ends, gives its connection back, and starts again after a pause of 10 ms, doubled up to 500 ms. The transaction waits for a lock on a table as long as another session holds it. When a deadlock or a `lock_timeout` that you set ends it, it starts again, up to 6 attempts in all.
+**A transaction-scoped advisory lock per schema serializes that phase between processes.** When another process is building an index on a table that the transaction has to alter, the transaction ends, gives its connection back, and starts again after a pause of 10 ms, doubled up to 500 ms. The transaction waits for a lock on a table as long as another session holds it. When a deadlock or a `lock_timeout` that you set ends it, it starts again, up to 6 attempts in all.
 
-**The module builds every secondary index with `CREATE INDEX CONCURRENTLY`**, a GIN one included, so a table keeps taking reads and writes while an index is added to it. The index phase runs after the transaction, in the background, under a session-level advisory lock per schema. A process that finds this lock held asks for it again every second, on a connection that it gives back at once. It then reads the catalog and builds what the first process left out. It drops nothing in that case, because the first process may run a newer definition.
+**The module builds every secondary index with `CREATE INDEX CONCURRENTLY`**, a GIN one included, so a table keeps taking reads and writes while an index is added to it. The index phase runs after the transaction, in the background, under a session-level advisory lock per schema. A process that finds this lock held asks for it again every second, on a connection that it gives back at once. It then reads the catalog and builds what the first process left out. It then keeps an index that its own schema does not declare, because the first process may run a newer definition.
 
 - An index whose definition changed, `unique` added or removed included, keeps serving while the module builds its replacement under `<name>__next`. Only once the replacement is complete does the module drop the old index and rename the replacement.
 - An index that a stopped build left `INVALID` (`pg_index.indisvalid = false`) serves no read. The next index phase drops it and builds it again.
@@ -109,7 +103,7 @@ An `update`, a `replace` or a `delete` of several rows locks each row as it chan
 
 The server logs `canceling statement due to lock timeout` for each write that gave up. The line names a statement that ran again, not a lost write. A write of one row by `get(id)` waits for the row without the 250 ms limit.
 
-A batch `insert` with a conflict mode writes its documents in the order of their `_id`, so two batches of the same keys queue too. It still answers the ids in the order you gave them. A deadlock with a transaction from outside the module still runs the write again, up to [twelve attempts](../behaviour.md#writing).
+A batch `insert` with a conflict mode writes its documents in the order of their `_id`, so two batches of the same keys queue too. Under `conflict: "update"`, documents that name different fields go in separate groups, each in that order. It still answers the ids in the order you gave them. A deadlock with a transaction from outside the module still runs the write again, up to [twelve attempts](../behaviour.md#writing).
 
 A `delete` under `CROSS_INSTANCE` also sets `hash_mem_multiplier` to 8 for itself, or keeps yours where it is higher. The keys of a large delete can then take 8 times `work_mem` in memory, which is 32 MB with the default settings.
 
@@ -126,7 +120,7 @@ A write reads its selection once, when its statement starts. When it then waits 
 
 ## External mode
 
-This page lists what [external mode](../external-mode.md) does on PostgreSQL that it does not do on MySQL and MariaDB. Everything on that page that it does not name as specific to MySQL and MariaDB holds on PostgreSQL too.
+This section lists what [external mode](../external-mode.md) does on PostgreSQL alone. What that page does not name as specific to MySQL and MariaDB holds here too.
 
 ```typescript fragment
 {
@@ -139,7 +133,7 @@ This page lists what [external mode](../external-mode.md) does on PostgreSQL tha
 
 The schema id is the PostgreSQL schema, and the table id is a table, a partitioned table, a view, a materialized view or a foreign table. The module quotes names with double quotes, as in `"sales"."accounts"`. Registration reads `pg_catalog` and runs no statement on the relation.
 
-A column whose type is a domain reads as the type under the domain.
+A column whose type is a domain reads as the type under the domain. A domain over another domain is not read.
 
 ### Values
 

@@ -29,7 +29,7 @@ The database needs compatibility level 130 or higher, because SQL Server reads J
 
 The container images of SQL Server sign their own certificate. A connection to one needs `trustServerCertificate=true`.
 
-`pool` takes `connectionLimit`, 10 by default, and the options of `tedious` that say how a server is reached: `appName`, `authentication`, `cancelTimeout`, `connectTimeout`, `connectionRetryInterval`, `connector`, `cryptoCredentialsDetails`, `encrypt`, `instanceName`, `localAddress`, `maxRetriesOnTransientErrors`, `multiSubnetFailover`, `packetSize` (16,383 bytes by default), `readOnlyIntent`, `serverName`, `trustServerCertificate` and `workstationId`. To sign in with Microsoft Entra, set `pool.authentication`. The URL wins over the same setting in `pool`.
+`pool` takes `connectionLimit`, 10 by default, and the options of `tedious` that say how a server is reached: `appName`, `authentication`, `cancelTimeout`, `connectTimeout`, `connectionRetryInterval`, `connector`, `cryptoCredentialsDetails`, `encrypt`, `instanceName`, `localAddress`, `maxRetriesOnTransientErrors`, `multiSubnetFailover`, `packetSize` (16,383 bytes by default), `readOnlyIntent`, `serverName`, `trustServerCertificate` and `workstationId`. To sign in with Microsoft Entra, set `pool.authentication`. It replaces the user and the password of the URL. Any other setting of the URL wins over the same one in `pool`.
 
 `construct` refuses these settings:
 
@@ -47,7 +47,7 @@ The container images of SQL Server sign their own certificate. A connection to o
 
 An owned instance creates its tables in the default schema of its user. The roles `db_ddladmin`, `db_datareader` and `db_datawriter` hold every right it needs there.
 
-**Let the database keep versions of its rows.** Without them, a read waits for each write that is open on the rows it reads. An owned instance turns `ALLOW_SNAPSHOT_ISOLATION` on when it starts, which needs `ALTER` on the database. When the account lacks that right, the module logs a warning and starts. Have the owner of the database run this statement once:
+**Let the database keep versions of its rows.** Without them, a read waits for each write that is open on the rows it reads. Unless `READ_COMMITTED_SNAPSHOT` is on, an owned instance turns `ALLOW_SNAPSHOT_ISOLATION` on when it starts, which needs `ALTER` on the database. When the account lacks that right, the module logs a warning and starts. Have the owner of the database run this statement once:
 
 ```sql
 ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON;
@@ -89,7 +89,7 @@ SQL Server keys an index on columns, and on no text of any length. So each part 
 - **A string of more than 4,000 characters under an indexed JSON path fails the write.** SQL Server cannot read a longer one in a computed column, and answers `String value in the specified JSON path would be truncated`. A declared `string` field has no such limit.
 - A `unique` index ends in one more computed column, `__k_<index>_apart_<digest>`. It keeps rows that lack a field of the key apart, because SQL Server takes two NULLs for equal.
 - **Texts that differ only in the spaces at their end are one key**, in a `unique` index and in `_id`. A query tells such texts apart.
-- **There is no `multi` index.** Registration logs a warning and leaves it out. An `includes` or a `getAll` on a list then reads every row of the instance.
+- **There is no `multi` index over a list or an object.** Registration logs a warning and leaves it out. An `includes` or a `getAll` on a list then reads every row of the instance.
 - **A statement of another program can fail with error 1205 while the module builds an index**, when the server plans the statement as the build ends. Run it again, as the module does with its own.
 - The Enterprise and Developer editions build an index while others write to its table. On the Standard and Express editions, writes to that table wait for the build.
 
@@ -101,21 +101,21 @@ Under `destructive`, the module adds a column of the new type, copies the values
 
 ## What queries answer
 
-| Behaviour                                                | On SQL Server                                                                                                                                                                                            |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A declared field with no value                           | The key is absent, as on MySQL and MariaDB                                                                                                                                                               |
-| NULL in an ascending sort                                | First                                                                                                                                                                                                    |
-| Rows that no `orderBy` sorts                             | In no fixed order. The first page may hold any of them                                                                                                                                                   |
-| Text comparison                                          | By UTF-16 unit, as JavaScript compares strings, and case-sensitive                                                                                                                                       |
-| Values of mixed kinds in one sort                        | Absent, null, numbers, strings, `false`, `true`, arrays, objects                                                                                                                                         |
-| `-0` inside a list or an object, or in an undeclared key | Reads back as `0`                                                                                                                                                                                        |
-| A number closer to 0 than 2.2e-308                       | Reads back as it was written inside a list or an object, and counts as `0` in a comparison or a sum                                                                                                      |
-| A text with an offset past 14 hours, such as `+15:00`    | Is no date                                                                                                                                                                                               |
-| A key that another program stored twice in one object    | A read of the key answers the first member, also after a `merge`, which keeps both. A filter on the key reads the first member that the object spells without an escape. The whole object keeps the last |
-| `match`                                                  | [As the next section says](#regular-expressions). A declared number, boolean or date matches its text                                                                                                    |
-| A date part in a named time zone                         | Read from the time zone data of Node.js, since SQL Server knows Windows names only. An unknown zone fails the query. A date before 1900 or after 2100 takes the offset of the nearest known date         |
-| `includes` on a value that is not a list                 | Finds nothing                                                                                                                                                                                            |
-| `without` over an array                                  | `null`                                                                                                                                                                                                   |
+| Behaviour                                                | On SQL Server                                                                                                                                                                                                      |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A declared field with no value                           | The key is absent, as on MySQL and MariaDB                                                                                                                                                                         |
+| NULL in an ascending sort                                | First                                                                                                                                                                                                              |
+| Rows that no `orderBy` sorts                             | In no fixed order. The first page may hold any of them                                                                                                                                                             |
+| Text comparison                                          | By UTF-16 unit, as JavaScript compares strings, and case-sensitive                                                                                                                                                 |
+| Values of mixed kinds in one sort                        | Absent, null, numbers, strings, `false`, `true`, arrays, objects                                                                                                                                                   |
+| `-0` inside a list or an object, or in an undeclared key | Reads back as `0`                                                                                                                                                                                                  |
+| A number closer to 0 than 2.2e-308                       | Reads back as it was written inside a list or an object, and counts as `0` in a comparison or a sum                                                                                                                |
+| A text with an offset past 14 hours, such as `+15:00`    | Is no date                                                                                                                                                                                                         |
+| A key that another program stored twice in one object    | A read of the key answers the first member, also after a `merge`, which keeps both. A filter that no index serves reads the first member that the object spells without an escape. The whole object keeps the last |
+| `match`                                                  | [As the next section says](#regular-expressions). A declared number, boolean or date matches its text                                                                                                              |
+| A date part in a named time zone                         | Read from the time zone data of Node.js, since SQL Server knows Windows names only. An unknown zone fails the query. A date before 1900 or after 2100 takes the offset of the nearest known date                   |
+| `includes` on a value that is not a list                 | Finds nothing                                                                                                                                                                                                      |
+| `without` over an array                                  | `null`                                                                                                                                                                                                             |
 
 ### Regular expressions
 
@@ -125,9 +125,9 @@ On an older server or a lower level, the module writes a literal pattern as `LIK
 
 ## Writes
 
-A write runs at READ COMMITTED and locks each row before it computes from it. An `insert` with a conflict mode is one `MERGE` that also locks the keys that do not exist yet, so two writers of one new key leave one row. A write that waits 250 ms for the rows of another, or that SQL Server ends to break a deadlock, runs again. Such writes of one table go one after the other, whichever process sent them.
+A write runs at READ COMMITTED and locks each row before it computes from it. An `insert` with a conflict mode is one `MERGE`, or one for each set of fields that the documents name under `conflict: "update"`. It also locks the keys that do not exist yet, so two writers of one new key leave one row. A write that waits 250 ms for the rows of another, or that SQL Server ends to break a deadlock, runs again. Such writes of one table go one after the other, whichever process sent them.
 
-An `insert` of many documents binds them as one argument, and so does a `getAll` of many keys, so neither has a limit on their number. Any other statement binds at most 2,100 values.
+An `insert` of many documents binds them as one argument, and so does a `getAll` of many keys on a table the module owns, so neither has a limit on their number. A `getAll` on a list field, or in external mode, binds each key. Any other statement binds at most 2,100 values.
 
 ## Change feeds
 
@@ -164,14 +164,14 @@ The schema id is the SQL Server schema, such as `dbo`, and the table id is a tab
 
 Registration accepts these pairings with a warning:
 
-| Declared        | Column                                      | Warning                                                                                  |
-| --------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `number`        | `bigint`                                    | a bigint beyond 2^53 loses precision as a number; declare it string to read it exactly   |
-| `number`        | `decimal`, `numeric`, `money`, `smallmoney` | a decimal loses precision as a number; declare it string to read it exactly              |
-| `number`        | `real`                                      | a real widened to a number is not the decimal it was written as                          |
-| `date`          | `datetime`, `smalldatetime`, `datetime2`    | SQL Server keeps no time zone with it, and it is read as UTC                             |
-| `date`          | `datetime2`, `datetimeoffset` past 3 digits | a fraction finer than a millisecond is cut                                               |
-| `object`, `any` | JSON                                        | a list or an object compares by its text, so by the order of its keys and its spaces too |
+| Declared                | Column                                      | Warning                                                                                  |
+| ----------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `number`                | `bigint`                                    | a bigint beyond 2^53 loses precision as a number; declare it string to read it exactly   |
+| `number`                | `decimal`, `numeric`, `money`, `smallmoney` | a decimal loses precision as a number; declare it string to read it exactly              |
+| `number`                | `real`                                      | a real widened to a number is not the decimal it was written as                          |
+| `date`                  | `datetime`, `smalldatetime`, `datetime2`    | SQL Server keeps no time zone with it, and it is read as UTC                             |
+| `date`                  | `datetime2`, `datetimeoffset` past 3 digits | microseconds are truncated to milliseconds                                               |
+| `object`, `any`, a list | JSON                                        | a list or an object compares by its text, so by the order of its keys and its spaces too |
 
 - A comparison with a text column uses the collation of the column, so its index serves the comparison. In a collation that ignores case, `eq("vase")` matches `Vase`.
 - A `text`, an `ntext` or an `xml` column has no order and no index. It is never part of a key.
@@ -220,5 +220,5 @@ A sorted page ends its sort with the primary key. An index holds that key only w
 - **A read waits for open writes** in a database that keeps no versions of its rows. See [What the account needs](#what-the-account-needs).
 - **`match` takes fewer patterns before SQL Server 2025**, as [Regular expressions](#regular-expressions) lists.
 - A string under an indexed JSON path holds at most 4,000 characters.
-- There is no `multi` index, as [Indexes](#indexes) explains.
+- There is no `multi` index over a list or an object, as [Indexes](#indexes) explains.
 - Azure SQL Database and Azure SQL Managed Instance are not tested.

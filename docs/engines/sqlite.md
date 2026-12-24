@@ -41,6 +41,8 @@ An owned instance creates the file and its folder when they do not exist. With `
 | A `url` with no path                                                       | `The URL '{url}' names no file: write sqlite:<path>, or sqlite::memory: for a database that ends with the process`         |
 | `mode: "external"` on a database in memory                                 | `mode "external" reads a database that already exists, and one in memory is empty when it opens: name its file in the url` |
 
+An external instance whose catalog answers starts all the same after the last of these, and [refuses every call](../external-mode.md#a-connection-that-fails-at-startup) with that message.
+
 The other options keep the meaning and the defaults that [Configuration](../configuration.md) gives. `changePollIntervalMs` is 100 ms, and `cursorBatchSize` is 1,000 rows.
 
 ## Files
@@ -66,7 +68,7 @@ CREATE TABLE "shop__items" (
   "_extra" json_text NOT NULL DEFAULT '{}',
   PRIMARY KEY ("_instance", "_id")
 );
-CREATE INDEX "shop__items__name" ON "shop__items" ("_instance", "name");
+CREATE INDEX "shop__items__name" ON "shop__items" ("_instance", "name", "_id");
 ```
 
 - **A table is named `<schemaPrefix><schemaId>__<tableId>`**, and an index `<table>__<index>`. SQLite sets no limit on the length of a name, an `_id` or an instance id.
@@ -78,14 +80,14 @@ A program that is not AntelopeJS can read and write the tables. No index and no 
 
 ## Indexes
 
-An index keys on the column, or on the expression that a read of the field compiles to. There are no generated columns.
+An index keys on the column, or on the expression that a read of the field compiles to. There are no generated columns. An index on a `date` member below a declared field keys on the stored JSON, so it enforces `unique` and serves no read.
 
 - An index leads with `_instance`. `crossInstance: true` adds an unprefixed twin, `<table>__<index>__g`. One that is not unique ends with `_id`, which puts the tied rows of a page in order.
 - `unique: true` makes the first one `UNIQUE`. Rows that lack a field of the key never conflict. A JSON null under an undeclared field is a value, so the index refuses a second one in the same instance.
 - An index over a field of no declared type tells numbers, texts, booleans and nulls apart. It keys every list alike, and every object, so a `getAll` by a list tests each list of the instance. A `unique` index compares two lists, or two objects, by their stored text. Two objects that hold the same keys in another order do not conflict.
 - `getAll`, `between` and `orderBy` reach an index over such a field. A `filter` that compares the field with a string does not, unless the schema declares the field.
 - **The choice of an index does not depend on the rows.** The module writes [fixed statistics](https://sqlite.org/lang_analyze.html#fixed_results_of_analyze) into `sqlite_stat1` for each table and index it makes. Do not run `ANALYZE` or `PRAGMA optimize` on an owned file. They replace the statistics by averages, and SQLite can then read a whole table for one small instance.
-- **There is no `multi` index.** Registration logs a warning and leaves it out. An `includes` or a `getAll` on a list then reads every row of the instance.
+- **There is no `multi` index over a list or an object.** Registration logs a warning and leaves it out. An `includes` or a `getAll` on a list then reads every row of the instance.
 
 SQLite joins by nested loops alone. Where no index serves a `joinInner` or a `lookup`, it builds an index for the statement, over the rows it would otherwise read again for each row on the left.
 
@@ -116,9 +118,9 @@ SQLite changes the type of no column. Under `destructive`, the module renames th
 
 SQLite lets one connection write at a time, in the whole file. The module takes that turn when a write starts:
 
-- **Writers of one process queue in the order they came.** Each write is one transaction that begins with `BEGIN IMMEDIATE`, so no write computes from a row that another one is changing. A filter is tested on the rows as they stand.
-- **Writers of several processes try again.** SQLite has no queue between processes, so a write that finds another process writing asks again after a random pause of at most 50 ms, up to `lockTimeoutMs`. Past that it fails with `database is locked`. The event loop runs during the pauses.
-- **There are no deadlocks**, so nothing runs a write a second time.
+- **Writers of one process queue in the order they came.** Each write is one statement, or one transaction that begins with `BEGIN IMMEDIATE`, so no write computes from a row that another one is changing. A filter is tested on the rows as they stand.
+- **Writers of several processes try again.** SQLite has no queue between processes, so a write that finds another process writing asks again after a random pause of at most 50 ms, up to `lockTimeoutMs`. Past that it fails with `database is locked`. An `update`, a `replace`, a `delete` or an `insert` with a conflict mode runs [three times in all](../behaviour.md#writing) before it fails. The event loop runs during the pauses.
+- **There are no deadlocks.**
 
 One statement binds at most 32,766 values. Split a larger `insert` in the caller.
 
@@ -149,20 +151,20 @@ The schema id is the name of the file without its extension, here `sales`. A fil
 
 SQLite takes any word as the type of a column, and stores a value of another type beside it. The module reads the declared type by the words in it, the first match in this table:
 
-| Type of the column contains     | Declare it as                                            |
-| ------------------------------- | -------------------------------------------------------- |
-| `BOOL`                          | `boolean`                                                |
-| `JSON`                          | `object`, `any` or a list                                |
-| `DATETIME`, `TIMESTAMP`, `DATE` | `date`                                                   |
-| `TIME`, `UUID`, `GUID`          | `string`                                                 |
-| `INT`                           | `number`, `string` or `boolean`                          |
-| `CHAR`, `CLOB`, `TEXT`          | `string`                                                 |
-| `REAL`, `FLOA`, `DOUB`          | `number`                                                 |
-| `DEC`, `NUM`                    | `number` or `string`                                     |
-| nothing                         | Any type. A value that is not of that type reads as none |
+| Type of the column contains                     | Declare it as                                                                                                                                            |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BOOL`                                          | `boolean`                                                                                                                                                |
+| `JSON`                                          | `object`, `any` or a list                                                                                                                                |
+| `DATETIME`, `TIMESTAMP`, or `DATE` at its start | `date`                                                                                                                                                   |
+| `UUID`, `GUID`, or `TIME` at its start          | `string`                                                                                                                                                 |
+| `INT`                                           | `number`, `string` or `boolean`                                                                                                                          |
+| `CHAR`, `CLOB`, `TEXT`                          | `string`                                                                                                                                                 |
+| `REAL`, `FLOA`, `DOUB`                          | `number`                                                                                                                                                 |
+| `DEC`, `NUM`                                    | `number` or `string`                                                                                                                                     |
+| nothing                                         | Any type. A `number` or a `date` reads a value of another type as none, a `string` reads it as its text, and a `boolean` reads any value but 0 as `true` |
 
-- **SQLite has no type for a date.** The module reads text as ISO 8601 in UTC, and a number as seconds since 1970, or as milliseconds when it is 100,000,000,000 or more. It writes `2026-01-31 10:00:00.000`, and `2026-01-31` for a `DATE`. Registration warns that the pairing loses information. A comparison or a sort by a date reads every row of the table, because the module cannot tell in which form an index holds the dates.
-- **An integer has up to 64 bits**, whatever its type is called. Declared a `number`, one beyond 2^53 is rounded. Registration warns about it for a `BIGINT` or an `INT8` only. Declare the column a `string` to read every digit.
+- **SQLite has no type for a date.** The module reads text as ISO 8601 in UTC, and a number as seconds since 1970, or as milliseconds when it is an integer of 100,000,000,000 or more. It writes `2026-01-31 10:00:00.000`, and `2026-01-31` for a `DATE`. Registration warns that the pairing loses information. A comparison or a sort by a date reads every row of the table, because the module cannot tell in which form an index holds the dates.
+- **An integer has up to 64 bits**, whatever its type is called. Declared a `number`, one beyond 2^53 is rounded. Registration warns about it only for a type that contains `BIGINT`, `BIG INT`, `INT8` or `INT64`. Declare the column a `string` to read every digit.
 - **An `INTEGER PRIMARY KEY` is the number of the row.** SQLite fills it where an `insert` leaves it out, and the module answers the key.
 - **There are no accounts.** The rights are those of the process on the file. A view is read-only.
 - SQLite does not say which side of a foreign key refused a row. The module reports `referenced` for a delete and `reference` for any other write.
@@ -177,4 +179,4 @@ SQLite takes any word as the type of a column, and stores a value of another typ
 - **No statement can be stopped**, by a timeout or otherwise.
 - **One write at a time in the whole file**, also across tables and instances.
 - **One machine.** Processes on two machines cannot share a file.
-- There is no `multi` index, as [Indexes](#indexes) explains.
+- There is no `multi` index over a list or an object, as [Indexes](#indexes) explains.

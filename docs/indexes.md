@@ -17,15 +17,15 @@ These rules hold on every engine:
 
 ## PostgreSQL
 
-A PostgreSQL index keys on the columns themselves, or on the expression a read of the field compiles to. It has no key columns, no width per part and no multi-valued form, and `multi: true` is a GIN index. [Storage on PostgreSQL](./engines/postgresql.md#indexes) lists its rules, and [how its builds run](./engines/postgresql.md#schema-convergence).
+A PostgreSQL index keys on the columns themselves, or on the expression a read of the field compiles to. It has no key columns, no width per part and no multi-valued form, and `multi: true` is a GIN index. [PostgreSQL](./engines/postgresql.md#indexes) lists its rules, and [how its builds run](./engines/postgresql.md#schema-convergence).
 
-[SQLite](./engines/sqlite.md#indexes) keys its indexes the same way, and has no `multi` index. [SQL Server](./engines/sqlserver.md#indexes) keys them on computed columns, as MySQL does on generated ones, and has no `multi` index either.
+[SQLite](./engines/sqlite.md#indexes) keys its indexes the same way. [SQL Server](./engines/sqlserver.md#indexes) keys them on computed columns, as MySQL does on generated ones. Neither has a `multi` index over a list or an object.
 
 The rest of this page is about MySQL and MariaDB, up to [What reaches an index](#what-reaches-an-index). A declared index there becomes an InnoDB index named after its index id. Index names are per table, so no table name is added. An id that reads as `PRIMARY` gets a digest suffix.
 
 ## Key columns
 
-Every index part that is not a plain number, date or boolean column, and is not `_id`, is one or two generated `VIRTUAL` columns named `__k_<field>_<digest>`. The index keys on those columns, and the compiler names them in its SQL, so the index serves the query on both engines. A `VIRTUAL` column stores nothing in the row, and adding one is instant. Its comment, `antelopejs:1:key:…`, records everything its definition depends on, and its name carries a digest of that, so a changed definition is a new column.
+Every index part that is not a plain number, date or boolean column, and is neither `_id` nor the elements of a [multi-valued index](#unique-and-multi-valued-indexes), is one or two generated `VIRTUAL` columns named `__k_<field>_<digest>`. The index keys on those columns, and the compiler names them in its SQL, so the index serves the query on both engines. A `VIRTUAL` column stores nothing in the row, and adding one is instant. Its comment, `antelopejs:1:key:…`, records everything its definition depends on, and its name carries a digest of that, so a changed definition is a new column.
 
 | Index part                                                                                                                                                       | Key columns hold                                                    |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
