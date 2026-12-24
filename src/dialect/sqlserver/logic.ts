@@ -8,6 +8,8 @@ const FALSE = sql`CAST(0 AS bit)`;
 export const LOGIC: LogicSyntax = {
   truth: (condition) =>
     sql`(CASE WHEN ${condition} THEN ${TRUE} WHEN NOT (${condition}) THEN ${FALSE} END)`,
+  decided: (condition) =>
+    sql`(CASE WHEN ${condition} THEN ${TRUE} ELSE ${FALSE} END)`,
   holds: (value) => sql`(${value} = 1)`,
   certain: (condition) => sql`(CASE WHEN ${condition} THEN 1 ELSE 0 END = 1)`,
   untrue: (condition) => sql`(CASE WHEN ${condition} THEN 0 ELSE 1 END = 1)`,

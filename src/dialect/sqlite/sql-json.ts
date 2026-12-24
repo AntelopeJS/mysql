@@ -477,8 +477,7 @@ export const JSON_SYNTAX: JsonSyntax = {
     sql`(${value} NOT IN ('null', 'false', '0', '0.0', '-0.0', '""'))`,
   collect: Collect,
   collectsDistinct: true,
-  length: (container) =>
-    sql`(CASE WHEN ${container} IS NOT NULL THEN (SELECT count(*) FROM json_each(${container})) END)`,
+  length: (array) => sql`json_array_length(${array})`,
   at: (array, position) => sql`(${array} -> CAST(${position} AS INTEGER))`,
   concatArrays: (left, right) => sql`ajs_concat(${left}, ${right})`,
   shallowMerge: (left, right) => sql`ajs_merge(${left}, ${right})`,

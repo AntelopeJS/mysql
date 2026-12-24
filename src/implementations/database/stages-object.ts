@@ -4,8 +4,8 @@ import { AsJson } from "./readings";
 import type { DecodingContext } from "./context";
 import { type Compiled, type LaidMembers, Truth } from "./sql";
 import { Collecting } from "./json";
-import { GuardJson } from "./json-guard";
-import { ArrayOf, MergeKeyTypes, OPAQUE, type SqlType, TEXT } from "./types";
+import { Expected, GuardedList } from "./json-guard";
+import { MergeKeyTypes, OPAQUE, type SqlType, TEXT } from "./types";
 import {
   BuildStages,
   FIRST_OPERAND,
@@ -78,17 +78,14 @@ const WALKS = {
 function WalkStage(walked: ObjectWalk): StageHandler {
   return LiftRaw((value, _stage, context) => {
     const dialect = context.dialect;
-    const json = AsJson(dialect, value);
+    const object = Expected(dialect, value, "object");
     const walk = dialect.sql.json.walk(
       walked.kind,
-      json.sql,
+      object.sql,
       context.nextAlias(),
     );
     const collected = walk.aggregate(walk.value, Collecting(dialect, walk));
-    return {
-      sql: GuardJson(dialect, json, "object", collected),
-      type: ArrayOf(walked.elem),
-    };
+    return GuardedList(object, collected, walked.elem);
   });
 }
 
