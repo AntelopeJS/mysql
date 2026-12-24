@@ -4,7 +4,7 @@ import path from "node:path";
 export type PublishedBackend = "mysql" | "postgres";
 
 /** The family of the engine one run measures. */
-export type Backend = PublishedBackend | "sqlite";
+export type Backend = PublishedBackend | "sqlite" | "sqlserver";
 
 /** What one `ajs` run of the measuring test does. */
 export type RunMode = "seed" | "capture" | "measure";
@@ -22,7 +22,12 @@ export interface RunSettings {
   readonly module: string;
 }
 
-const BACKENDS: readonly Backend[] = ["mysql", "postgres", "sqlite"];
+const BACKENDS: readonly Backend[] = [
+  "mysql",
+  "postgres",
+  "sqlite",
+  "sqlserver",
+];
 const MODES: readonly RunMode[] = ["seed", "capture", "measure"];
 
 /** This repository, whose build is the code under test. */

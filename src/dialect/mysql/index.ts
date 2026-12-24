@@ -33,7 +33,7 @@ export function FamilyDialect(flavour: Flavour): MysqlDialect {
     scalar: ScalarOf(flavour),
     time: TimeOf(flavour),
     rows: RowsOf(flavour),
-    writes: WRITES,
+    writes: { ...WRITES, answersInserts: flavour.returning },
   };
   return {
     id: flavour.id,

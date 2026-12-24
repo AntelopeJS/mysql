@@ -25,7 +25,9 @@ export const ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => sql`(${left} IS NOT DISTINCT FROM ${right})`,
   alwaysReading: (value) => sql`(${value} IS NULL OR true)`,
   concatenated: (left, right) => sql`((${left}) UNION ALL (${right}))`,
-  limit: Limit,
+  dropsUnreadValue: true,
+  limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
+  lock: { clause: sql`FOR UPDATE` },
   lookup: (subselect, alias, column) => ({
     join: sql`LEFT JOIN LATERAL (${subselect}) AS ${ident(alias)} ON true`,
     value: sql`${ident(alias)}.${ident(column)}`,
@@ -45,7 +47,6 @@ export const ROWS: RowSyntax = {
   holdBare: Hold,
   nullFields: "null",
   fence: { clause: sql`OFFSET 0`, streams: true },
-  returning: true,
   aggregatesGroupTerms: false,
   countsDistinct: false,
   termOfGroup: (term) => sql`(array_agg(${term}))[1]`,

@@ -114,10 +114,17 @@ export interface Compiled {
    * false where `sql` is SQL NULL, so only a reader of the truth alone, such as a `WHERE`, takes it.
    */
   holds?: Sql;
+  /**
+   * The condition `sql` is the truth of, where the value was compiled from one. A reader of the
+   * truth takes it, since an engine without a boolean type spells the two differently.
+   */
+  condition?: Sql;
   /** The column this value is read from converted, which a comparison narrows its rows through. */
   stored?: StoredColumn;
   /** The column underneath, in its own type, where `sql` reads it converted (external relations only). */
   native?: NativeOperand;
+  /** Whether `sql` is a column underneath, which its database compares its own way. */
+  isNative?: true;
   /** What `sql` was assembled from, where it is a document or a list literal with a member. */
   parts?: CompiledParts;
   /** Set on a document that is an object on every row. */
@@ -185,6 +192,19 @@ export interface NativeOperand {
   readonly lookup?: readonly Sql[];
 }
 
+const partsByRow = new WeakMap<Sql, readonly Sql[]>();
+
+/** Several values as one row, whose {@link PartsOf} an engine that compares no rows takes one by one. */
+export function RowOf(parts: readonly Sql[]): Sql {
+  const row = sql`(${join(parts, sql`, `)})`;
+  partsByRow.set(row, parts);
+  return row;
+}
+
+export function PartsOf(row: Sql): readonly Sql[] | undefined {
+  return partsByRow.get(row);
+}
+
 /** References a column of an aliased relation; the single spelling every compiled fragment uses. */
 export function QualifiedColumn(alias: string, column: string): Sql {
   return sql`${ident(alias)}.${ident(column)}`;
@@ -211,6 +231,16 @@ export function TextParam(dialect: Dialect, value: string): Compiled {
 /** A bound number, read as a double. */
 export function NumberParam(dialect: Dialect, value: number): Compiled {
   return { sql: dialect.sql.scalar.bind.float(value), type: FLOAT };
+}
+
+/** A condition as a boolean value, and the cheaper condition that stands for it, if any. */
+export function Truth(dialect: Dialect, condition: Sql, holds?: Sql): Compiled {
+  return {
+    sql: dialect.sql.scalar.logic.truth(condition),
+    type: BOOL,
+    condition,
+    holds,
+  };
 }
 
 /** A bound boolean. */

@@ -17,6 +17,7 @@ import {
   sql,
   OperandOf,
 } from "../../statement";
+import { PlainWalkReads } from "../plain-walk";
 import { ParsesAsInstant } from "./sql-time";
 
 const COMMA = sql`, `;
@@ -167,8 +168,7 @@ function WalkRows(kind: WalkKind, source: Sql, alias: string): Walk {
     from: sql`(SELECT * FROM ${from})`,
     ordinal: sql`${relation}.${ident(ORDINAL)}`,
     value: kind === "keys" ? sql`to_jsonb(${value})` : value,
-    aggregate: (select, where) =>
-      sql`(SELECT ${select} FROM ${from}${where ? sql` WHERE ${where}` : sql``})`,
+    ...PlainWalkReads(from),
   };
 }
 

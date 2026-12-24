@@ -14,6 +14,7 @@ import {
   IsString,
 } from "../../implementations/database/guards";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
+import { PlainWalkReads } from "../plain-walk";
 import { IsoText } from "./sql-time";
 
 const COMMA = sql`, `;
@@ -349,8 +350,7 @@ function WalkRows(kind: WalkKind, source: Sql, alias: string): Walk {
       kind === "keys"
         ? sql`json_quote(${relation}.${KEY})`
         : WalkedValue(relation),
-    aggregate: (select, where) =>
-      sql`(SELECT ${select} FROM ${from} AS ${relation}${where ? sql` WHERE ${where}` : sql``})`,
+    ...PlainWalkReads(sql`${from} AS ${relation}`),
   };
 }
 
@@ -361,7 +361,7 @@ function WalkRows(kind: WalkKind, source: Sql, alias: string): Walk {
 function Includes(array: Sql, element: Sql, kind?: ScalarKind): Sql {
   const walk = WalkRows("elements", array, "held");
   const sought = kind ? Of(element, kind) : element;
-  const found = walk.aggregate(sql`1`, Same(walk.value, sought));
+  const found = walk.select(sql`1`, Same(walk.value, sought));
   return sql`(CASE WHEN ${Is(array, ["array"])} THEN EXISTS ${found} WHEN ${array} IS NOT NULL THEN 0 END)`;
 }
 

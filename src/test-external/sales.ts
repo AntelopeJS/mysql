@@ -179,6 +179,7 @@ export function KeyIndex(table: string): string {
     mysql: name,
     postgres: name,
     sqlite: INDEXED_KEYS.includes(table) ? name : "PRIMARY KEY",
+    sqlserver: name,
   });
 }
 
@@ -201,6 +202,7 @@ export async function RegisterSales(): Promise<Schema<SalesTables>> {
       mysql: MYSQL_DEFINITION,
       postgres: SHARED_DEFINITION,
       sqlite: SHARED_DEFINITION,
+      sqlserver: SHARED_DEFINITION,
     }),
   );
   await WaitForSchemaReady(SALES);

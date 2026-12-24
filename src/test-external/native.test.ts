@@ -92,7 +92,7 @@ describe("the indexes that serve reads of an external relation", function () {
       row
         .key("created_at")
         .ge(new Date("2026-03-02T00:00:00Z"))
-        .and(row.key("created_at").lt(new Date("2026-03-03T00:00:00Z"))),
+        .and(row.key("created_at").lt(new Date("2026-03-02T00:10:00Z"))),
     );
     expect(await IndexesOf(query)).to.include("contacts_created");
   });
@@ -102,7 +102,7 @@ describe("the indexes that serve reads of an external relation", function () {
       this.skip();
     }
     const query = Table("accounts").filter((row) =>
-      row.key("signed_on").ge(new Date("2026-10-20T00:00:00Z")),
+      row.key("signed_on").ge(new Date("2026-10-27T00:00:00Z")),
     );
     expect(await IndexesOf(query)).to.include("accounts_signed");
   });
@@ -128,7 +128,7 @@ describe("numbers read from an external relation's exact types", function () {
       .sum("revenue")
       .run();
     const [expected] = await Native(
-      sql`SELECT ${NativeSql().double(sql`SUM(revenue)`)} AS total FROM sales.accounts WHERE active`,
+      sql`SELECT ${NativeSql().double(sql`SUM(revenue)`)} AS total FROM sales.accounts WHERE ${NativeSql().isTrue(sql`active`)}`,
     );
     expect(total).to.equal(Number(expected.total));
   });
@@ -149,7 +149,7 @@ describe("numbers read from an external relation's exact types", function () {
         .run();
       expect(total).to.equal(
         await NativeCount(
-          sql`SELECT COUNT(*) FROM sales.accounts WHERE CAST(score AS DECIMAL(65,30)) ${operator} 5.5`,
+          sql`SELECT COUNT(*) FROM sales.accounts WHERE CAST(score AS DECIMAL(38,18)) ${operator} 5.5`,
         ),
       );
     });

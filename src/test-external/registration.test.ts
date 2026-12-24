@@ -6,7 +6,7 @@ import {
 } from "@antelopejs/interface-database/schema";
 
 import { Logger } from "../logger";
-import { OnPostgres, OnSqlite, Quoted } from "../test/native-sql";
+import { OnPostgres, OnSqlite, PerFamily, Quoted } from "../test/native-sql";
 import {
   GetTableModel,
   WaitForSchemaReady,
@@ -80,7 +80,14 @@ describe("registering an external schema", () => {
     });
     expect(message)
       .to.contain("sales.accounts.external_ref")
-      .and.to.contain(OnPostgres() ? "uuid" : "char(36)");
+      .and.to.contain(
+        PerFamily({
+          mysql: "char(36)",
+          postgres: "uuid",
+          sqlite: "char(36)",
+          sqlserver: "uniqueidentifier",
+        }),
+      );
   });
 
   it("fails over a column type no field type reads", async () => {

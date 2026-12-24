@@ -6,7 +6,7 @@ import { expect } from "chai";
 
 import { GetOptions } from "../../config";
 import { Open } from "../../dialect/sqlite/driver";
-import { Connections } from "../../dialect/sqlite/driver/connections";
+import { Connections } from "../../dialect/connections";
 import { Handle } from "../../dialect/sqlite/driver/handle";
 import type { Driver } from "../../driver";
 import { sql } from "../../statement";

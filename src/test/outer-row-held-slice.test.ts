@@ -5,6 +5,7 @@ import {
   MAX_INSTANCE_ID_CHARS,
   MAX_KEY_CHARS,
 } from "../implementations/database/utils";
+import { IdChars } from "./native-sql";
 
 const SCHEMA_ID = "outer_row_held_slice";
 const OWNER = "o";
@@ -43,7 +44,7 @@ function IdAt(n: number): string {
   const digits = Array.from({ length: DIGIT_CHARS }, (_, at) =>
     String.fromCharCode(1 + (Math.floor(n / DIGITS ** at) % DIGITS)),
   );
-  return CONTROL.repeat(MAX_KEY_CHARS - DIGIT_CHARS) + digits.join("");
+  return CONTROL.repeat(IdChars(MAX_KEY_CHARS) - DIGIT_CHARS) + digits.join("");
 }
 
 async function Seed(): Promise<void> {

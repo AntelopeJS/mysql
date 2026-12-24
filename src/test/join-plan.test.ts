@@ -7,7 +7,7 @@ import type { DialectId } from "../dialect";
 import { sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnPostgres, OnSqlite, PerFamily } from "./native-sql";
+import { OnMysql, PerFamily } from "./native-sql";
 import { IndexName, JoinRead } from "./plans";
 import { Analyze } from "./tables";
 
@@ -245,7 +245,7 @@ async function JoinAccess(
   joined: Parameters<typeof Compiled>[0],
   pageRows?: number,
 ): Promise<string> {
-  if (OnPostgres() || OnSqlite()) {
+  if (!OnMysql()) {
     return JoinRead(Compiled(joined));
   }
   const plan = await Read(sql`EXPLAIN FORMAT=TRADITIONAL ${Compiled(joined)}`);
@@ -273,13 +273,15 @@ function OnEngine(answers: ByEngine): string {
  * The books' access where no index serves the condition. MySQL hash joins the instance's range.
  * MariaDB, whose join buffer would compute the books' side once per pair of rows, computes it once
  * per book into a derived table of identities, joins that through the buffer, and reads each
- * matched book by its primary key. SQLite builds an index over the books for the statement.
+ * matched book by its primary key. SQLite builds an index over the books for the statement. SQL
+ * Server hashes the books, merges them sorted, or spools them.
  */
 const UNINDEXED: ByEngine = {
   mysql: "range PRIMARY buffered",
   mariadb: "derived ALL null buffered, eq_ref PRIMARY",
   postgres: "Hash Join",
   sqlite: "automatic index",
+  sqlserver: "read once",
 };
 
 /** The access of books a join hashes, wherever in the plan they are read. */
@@ -288,6 +290,7 @@ const HASHED: ByEngine = {
   mariadb: "derived ALL null buffered",
   postgres: "Hash Join",
   sqlite: "automatic index",
+  sqlserver: "read once",
 };
 
 async function Pairs(
@@ -407,6 +410,7 @@ describe("a join against a table read whole", function () {
         mysql: "ref titleFr",
         postgres: "Hash Join",
         sqlite: "automatic index",
+        sqlserver: "titleFr",
       }),
     );
     expect(await Pairs("indexed", CONDITIONS.title)).to.deep.equal(EXPECTED);
@@ -418,6 +422,7 @@ describe("a join against a table read whole", function () {
         mysql: "ref_or_null titleFr",
         postgres: "Hash Join",
         sqlite: "automatic index",
+        sqlserver: "titleFr",
       }),
     );
     expect(await Pairs("indexed", CONDITIONS.fallback)).to.deep.equal(
@@ -432,6 +437,7 @@ describe("a join against a table read whole", function () {
           mysql: "eq_ref PRIMARY",
           postgres: `Nested Loop ${table}_pkey`,
           sqlite: IndexName(table, "_id"),
+          sqlserver: IndexName(table, "_id"),
         }),
       );
       expect(await Pairs(table, CONDITIONS.id), table).to.deep.equal(

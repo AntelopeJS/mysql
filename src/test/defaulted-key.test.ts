@@ -6,7 +6,7 @@ import { Read, type Row } from "../connection";
 import { sql } from "../statement";
 import { WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { PerFamily } from "./native-sql";
+import { OnMysql } from "./native-sql";
 import { Analyze } from "./tables";
 
 const SCHEMA_ID = "defaulted_key";
@@ -107,7 +107,7 @@ describe("an equality on a read that falls back to a default", function () {
 
   for (const [index, reading] of Object.entries(READINGS)) {
     it(`is served on MySQL and MariaDB by the index over the read it falls back from (${index})`, async function () {
-      if (!PerFamily({ mysql: true, postgres: false, sqlite: false })) {
+      if (!OnMysql()) {
         this.skip();
       }
       expect(await Access(reading)).to.equal(`ref_or_null ${index}`);

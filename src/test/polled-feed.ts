@@ -1,27 +1,21 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
-import type { Sql } from "../../statement";
-import {
-  AcquireConnection,
-  GetDialect,
-  type HeldConnection,
-  OnDedicatedConnection,
-} from "../../connection";
-import { ReapOnce } from "../../implementations/database/reaper";
+import type { Sql } from "../statement";
+import { GetDialect, OnDedicatedConnection } from "../connection";
+import { ReapOnce } from "../implementations/database/reaper";
 import {
   CloseOneFeed,
   type FeedEnvironment,
   LIVE,
   ReadFeedEvents,
-} from "../../implementations/database/feeds";
-import { sql } from "../../statement";
-import { Pause } from "../watch";
-import { WithOptions } from "../unit/spec-fixture";
+} from "../implementations/database/feeds";
+import { WithOptions } from "./unit/spec-fixture";
+import { Pause } from "./watch";
 
 /** The events one poll reads at most, few enough that a test's writes fill several. */
 export const BATCH_SIZE = 2;
 
-/** A poll far more often than PostgreSQL announces, so a feed reads on with nothing to wake it. */
+/** A poll far more often than the server is asked or announces, so a feed reads on with nothing to wake it. */
 const POLLING = { changePollIntervalMs: 10, changeBatchSize: BATCH_SIZE };
 
 /** More polls than a feed needs to read the log past what a test wrote, and wait again. */
@@ -50,14 +44,6 @@ export function ReadEvents(
 /** Deletes every row the change log holds, as a reaper past its retention does. */
 export async function ReapEverything(): Promise<boolean> {
   return OnDedicatedConnection((session) => ReapOnce(session, GetDialect(), 0));
-}
-
-/** A connection in a transaction that has drawn its id, which orders it among the open ones. */
-export async function BegunWithXid(): Promise<HeldConnection> {
-  const connection = await AcquireConnection();
-  await connection.begin("session");
-  await connection.apply(sql`SELECT pg_current_xact_id()`);
-  return connection;
 }
 
 /** A feed read to its end in the background, which counts its polls and keeps their statements. */

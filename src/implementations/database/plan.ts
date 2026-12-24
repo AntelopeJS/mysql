@@ -5,6 +5,7 @@ import type {
 } from "@antelopejs/interface-database/schema";
 
 import type { Dialect, NamingSyntax, TableName } from "../../dialect";
+import type { KeyLimits } from "../../dialect/names";
 import type { SqlType } from "./types";
 import { ExpressionKeyParts } from "./expression-keys";
 import {
@@ -95,16 +96,16 @@ const SIGNATURE_PREFIX = "antelopejs:1";
 const UNIQUE_MARKER = "unique:";
 const BTREE = "btree";
 
-const ID_PLAN: ColumnPlan = {
-  role: "id",
-  name: ID_COLUMN,
-  chars: MAX_KEY_CHARS,
+/** The limits of an engine whose keys hold any text, which none of its statements state. */
+const UNSTATED_LIMITS: KeyLimits = {
+  id: MAX_KEY_CHARS,
+  instance: MAX_INSTANCE_ID_CHARS,
 };
-const INSTANCE_PLAN: ColumnPlan = {
-  role: "instance",
-  name: INSTANCE_COLUMN,
-  chars: MAX_INSTANCE_ID_CHARS,
-};
+
+function LimitsOf({ names }: Dialect): KeyLimits {
+  return names.limits ?? UNSTATED_LIMITS;
+}
+
 const EXTRA_PLAN: ColumnPlan = { role: "extra", name: EXTRA_COLUMN };
 const INSTANCE_PART: KeyPart = { kind: "instance", column: INSTANCE_COLUMN };
 
@@ -250,7 +251,10 @@ function KeyParts(
 ): KeyPart[] {
   const { keyColumns } = dialect.sql.json;
   return keyColumns
-    ? ColumnKeyParts(indexId, fields, unique, model, keyColumns)
+    ? ColumnKeyParts(indexId, fields, unique, model, {
+        syntax: keyColumns,
+        limits: LimitsOf(dialect),
+      })
     : ExpressionKeyParts(dialect, indexId, fields, model);
 }
 
@@ -393,6 +397,7 @@ export function BuildTablePlan(
     }),
   );
   const table = dialect.names.table(prefix, schemaId, tableId);
+  const limits = LimitsOf(dialect);
   const refusals: IndexRefusal[] = [];
   const indexes = Object.entries(definition.indexes ?? {}).flatMap(
     ([indexId, index]) => {
@@ -417,7 +422,12 @@ export function BuildTablePlan(
     schemaId,
     tableId,
     ...table,
-    columns: PhysicalOrder(ID_PLAN, INSTANCE_PLAN, declared, EXTRA_PLAN),
+    columns: PhysicalOrder(
+      { role: "id", name: ID_COLUMN, chars: limits.id },
+      { role: "instance", name: INSTANCE_COLUMN, chars: limits.instance },
+      declared,
+      EXTRA_PLAN,
+    ),
     keyColumns: DistinctKeyColumns(indexes),
     valueKeys: DistinctValueKeys(indexes),
     elementColumns: ElementColumns(indexes),

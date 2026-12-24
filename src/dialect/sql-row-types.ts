@@ -1,4 +1,7 @@
+import type { Ordering } from "../implementations/database/json";
+import type { SqlType } from "../implementations/database/types";
 import type { Sql } from "../statement";
+import type { ScalarKind } from "./sql-types";
 
 /**
  * A correlated subselect brought into the statement that reads it: the join clause that brings it
@@ -7,6 +10,15 @@ import type { Sql } from "../statement";
 interface CorrelatedRead {
   readonly join?: Sql;
   readonly value: Sql;
+}
+
+/** A key looked up in a table for each row of a statement. */
+export interface KeyLookup {
+  /** A select of the table's rows, each its `id` and, as `value`, the scalar it is looked up by. */
+  readonly rows: Sql;
+  /** What the statement's row looks up. */
+  readonly sought: Sql;
+  readonly kind: ScalarKind;
 }
 
 /** What {@link RowSyntax.keyedJoin} answers. */
@@ -23,6 +35,28 @@ export interface KeyedJoinSyntax {
   jsonHash(value: Sql): Sql;
   /** A column of a derived table read so the engine builds no index to look it up by. */
   unindexed(column: Sql): Sql;
+}
+
+/** The rows a select answers, of those its other clauses find. */
+export interface RowBounds {
+  readonly count?: number;
+  readonly offset?: number;
+  /** Whether the select sorts its rows. */
+  readonly ordered: boolean;
+  /** Whether the select dedups its rows. */
+  readonly distinct: boolean;
+}
+
+/** Where a select bounds its rows: ahead of its select list, and after its `ORDER BY`. */
+export interface BoundClauses {
+  readonly head?: Sql;
+  readonly tail?: Sql;
+}
+
+/** How a select locks the rows it reads against every other writer: a hint after the table's alias, or its last clause. */
+interface LockSyntax {
+  readonly hint?: Sql;
+  readonly clause?: Sql;
 }
 
 /** How a scalar is tested against the rows of a subselect of one column. */
@@ -68,13 +102,16 @@ interface FenceSyntax {
  *
  * - `apart`: a unique index serves no sort that ends with the row key. `through` spells what follows a
  *   table's alias to read it through an index which holds the row key last, though the optimizer does
- *   not count on it. The server refuses the statement where the index is missing.
+ *   not count on it. The server refuses the statement where the index is missing. `choosesKeys` is set
+ *   where the engine's sort carries every column the statement selects, so that a page is chosen by
+ *   its row keys and its rows are read once chosen.
  * - `value`: the index does not hold the row key.
  */
 export type SortedPageSyntax =
   | {
       readonly kind: "apart";
       readonly through?: (index: string) => Sql;
+      readonly choosesKeys?: true;
     }
   | { readonly kind: "value" };
 
@@ -82,20 +119,57 @@ export type SortedPageSyntax =
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
   nullSafeEqual(left: Sql, right: Sql): Sql;
+  /** Two rows compared part by part, on an engine that takes no `(a, b) = (c, d)`. */
+  readonly compared?: (
+    left: readonly Sql[],
+    right: readonly Sql[],
+    operator: Ordering,
+  ) => Sql;
   /** A condition that reads a value and always holds, which costs the engine the least per row. */
   alwaysReading(value: Sql): Sql;
   /** The rows of two selects of the same columns, every one of both, as a derived table without its alias. */
   concatenated(left: Sql, right: Sql): Sql;
   /**
-   * The clause bounding a result to `count` rows after skipping `offset`, either of them absent;
-   * nothing when both are. The counts are bound, so one statement serves every page.
+   * Set where {@link RowSyntax.concatenated} selects a computed value for nothing once no clause reads
+   * it, but still reads the columns of a row, so that a bare count costs less over the value.
    */
-  limit(count: number | undefined, offset: number | undefined): Sql | undefined;
+  readonly dropsUnreadValue?: true;
+  /**
+   * The clauses bounding a result to `count` rows after skipping `offset`, either of them absent;
+   * none when both are, but where a sorted select needs one. The counts are bound, so one statement
+   * serves every page.
+   */
+  limit(bounds: RowBounds): BoundClauses;
+  /** Set where an `ORDER BY` takes no term twice; the second settles nothing on any engine. */
+  readonly sortsOnce?: true;
+  /** What a window sorts by where the rows have no order, on an engine whose `ROW_NUMBER` needs one. */
+  readonly anyOrder?: Sql;
+  readonly lock: LockSyntax;
+  /**
+   * Whether `columns` equal one of `rows`, each a value per column, on an engine that takes no
+   * `(a, b) IN ((…), (…))` or few arguments; absent where that is how it is spelled. It answers
+   * nothing where one equality after the other is the only way. `isNative` says that the columns
+   * compare as their database compares them.
+   */
+  readonly oneOf?: (
+    columns: readonly Sql[],
+    rows: readonly (readonly Sql[])[],
+    isNative: boolean,
+  ) => Sql | undefined;
   /**
    * Brings in a subselect that answers at most one row, correlated to the row it is read for, at
    * `alias`; `column` is the one column it selects. A row it answers nothing for reads SQL NULL.
    */
   lookup(subselect: Sql, alias: string, column: string): CorrelatedRead;
+  /**
+   * The least id of the rows a key stands in, SQL NULL where it stands in none, as a join at `alias`
+   * that reads the table once for every row of the statement. Absent where a subselect of
+   * {@link RowSyntax.lookup} finds the row for no more.
+   */
+  readonly firstOfKey?: (
+    lookup: KeyLookup,
+    alias: string,
+  ) => Required<CorrelatedRead>;
   readonly among: AmongSyntax;
   /** Absent where the optimizer reads an index that ends with the row key in the order of both. */
   readonly sortedPage?: SortedPageSyntax;
@@ -151,8 +225,11 @@ export interface RowSyntax {
   readonly nullFields: "null" | "absent";
   /** How a derived table is kept unmerged; absent where the engine is left to choose. */
   readonly fence?: FenceSyntax;
-  /** Whether an `INSERT` can answer values of the row it wrote, by a `RETURNING` clause. */
-  readonly returning: boolean;
+  /**
+   * A value a derived table selects, so written that a row computes it once however often the
+   * statement reads the column. Present where no clause or bound of the table does that.
+   */
+  readonly computedOnce?: (value: Sql, type: SqlType) => Sql;
   /**
    * Whether a grouped select reads a group term through `MIN`, an aggregate of the group. MySQL
    * reads a bare term inside a subquery of a grouped select off another group's row, once the
@@ -164,6 +241,11 @@ export interface RowSyntax {
    * rows. PostgreSQL sorts every value for that count, where it hashes a derived table's.
    */
   readonly countsDistinct: boolean;
+  /**
+   * Brings a value in as a column at `alias`, for an aggregate or a `GROUP BY` to read. Present
+   * where neither takes a value that holds a subselect, nor one that reads an outer row beside its own.
+   */
+  readonly lift?: (value: Sql, alias: string) => Required<CorrelatedRead>;
   /** A group's own term through an aggregate of the group, which answers it with the type it has. */
   termOfGroup(term: Sql): Sql;
   /**
@@ -171,8 +253,11 @@ export interface RowSyntax {
    * Absent where an aggregate may stand inside the aggregate of a subquery as it is.
    */
   readonly mapperAggregate?: (aggregate: Sql) => Sql;
-  /** Whether a condition holds on any row of a group. */
-  anyRow(condition: Sql): Sql;
+  /**
+   * Whether a condition holds on any row of a group. Absent where an aggregate may not read an outer
+   * row's column beside its own, on an engine where a `WHERE` that reads both is safe instead.
+   */
+  readonly anyRow?: (condition: Sql) => Sql;
   /** An aggregate that skips SQL NULL, applied by `call` to an operand of the rows that meet a condition. */
   aggregateOf(call: (operand: Sql) => Sql, operand: Sql, kept: Sql): Sql;
 }

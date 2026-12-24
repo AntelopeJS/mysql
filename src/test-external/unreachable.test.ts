@@ -4,7 +4,7 @@ import { type CatalogOptions, GetOptions } from "../config";
 import { Connect, Read } from "../connection";
 import { Logger } from "../logger";
 import { sql } from "../statement";
-import { OnPostgres, OnSqlite } from "../test/native-sql";
+import { OnSqlite, PerFamily } from "../test/native-sql";
 import { Info } from "../implementations/catalog";
 
 const EXTERNAL = "external";
@@ -31,7 +31,18 @@ const REASONS = {
     database: "the database does not exist (3D000)",
     refused: "password authentication failed",
   },
+  sqlserver: {
+    family: "SQL Server",
+    dialect: "sqlserver",
+    engine: "SQL Server",
+    password: "wrong user or password (ELOGIN)",
+    database:
+      "the database does not exist, or the user may not connect to it (ELOGIN)",
+    refused: "Login failed",
+  },
 } as const;
+
+type Reason = (typeof REASONS)[keyof typeof REASONS];
 
 interface Restorable {
   url: string;
@@ -73,13 +84,13 @@ function Altered(url: string, change: (target: URL) => void): string {
 describe("an external instance whose first connection fails", function () {
   this.timeout(30_000);
   let original: Restorable;
-  let reasons: (typeof REASONS)[keyof typeof REASONS] = REASONS.mysql;
+  let reasons: Reason = REASONS.mysql;
 
   before(function () {
     if (OnSqlite()) {
       this.skip();
     }
-    reasons = OnPostgres() ? REASONS.postgres : REASONS.mysql;
+    reasons = PerFamily<Reason>({ ...REASONS, sqlite: REASONS.mysql });
     const { url, catalog } = GetOptions();
     original = { url, catalog };
   });

@@ -58,6 +58,7 @@ const BACKENDS: Readonly<Record<Backend, true>> = {
   mysql: true,
   postgres: true,
   sqlite: true,
+  sqlserver: true,
 };
 const IsBackend = Member(BACKENDS);
 

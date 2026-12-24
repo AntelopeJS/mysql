@@ -6,6 +6,7 @@ import type {
   ScalarSyntax,
 } from "../sql-types";
 import { type Sql, int, join, lit, param, sql } from "../../statement";
+import { BOOLEAN_LOGIC } from "../boolean-logic";
 
 /** A decimal literal with an optional sign, exponent and surrounding space, and nothing else. */
 const NUMERIC_TEXT = lit(
@@ -130,6 +131,7 @@ export const SCALAR: ScalarSyntax = {
   modulo: (left, right) =>
     sql`mod((${left})::numeric, NULLIF((${right})::numeric, 0))`,
   truncate: (value) => sql`trunc(${value})`,
+  ceiling: (value) => sql`CEIL(${value})`,
   greatest: (left, right) => sql`GREATEST(${left}, ${right})`,
   least: (left, right) => sql`LEAST(${left}, ${right})`,
   characters: (text) => sql`CHAR_LENGTH(${text})`,
@@ -141,6 +143,7 @@ export const SCALAR: ScalarSyntax = {
   exactText: (value) => sql`((${value})::text COLLATE "default")`,
   concat: (parts) => sql`(${join(parts, sql` || `)})`,
   left: (text, width) => sql`left(${text}, ${int(width)})`,
+  logic: BOOLEAN_LOGIC,
   int32: INT32,
   regex: REGEX,
 };

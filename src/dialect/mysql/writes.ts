@@ -1,4 +1,5 @@
 import type { RowChange, TargetedRows, WriteSyntax } from "../write-types";
+import { PLAIN_KEYED_WRITES, PlainInsert } from "../plain-writes";
 import { type Sql, ident, join, sql } from "../../statement";
 
 const AND = sql` AND `;
@@ -78,11 +79,14 @@ const Assignments: WriteSyntax["assignments"] = (
  */
 export const WRITES: WriteSyntax = {
   locksRead: true,
+  transacts: true,
   before: "read",
   assignment: Assignment,
   assignments: Assignments,
   update: Update,
   remove: (rows) =>
     sql`DELETE ${Hint(rows)} ${ident(rows.alias)} FROM ${Joined(rows)}`,
-  defaults: sql`() VALUES ()`,
+  insert: (parts) => PlainInsert(parts, sql`() VALUES ()`),
+  answersInserts: false,
+  ...PLAIN_KEYED_WRITES,
 };

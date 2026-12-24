@@ -6,7 +6,7 @@ import { SplitWrite } from "./writes";
 import { AsJson } from "./readings";
 import { DecodingContext } from "./context";
 import { CompileSubquery } from "./subquery";
-import { QualifiedColumn } from "./sql";
+import { QualifiedColumn, Truth } from "./sql";
 import { CompileExpression } from "./expression";
 import { CellDecoder, type Decode } from "./result";
 import { BOOL, JsonOf, OPAQUE } from "./types";
@@ -31,8 +31,6 @@ const SIDE_ALIAS = "s";
 
 const DOC_KEY = "doc";
 const MATCHED_KEY = "matched";
-
-const MATCHES_EVERYTHING = sql`TRUE`;
 
 /** Whether a stage decides which rows pass, or what a passing row delivers. */
 type FeedStageRole = "selects" | "projects";
@@ -102,8 +100,16 @@ function Accepted(stages: QueryStage[]): QueryStage[] {
 }
 
 /** One side's predicates as a SQL boolean: every one the stages absorbed, or nothing to test. */
-function Matches(where: readonly Sql[]): Sql {
-  return where.length > 0 ? join(where, sql` AND `) : MATCHES_EVERYTHING;
+function Matches({ dialect, where }: Relation): Sql {
+  return where.length > 0
+    ? join(where, sql` AND `)
+    : dialect.sql.scalar.logic.always;
+}
+
+/** A side's match test as a value, false where the side has no row. */
+function MatchedOrNot(dialect: Dialect, matched: Sql): Sql {
+  const { logic } = dialect.sql.scalar;
+  return sql`COALESCE(${matched}, ${logic.truth(logic.never)})`;
 }
 
 /**
@@ -114,11 +120,11 @@ function Matches(where: readonly Sql[]): Sql {
  * it, every side passes.
  */
 function Side(projected: Relation, matched: Sql | undefined): Relation {
-  const { json } = projected.dialect.sql;
+  const { json, scalar } = projected.dialect.sql;
   const document = AsJson(projected.dialect, CurrentValue(projected));
   const test = matched
-    ? sql`COALESCE((${matched}), FALSE)`
-    : MATCHES_EVERYTHING;
+    ? MatchedOrNot(projected.dialect, sql`(${matched})`)
+    : scalar.logic.truth(scalar.logic.always);
   const passed = json.of(test, "bool");
   return {
     ...projected,
@@ -137,7 +143,7 @@ function Match(folded: Relation): Relation {
   return {
     ...folded,
     where: [],
-    projection: { sql: Matches(folded.where), type: BOOL },
+    projection: Truth(folded.dialect, Matches(folded)),
   };
 }
 
@@ -215,10 +221,14 @@ export function CompileFeed(
     const projected = CompileSide(projecting, origin, context, image);
     return { matched, projected };
   });
+  const passes = (image: string, matched: Sql) =>
+    dialect.sql.scalar.logic.holds(
+      MatchedOrNot(dialect, WhereLogged(image, matched)),
+    );
   const admitted =
     before.matched &&
     after.matched &&
-    sql`(COALESCE(${WhereLogged(OLD_IMAGE_COLUMN, before.matched)}, FALSE) OR COALESCE(${WhereLogged(NEW_IMAGE_COLUMN, after.matched)}, FALSE))`;
+    sql`(${passes(OLD_IMAGE_COLUMN, before.matched)} OR ${passes(NEW_IMAGE_COLUMN, after.matched)})`;
   const shown = (image: string, { projected, matched }: typeof before) => {
     const side = WhereLogged(image, Render(Side(projected, matched)));
     return Settled(

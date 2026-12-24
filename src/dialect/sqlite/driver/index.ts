@@ -13,13 +13,13 @@ import {
   type SqlitePoolSettings,
 } from "../options";
 import { SPELLING } from "../spelling";
+import { Connections } from "../../connections";
 import {
   RunAlone,
   type Shared,
   SqliteConnection,
   Unblocked,
 } from "./connection";
-import { Connections } from "./connections";
 import { Handle } from "./handle";
 import { Watch } from "./watch";
 import { WriteQueue } from "./write-queue";

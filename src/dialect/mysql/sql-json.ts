@@ -16,6 +16,7 @@ import {
   type MemberPath,
 } from "./flavour";
 import { LastMembers, EscapesOrRepeatsKey } from "./sql-last-members";
+import { PlainWalkReads } from "../plain-walk";
 import { IsoText, ParseInstant } from "./sql-time";
 import { KeyColumnsOf, KindTagged, RankedNumber } from "./sql-key-columns";
 import { Is, Unquoted } from "./sql-json-kinds";
@@ -294,8 +295,7 @@ function WalkRows(
     from,
     ordinal: sql`${rows}.${ORDINAL}`,
     value: flavour.tabled(sql`${rows}.${VALUE}`),
-    aggregate: (select, where) =>
-      sql`(SELECT ${select} FROM ${from} AS ${rows}${where ? sql` WHERE ${where}` : sql``})`,
+    ...PlainWalkReads(sql`${from} AS ${rows}`),
   };
 }
 

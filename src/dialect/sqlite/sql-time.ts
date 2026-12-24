@@ -1,5 +1,5 @@
 import type { TimePart, TimeSyntax } from "../sql-time-types";
-import { type Sql, lit, sql } from "../../statement";
+import { type Sql, lit, param, sql } from "../../statement";
 
 const MS_PER_SECOND = sql`1000.0`;
 const MS_PER_DAY = sql`86400000`;
@@ -22,9 +22,9 @@ function Formatted(format: Sql, moment: Sql): Sql {
 }
 
 /** SQLite knows no named zone, so a reading in one is JavaScript's. */
-function Part(moment: Sql, part: TimePart, zone?: Sql): Sql {
+function Part(moment: Sql, part: TimePart, zone?: string): Sql {
   if (zone) {
-    return sql`ajs_part(${moment}, ${lit(part)}, ${zone})`;
+    return sql`ajs_part(${moment}, ${lit(part)}, ${param(zone)})`;
   }
   switch (part) {
     case "timeOfDay":

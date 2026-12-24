@@ -1,18 +1,20 @@
 {
   "name": "@antelopejs/sql",
   "version": "0.2.14",
-  "description": "SQL backend for AntelopeJS on PostgreSQL, MySQL, MariaDB and SQLite, implementing the Database interface on relational tables, with an external mode for existing databases.",
+  "description": "SQL backend for AntelopeJS on PostgreSQL, MySQL, MariaDB, SQLite and SQL Server, implementing the Database interface on relational tables, with an external mode for existing databases.",
   "keywords": [
     "antelopejs",
     "database",
     "existing-database",
     "mariadb",
+    "mssql",
     "mysql",
     "mysql2",
     "pg",
     "postgres",
     "postgresql",
     "sql",
+    "sql-server",
     "sqlite"
   ],
   "homepage": "https://interfaces.antelopejs.com/docs/database",
@@ -66,7 +68,8 @@
     "@antelopejs/interface-database-catalog": "~0.1.1",
     "mysql2": "^3.24.6",
     "pg": "^8.23.1",
-    "pg-connection-string": "^2.14.1"
+    "pg-connection-string": "^2.14.1",
+    "tedious": "^20.6.0"
   },
   "devDependencies": {
     "@antelopejs/api": "~1.8.0",
@@ -76,6 +79,7 @@
     "@antelopejs/mysql": "~0.2.14",
     "@antelopejs/postgres": "~0.4.12",
     "@antelopejs/tooling-configs": "~0.12.0",
+    "@testcontainers/mssqlserver": "^12.2.1",
     "@testcontainers/mysql": "^12.2.1",
     "@testcontainers/postgresql": "^12.2.3",
     "@types/chai": "^5.0.0",

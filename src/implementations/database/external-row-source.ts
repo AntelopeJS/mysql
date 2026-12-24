@@ -1,12 +1,17 @@
 import type { Dialect } from "../../dialect";
 import type { Conversion } from "../../dialect/external";
-import { type Sql, join, sql } from "../../statement";
+import { type Sql, sql } from "../../statement";
 import { Cast, WithDefault } from "./coerce";
 import { Defaulted } from "./readings";
 import type { TableModel } from "./fields";
 import type { ColumnDescriptor } from "./external-types";
 import { ID_COLUMN, INSTANCE_COLUMN } from "./utils";
-import { type Compiled, type NativeOperand, QualifiedColumn } from "./sql";
+import {
+  type Compiled,
+  type NativeOperand,
+  QualifiedColumn,
+  RowOf,
+} from "./sql";
 import {
   BuildDocument,
   type DocumentMember,
@@ -44,14 +49,14 @@ function CompositeOperand(
 ): NativeOperand {
   const conversions = key.map((part) => part.conversion ?? Unconverted);
   return {
-    sql: sql`(${join(columns, sql`, `)})`,
+    sql: RowOf(columns),
     order: columns,
     bind: (other, operator) => {
       const parts = dialect.external.types.idParts(other, key.length);
       const converted = conversions.map((convert, position) =>
         convert(parts[position], operator),
       );
-      return sql`(${join(converted, sql`, `)})`;
+      return RowOf(converted);
     },
     numeric: false,
     type: `row(${key.map((part) => part.compared).join(", ")})`,

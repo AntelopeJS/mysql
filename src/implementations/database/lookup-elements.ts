@@ -143,10 +143,7 @@ export function NarrowToElements(
     other.type.kind === "text" && !isConverted
       ? among.texts?.(list)
       : undefined;
-  const found = among.test(
-    sought.column,
-    texts ?? walk.aggregate(sought.value),
-  );
+  const found = among.test(sought.column, texts ?? walk.select(sought.value));
   if (among.ordersById) {
     KeepByKey(right, found, sought.key, context);
   } else {

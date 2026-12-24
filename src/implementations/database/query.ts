@@ -183,7 +183,7 @@ async function Execute(
   const dialect = target.relation.dialect;
   switch (statement.kind) {
     case "count":
-      return dialect.sql.writes.locksRead
+      return dialect.sql.writes.transacts
         ? InTransaction((connection) => connection.write(statement.statement))
         : Rerunning((attempt) =>
             Write(

@@ -1,15 +1,17 @@
 import assert from "node:assert";
 
 import type { Dialect } from "../../dialect";
+import type { Walk } from "../../dialect/sql-types";
 import { type Sql, join, sql } from "../../statement";
 import type { KeyColumn } from "./paths";
-import { IsJsonBacked, type SqlType } from "./types";
+import { IsJsonBacked, type SqlType, TEXT } from "./types";
 import { KeyColumnsIn, ValueKeyAt, ValueKeyRead } from "./value-key";
 import {
   type Compiled,
   Equal,
   type Equality,
   type KeyReference,
+  PartsOf,
   QualifiedColumn,
   type ValuePath,
 } from "./sql";
@@ -237,6 +239,35 @@ export function SortTerms(dialect: Dialect, value: Compiled): readonly Sql[] {
     : [value.sql];
 }
 
+/** Whether a value is a text the module reads as its own, and not a column compared as its database compares it. */
+function IsOwnText({ type, native, isNative }: Compiled): boolean {
+  return type.kind === "text" && !native && !isNative;
+}
+
+/** The sizes two texts are compared by after the texts, on an engine whose equality leaves something out. */
+function SizesOf(
+  dialect: Dialect,
+  left: Compiled,
+  right: Compiled,
+): readonly [Sql, Sql] | undefined {
+  const { textSize } = dialect.sql.scalar;
+  return textSize && IsOwnText(left) && IsOwnText(right)
+    ? [textSize(left.sql), textSize(right.sql)]
+    : undefined;
+}
+
+/** Two rows compared by their parts, where both are rows and the engine compares none whole. */
+function ComparedByPart(
+  { sql: { rows } }: Dialect,
+  left: Sql,
+  right: Sql,
+  operator: Ordering,
+): Sql | undefined {
+  const parts = PartsOf(left);
+  const others = PartsOf(right);
+  return parts && others && rows.compared?.(parts, others, operator);
+}
+
 /** Two operands of one type compared, as JSON where both are JSON values. */
 export function Compared(
   dialect: Dialect,
@@ -244,9 +275,46 @@ export function Compared(
   right: Compiled,
   operator: Ordering,
 ): Sql {
-  return IsJsonBacked(left.type) && IsJsonBacked(right.type)
-    ? dialect.sql.json.compare(left.sql, right.sql, operator)
-    : sql`${left.sql} ${OPERATORS[operator]} ${right.sql}`;
+  if (IsJsonBacked(left.type) && IsJsonBacked(right.type)) {
+    return dialect.sql.json.compare(left.sql, right.sql, operator);
+  }
+  const byPart = ComparedByPart(dialect, left.sql, right.sql, operator);
+  if (byPart) {
+    return byPart;
+  }
+  const sizes = operator === "=" ? SizesOf(dialect, left, right) : undefined;
+  const compared = sql`${left.sql} ${OPERATORS[operator]} ${right.sql}`;
+  return sizes ? sql`(${compared} AND ${sizes[0]} = ${sizes[1]})` : compared;
+}
+
+/** Whether two operands of one type that are no JSON are equal, or both absent. */
+export function SameOrAbsent(
+  dialect: Dialect,
+  left: Compiled,
+  right: Compiled,
+): Sql {
+  const { rows } = dialect.sql;
+  const same = rows.nullSafeEqual(left.sql, right.sql);
+  const sizes = SizesOf(dialect, left, right);
+  return sizes ? sql`(${same} AND ${rows.nullSafeEqual(...sizes)})` : same;
+}
+
+/**
+ * The key column of a value as the value itself, for an equality with `other` that the column
+ * decides alone: a text shorter than what the column is cut to equals only a value held whole.
+ */
+export function DecidingKey(
+  { sql: { scalar } }: Dialect,
+  { key }: Compiled,
+  other: Sql,
+): Compiled | undefined {
+  const fit = key && "fit" in key.key ? key.key.fit : undefined;
+  return key?.rows === "every" &&
+    key.tag === undefined &&
+    fit &&
+    scalar.isShorter?.(other, fit.width)
+    ? { sql: key.column, type: TEXT }
+    : undefined;
 }
 
 export function Compare(
@@ -255,6 +323,11 @@ export function Compare(
   right: Compiled,
   operator: Ordering,
 ): Sql {
+  const deciding =
+    operator === "=" ? DecidingKey(dialect, left, right.sql) : undefined;
+  if (deciding) {
+    return sql`(${Compared(dialect, deciding, right, operator)})`;
+  }
   const plain = Compared(dialect, left, right, operator);
   if (left.key) {
     return sql`(${KeyedBound(dialect, left.key, right, operator)} AND ${plain})`;
@@ -307,4 +380,12 @@ export function Collected(
     "A collected aggregate orders its elements or dedups them, never both",
   );
   return dialect.sql.json.collect(target, ordinal, distinct, kept);
+}
+
+/** Reduces a value of each row of a walk to a JSON array, in the walk's order. */
+export function Collecting(
+  dialect: Dialect,
+  { ordinal }: Walk,
+): (target: Sql) => Sql {
+  return (target) => Collected(dialect, ordinal, target);
 }

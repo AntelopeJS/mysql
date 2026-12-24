@@ -158,6 +158,11 @@ export class Handle {
     }
   }
 
+  /** Whether the connection was not closed. */
+  public get isOpen(): boolean {
+    return this.#database.isOpen;
+  }
+
   /** Whether a transaction is open. SQLite ends one by itself after some failures, such as a full disk. */
   public get isInTransaction(): boolean {
     return this.#database.isTransaction;

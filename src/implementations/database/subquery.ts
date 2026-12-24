@@ -13,7 +13,7 @@ import {
   IsSubqueryProvider,
   type NestedRelation,
 } from "./context";
-import { CurrentValue, SetProjection } from "./relation";
+import { CurrentValue, LiftInto, SetProjection } from "./relation";
 import { Numbered, type RelationFlag, Render } from "./render";
 import { CollectedInPlace, Prepare } from "./wrap";
 
@@ -64,10 +64,12 @@ export function Aggregated(
   rows.orderBy = [];
   const value = CurrentValue(rows);
   const type = ArrayOf(value.type);
+  const element = AsJson(context.dialect, value).sql;
+  const lift = LiftInto(rows.joins, context.dialect, () => context.nextAlias());
   const collected = Collected(
     context.dialect,
     numbered?.rowNumber,
-    AsJson(context.dialect, value).sql,
+    lift ? lift(element) : element,
   );
   return {
     sql: sql`(${Render(SetProjection(rows, { sql: collected, type }))})`,

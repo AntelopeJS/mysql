@@ -10,8 +10,9 @@ import { EnsureTriggers } from "../../implementations/database/change-log";
 import { WaitForIndexes } from "../../implementations/database/schema";
 import { RegisteredOrigin } from "../../implementations/database/selection";
 import { RowsDropped } from "../plans";
+import { PolledFeed, ReapEverything } from "../polled-feed";
 import { Run, StoredTable } from "../tables";
-import { BegunWithXid, PolledFeed, ReapEverything } from "./polled-feed";
+import { BegunWithXid } from "./begun";
 
 interface Order {
   _id: string;

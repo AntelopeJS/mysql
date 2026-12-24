@@ -245,7 +245,7 @@ function RefuseOverCap(options: ResolvedOptions) {
   const open = CountOpenCursors();
   if (cap !== undefined && open >= cap) {
     throw new Error(
-      `cannot open another cursor: ${open} are open, which is the maxOpenCursors limit of ${cap}; read one to its end or close it, or raise maxOpenCursors (it defaults to half of the pool's connections on MySQL and MariaDB, and to no limit on PostgreSQL and SQLite)`,
+      `cannot open another cursor: ${open} are open, which is the maxOpenCursors limit of ${cap}; read one to its end or close it, or raise maxOpenCursors (it defaults to half of the pool's connections on MySQL and MariaDB, and to no limit on the other engines)`,
     );
   }
 }

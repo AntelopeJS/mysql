@@ -3,7 +3,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { construct, destroy } from "../index";
 import { SCHEMA_VARIABLE, URL_VARIABLE } from "./contention-schema";
 
-const CLIENT_LIBRARY = /[\\/]node_modules[\\/](mysql2|pg)[\\/]/;
+const CLIENT_LIBRARY = /[\\/]node_modules[\\/](mysql2|pg|tedious)[\\/]/;
 
 /** The client libraries this process has loaded any file of. */
 function Loaded(): string[] {

@@ -7,8 +7,8 @@ import {
 
 import type { RelationRow } from "../dialect/external";
 import { SourceFor } from "../implementations/database/external-sample";
-import { type Sql, ident, int, sql } from "../statement";
-import { NativeSql, OnPostgres } from "../test/native-sql";
+import { type Sql, ident, sql } from "../statement";
+import { NativeSql, OnPostgres, OnSqlServer } from "../test/native-sql";
 import { Received } from "./received";
 import { type NativeCell, Native } from "./sales";
 
@@ -28,7 +28,7 @@ async function Reference(
 ): Promise<Categories> {
   const rows = await Native(
     sql`SELECT ${expression(sql`r.${ident(column)}`)} AS category, COUNT(*) AS category_rows FROM ${from}
-      WHERE r.${ident(column)} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${int(CATEGORY_LIMIT + 1)}`,
+      WHERE r.${ident(column)} IS NOT NULL GROUP BY ${expression(sql`r.${ident(column)}`)} ORDER BY 2 DESC, 1 ${NativeSql().first(CATEGORY_LIMIT + 1)}`,
   );
   const counts = rows.map((row) => ({
     value: read(row.category),
@@ -90,7 +90,7 @@ describe("the categories of an external column", function () {
       relation: "accounts",
       column: "active",
       expression: (value: Sql) =>
-        OnPostgres() ? value : sql`((${value}) <> 0)`,
+        OnPostgres() || OnSqlServer() ? value : sql`((${value}) <> 0)`,
       read: AsBoolean,
     },
     {

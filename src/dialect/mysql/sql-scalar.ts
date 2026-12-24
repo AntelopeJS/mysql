@@ -7,6 +7,7 @@ import type {
   ScalarSyntax,
 } from "../sql-types";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
+import { BOOLEAN_LOGIC } from "../boolean-logic";
 import type { Flavour } from "./flavour";
 import {
   IsBoolean,
@@ -393,6 +394,7 @@ export function ScalarOf(flavour: Flavour): ScalarSyntax {
     exactText: (value) =>
       sql`(CONVERT(${value} USING utf8mb4) COLLATE ${ident(flavour.binaryCollation)})`,
     truncate: (value) => sql`TRUNCATE(${value}, 0)`,
+    ceiling: (value) => sql`CEIL(${value})`,
     greatest: (left, right) => sql`GREATEST(${left}, ${right})`,
     least: (left, right) => sql`LEAST(${left}, ${right})`,
     characters: (text) => sql`CHAR_LENGTH(${text})`,
@@ -400,6 +402,7 @@ export function ScalarOf(flavour: Flavour): ScalarSyntax {
     lower: (text) => sql`LOWER(${text})`,
     concat: (parts) => sql`CONCAT(${join(parts, sql`, `)})`,
     left: (text, width) => sql`LEFT(${text}, ${int(width)})`,
+    logic: BOOLEAN_LOGIC,
     int32,
     regex,
   };

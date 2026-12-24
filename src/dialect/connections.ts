@@ -1,7 +1,12 @@
-import type { Handle } from "./handle";
+/** What a pool keeps: a connection of a client library that has no pool of its own. */
+interface Pooled {
+  /** Whether it still takes statements, as far as the client knows. */
+  readonly isOpen: boolean;
+  close(): void;
+}
 
 /** The connections cursors and transactions hold, at most `limit` at once, the idle ones kept open. */
-export class Connections {
+export class Connections<Handle extends Pooled> {
   readonly #idle: Handle[] = [];
   readonly #waiting: ((handle: Handle | Promise<Handle>) => void)[] = [];
   #open = 0;
@@ -13,9 +18,11 @@ export class Connections {
   ) {}
 
   public take(): Promise<Handle> {
-    const idle = this.#idle.pop();
-    if (idle) {
-      return Promise.resolve(idle);
+    for (let idle = this.#idle.pop(); idle; idle = this.#idle.pop()) {
+      if (idle.isOpen) {
+        return Promise.resolve(idle);
+      }
+      this.#open -= 1;
     }
     if (this.#open < this.limit) {
       this.#open += 1;
@@ -27,7 +34,7 @@ export class Connections {
   }
 
   public give(handle: Handle, isUsable: boolean): void {
-    if (isUsable && !this.#isClosed) {
+    if (isUsable && handle.isOpen && !this.#isClosed) {
       this.#passOn(handle);
       return;
     }

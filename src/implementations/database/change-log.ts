@@ -212,6 +212,7 @@ async function Install(plan: TablePlan): Promise<void> {
       "install",
     );
     if (swap) {
+      await claim([plan]);
       await ApplyTriggerSwap(session, swap);
     }
   });

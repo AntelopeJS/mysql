@@ -3,6 +3,7 @@ import assert from "node:assert";
 import {
   Bind,
   HoldsSubselect,
+  Identity,
   IsQualifiedName,
   type Sql,
   ident,
@@ -10,10 +11,13 @@ import {
   sql,
   throughIndex,
 } from "../../statement";
+import type { BoundClauses, RowBounds } from "../../dialect/sql-row-types";
+import type { Dialect } from "../../dialect";
 import type { DecodingContext } from "./context";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
+import { InstanceLookupColumns } from "./plan";
 import { ExternalNames } from "./external-row-source";
 import type { RowsRead } from "./row-window";
 import {
@@ -68,9 +72,48 @@ function SelectList(relation: Relation): Sql {
 
 type ClauseBuilder = (relation: Relation) => Sql | undefined;
 
+function BoundsOf(relation: Relation): BoundClauses {
+  return relation.dialect.sql.rows.limit({
+    count: relation.limit,
+    offset: relation.offset,
+    ordered: relation.orderBy.length > 0,
+    distinct: relation.distinct,
+  });
+}
+
 function Select(relation: Relation, selected: Sql): Sql {
   const modifier = relation.distinct ? sql`DISTINCT ` : sql``;
-  return sql`SELECT ${modifier}${selected}`;
+  const { head } = BoundsOf(relation);
+  return head
+    ? sql`SELECT ${modifier}${head} ${selected}`
+    : sql`SELECT ${modifier}${selected}`;
+}
+
+/** A select of the rows of one table that `where` keeps, each locked against every other writer. */
+export function LockedRows(
+  { sql: { rows } }: Dialect,
+  selected: Sql,
+  table: Sql,
+  where: Sql,
+): Sql {
+  const { hint, clause } = rows.lock;
+  const from = hint ? sql`${table} ${hint}` : table;
+  const read = sql`SELECT ${selected} FROM ${from} WHERE ${where}`;
+  return clause ? sql`${read} ${clause}` : read;
+}
+
+/** The rows that `bounds` leave of a select written as its list and its clauses from `FROM` on. */
+export function FirstRows(
+  dialect: Dialect,
+  selected: Sql,
+  clauses: Sql,
+  bounds: Omit<RowBounds, "distinct">,
+): Sql {
+  const { head, tail } = dialect.sql.rows.limit({ ...bounds, distinct: false });
+  const list = head ? sql`${head} ${selected}` : selected;
+  return tail
+    ? sql`SELECT ${list} ${clauses} ${tail}`
+    : sql`SELECT ${list} ${clauses}`;
 }
 
 function SelectClause(relation: Relation): Sql {
@@ -83,9 +126,12 @@ export function FromItem(from: Sql, alias: string): Sql {
 }
 
 function FromClause(relation: Relation): Sql {
-  const { from, alias, readThrough } = relation;
+  const { from, alias, readThrough, locked, dialect } = relation;
+  const item = FromItem(from, alias);
+  const { hint } = dialect.sql.rows.lock;
   const index = readThrough ? throughIndex(sql` ${readThrough}`, sql``) : sql``;
-  return sql`FROM ${FromItem(from, alias)}${index}`;
+  const lock = locked && hint ? sql` ${hint}` : sql``;
+  return sql`FROM ${item}${index}${lock}`;
 }
 
 const JOIN_KEYWORDS = {
@@ -171,17 +217,29 @@ function Terms(orderBy: readonly OrderTerm[]): Sql {
   return join(terms, COMMA);
 }
 
+/** The relation's sort terms, each once where the engine takes none twice. */
+function SortedOnce({ orderBy, dialect }: Relation): readonly OrderTerm[] {
+  if (!dialect.sql.rows.sortsOnce) {
+    return orderBy;
+  }
+  const seen = new Set<string>();
+  return orderBy.filter(({ sql: term }) => {
+    const text = Identity(term);
+    const isFirst = !seen.has(text);
+    seen.add(text);
+    return isFirst;
+  });
+}
+
 /** The relation's sort terms as an `ORDER BY` lists them, or nothing for an unordered relation. */
 export function OrderTerms(relation: Relation): Sql | undefined {
   if (relation.orderBy.length === 0) {
     return undefined;
   }
-  const all = Terms(relation.orderBy);
+  const sorted = SortedOnce(relation);
+  const all = Terms(sorted);
   return relation.readThrough
-    ? throughIndex(
-        Terms(relation.orderBy.filter((term) => !term.breaksTie)),
-        all,
-      )
+    ? throughIndex(Terms(sorted.filter((term) => !term.breaksTie)), all)
     : all;
 }
 
@@ -213,9 +271,11 @@ function HavingClause(relation: Relation): Sql | undefined {
 }
 
 function LimitClause(relation: Relation): Sql | undefined {
-  const { rows } = relation.dialect.sql;
-  const bounds = rows.limit(relation.limit, relation.offset);
-  return bounds ?? (relation.fenced ? rows.fence?.clause : undefined);
+  const { tail } = BoundsOf(relation);
+  return (
+    tail ??
+    (relation.fenced ? relation.dialect.sql.rows.fence?.clause : undefined)
+  );
 }
 
 /** The clauses that choose the rows, between the select list and their order. */
@@ -228,7 +288,7 @@ const BODY: ClauseBuilder[] = [
 ];
 
 function LockClause(relation: Relation): Sql | undefined {
-  return relation.locked ? sql`FOR UPDATE` : undefined;
+  return relation.locked ? relation.dialect.sql.rows.lock.clause : undefined;
 }
 
 /** Every clause after the select list. */
@@ -241,6 +301,20 @@ function RenderClauses(relation: Relation, builders: ClauseBuilder[]): Sql {
     .map((build) => build(relation))
     .filter((clause) => clause !== undefined);
   return join(clauses, sql` `);
+}
+
+/** Whether an index looks a row up by a column, within its instance. */
+export function IsLookupColumn(
+  { alias, table }: Relation,
+  column: Sql,
+): boolean {
+  const text = Identity(column);
+  return (
+    table !== undefined &&
+    InstanceLookupColumns(table.plan).some(
+      (name) => Identity(QualifiedColumn(alias, name)) === text,
+    )
+  );
 }
 
 export function Render(relation: Relation): Sql {
@@ -288,6 +362,24 @@ export function Fenced(
     ((read?.answered || relation.overUnmerged) &&
       computed.some((value) => HoldsSubselect(value.sql)));
   return fence && isWorthIt ? { ...relation, fenced: true } : relation;
+}
+
+/**
+ * The relation as a derived table selects it, on an engine that computes the value it yields again
+ * at each place that reads the column. A grouped row's value stays, since its aggregates belong to
+ * the select that groups.
+ */
+export function ComputedOnce(relation: Relation): Relation {
+  const { computedOnce } = relation.dialect.sql.rows;
+  const { projection, aggregated } = relation;
+  if (!computedOnce || !projection || aggregated) {
+    return relation;
+  }
+  const { sql: value, type } = projection;
+  return {
+    ...relation,
+    projection: { sql: computedOnce(value, type), type },
+  };
 }
 
 /**
@@ -403,7 +495,10 @@ export function NestedBeside(
   const selected = beside.map(
     ({ term, name }) => sql`${term} AS ${ident(name)}`,
   );
-  const select = join([SelectClause(relation), ...selected], COMMA);
+  const select = join(
+    [SelectClause(ComputedOnce(relation)), ...selected],
+    COMMA,
+  );
   const rest = RenderClauses(relation, TAIL);
   const wrapped = Wrapped(relation, sql`(${select} ${rest})`, context);
   const columns = beside.map(({ name }) =>
@@ -433,9 +528,9 @@ export function Numbered(
   context: DecodingContext,
 ): NumberedRows {
   const column = FreeColumn(relation);
-  const terms = OrderTerms(relation);
+  const terms = OrderTerms(relation) ?? relation.dialect.sql.rows.anyOrder;
   const order = terms === undefined ? sql`` : sql`ORDER BY ${terms}`;
-  const select = sql`${SelectClause(relation)}, ROW_NUMBER() OVER (${order}) AS ${ident(column)}`;
+  const select = sql`${SelectClause(ComputedOnce(relation))}, ROW_NUMBER() OVER (${order}) AS ${ident(column)}`;
   const body = RenderClauses(relation, [...BODY, LockClause]);
   const numbered = Wrapped(relation, sql`(${select} ${body})`, context);
   const rowNumber = QualifiedColumn(numbered.alias, column);

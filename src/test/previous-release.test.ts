@@ -6,7 +6,7 @@ import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import type { TableName } from "../dialect/names";
 import { Read } from "../connection";
 import { ident, sql } from "../statement";
-import { OnPostgres, OnSqlite } from "./native-sql";
+import { OnPostgres, OnSqlServer, OnSqlite } from "./native-sql";
 import {
   Answers,
   type Book,
@@ -49,6 +49,11 @@ async function Stored(): Promise<Map<string, TableSnapshot>> {
   return tables;
 }
 
+/** Whether no module published before this one wrote databases of the engine under test. */
+function HasNoPredecessor(): boolean {
+  return OnSqlite() || OnSqlServer();
+}
+
 function OnDatabase(options: ResolvedOptions): ResolvedOptions {
   const url = new URL(options.url);
   url.pathname = `/${DATABASE}`;
@@ -64,7 +69,7 @@ describe("a database the module's published predecessor wrote", function () {
   let schema: Schema<Tables>;
 
   before(async function () {
-    if (OnSqlite()) {
+    if (HasNoPredecessor()) {
       this.skip();
     }
     restore = GetOptions();
@@ -81,7 +86,7 @@ describe("a database the module's published predecessor wrote", function () {
   });
 
   after(async () => {
-    if (OnSqlite()) {
+    if (HasNoPredecessor()) {
       return;
     }
     Schemas.unregister(SCHEMA_ID);

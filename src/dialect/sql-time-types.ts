@@ -20,7 +20,7 @@ export interface TimeSyntax {
    * seconds since midnight) carry the fraction. A zone the engine does not know reads as SQL NULL
    * or fails the statement, as the engine does.
    */
-  part(moment: Sql, part: TimePart, zone?: Sql): Sql;
+  part(moment: Sql, part: TimePart, zone?: string): Sql;
   /** An instant as `Date.prototype.toISOString` spells it. */
   isoText(value: Sql): Sql;
   /** An instant as epoch milliseconds. */

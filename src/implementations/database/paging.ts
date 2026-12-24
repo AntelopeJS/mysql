@@ -17,8 +17,10 @@ import { KeyColumnsOf, TextCapacity } from "./paths";
 import { type IndexPlan, InstanceLookupColumns } from "./plan";
 import { OUTPUT_COLUMN, type OrderTerm, type Relation } from "./relation";
 import {
+  FirstRows,
   FromItem,
   HasFlag,
+  IsLookupColumn,
   JoinOn,
   type RelationFlag,
   Render,
@@ -256,7 +258,12 @@ function KeysApart(
     const term = QualifiedColumn(APART, TermName(part));
     return descending ? sql`${term} DESC` : sql`${term} ASC`;
   });
-  return sql`SELECT ${join(keys, COMMA)} FROM ${FromItem(rows, APART)} ORDER BY ${join(terms, COMMA)} LIMIT ${param(count)} OFFSET ${param(offset)}`;
+  return FirstRows(
+    relation.dialect,
+    join(keys, COMMA),
+    sql`FROM ${FromItem(rows, APART)} ORDER BY ${join(terms, COMMA)}`,
+    { count, offset, ordered: true },
+  );
 }
 
 const PROBE = "_probe";
@@ -359,33 +366,53 @@ function KeysByMatches(
 
 const MOST_ROWS_BY_KEY = 1_000;
 
+/** Whether the page holds the first rows of an index, by the `column` that serves the sort or by its first term. */
+function StartsAnIndex(
+  relation: Relation,
+  sorted: Sql,
+  column: string | undefined,
+): boolean {
+  const { offset = 0 } = relation;
+  return (
+    offset === 0 && (column !== undefined || IsLookupColumn(relation, sorted))
+  );
+}
+
 function KeysOfPage(
   relation: Relation,
   key: readonly Sql[],
   index: IndexPlan | undefined,
-  { kind }: SortedPageSyntax,
+  syntax: SortedPageSyntax,
   readThrough: Sql | undefined,
 ): Sql | undefined {
-  const { limit, offset = 0, locked, origin } = relation;
-  if (!limit || limit > MOST_ROWS_BY_KEY || locked) {
+  const { limit, offset = 0, locked, origin, orderBy } = relation;
+  const [first] = orderBy;
+  if (!first || !limit || limit > MOST_ROWS_BY_KEY || locked) {
     return undefined;
   }
   if (readThrough) {
     return KeysByMatches(relation, key, readThrough, offset + limit);
   }
   const column = ServingColumn(relation);
-  if (kind === "value") {
+  if (syntax.kind === "value") {
     return index || column
       ? KeysByValue(relation, key, offset, limit)
       : undefined;
   }
   const { uniqueColumns = [] } = origin?.model.external ?? {};
-  return index?.unique || (column && uniqueColumns.includes(column))
-    ? KeysApart(relation, key, offset, limit)
+  if (index?.unique || (column && uniqueColumns.includes(column))) {
+    return KeysApart(relation, key, offset, limit);
+  }
+  return syntax.choosesKeys && !StartsAnIndex(relation, first.sql, column)
+    ? RenderColumns(relation, KeysNamed(key))
     : undefined;
 }
 
-/** A page of a sort that an index serves, still read through that index. Any other relation is returned as it is. */
+/**
+ * A page of a sort that an index serves, still read through that index, and on an engine that chooses
+ * the keys of a page first, any page but one an index starts with. Any other relation is returned as
+ * it is.
+ */
 export function SortedPage(
   relation: Relation,
   context: DecodingContext,

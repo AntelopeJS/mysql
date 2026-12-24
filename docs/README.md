@@ -1,6 +1,6 @@
 # Documentation
 
-Reference for `@antelopejs/sql`, the PostgreSQL, MySQL, MariaDB and SQLite backend of AntelopeJS. The [root README](../README.md) covers installing the module and running a first query. The pages below hold the detail.
+Reference for `@antelopejs/sql`, the PostgreSQL, MySQL, MariaDB, SQLite and SQL Server backend of AntelopeJS. The [root README](../README.md) covers installing the module and running a first query. The pages below hold the detail.
 
 If you come from `@antelopejs/postgres` or `@antelopejs/mysql`, start with [the migration page](./migration.md).
 
@@ -30,6 +30,10 @@ If you come from `@antelopejs/postgres` or `@antelopejs/mysql`, start with [the 
 ## The page that covers only SQLite
 
 [SQLite](./sqlite.md) is about running with no server. It holds the URL, the files, the storage layout, writers in several processes, change feeds, external files and the limits.
+
+## The page that covers only SQL Server
+
+[SQL Server](./sqlserver.md) holds the versions, the URL, the account, the storage layout, the indexes, regular expressions, change feeds, external mode and the limits.
 
 ## Pages that cover only MariaDB
 

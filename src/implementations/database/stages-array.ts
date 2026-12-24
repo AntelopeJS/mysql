@@ -4,12 +4,12 @@ import type { Dialect } from "../../dialect";
 import type { Walk } from "../../dialect/sql-types";
 import { type Sql, join, sql } from "../../statement";
 import { Cast } from "./coerce";
-import type { Compiled } from "./sql";
-import { Collected, Contains } from "./json";
+import { type Compiled, Truth } from "./sql";
+import { Collecting, Contains } from "./json";
 import { GuardJson } from "./json-guard";
 import { DecodeFunction, RecordedLambda } from "./value";
 import type { DecodingContext } from "./context";
-import { ArrayOf, BOOL, FLOAT, OPAQUE, type SqlType } from "./types";
+import { ArrayOf, FLOAT, OPAQUE, type SqlType } from "./types";
 import { AsFloat, AsJson, Holds, Numeric, ORDERED_KINDS } from "./readings";
 import {
   BuildStages,
@@ -55,10 +55,7 @@ function Element(dialect: Dialect, walk: Walk, type: SqlType): Compiled {
 
 const MEASURES = {
   arr_count: (dialect, length) => AsFloat(dialect, length),
-  arr_empty: (_dialect, length) => ({
-    sql: sql`(${length} = 0)`,
-    type: BOOL,
-  }),
+  arr_empty: (dialect, length) => Truth(dialect, sql`(${length} = 0)`),
 } satisfies Record<string, Measure>;
 
 function MeasureStage(measure: Measure): StageHandler {
@@ -94,10 +91,7 @@ const IncludesStage = Lift((value, args, stage, context) => {
     dialect,
     RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND),
   );
-  return {
-    sql: Contains(dialect, AsJson(dialect, value), other),
-    type: BOOL,
-  };
+  return Truth(dialect, Contains(dialect, AsJson(dialect, value), other));
 });
 
 /**
@@ -141,9 +135,13 @@ const SliceStage = Lift((value, args, stage, context) => {
     start,
     args[SECOND_OPERAND],
   );
-  const collected = Collected(dialect, walk.ordinal, walk.value);
+  const collected = walk.aggregate(
+    walk.value,
+    Collecting(dialect, walk),
+    bounds,
+  );
   return {
-    sql: GuardJson(dialect, json, "array", walk.aggregate(collected, bounds)),
+    sql: GuardJson(dialect, json, "array", collected),
     type: ArrayOf(ElementType(value.type)),
   };
 });
@@ -168,9 +166,12 @@ const MapStage = LiftRaw((value, stage, context) => {
   const body = context.mappingElements(() =>
     ElementBody(value, walk, stage, context),
   );
-  const collected = Collected(dialect, walk.ordinal, AsJson(dialect, body).sql);
+  const collected = walk.aggregate(
+    AsJson(dialect, body).sql,
+    Collecting(dialect, walk),
+  );
   return {
-    sql: GuardJson(dialect, json, "array", walk.aggregate(collected)),
+    sql: GuardJson(dialect, json, "array", collected),
     type: ArrayOf(body.type),
   };
 });
@@ -179,9 +180,9 @@ const FilterStage = LiftRaw((value, stage, context) => {
   const dialect = context.dialect;
   const { json, walk } = Elements(value, context);
   const kept = Holds(dialect, ElementBody(value, walk, stage, context));
-  const collected = Collected(dialect, walk.ordinal, walk.value);
+  const collected = walk.aggregate(walk.value, Collecting(dialect, walk), kept);
   return {
-    sql: GuardJson(dialect, json, "array", walk.aggregate(collected, kept)),
+    sql: GuardJson(dialect, json, "array", collected),
     type: ArrayOf(ElementType(value.type)),
   };
 });
@@ -214,7 +215,7 @@ function ReducerStage(reducer: Reducer): StageHandler {
         dialect,
         json,
         "array",
-        walk.aggregate(reducer.reduce(element.sql)),
+        walk.aggregate(element.sql, reducer.reduce),
       ),
       type: element.type,
     };

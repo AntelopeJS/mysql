@@ -34,7 +34,7 @@ const RETRY_BASE_MS = 100;
 /** What convergence uses of the dedicated connection it runs its statements on, one at a time. */
 export type ConvergenceSession = Pick<
   HeldConnection,
-  "id" | "read" | "apply" | "write"
+  "id" | "read" | "apply" | "write" | "interrupt" | "limit"
 >;
 
 /** What a failed statement means; anything thrown that is not an `Error` broke the session. */
@@ -96,6 +96,15 @@ async function TakeLock(
   return Number(acquired) === 1;
 }
 
+/** Bounds how long DDL waits for a lock, and not how long it runs: one statement may index a whole table. */
+async function BoundWaits(
+  session: ConvergenceSession,
+  { ddl }: Dialect,
+): Promise<void> {
+  session.limit?.(0);
+  await session.apply(ddl.lockWait(DDL_LOCK_WAIT_SECONDS));
+}
+
 /** Holds `name` on the session for `work`, with DDL waits bounded, then gives both back. */
 async function Holding<T>(
   session: ConvergenceSession,
@@ -103,7 +112,7 @@ async function Holding<T>(
   work: () => Promise<T>,
 ): Promise<T> {
   const dialect = GetDialect();
-  await session.apply(dialect.ddl.lockWait(DDL_LOCK_WAIT_SECONDS));
+  await BoundWaits(session, dialect);
   const result = await work();
   await session.apply(dialect.ddl.lockWait(undefined));
   await session.read(dialect.session.releaseLock(name));
@@ -229,11 +238,11 @@ type TablesWork<T> = (
   claim: ClaimTables,
 ) => Promise<T>;
 
-/** Whether a statement of the phase, or what it was wrapped in, failed because its object exists already. */
-function FoundPresent(cause: unknown): boolean {
+/** Whether a statement of the phase, or what it was wrapped in, failed so. */
+function HasFailed(cause: unknown, failure: DdlFailure): boolean {
   return (
     cause instanceof Error &&
-    (FailureOf(cause) === "present" || FoundPresent(cause.cause))
+    (FailureOf(cause) === failure || HasFailed(cause.cause, failure))
   );
 }
 
@@ -242,7 +251,9 @@ function FoundPresent(cause: unknown): boolean {
  *
  * It ends, and gives its connection back, before it waits for an index build: any wait inside the
  * server may hold a snapshot the build waits for in turn. An object that something outside the lock
- * created since the plan was made aborts the transaction, so the phase plans again.
+ * created since the plan was made aborts the transaction, so the phase plans again. So does a lock
+ * the server let it wait for no longer, or took from it to end a deadlock, up to
+ * {@link LOCK_ATTEMPTS} times.
  */
 async function InTablesTransaction<T>(
   schemaKey: string,
@@ -252,7 +263,7 @@ async function InTablesTransaction<T>(
   const dialect = GetDialect();
   const attempt = () =>
     Atomically(async (session) => {
-      await session.apply(dialect.ddl.lockWait(DDL_LOCK_WAIT_SECONDS));
+      await BoundWaits(session, dialect);
       await session.read(
         lock(await LockName(session, dialect, "tables", schemaKey)),
       );
@@ -270,6 +281,7 @@ async function InTablesTransaction<T>(
     });
   let pause = FIRST_CLAIM_PAUSE_MS;
   let stalePlans = 0;
+  let lockWaits = 0;
   for (;;) {
     try {
       return await attempt();
@@ -277,8 +289,14 @@ async function InTablesTransaction<T>(
       if (err instanceof TableBeingIndexed) {
         await delay(pause);
         pause = Math.min(pause * 2, LONGEST_CLAIM_PAUSE_MS);
-      } else if (stalePlans < STALE_PLAN_RETRIES && FoundPresent(err)) {
+      } else if (stalePlans < STALE_PLAN_RETRIES && HasFailed(err, "present")) {
         stalePlans += 1;
+      } else if (
+        lockWaits + 1 < LOCK_ATTEMPTS &&
+        HasFailed(err, "lockTimeout")
+      ) {
+        lockWaits += 1;
+        await delay(RetryDelayMs(lockWaits));
       } else {
         throw err;
       }
@@ -317,9 +335,14 @@ export function WithIndexesLock<T>(
   return WithPhaseLock("indexes", schemaKey, hooks, work);
 }
 
-/** Stops whatever statement `session` is running, from a pooled connection. */
+/** Stops whatever statement `session` is running, from a pooled connection where the session cannot be asked. */
 export async function Interrupt(session: ConvergenceSession): Promise<void> {
-  await OnDedicatedConnection((pooled) =>
-    pooled.apply(GetDialect().ddl.killQuery(session.id)),
-  );
+  const { killQuery } = GetDialect().ddl;
+  if (session.interrupt) {
+    session.interrupt();
+  } else if (killQuery) {
+    await OnDedicatedConnection((pooled) =>
+      pooled.apply(killQuery(session.id)),
+    );
+  }
 }
