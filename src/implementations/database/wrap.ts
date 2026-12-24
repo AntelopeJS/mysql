@@ -65,7 +65,7 @@ export function CollectedInPlace(
 }
 
 /** The elements of a JSON array as a value-mode relation, numbered in the array's order. */
-function ReadBack(
+export function ReadBack(
   array: Sql,
   type: SqlType,
   context: DecodingContext,

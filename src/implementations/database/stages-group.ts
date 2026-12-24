@@ -1,24 +1,32 @@
 import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
-import type { Sql } from "../../statement";
-import { IsOpaque, type SqlType } from "./types";
+import { int, type Sql } from "../../statement";
+import { IsOpaque, OPAQUE, type SqlType } from "./types";
 import { type Compiled, LeavesOf, OverMembers } from "./sql";
 import { RecordRows } from "./mapped-record";
 import { DecodeFunction, RecordedLambda } from "./value";
 import { FIRST_OPERAND, RequireOperand } from "./stage";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
-import type { DecodingContext } from "./context";
+import type { DecodingContext, SubqueryProvider } from "./context";
 import { BuildDocument } from "./row-source";
 import { Deduplicable } from "./stages-aggregate";
 import {
+  CurrentValue,
   IndexColumns,
   type IndexedMember,
   LiftInto,
+  type Relation,
   SetProjection,
 } from "./relation";
 import { AbsorbOrder, type RelationFlag } from "./render";
-import { SubStreamProvider } from "./sub-stream";
+import {
+  HeldStreamProvider,
+  type StreamReads,
+  SubStreamProvider,
+} from "./sub-stream";
+import { Cast } from "./coerce";
+import { AsJson } from "./readings";
 import { Prepare } from "./wrap";
 import { IsString } from "./guards";
 import { OptionsOf } from "./utils";
@@ -94,6 +102,44 @@ function GroupValue(
 }
 
 /**
+ * The group's key, terms and folds as one row per group, and the mapper built over those rows, so a
+ * `map` of a dedup's values reads them outside the select that aggregates them.
+ */
+function MappedOverFolds(
+  grouped: Relation,
+  key: Compiled,
+  folds: readonly Compiled[],
+  map: (provider: SubqueryProvider, key: Compiled) => Compiled,
+  context: DecodingContext,
+): Relation {
+  const { dialect } = context;
+  const members = [key, ...grouped.groupBy, ...folds];
+  const row = dialect.sql.json.array(
+    members.map((member) => AsJson(dialect, member).sql),
+  );
+  const selected = SetProjection(
+    { ...grouped, aggregated: true },
+    { sql: row, type: OPAQUE },
+  );
+  const held = Prepare(selected, GROUP_BLOCKERS, context);
+  const list = CurrentValue(held).sql;
+  const [ownKey, ...read] = members.map(({ type }, position) =>
+    Cast(
+      dialect,
+      { sql: dialect.sql.json.at(list, int(position)), type: OPAQUE },
+      type,
+    ),
+  );
+  const count = grouped.groupBy.length;
+  const terms = read.slice(0, count).map((term) => term.sql);
+  const provider = HeldStreamProvider(
+    { grouped, terms, folds: read.slice(count) },
+    context,
+  );
+  return SetProjection(held, map(provider, ownKey));
+}
+
+/**
  * Folds the stream into one row per group, with the mapper's result as each row's value: one
  * `GROUP BY` over the rows the pipeline selected, whose select list holds the mapper's aggregates.
  *
@@ -140,17 +186,21 @@ const GroupStage: PipelineStage = (relation, stage, context) => {
   const leaves = columns.flatMap(({ value: part }) => LeavesOf(part));
   prepared.groupBy.push(...(lift ? leaves : leaves.map(term)));
   const joins: Sql[] = [];
+  const reads: StreamReads = { folds: [], mapsValues: false };
+  const map = (provider: SubqueryProvider, key: Compiled) =>
+    RequireOperand(
+      DecodeFunction(mapper, context, [provider, key]),
+      stage,
+      FIRST_OPERAND,
+    );
   const mapped = context.mappingGroup(value, () =>
-    DecodeFunction(mapper, context, [
-      SubStreamProvider(prepared, value, joins, context),
-      value,
-    ]),
+    map(SubStreamProvider(prepared, value, joins, reads, context), value),
   );
   prepared.joins.push(...joins);
-  const grouped = SetProjection(
-    prepared,
-    RequireOperand(mapped, stage, FIRST_OPERAND),
-  );
+  if (reads.mapsValues) {
+    return MappedOverFolds(prepared, value, reads.folds, map, context);
+  }
+  const grouped = SetProjection(prepared, mapped);
   grouped.aggregated = true;
   return grouped;
 };

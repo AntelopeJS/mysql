@@ -185,13 +185,26 @@ const DEDUP_COUNT_BLOCKERS: readonly RelationFlag[] = [
   "aggregated",
 ];
 
+const EVERY_ROW = sql`*`;
+
 /**
  * The number of distinct values, SQL NULL counted as one of them as a dedup keeps it, in the select
- * that reads the rows rather than over a derived table of the dedup.
+ * that reads the rows rather than over a derived table of the dedup. `row` is a value no row lacks,
+ * for rows that `kept` tells apart.
  */
-function DistinctTally(dialect: Dialect, value: Sql): Compiled {
-  const absent = sql`(CASE WHEN COUNT(*) > COUNT(${value}) THEN 1 ELSE 0 END)`;
-  return AsFloat(dialect, sql`COUNT(DISTINCT ${value}) + ${absent}`);
+export function DistinctTally(
+  dialect: Dialect,
+  value: Sql,
+  kept?: Sql,
+  row: Sql = EVERY_ROW,
+): Compiled {
+  const rows = Applied(dialect, COUNT, row, { kept });
+  const present = Applied(dialect, COUNT, value, { kept });
+  const distinct = Applied(dialect, COUNT, value, { kept, distinct: true });
+  return AsFloat(
+    dialect,
+    sql`${distinct} + (CASE WHEN ${rows} > ${present} THEN 1 ELSE 0 END)`,
+  );
 }
 
 /** What a count of a field takes: the contract asserts `count("car")` against `new Set(cars).size`. */
