@@ -15,6 +15,7 @@ If you come from `@antelopejs/postgres` or `@antelopejs/mysql`, start with [the 
 | [One database per instance](./instance-databases.md) | Making each schema instance a database of the server, in external mode                                       |
 | [Change feeds](./change-feeds.md)                    | `changes()`, its ordering guarantee, its retention contract and its blind spots                              |
 | [Behaviour worth knowing](./behaviour.md)            | Things that answer rather than throw, where the answer may surprise you                                      |
+| [Group callbacks](./group-callbacks.md)              | Nested queries and aggregates inside the callback of a `group`, and what MariaDB refuses                     |
 | [Errors and refusals](./errors.md)                   | Everything the module refuses, with the message it refuses by                                                |
 | [The connection probe](./probe.md)                   | Checking a URL and what its account may do, outside the AntelopeJS runtime                                   |
 | [Migration](./migration.md)                          | Replacing either older package, and every behaviour that differs afterwards                                  |

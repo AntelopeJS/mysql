@@ -121,6 +121,12 @@ export type SortedPageSyntax =
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
   nullSafeEqual(left: Sql, right: Sql): Sql;
+  /**
+   * A value, never SQL NULL, that two values {@link RowSyntax.nullSafeEqual} finds equal share, and
+   * two others may share too. A join tests it for equality ahead of that. Present where the engine
+   * compares every pair of rows of a join on {@link RowSyntax.nullSafeEqual} alone.
+   */
+  readonly nullSafeKey?: (value: Sql, type: SqlType) => Sql;
   /** Two rows compared part by part, on an engine that takes no `(a, b) = (c, d)`. */
   readonly compared?: (
     left: readonly Sql[],

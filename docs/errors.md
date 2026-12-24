@@ -112,7 +112,7 @@ A batch `insert` stores none of its rows when one is refused. `replace({})` is n
 | `orderBy`, `slice`, `nth`, `join`, `lookup`, `union` or a nested `group` inside a `group` callback | `The '{stage}' stage cannot appear in a group's sub-stream, though it is legal on the query outside the group`        |
 | `filter` after `distinct`, such as `stream.distinct("city").filter(…)`                             | `The 'filter' stage cannot follow a 'distinct' in a group's sub-stream: filter the rows first`                        |
 | Two aggregates in one sub-stream, such as `stream.count().count()`                                 | `The '{stage}' stage cannot follow an aggregate in a group's sub-stream, since an aggregate may not read another one` |
-| A stream read [MariaDB refuses](behaviour.md#group-callbacks-that-hold-nested-queries)             | `ANTELOPEJS_MYSQL_NESTED_GROUP_READ`                                                                                  |
+| A stream read [MariaDB refuses](group-callbacks.md#queries-inside-the-callback)                    | `ANTELOPEJS_MYSQL_NESTED_GROUP_READ`                                                                                  |
 
 A group's callback accepts `filter`, `map`, `distinct`, `count`, `sum`, `avg`, `min` and `max`.
 

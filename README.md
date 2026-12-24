@@ -212,6 +212,7 @@ This repository documents what is specific to the SQL backend. A page that names
 | [Change feeds on PostgreSQL](./docs/change-feeds-postgres.md)   | The order events arrive in, the log, and what a crash of the server does to a feed                                         |
 | [Behaviour worth knowing](./docs/behaviour.md)                  | Things that answer rather than throw, where the answer may surprise you, and a comparison of the engines                   |
 | [Behaviour on PostgreSQL](./docs/behaviour-postgres.md)         | Null fields, sorting, writes that contend and regular expressions on that engine                                           |
+| [Group callbacks](./docs/group-callbacks.md)                    | Nested queries and aggregates inside the callback of a `group`, and what MariaDB refuses                                   |
 | [Errors and refusals](./docs/errors.md)                         | Everything the module refuses, with the message it refuses by                                                              |
 | [External mode](./docs/external-mode.md)                        | Reading tables the module did not create, in a database it does not own                                                    |
 | [One database per instance](./docs/instance-databases.md)       | Making each schema instance a database of the server, in external mode                                                     |

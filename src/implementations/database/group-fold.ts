@@ -276,7 +276,8 @@ function CollectedRows(
       type,
     };
   }
-  const numbers = ValueNumbers(rows, element, context);
+  const joined = { ...rows, joins: [...rows.joins, ...joins] };
+  const numbers = ValueNumbers(joined, element, context);
   joins.push(numbers.join);
   return {
     sql: Collected(dialect, numbers.number, element, false, kept),
@@ -313,11 +314,16 @@ function StepSubStream(
   return handler(state, stage, context);
 }
 
+/** The terms a group's rows are grouped by. */
+export function TermsOf(rows: Relation): Sql[] {
+  return rows.groupBy.map((term) => term.sql);
+}
+
 /** The first term of a group's rows, once the relation is grouped by its terms. */
 export function TermOf(rows: Relation): Sql {
-  const [first] = rows.groupBy;
+  const [first] = TermsOf(rows);
   assert(first, "A group's sub-stream starts from rows grouped by a term");
-  return first.sql;
+  return first;
 }
 
 /** What the stages make of the group's `rows`, with the joins they need pushed to `joins`. */

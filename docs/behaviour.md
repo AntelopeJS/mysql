@@ -4,7 +4,7 @@ description: Reference for the queries that answer instead of throwing where the
 mode: reference
 ---
 
-These queries answer instead of throwing, and the answer may surprise you. A row that names no engine holds on all of them. [Where the engines differ](#where-the-engines-differ) sets the engines side by side. [Behaviour on PostgreSQL](./behaviour-postgres.md), [MariaDB](./mariadb.md), [SQLite](./sqlite.md) and [SQL Server](./sqlserver.md) cover what only those engines do.
+These queries answer instead of throwing, and the answer may surprise you. A row that names no engine holds on all of them. [Where the engines differ](#where-the-engines-differ) sets the engines side by side. [Behaviour on PostgreSQL](./behaviour-postgres.md), [MariaDB](./mariadb.md), [SQLite](./sqlite.md) and [SQL Server](./sqlserver.md) cover what only those engines do. [Group callbacks](./group-callbacks.md) covers what the callback of a `group` can read.
 
 ## Reading a value
 
@@ -55,22 +55,6 @@ These queries answer instead of throwing, and the answer may surprise you. A row
 | A scalar local key matches a row whose list holds it                             | When the other key is declared as an array                                                                                                                                                                                 |
 | `lookup` over a `pluck` or `without` matches on the stored column                | A key a `without` removes, or a `pluck` before it drops, matches nothing. After `map`, `slice` or `distinct`, keep the key                                                                                                 |
 | A `join` keeps the order ahead of it, but rows tied on that order may interleave | Nothing orders the duplicate rows a join produces                                                                                                                                                                          |
-
-## Group callbacks that hold nested queries
-
-A `group` callback can hold a query of its own, such as `Owners().map(...)` inside it, and a `group` can sit inside another query. The module compiles both into one statement. The key, the stream and an outer row then answer the right rows wherever the callback reads them, with three exceptions on MariaDB.
-
-MariaDB answers another group's rows for these reads of the stream, so the module refuses them there with `ANTELOPEJS_MYSQL_NESTED_GROUP_READ` while it builds the statement. MySQL and PostgreSQL answer them. `s` is the group's stream.
-
-| Where the callback reads `s`                                  | Example                                                                                                   |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| In a group nested in the callback                             | `Owners().group("take", (owners, take) => ({ take, c: s.count() }))`                                      |
-| In the callback of a `map` over an array, at any depth        | `ValueProxy.constant([1, 2]).map(() => s.count())`                                                        |
-| In a query nested in the callback over ordered or sliced rows | `Owners().orderBy("take").slice(0, 2).map((o) => ({ t: o.key("take"), r: s.map((i) => i.key("slug")) }))` |
-
-Of the array stages, only `map`'s callback is refused, along with anything nested in it, such as `ValueProxy.constant([1, 2]).map((x) => ValueProxy.constant({ a: 1 }).merge({ n: s.count() }).values().sum())`. MariaDB answers a read of `s` in the bounds of a `slice` and in the callback of a `filter`, as in `ValueProxy.constant([1, 2, 3]).slice(0, n)` or `.filter((x) => x.gt(n))` where `n` reads `s.count()`, unless a `map` encloses it.
-
-The message is `A group's stream is read in {where}, which MariaDB answers with another group's rows. Read the stream in the group's own select, or run a query per group`.
 
 ## Storing a value
 

@@ -325,14 +325,21 @@ export class DecodingContext {
 
   /** A query nested inside another one as a value. */
   public subqueryRelation(stages: QueryStage[]): NestedRelation {
-    this.open.push({ reads: 0, rows: new Set() });
-    try {
+    return this.nesting(() => {
       const relation = this.relation(stages);
       return {
         relation,
         readsOuterRow: this.readsOuterRow,
         outerRows: this.outerRows,
       };
+    });
+  }
+
+  /** Builds a subquery, inside which every parameter bound so far reads the row of a query outside it. */
+  public nesting<T>(build: () => T): T {
+    this.open.push({ reads: 0, rows: new Set() });
+    try {
+      return build();
     } finally {
       this.open.pop();
     }
