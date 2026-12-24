@@ -247,8 +247,8 @@ export interface JsonSyntax {
    * outer row, and {@link JsonSyntax.collect} aggregates one instead.
    */
   readonly inPlace?: InPlaceSyntax;
-  /** The number of elements of an array, or of members of an object. */
-  length(container: Sql): Sql;
+  /** The number of elements of an array. */
+  length(array: Sql): Sql;
   /**
    * The element at a 0-based position of an array, counted from the end when negative; SQL NULL
    * beyond either end. The position is a number, truncated and clamped to the range an array can
@@ -319,6 +319,8 @@ export interface RegexSyntax {
 export interface LogicSyntax {
   /** A condition as a boolean value: SQL NULL where the condition is unknown. */
   truth(condition: Sql): Sql;
+  /** {@link LogicSyntax.truth} of a condition that is never unknown, spelled once. */
+  decided(condition: Sql): Sql;
   /** A boolean value as a condition, unknown for SQL NULL. */
   holds(value: Sql): Sql;
   /** A condition that is false where the one given is unknown. */

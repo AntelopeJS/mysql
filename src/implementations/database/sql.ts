@@ -127,10 +127,18 @@ export interface Compiled {
   isNative?: true;
   /** What `sql` was assembled from, where it is a document or a list literal with a member. */
   parts?: CompiledParts;
+  /** Set on a list a stage built, for the next stage to read without the test around it. */
+  built?: BuiltList;
   /** Set on a document that is an object on every row. */
   object?: true;
   /** What such a document was merged from, where the name of every member laid over it is known. */
   laid?: LaidMembers;
+}
+
+/** A list that is an array wherever `when` holds, and is not to be read elsewhere. */
+export interface BuiltList {
+  readonly sql: Sql;
+  readonly when: Sql;
 }
 
 /** An object, and the members one `merge` or several in a row lay over it, the last of a name kept. */

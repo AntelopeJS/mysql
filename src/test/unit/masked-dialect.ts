@@ -104,6 +104,7 @@ const MASKED_REGEX: RegexSyntax = {
 
 const MASKED_LOGIC: LogicSyntax = {
   truth: (condition) => Marked(condition),
+  decided: (condition) => Marked(condition),
   holds: (value) => Marked(value),
   certain: (condition) => Marked(condition),
   untrue: (condition) => Marked(condition),
