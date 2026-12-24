@@ -114,7 +114,7 @@ export async function Answers(schema: Schema<Tables>): Promise<string> {
     named: schema.instance(INSTANCES[2]).table("notes").orderBy("_id"),
     title: books.orderBy("title").pluck("_id"),
     titles: books.getAll(["Zoé 1", "a_b% 2"], "title").orderBy("_id"),
-    pages: books.orderBy("pagesOpen", "desc").pluck("_id"),
+    pages: books.orderBy("_id").orderBy("pagesOpen", "desc").pluck("_id"),
     between: books.between("name.fr", "nom 1", "nom 3").orderBy("_id"),
     tagged: books
       .filter((row) => row.key("tags").includes("t2"))
@@ -123,7 +123,7 @@ export async function Answers(schema: Schema<Tables>): Promise<string> {
       .filter((row) => row.key("origin").eq("origin-2"))
       .orderBy("_id"),
     printed: books.map((row) => row.key("printed").year()).max(),
-    price: books.sum("price"),
+    total: books.sum("pages"),
     notes: notes.orderBy("stars").orderBy("_id"),
     covers: books.orderBy("_id").lookup(notes, "cover", "_id"),
     count: schema.instance(CROSS_INSTANCE).table("notes").count(),
