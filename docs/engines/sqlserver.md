@@ -74,7 +74,7 @@ CREATE TABLE [shop__items] (
 
 - **A table is named `<schemaPrefix><schemaId>__<tableId>`**, in the default schema of the account. A name longer than 128 characters is cut, and ends in a digest of the whole name.
 - **An `_id` holds 322 characters and an instance id 128.** The two fill the 900 bytes that SQL Server gives a clustered key.
-- **An instance id cannot end in a space.** SQL Server compares texts without the spaces at their end, so the module refuses such an id in every query, feed, `createInstance` and `destroyInstance`.
+- **An instance id cannot end in a space.** SQL Server compares texts without the spaces at their end, so the module refuses such an id in every query, feed, `createInstance` and `destroyInstance`, with `The instance id "{id}" ends in a space, …`.
 - **JSON is text**, on every version. The module writes the keys of each object in the order of their UTF-16 units, so two objects with the same members have the same text.
 - **A `date` holds the years 1 to 9999**, to the millisecond, in UTC. A write of a date outside them fails.
 - **The module's own tables start with `__antelope_`.** `__antelope_instances` is the instance registry. `__antelope_changes` and `__antelope_change_reaped` belong to change feeds.
