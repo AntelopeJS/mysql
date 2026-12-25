@@ -166,6 +166,57 @@ describe("a write of a table vacuumed while the insert that refills it is open",
   }
 });
 
+describe("a write of an instance filled since the last ANALYZE, which counted a row in each", function () {
+  this.timeout(60_000);
+
+  const ROWS = 3000;
+  const stored = StoredTable(SCHEMA_ID, "events");
+
+  const Old = () => events("new").filter((row) => row.key("status").eq("old"));
+  const SELECTIONS = {
+    "a bound": () => events("new").slice(0, ROWS),
+    "a filter and a bound": () => Old().slice(0, ROWS),
+    "a bound and a filter": () =>
+      events("new")
+        .slice(0, ROWS)
+        .filter((row) => row.key("status").eq("old")),
+    "a bound over every instance": () =>
+      events(CROSS_INSTANCE)
+        .filter((row) => row.key("status").eq("old"))
+        .slice(0, ROWS),
+  };
+
+  before(async () => {
+    await WaitForIndexes(SCHEMA_ID);
+    await Run(sql`ALTER TABLE ${stored} SET (autovacuum_enabled = false)`);
+  });
+
+  after(() => events(CROSS_INSTANCE).delete().run());
+
+  beforeEach(async () => {
+    await Run(sql`TRUNCATE ${stored}`);
+    await Seed(sql`'i' || k`, sql`'new'`, 0, ROWS);
+    await Analyze(SCHEMA_ID, "events");
+    await Seed(sql`'new'`, sql`'old'`, ROWS, 2 * ROWS);
+  });
+
+  for (const [selection, Selected] of Object.entries(SELECTIONS)) {
+    for (const [name, Write] of Object.entries(WRITES)) {
+      it(`reads each row once, in ${name} by ${selection}`, async () => {
+        const { statement } = CompiledWrite(Write(Selected()));
+        expect(await RowsReadByWrite(statement)).to.be.at.most(2 * ROWS);
+      });
+
+      it(`reads each row once as it runs again, in ${name} by ${selection}`, async () => {
+        const { again } = CompiledWrite(Write(Selected()));
+        expect(await RowsReadByWrite(again?.() ?? sql``)).to.be.at.most(
+          2 * ROWS,
+        );
+      });
+    }
+  }
+});
+
 describe("a write of rows added since the last ANALYZE", function () {
   this.timeout(60_000);
 
