@@ -13,11 +13,35 @@ interface Doc {
   n: number;
 }
 
-const schema = new Schema<{ rows: Doc }>("merge_map_stages", {
+interface Dated {
+  _id: string;
+  at: Date;
+}
+
+const schema = new Schema<{ rows: Doc; dated: Dated }>("merge_map_stages", {
   rows: { fields: {}, indexes: {} },
+  dated: { fields: { at: "date" }, indexes: {} },
 });
 
 const Rows = () => schema.instance(INSTANCE).table("rows");
+
+const Dated = () => schema.instance(INSTANCE).table("dated");
+
+const DATES: Dated[] = [
+  { _id: "a", at: new Date("2020-02-03T04:05:06.789Z") },
+  { _id: "b", at: new Date("1969-12-31T23:59:59.999Z") },
+];
+
+/** The date of each row, laid by two `merge`s in a row and read by a nested query. */
+const MergedDates = () =>
+  Dated().map((row) => {
+    const labelled = row.merge({ label: row.key("at") });
+    const tagged = labelled.merge({ tag: labelled.key("label") });
+    const unlike = Rows()
+      .filter((other) => other.key("_id").gt(row.key("_id")))
+      .filter((other) => other.key("n").ne(tagged.key("tag")));
+    return tagged.merge({ again: unlike.count() });
+  });
 
 const Plucked = () => Rows().orderBy("_id").pluck("_id", "n");
 
@@ -85,6 +109,10 @@ const COMPARED = {
       }),
     page: { a: 1, b: 0 },
   },
+  "a count that reads a date merged twice": {
+    merged: MergedDates,
+    page: { a: 1, b: 0 },
+  },
 };
 
 const NESTED_BYTES = 100_000_000;
@@ -126,6 +154,7 @@ describe("a map stage that walks a merged object", function () {
         { _id: "b", n: 2 },
       ])
       .run();
+    await Dated().insert(DATES).run();
   });
 
   after(async () => {
@@ -233,6 +262,13 @@ describe("a map stage that walks a merged object", function () {
   });
 
   TestComparedPages();
+
+  it("reads a date merged twice to its millisecond", async () => {
+    const rows = await MergedDates().run();
+    expect(rows.map(({ _id, tag }) => ({ _id, at: tag }))).to.have.deep.members(
+      DATES,
+    );
+  });
 
   it("filters on the keys of a merged row", async () => {
     const count = await Rows()

@@ -15,6 +15,7 @@ import {
   lit,
   sql,
 } from "../../statement";
+import { IsoText } from "../mysql/sql-time";
 import { CATALOG } from "./catalog";
 import { ESCAPED_KEYS, EveryKey } from "./escaped-keys";
 import { BINARY_COLLATION, Json } from "./json-text";
@@ -294,6 +295,15 @@ function Instant(text: Sql): Sql {
   return sql`(CASE WHEN ${text} REGEXP ${ZONE_OFFSET} THEN ${shifted} ELSE CAST(REPLACE(${text}, 'Z', '') AS DATETIME(6)) END)`;
 }
 
+/**
+ * The instant cut to the milliseconds its ISO text holds, without the text read back:
+ * {@link Instant} spells its text 14 times, so each `merge` an instant passed through would multiply
+ * the statement by that.
+ */
+function LaidInstant(instant: Sql): Sql {
+  return sql`CAST(REPLACE(${IsoText(instant)}, 'Z', '') AS DATETIME(6))`;
+}
+
 const HELD_TEXT = sql`LONGTEXT COLLATE utf8mb4_nopad_bin`;
 
 /** How each kind of held value goes into the array, and the column type that reads it back. */
@@ -429,6 +439,7 @@ const MARIADB: Flavour = {
     sql`JSON_TABLE(${held.value}, '$' COLUMNS (${ident(held.name)} JSON PATH '$'))`,
   tabled: Json,
   instant: Instant,
+  laidInstant: LaidInstant,
   instantText: (date) =>
     date.toISOString().replace("T", " ").replace(UTC_DESIGNATOR, ""),
   matches: (text, pattern) => sql`(${text} REGEXP CONCAT('(?-i)', ${pattern}))`,

@@ -456,5 +456,6 @@ export function JsonOf(flavour: Flavour): FamilyJson {
         alias,
       ),
     walk: (kind, source, alias) => WalkRows(flavour, kind, source, alias),
+    laidInstant: flavour.laidInstant,
   };
 }

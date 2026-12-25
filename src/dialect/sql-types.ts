@@ -178,6 +178,11 @@ export interface JsonSyntax {
   of(value: Sql, kind: ScalarKind): Sql;
   /** JSON text, parsed. */
   parse(text: Sql): Sql;
+  /**
+   * An instant as a JSON document that holds it reads it back, to the millisecond. Absent where the
+   * value is written into JSON and read out of it, which spells it once on such a server.
+   */
+  readonly laidInstant?: (instant: Sql) => Sql;
   /** The canonical text of a value, which two equal values share. */
   text(value: Sql): Sql;
   /** The JSON `null`, which is a value and not SQL NULL. */

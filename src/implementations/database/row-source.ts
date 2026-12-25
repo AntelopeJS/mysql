@@ -466,10 +466,17 @@ export class JsonRowSource implements RowSource {
   }
 }
 
-/** A member laid over an object by a `merge`, as the merged document answers it: a number, as it was laid. */
+/**
+ * A member laid over an object by a `merge`, as the merged document answers it: a number, as it was
+ * laid, and an instant straight from it where the engine says how.
+ */
 export function MergedMember(dialect: Dialect, member: Compiled): Compiled {
   if (member.type.kind === "float") {
     return { sql: member.sql, type: member.type };
+  }
+  const { laidInstant } = dialect.sql.json;
+  if (member.type.kind === "timestamp" && laidInstant) {
+    return { sql: laidInstant(member.sql), type: member.type };
   }
   const held = Cast(dialect, member, OPAQUE).sql;
   return Cast(

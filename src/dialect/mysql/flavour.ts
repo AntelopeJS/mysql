@@ -158,6 +158,8 @@ export interface Flavour {
   holdBare(held: Held): Sql;
   /** A JSON column of `JSON_TABLE` as a JSON value, which the JSON functions take whole. */
   tabled(column: Sql): Sql;
+  /** {@link JsonSyntax.laidInstant}, present where {@link Flavour.instant} spells its text many times. */
+  readonly laidInstant?: (instant: Sql) => Sql;
   /** ISO 8601 text, validated, read as the UTC instant it names, its `Z` or zone offset included. */
   instant(text: Sql): Sql;
   /** The text the engine casts to `DATETIME(6)` as the UTC instant `date` holds. */
