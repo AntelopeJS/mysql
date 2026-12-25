@@ -111,11 +111,15 @@ export function WriteTable(origin: TableOrigin): Sql {
 
 /**
  * What selects the relation's rows, as conditions on the written row. Only a relation that still reads
- * the table has {@link WRITE_ALIAS}: a stage that nests it reads the rows that come out at another. A
- * join chooses the page of a sort, whose rows still meet the conditions.
+ * the table has {@link WRITE_ALIAS}: a stage that nests it reads the rows that come out at another.
+ * {@link Relation.written}, where set, holds the conditions instead. A join chooses the page of a
+ * sort, whose rows still meet the conditions.
  */
 export function SelectionOf(relation: Relation): TargetedRows["selection"] {
-  const { alias, joins, where } = relation;
+  const { alias, joins, where, written } = relation;
+  if (written) {
+    return { conditions: written.where, isWhole: false };
+  }
   return alias === WRITE_ALIAS
     ? {
         conditions: where,

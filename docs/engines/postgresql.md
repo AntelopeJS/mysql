@@ -109,11 +109,9 @@ A batch `insert` with a conflict mode writes its documents in the order of their
 
 A write with a `slice` also sets `hash_mem_multiplier` to 8 for itself, or keeps yours if higher. Its keys can then take 32 MB with the default `work_mem`.
 
-When a row changes while a write waits for it, the server tests the instance and the filters again. A row that left the selection is neither written nor counted. Any other gets values computed from the changed row.
+When a row changes while a write waits for it, the server tests the instance and every filter again, whether it stands before or after a `slice`. A row that left the selection is neither written nor counted. Any other gets values computed from the changed row.
 
 A write with a `slice` picks its rows before it waits. No other row replaces one that left the selection, and the order is not tested again. So workers that claim jobs with `filter(…).slice(0, 5).update(…)` never claim one twice when the update makes it leave the filter, but can get fewer than five.
-
-A `filter` after a `slice` is not always tested again, nor are the filters before that `slice`. Put every filter before the `slice`, or write one row with [`atomicMutation`](../behaviour.md#atomic-single-record-mutations).
 
 ## Matching text
 

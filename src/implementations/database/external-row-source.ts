@@ -68,8 +68,10 @@ function CompositeOperand(
  *
  * - `table`: the relation itself, each declared field through its descriptor's value expression.
  * - `output`: a subselect over it, whose select list already holds every value under its field name.
+ * - `held`: the relation itself, each value read as that select list computes it, without the native
+ *   column a comparison could name instead.
  */
-export type ExternalReads = "table" | "output";
+export type ExternalReads = "table" | "output" | "held";
 
 /**
  * Field access over a relation the adapter did not create, from the descriptors registration built.
@@ -156,17 +158,18 @@ export class ExternalRowSource implements RowSource {
     return { ...this.native(spec.native), type: spec.type };
   }
 
+  private held(value: Compiled): Compiled {
+    return this.reads === "held" ? { sql: value.sql, type: value.type } : value;
+  }
+
   public field(name: string, def?: Compiled): Compiled {
     if (name === ID_COLUMN) {
-      return Defaulted(this.dialect, this.key(), def, KeySubject(name));
+      const key = this.held(this.key());
+      return Defaulted(this.dialect, key, def, KeySubject(name));
     }
     if (Object.hasOwn(this.table.fields, name)) {
-      return Defaulted(
-        this.dialect,
-        this.declared(name),
-        def,
-        KeySubject(name),
-      );
+      const value = this.held(this.declared(name));
+      return Defaulted(this.dialect, value, def, KeySubject(name));
     }
     const absent: Compiled =
       name === INSTANCE_COLUMN
