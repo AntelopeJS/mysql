@@ -93,10 +93,13 @@ const GROUP = "_group";
 const ROW = "_row";
 const HELD = "_held";
 const AHEAD = "_ahead";
+const PAGE = "_page";
 
 /**
  * SQL NULL is read apart from the other values: PostgreSQL reads every row that holds none for a
  * condition that covers both. The last bound drops no key: it tells the planner how few there are.
+ * The keys are computed once and kept: where the planner counts about one row in a full table, it
+ * would otherwise choose the page again for each row it joins to it.
  */
 export function KeysByValue(
   relation: Relation,
@@ -115,7 +118,11 @@ export function KeysByValue(
   });
   const probed = QualifiedColumn(PROBE, OUTPUT_COLUMN);
   const direction = first.descending ? sql`DESC` : sql`ASC`;
-  const groups = sql`SELECT ${probed}, COUNT(*) AS ${ident(HELD)}, SUM(COUNT(*)) OVER (ORDER BY ${probed} ${direction} ROWS UNBOUNDED PRECEDING) - COUNT(*) AS ${ident(AHEAD)} FROM ${FromItem(sql`(${probe})`, PROBE)} GROUP BY ${probed}`;
+  const counted =
+    offset > 0
+      ? sql`, SUM(COUNT(*)) OVER (ORDER BY ${probed} ${direction} ROWS UNBOUNDED PRECEDING) - COUNT(*) AS ${ident(AHEAD)}`
+      : sql``;
+  const groups = sql`SELECT ${probed}, COUNT(*) AS ${ident(HELD)}${counted} FROM ${FromItem(sql`(${probe})`, PROBE)} GROUP BY ${probed} ORDER BY ${probed} ${direction}`;
   const value = QualifiedColumn(GROUP, OUTPUT_COLUMN);
   const held = QualifiedColumn(GROUP, HELD);
   const ahead = QualifiedColumn(GROUP, AHEAD);
@@ -131,7 +138,9 @@ export function KeysByValue(
       },
       KeysNamed(key),
     );
-    return sql`(${rows} LIMIT ${held} - ${skipped} OFFSET ${skipped})`;
+    return offset > 0
+      ? sql`(${rows} LIMIT ${held} - ${skipped} OFFSET ${skipped})`
+      : sql`(${rows} LIMIT ${held})`;
   };
   const equal = rowsWhere(
     sql`${value} IS NOT NULL`,
@@ -139,7 +148,10 @@ export function KeysByValue(
   );
   const absent = rowsWhere(sql`${value} IS NULL`, sql`(${first.sql} IS NULL)`);
   const keys = key.map((_, part) => QualifiedColumn(ROW, KeyName(part)));
-  return sql`SELECT ${join(keys, COMMA)} FROM ${FromItem(sql`(${groups})`, GROUP)} CROSS JOIN LATERAL ${FromItem(sql`(${equal} UNION ALL ${absent})`, ROW)} WHERE ${ahead} + ${held} > ${param(offset)} LIMIT ${param(count)}`;
+  const isReached =
+    offset > 0 ? sql` WHERE ${ahead} + ${held} > ${param(offset)}` : sql``;
+  const page = sql`SELECT ${join(keys, COMMA)} FROM ${FromItem(sql`(${groups})`, GROUP)} CROSS JOIN LATERAL ${FromItem(sql`(${equal} UNION ALL ${absent})`, ROW)}${isReached} LIMIT ${param(count)}`;
+  return sql`WITH ${ident(PAGE)} AS MATERIALIZED (${page}) SELECT * FROM ${ident(PAGE)}`;
 }
 
 const FEW_MATCHES = 300;
