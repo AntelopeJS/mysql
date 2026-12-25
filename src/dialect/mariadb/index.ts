@@ -16,7 +16,7 @@ import {
   sql,
 } from "../../statement";
 import { CATALOG } from "./catalog";
-import { ESCAPED_KEYS } from "./escaped-keys";
+import { ESCAPED_KEYS, EveryKey } from "./escaped-keys";
 import { BINARY_COLLATION, Json } from "./json-text";
 import {
   CanonicalNumber,
@@ -391,8 +391,7 @@ const MARIADB: Flavour = {
   heldOnce: HeldOnce,
   json: Json,
   escapedKeys: ESCAPED_KEYS,
-  memberKeys: (object) =>
-    sql`(CASE WHEN JSON_LENGTH(${object}) = 0 THEN JSON_ARRAY() ELSE JSON_EXTRACT(JSON_OBJECT_TO_ARRAY(${object}), '$[*][0]') END)`,
+  memberKeys: EveryKey,
   present: Present,
   absent: (value) => sql`(${PresentText(value)} IS NULL)`,
   value: (document, path) => sql`JSON_VALUE(${document}, ${path})`,
