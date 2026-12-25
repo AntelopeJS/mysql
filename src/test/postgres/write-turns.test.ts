@@ -119,6 +119,10 @@ describe("writers that reach the rows of a table in opposite orders", function (
         .filter((row) => row.key("n").ge(0))
         .orderBy("n")
         .slice(0, ROWS),
+    "a bound and a filter": () =>
+      items()
+        .slice(0, ROWS)
+        .filter((row) => row.key("n").ge(0)),
   };
 
   for (const [selection, Selected] of Object.entries(SELECTIONS)) {

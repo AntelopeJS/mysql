@@ -45,7 +45,9 @@ function Compete<T>(
 
 const REVISED = sql`revision = 'next-a', value = 'writer-a'`;
 
-const Stale = () => records().filter((row) => row.key("revision").eq("old"));
+const StaleOf = (rows: ReturnType<typeof records>) =>
+  rows.filter((row) => row.key("revision").eq("old"));
+const Stale = () => StaleOf(records());
 
 const REPLACED = sql`value = 'writer-a'`;
 
@@ -53,6 +55,13 @@ const SELECTIONS = {
   "a filter": Stale,
   "a filter and a bound": () => Stale().slice(0, 1),
   "a filter, a sort and a bound": () => Stale().orderBy("value").slice(0, 1),
+  "a bound and a filter": () => StaleOf(records().slice(0, 1)),
+  "a sort, an offset and a filter": () =>
+    StaleOf(records().orderBy("value").slice(0)),
+  "a bound the query computes and a filter": () =>
+    StaleOf(records().orderBy("value").slice(0, records().count())),
+  "a filter between two bounds": () =>
+    StaleOf(records().slice(0, 2)).orderBy("value").slice(0, 1),
 };
 
 describe("writes that wait for a row another transaction changes", function () {
@@ -74,6 +83,17 @@ describe("writes that wait for a row another transaction changes", function () {
     it(`do not update a row that left ${selection}`, async () => {
       expect(
         await Compete("records", Winner("records", REVISED), Patch()),
+      ).to.equal(0);
+      expect(await records().get(ID).run()).to.include({
+        revision: "next-a",
+        value: "writer-a",
+      });
+    });
+
+    it(`do not replace a row that left ${selection}`, async () => {
+      const replacement = Selected().replace({ value: "writer-b" });
+      expect(
+        await Compete("records", Winner("records", REVISED), replacement),
       ).to.equal(0);
       expect(await records().get(ID).run()).to.include({
         revision: "next-a",
