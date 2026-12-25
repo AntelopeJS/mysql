@@ -9,7 +9,7 @@ import {
 import { type Sql, int, sql } from "../../statement";
 import { AcquireConnection, type HeldConnection } from "../../connection";
 import { WaitForIndexes } from "../../implementations/database/schema";
-import { CompiledWrite } from "../compiled";
+import { Compiled, CompiledWrite } from "../compiled";
 import { RowsReadByWrite, RunsOfKeySelection } from "../plans";
 import { Analyze, Run, StoredTable } from "../tables";
 
@@ -118,7 +118,7 @@ describe("the plan of a write of a few rows", function () {
   }
 });
 
-describe("a write of a table vacuumed while the insert that refills it is open", function () {
+describe("a table vacuumed while the insert that refills it is open", function () {
   this.timeout(60_000);
 
   const ROWS = 300;
@@ -130,6 +130,14 @@ describe("a write of a table vacuumed while the insert that refills it is open",
       .orderBy("at")
       .slice(0, events("i0").count())
       .filter((row) => row.key("n").lt(WRITTEN));
+
+  const Page = () =>
+    events("i0")
+      .filter((row) => row.key("n").lt(WRITTEN))
+      .orderBy("at")
+      .slice(0, WRITTEN);
+
+  const ONE_SCAN_PER_WRITTEN_ROW = ROWS * WRITTEN;
 
   before(async () => {
     await WaitForIndexes(SCHEMA_ID);
@@ -163,7 +171,27 @@ describe("a write of a table vacuumed while the insert that refills it is open",
       const { again } = CompiledWrite(Write(Selected()));
       expect(await RunsOfKeySelection(again?.() ?? sql``)).to.equal(1);
     });
+
+    it(`chooses the page once, in ${name} by a filter, a sort and a bound`, async () => {
+      const { statement } = CompiledWrite(Write(Page()));
+      expect(await RowsReadByWrite(statement)).to.be.at.most(
+        ONE_SCAN_PER_WRITTEN_ROW,
+      );
+    });
+
+    it(`chooses the page once as it runs again, in ${name} by a filter, a sort and a bound`, async () => {
+      const { again } = CompiledWrite(Write(Page()));
+      expect(await RowsReadByWrite(again?.() ?? sql``)).to.be.at.most(
+        ONE_SCAN_PER_WRITTEN_ROW,
+      );
+    });
   }
+
+  it("chooses the page once, in a read by a filter, a sort and a bound", async () => {
+    expect(await RowsReadByWrite(Compiled(Page()))).to.be.at.most(
+      ONE_SCAN_PER_WRITTEN_ROW,
+    );
+  });
 });
 
 describe("a write of an instance filled since the last ANALYZE, which counted a row in each", function () {
