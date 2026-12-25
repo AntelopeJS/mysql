@@ -132,6 +132,8 @@ PostgreSQL translates a literal pattern the same way. [Matching text on PostgreS
 | `statementTimeoutMs`                                             | Caps reads and writes                             | Caps reads                                                             | Refused                                           | Caps reads and writes                                                       |
 | A server restart                                                 | Ends every open change feed                       | Ends none                                                              | Ends none                                         | Ends none                                                                   |
 
+PostgreSQL alone sorts an empty list below a number, and below a JSON `null`, as `jsonb` does, where the other engines sort it above a number. A comparison of a computed list follows that order: `gt(0)` of the empty list a nested query answers is `false` on PostgreSQL and `true` on the others.
+
 ## Coming from MongoDB or RethinkDB
 
 |                                                                  |                                                                                     |
