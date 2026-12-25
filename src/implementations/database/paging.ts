@@ -6,25 +6,26 @@ import {
   Identity,
   type Sql,
   ident,
-  join,
-  param,
   ReadsTable,
   Replaced,
   sql,
 } from "../../statement";
 import type { DecodingContext } from "./context";
 import { SlicesTableRows } from "./edge";
+import {
+  KeysApart,
+  KeysByMatches,
+  KeysByValue,
+  KeysNamed,
+  ReadByKeys,
+} from "./page-keys";
 import { KeyColumnsOf, TextCapacity } from "./paths";
 import { type IndexPlan, InstanceLookupColumns } from "./plan";
-import { OUTPUT_COLUMN, type OrderTerm, type Relation } from "./relation";
+import type { OrderTerm, Relation } from "./relation";
 import {
-  FirstRows,
-  FromItem,
   HasFlag,
   IsLookupColumn,
-  JoinOn,
   type RelationFlag,
-  Render,
   RenderColumns,
   RowKeyOf,
 } from "./render";
@@ -36,11 +37,8 @@ import {
   ReadsColumn,
   ReadsRelation,
 } from "./sql";
-import { HasFixedSize, OPAQUE } from "./types";
+import { HasFixedSize } from "./types";
 import { InPlaceFor } from "./wrap";
-
-const AND = sql` AND `;
-const COMMA = sql`, `;
 
 const BOUNDS: ReadonlySet<string> = new Set(["slice", "nth"]);
 
@@ -303,182 +301,6 @@ function PicksAnIndex(
         ),
     )
   );
-}
-
-function ReadByKeys(
-  relation: Relation,
-  rowKey: readonly Sql[],
-  keys: Sql,
-  alias: string,
-): Relation {
-  const isCut = rowKey.map(
-    (column, part) => sql`${column} = ${QualifiedColumn(alias, KeyName(part))}`,
-  );
-  return {
-    ...relation,
-    joins: [JoinOn("JOIN", FromItem(sql`(${keys})`, alias), join(isCut, AND))],
-    limit: undefined,
-    offset: undefined,
-  };
-}
-
-function KeyName(part: number): string {
-  return `_key${part}`;
-}
-
-function KeysNamed(key: readonly Sql[]): Sql[] {
-  return key.map((column, part) => sql`${column} AS ${ident(KeyName(part))}`);
-}
-
-const APART = "_apart";
-
-function TermName(part: number): string {
-  return `_order${part}`;
-}
-
-function KeysApart(
-  relation: Relation,
-  key: readonly Sql[],
-  offset: number,
-  count: number,
-): Sql {
-  const { orderBy } = relation;
-  const sorted = orderBy.filter((term) => !term.breaksTie);
-  const termsWithoutValue = sorted.length === 1 ? orderBy.slice(1) : orderBy;
-  const isHeld = join(
-    sorted.map((term) => sql`${term.sql} IS NOT NULL`),
-    AND,
-  );
-  const selected = [
-    ...KeysNamed(key),
-    ...orderBy.map(
-      (term, part) => sql`${term.sql} AS ${ident(TermName(part))}`,
-    ),
-  ];
-  const firstWhere = (condition: Sql, terms: OrderTerm[]) =>
-    RenderColumns(
-      {
-        ...relation,
-        where: [...relation.where, condition],
-        orderBy: terms,
-        limit: offset + count,
-        offset: undefined,
-      },
-      selected,
-    );
-  const rows = relation.dialect.sql.rows.concatenated(
-    firstWhere(sql`(${isHeld})`, sorted),
-    firstWhere(sql`(NOT (${isHeld}))`, termsWithoutValue),
-  );
-  const keys = key.map((_, part) => QualifiedColumn(APART, KeyName(part)));
-  const terms = orderBy.map(({ descending }, part) => {
-    const term = QualifiedColumn(APART, TermName(part));
-    return descending ? sql`${term} DESC` : sql`${term} ASC`;
-  });
-  return FirstRows(
-    relation.dialect,
-    join(keys, COMMA),
-    sql`FROM ${FromItem(rows, APART)} ORDER BY ${join(terms, COMMA)}`,
-    { count, offset, ordered: true },
-  );
-}
-
-const PROBE = "_probe";
-const GROUP = "_group";
-const ROW = "_row";
-const HELD = "_held";
-const AHEAD = "_ahead";
-
-/**
- * SQL NULL is read apart from the other values: PostgreSQL reads every row that holds none for a
- * condition that covers both. The last bound drops no key: it tells the planner how few there are.
- */
-function KeysByValue(
-  relation: Relation,
-  key: readonly Sql[],
-  offset: number,
-  count: number,
-): Sql {
-  const [first, ...rest] = relation.orderBy;
-  const { scalar } = relation.dialect.sql;
-  const probe = Render({
-    ...relation,
-    orderBy: [first],
-    projection: { sql: first.sql, type: OPAQUE },
-    limit: offset + count,
-    offset: undefined,
-  });
-  const probed = QualifiedColumn(PROBE, OUTPUT_COLUMN);
-  const direction = first.descending ? sql`DESC` : sql`ASC`;
-  const groups = sql`SELECT ${probed}, COUNT(*) AS ${ident(HELD)}, SUM(COUNT(*)) OVER (ORDER BY ${probed} ${direction} ROWS UNBOUNDED PRECEDING) - COUNT(*) AS ${ident(AHEAD)} FROM ${FromItem(sql`(${probe})`, PROBE)} GROUP BY ${probed}`;
-  const value = QualifiedColumn(GROUP, OUTPUT_COLUMN);
-  const held = QualifiedColumn(GROUP, HELD);
-  const ahead = QualifiedColumn(GROUP, AHEAD);
-  const skipped = scalar.greatest(sql`${param(offset)} - ${ahead}`, sql`0`);
-  const rowsWhere = (...conditions: readonly Sql[]) => {
-    const rows = RenderColumns(
-      {
-        ...relation,
-        where: [...relation.where, ...conditions],
-        orderBy: rest,
-        limit: undefined,
-        offset: undefined,
-      },
-      KeysNamed(key),
-    );
-    return sql`(${rows} LIMIT ${held} - ${skipped} OFFSET ${skipped})`;
-  };
-  const equal = rowsWhere(
-    sql`${value} IS NOT NULL`,
-    sql`(${first.sql} = ${value})`,
-  );
-  const absent = rowsWhere(sql`${value} IS NULL`, sql`(${first.sql} IS NULL)`);
-  const keys = key.map((_, part) => QualifiedColumn(ROW, KeyName(part)));
-  return sql`SELECT ${join(keys, COMMA)} FROM ${FromItem(sql`(${groups})`, GROUP)} CROSS JOIN LATERAL ${FromItem(sql`(${equal} UNION ALL ${absent})`, ROW)} WHERE ${ahead} + ${held} > ${param(offset)} LIMIT ${param(count)}`;
-}
-
-const FEW_MATCHES = 300;
-const MATCH = "_match";
-
-/**
- * The keys of the rows a filter keeps are gathered up to a count. Where that is all of them, their
- * rows are sorted; past it, they are many enough to meet soon through the sort's own index. A read
- * of `m` of `n` rows through that index passes `n / m` of them for each row up to the page's end,
- * and a sort reads all `m`, so the count that parts the two grows with the root of the page's end.
- */
-function KeysByMatches(
-  relation: Relation,
-  key: readonly Sql[],
-  readThrough: Sql,
-  end: number,
-): Sql {
-  const few = Math.ceil(FEW_MATCHES * Math.sqrt(end));
-  const matched = ident(MATCH);
-  const held = sql`(SELECT COUNT(*) FROM ${matched})`;
-  const matches = RenderColumns(
-    { ...relation, orderBy: [], limit: few, offset: undefined },
-    KeysNamed(key),
-  );
-  const isMatch = key.map(
-    (column, part) => sql`${column} = ${QualifiedColumn(MATCH, KeyName(part))}`,
-  );
-  const sorted = RenderColumns(
-    {
-      ...relation,
-      joins: [JoinOn("JOIN", matched, join(isMatch, AND))],
-      where: [sql`(${held} < ${param(few)})`],
-    },
-    KeysNamed(key),
-  );
-  const met = RenderColumns(
-    {
-      ...relation,
-      readThrough,
-      where: [...relation.where, sql`(${held} >= ${param(few)})`],
-    },
-    KeysNamed(key),
-  );
-  return sql`WITH ${matched} AS (${matches}) (${sorted}) UNION ALL (${met})`;
 }
 
 const MOST_ROWS_BY_KEY = 1_000;
