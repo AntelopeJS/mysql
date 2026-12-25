@@ -1,6 +1,7 @@
 import type { RowChange, TargetedRows, WriteSyntax } from "../write-types";
 import { PLAIN_KEYED_WRITES, PlainInsert } from "../plain-writes";
 import { type Sql, ident, join, sql } from "../../statement";
+import type { Flavour } from "./flavour";
 
 const AND = sql` AND `;
 
@@ -32,18 +33,47 @@ function Joined(rows: TargetedRows): Sql {
   return sql`${rows.table} JOIN ${Derived(rows)} ON ${Matched(rows)}`;
 }
 
+function Selected(rows: TargetedRows): Sql {
+  return sql`EXISTS (SELECT 1 FROM ${Derived(rows)} WHERE ${Matched(rows)})`;
+}
+
+/**
+ * The rows of {@link Selected}, on a server that may turn that `EXISTS` into a semijoin reading the
+ * selected rows first. One row is named by the value of its key, which the key's index finds. Several
+ * are matched by `FIRSTMATCH`, the semijoin that reads the written table first.
+ */
+function SelectedAfterWritten(rows: TargetedRows, isSingle: boolean): Sql {
+  if (!isSingle) {
+    return sql`EXISTS (SELECT /*+ NO_MERGE(${ident(rows.readAlias)}) SEMIJOIN(FIRSTMATCH) */ 1 FROM ${Derived(rows)} WHERE ${Matched(rows)})`;
+  }
+  return join(
+    rows.on.map(
+      ({ written, selected }) =>
+        sql`${written} = (SELECT ${Hint(rows)} MIN(${selected}) FROM ${Derived(rows)})`,
+    ),
+    AND,
+  );
+}
+
 /**
  * A multiple-table `UPDATE` sets a column reset to a computed `DEFAULT` to its type's zero instead,
  * so that update names its rows with a subquery rather than a join.
  */
-function Update(rows: TargetedRows, change: RowChange): Sql {
-  const { set, where } = change;
-  if (change.computedDefault === true) {
-    const targeted = sql`EXISTS (SELECT 1 FROM ${Derived(rows)} WHERE ${Matched(rows)})`;
-    return sql`UPDATE ${Hint(rows)} ${rows.table} SET ${set} WHERE ${join([targeted, ...where], AND)}`;
-  }
-  const narrowed = where.length === 0 ? sql`` : sql` WHERE ${join(where, AND)}`;
-  return sql`UPDATE ${Hint(rows)} ${Joined(rows)} SET ${set}${narrowed}`;
+function UpdateOf({
+  zeroesLateDefaults,
+}: Flavour): (rows: TargetedRows, change: RowChange) => Sql {
+  return (rows, change) => {
+    const { set, where } = change;
+    if (change.computedDefault === true) {
+      const targeted = zeroesLateDefaults
+        ? SelectedAfterWritten(rows, change.isSingle === true)
+        : Selected(rows);
+      return sql`UPDATE ${Hint(rows)} ${rows.table} SET ${set} WHERE ${join([targeted, ...where], AND)}`;
+    }
+    const narrowed =
+      where.length === 0 ? sql`` : sql` WHERE ${join(where, AND)}`;
+    return sql`UPDATE ${Hint(rows)} ${Joined(rows)} SET ${set}${narrowed}`;
+  };
 }
 
 /** The materialized read holds the document in one more column, which every assignment then reads. */
@@ -77,17 +107,17 @@ const Assignments: WriteSyntax["assignments"] = (
  * then each wait to upgrade the other's lock, which deadlocks however often it is run again, or
  * each compute from the same old value and lose all but one change. So the read locks.
  */
-export const WRITES: WriteSyntax = {
+export const WritesOf = (flavour: Flavour): WriteSyntax => ({
   locksRead: true,
   checksWritten: false,
   transacts: true,
   before: "read",
   assignment: Assignment,
   assignments: Assignments,
-  update: Update,
+  update: UpdateOf(flavour),
   remove: (rows) =>
     sql`DELETE ${Hint(rows)} ${ident(rows.alias)} FROM ${Joined(rows)}`,
   insert: (parts) => PlainInsert(parts, sql`() VALUES ()`),
   answersInserts: false,
   ...PLAIN_KEYED_WRITES,
-};
+});

@@ -32,6 +32,8 @@ export interface RowChange {
   readonly where: readonly Sql[];
   /** Whether `set` resets a column to a `DEFAULT` the server computes, such as the current time. */
   readonly computedDefault?: boolean;
+  /** Whether the read selects one row at most. */
+  readonly isSingle?: boolean;
 }
 
 /** A document a write computes from each row it changes, and names free to hold it at. */

@@ -1,3 +1,4 @@
+import assert from "node:assert";
 import { expect } from "chai";
 import {
   type Connection,
@@ -7,7 +8,7 @@ import {
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetOptions } from "../../config";
-import { Connect } from "../../connection";
+import { Connect, GetDialect } from "../../connection";
 import { sql } from "../../statement";
 import { Pause } from "../../test/watch";
 import {
@@ -176,6 +177,48 @@ describe("an external insert that another transaction deadlocks", function () {
     } finally {
       await holder.end();
     }
+  });
+});
+
+/** Seeds two hundred accounts last written in 2020, enough for the server to read a selection first. */
+const AGED = sql`INSERT INTO sales.w_accounts (code, at) WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) SELECT CONCAT('tx', i), '2020-01-01' FROM n`;
+
+describe("an external replace where the server reads the selected rows first", function () {
+  this.timeout(60_000);
+  before(function () {
+    if (GetDialect().id !== "mysql") {
+      this.skip();
+    }
+  });
+  WithGlobal(
+    "optimizer_switch",
+    "firstmatch=off,loosescan=off,duplicateweedout=off",
+  );
+
+  const table = () => sales.instance().table("w_accounts");
+  const byCode = () => table().filter((row) => row.key("code").eq("tx7"));
+  const written = () =>
+    NativeCount(
+      sql`SELECT COUNT(*) FROM sales.w_accounts WHERE code = 'tx7' AND at > '2021-01-01'`,
+    );
+
+  beforeEach(() => NativeWrite(AGED));
+
+  it("writes the computed default of a row it gets by key", async () => {
+    const [account] = await byCode().run();
+    assert(account._id);
+    const byKey = table().get(account._id);
+    expect(await byKey.replace({ code: "tx7", email: "a@b.c" }).run()).to.equal(
+      1,
+    );
+    expect(await written()).to.equal(1);
+  });
+
+  it("writes the computed default of the rows it filters", async () => {
+    expect(
+      await byCode().replace({ code: "tx7", email: "a@b.c" }).run(),
+    ).to.equal(1);
+    expect(await written()).to.equal(1);
   });
 });
 

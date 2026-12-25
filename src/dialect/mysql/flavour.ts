@@ -136,6 +136,11 @@ export interface Flavour {
   readonly collectsDistinct: boolean;
   /** The JSON syntax's `inPlace`, where a derived table reads no outer column. */
   readonly inPlace?: JsonSyntax["inPlace"];
+  /**
+   * Present where an `UPDATE` that reads another table before the written one writes a computed
+   * `DEFAULT` as its type's zero.
+   */
+  readonly zeroesLateDefaults?: true;
   /** Whether an `INSERT` can answer values of the row it wrote, by a `RETURNING` clause. */
   readonly returning: boolean;
   /** The row syntax's `aggregatesGroupTerms`. */
@@ -327,6 +332,7 @@ export const MYSQL: Flavour = {
   truthy: (value) => sql`(NOT (${value} MEMBER OF (${FALSY})))`,
   collect: Collect,
   collectsDistinct: false,
+  zeroesLateDefaults: true,
   returning: false,
   aggregatesGroupTerms: true,
   lateral: true,

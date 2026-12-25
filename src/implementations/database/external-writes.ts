@@ -239,6 +239,7 @@ function ChangeStatement(
       set,
       where,
       computedDefault: ResetsComputedDefault(assignments),
+      isSingle: target.relation.single,
     }),
     check,
   };
