@@ -9,7 +9,13 @@ import type { Schema } from "@antelopejs/interface-database/schema";
 import { GetOptions } from "../../config";
 import { Connect } from "../../connection";
 import { sql } from "../../statement";
-import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
+import { Pause } from "../../test/watch";
+import {
+  NativeCount,
+  NativeWrite,
+  RegisterSales,
+  type SalesTables,
+} from "../sales";
 
 const ROW = sql`INSERT INTO sales.w_accounts (code, raw) VALUES ('txA', '{"k": "0"}')`;
 
@@ -24,6 +30,22 @@ interface GlobalRow extends RowDataPacket {
 }
 
 let sales: Schema<SalesTables>;
+
+/**
+ * Resolves once a transaction of the server waits for a lock. It asks no more often than every
+ * 150 ms, which is longer than InnoDB keeps the snapshot it answers `INNODB_TRX` from.
+ */
+async function UntilLockWait(admin: Connection | undefined): Promise<void> {
+  const waits = async () => {
+    const [rows] = (await admin?.query<RowDataPacket[]>(
+      "SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'",
+    )) ?? [[]];
+    return rows.length > 0;
+  };
+  while (!(await waits())) {
+    await Pause(150);
+  }
+}
 
 /** Opens the pool again, so each connection starts from the server's current globals. */
 async function Reconnect(): Promise<void> {
@@ -105,6 +127,55 @@ describe("an external write where the server logs statements", function () {
       setting: refusal.includes("binlog_format"),
       remedy: refusal.includes("ROW or MIXED"),
     }).to.deep.equal({ setting: true, remedy: true });
+  });
+});
+
+describe("an external insert that another transaction deadlocks", function () {
+  this.timeout(60_000);
+  let admin: Connection | undefined;
+
+  before(async function () {
+    const url = process.env.MYSQL_TEST_URL;
+    if (!url) {
+      this.skip();
+    }
+    sales = await RegisterSales();
+    admin = await createConnection(url);
+    await NativeWrite(CLEAR);
+  });
+
+  after(async () => {
+    await NativeWrite(CLEAR);
+    await admin?.end();
+  });
+
+  it("runs again, and stores each document once, past a holder that changed more rows", async () => {
+    const holder = await createConnection(GetOptions().url);
+    const take = (code: string) =>
+      holder.query("INSERT INTO sales.w_accounts (code) VALUES (?)", [code]);
+    try {
+      await holder.query("START TRANSACTION");
+      for (const code of ["txH1", "txH2", "txH3", "txH4", "txH5", "txD2"]) {
+        await take(code);
+      }
+      const inserted = sales
+        .instance()
+        .table("w_accounts")
+        .insert([{ code: "txD1" }, { code: "txD2" }])
+        .run();
+      void inserted.catch(() => {});
+      await UntilLockWait(admin);
+      await take("txD1");
+      await holder.query("ROLLBACK");
+      expect(await inserted).to.have.length(2);
+      expect(
+        await NativeCount(
+          sql`SELECT COUNT(*) FROM sales.w_accounts WHERE code LIKE 'tx%'`,
+        ),
+      ).to.equal(2);
+    } finally {
+      await holder.end();
+    }
   });
 });
 

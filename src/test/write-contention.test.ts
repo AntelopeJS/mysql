@@ -1,7 +1,8 @@
+import assert from "node:assert";
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { int, sql } from "../statement";
+import { type Sql, int, sql } from "../statement";
 import { GetDialect, OnDedicatedConnection, Read } from "../connection";
 import type { Failure } from "../dialect/error-types";
 import { WaitForSchemaReady } from "../implementations/database/schema";
@@ -14,6 +15,11 @@ interface Item {
   _id: string;
   n?: number;
   g?: number;
+}
+
+/** A row whose `n` no other row may hold, with a revision no field declares. */
+interface Coded extends Item {
+  rev?: string;
 }
 
 const SCHEMA_ID = "write-contention";
@@ -53,12 +59,20 @@ const PAST_ONE_STATEMENT = 1500;
  */
 const PAST_DEADLOCK_CHECK_MS = 1500;
 
-const contended = new Schema<{ items: Item; sorted: Item }>(SCHEMA_ID, {
-  items: { fields: { n: "number", g: "number" }, indexes: {} },
-  sorted: { fields: { n: "number", g: "number" }, indexes: { n: {} } },
-});
+const contended = new Schema<{ items: Item; sorted: Item; coded: Coded }>(
+  SCHEMA_ID,
+  {
+    items: { fields: { n: "number", g: "number" }, indexes: {} },
+    sorted: { fields: { n: "number", g: "number" }, indexes: { n: {} } },
+    coded: {
+      fields: { n: "number", g: "number" },
+      indexes: { n: { unique: true } },
+    },
+  },
+);
 const items = () => contended.instance().table("items");
 const sorted = () => contended.instance().table("sorted");
+const coded = () => contended.instance().table("coded");
 const table = (name = "items") => StoredTable(SCHEMA_ID, name);
 
 function Failures(outcomes: PromiseSettledResult<unknown>[]): string[] {
@@ -85,6 +99,65 @@ async function FailuresRead(
     Object.assign(errors, original);
   }
   return kinds;
+}
+
+/** How many deadlocks SQL Server has ended since it started. */
+async function DeadlocksEnded(): Promise<number> {
+  const [row] = await Read(
+    sql`SELECT cntr_value AS c FROM sys.dm_os_performance_counters WHERE counter_name = 'Number of Deadlocks/sec' AND instance_name = '_Total'`,
+  );
+  return Number(row?.get("c"));
+}
+
+/** What a deadlocked write answers, or how the server failed it. */
+type Deadlocked<T> = { answer: T } | { failed: Failure["kind"] };
+
+/**
+ * Deadlocks `write`, a statement on `name` that the server ends, then rolls the other transaction
+ * back. That one runs `held`, which `write` waits for, then `crossed`, which waits for `write`. It
+ * first changes a hundred rows, since MySQL and MariaDB end the transaction that changed fewer.
+ */
+async function Deadlock<T>(
+  name: string,
+  write: () => Promise<T>,
+  held: Sql,
+  crossed: Sql,
+): Promise<Deadlocked<T>> {
+  const ended = OnSqlServer() ? await DeadlocksEnded() : 0;
+  const outcome = await OnDedicatedConnection(async (other) => {
+    if (OnSqlServer()) {
+      await other.apply(sql`SET DEADLOCK_PRIORITY HIGH`);
+    }
+    await other.begin("session");
+    await Run(
+      sql`UPDATE ${table(name)} SET g = 0 WHERE _instance = '' AND _id >= '0500' AND _id < '0600'`,
+      other,
+    );
+    await Run(held, other);
+    const pending = write().then(
+      (answer): Deadlocked<T> => ({ answer }),
+      (err: unknown): Deadlocked<T> => {
+        assert(err instanceof Error);
+        return { failed: GetDialect().errors.classify(err).kind };
+      },
+    );
+    await UntilWaiting(`%${PhysicalTable(SCHEMA_ID, name)}%`);
+    await Run(crossed, other);
+    await other.rollback();
+    if (OnSqlServer()) {
+      await other.apply(sql`SET DEADLOCK_PRIORITY NORMAL`);
+    }
+    return pending;
+  });
+  if (OnSqlServer()) {
+    expect(await DeadlocksEnded()).to.be.greaterThan(ended);
+  }
+  return outcome;
+}
+
+/** SQL Server runs a deadlocked write of one statement again, and every other server fails it. */
+function RunAgainOnSqlServer<T>(answer: T): Deadlocked<T> {
+  return OnSqlServer() ? { answer } : { failed: "deadlock" };
 }
 
 /**
@@ -231,6 +304,57 @@ describe("writes that contend for rows", function () {
     expect(answers).to.deep.equal(Array.from({ length: WRITERS }, () => 1));
     expect(await items().get("0000").run()).to.deep.equal(
       AsRead({ _id: "0000", n: WRITERS, g: null }, ["g"]),
+    );
+  });
+});
+
+describe("a deadlocked write of one statement", function () {
+  this.timeout(60_000);
+
+  beforeEach(async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
+    await Seeded("items");
+  });
+
+  it("applies a deadlocked atomic mutation once on SQL Server, and fails it elsewhere", async () => {
+    await Seeded("coded");
+    const outcome = await Deadlock(
+      "coded",
+      () =>
+        coded()
+          .atomicMutation("0000", {
+            type: "update",
+            revisionField: "rev",
+            expectedRevision: { kind: "missing" },
+            nextRevision: "1",
+            patch: { n: 5000 },
+          })
+          .run(),
+      sql`UPDATE ${table("coded")} SET n = 5000 WHERE _instance = '' AND _id = '0001'`,
+      sql`UPDATE ${table("coded")} SET g = 1 WHERE _instance = '' AND _id = '0000'`,
+    );
+    expect(outcome).to.deep.equal(RunAgainOnSqlServer("applied"));
+    expect(await coded().get("0000").run()).to.deep.include({
+      n: OnSqlServer() ? 5000 : 0,
+    });
+    expect(await coded().count().run()).to.equal(SEEDED);
+  });
+
+  it("stores a deadlocked insert once on SQL Server, and fails it elsewhere", async () => {
+    const outcome = await Deadlock(
+      "items",
+      () =>
+        items()
+          .insert([{ _id: "x1" }, { _id: "x2" }])
+          .run(),
+      sql`INSERT INTO ${table()} (_id, _instance) VALUES ('x2', '')`,
+      sql`INSERT INTO ${table()} (_id, _instance) VALUES ('x1', '')`,
+    );
+    expect(outcome).to.deep.equal(RunAgainOnSqlServer(["x1", "x2"]));
+    expect(await items().count().run()).to.equal(
+      OnSqlServer() ? SEEDED + 2 : SEEDED,
     );
   });
 });

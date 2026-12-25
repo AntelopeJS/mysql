@@ -127,6 +127,8 @@ On an older server or a lower level, the module writes a literal pattern as `LIK
 
 A write runs at READ COMMITTED and locks each row before it computes from it. An `insert` with a conflict mode is one `MERGE`, or one for each set of fields that the documents name under `conflict: "update"`. It also locks the keys that do not exist yet, so two writers of one new key leave one row. A write that waits 250 ms for the rows of another, or that SQL Server ends to break a deadlock, runs again. Such writes of one table go one after the other, whichever process sent them.
 
+An atomic mutation and an `insert` without a conflict mode take no such turns. When SQL Server ends one to break a deadlock, it runs again at once, up to five times in all. It cannot apply twice: SQL Server rolls the whole transaction of the deadlocked one back before it reports the error, and each of these writes is one transaction. The new run tests the condition of an atomic mutation on the row as it then stands.
+
 An `insert` of many documents binds them as one argument, and so does a `getAll` of many keys on a table the module owns, so neither has a limit on their number. A `getAll` on a list field, or in external mode, binds each key. Any other statement binds at most 2,100 values.
 
 ## Change feeds
