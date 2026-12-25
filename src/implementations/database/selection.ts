@@ -24,7 +24,12 @@ import {
   GetTableModel,
   GetTablePlan,
 } from "./schema";
-import { DEFAULT_INSTANCE_ID, INSTANCE_COLUMN, OptionsOf } from "./utils";
+import {
+  AssertDistinctInstanceId,
+  DEFAULT_INSTANCE_ID,
+  INSTANCE_COLUMN,
+  OptionsOf,
+} from "./utils";
 import { Assert, IsObject, IsString } from "./guards";
 import { IsStagedObject } from "./staged-object";
 import type { ExternalRelation } from "./fields";
@@ -122,7 +127,9 @@ function RootInstanceScope(
     () =>
       `An instance id must be a string or CROSS_INSTANCE, received ${ReceivedKind(instance)}`,
   );
-  return TextParam(context.dialect, id ?? DEFAULT_INSTANCE_ID);
+  const instanceId = id ?? DEFAULT_INSTANCE_ID;
+  AssertDistinctInstanceId(instanceId, context.dialect.names);
+  return TextParam(context.dialect, instanceId);
 }
 
 /** Restricts the relation to one instance, parenthesised as every `where` entry is. */

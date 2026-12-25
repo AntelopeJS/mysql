@@ -14,10 +14,11 @@ import {
   ListInstances,
 } from "../implementations/database/instances";
 import { Schemas } from "../implementations/database/schema";
-import { NativeSql, OnPostgres } from "./native-sql";
+import { NativeSql, OnPostgres, OnSqlServer } from "./native-sql";
 import { IndexesRead } from "./plans";
 import { Run, StoredTable } from "./tables";
 import { Compiled } from "./compiled";
+import { Opened, type Row } from "./watch";
 
 const SCHEMA_ID = "instances_registry";
 const OTHER_SCHEMA_ID = "instances_neighbour";
@@ -45,6 +46,11 @@ function Destroy(id?: string): QueryStage {
 
 function Table(schemaId: string, tableId: string): Sql {
   return StoredTable(schemaId, tableId);
+}
+
+/** What a request was refused with. */
+function Refusal(work: PromiseLike<unknown>): PromiseLike<string> {
+  return work.then(() => "answered", String);
 }
 
 /** One row per table for each of the default instance, `alpha` and `beta`. */
@@ -161,5 +167,65 @@ describe("the instance registry", function () {
     expect(equal).to.deep.equal(
       OnPostgres() ? [false, true, null] : [null, false, true],
     );
+  });
+});
+
+describe("an instance id that ends in a space", function () {
+  this.timeout(30_000);
+  before(() => Schemas.register(SCHEMA_ID, DEFINITION));
+  beforeEach(() => Seed(SCHEMA_ID));
+  after(() => Schemas.unregister(SCHEMA_ID));
+
+  it("is never taken for the one without", async () => {
+    for (const id of ["alpha", ""]) {
+      const spaced = `${id} `;
+      const items = schema.instance(spaced).table("items");
+      const others = schema.instance().table("items");
+      const uses = [
+        () => items.run(),
+        () => items.get("row").update({ name: "changed" }).run(),
+        () => items.insert({ _id: "row", name: "spaced" }).run(),
+        () =>
+          items
+            .insert({ _id: "row", name: "x" }, { conflict: "replace" })
+            .run(),
+        () => items.get("row").delete().run(),
+        () => others.union(items).run(),
+        () => CreateInstance(SCHEMA_ID, Create(spaced)),
+        () => DestroyInstance(SCHEMA_ID, ["items"], Destroy(spaced)),
+      ];
+      for (const use of uses) {
+        const refusal = await Refusal(use());
+        if (OnSqlServer()) {
+          expect(refusal).to.contain("ends in a space");
+        } else {
+          expect(refusal).to.equal("answered");
+        }
+      }
+    }
+    expect(await InstancesWithRows(SCHEMA_ID, "items")).to.deep.equal([
+      "",
+      "alpha",
+      "beta",
+    ]);
+    const [kept] = await schema.instance("alpha").table("items").run();
+    expect(kept.name ?? "unnamed").to.equal("unnamed");
+  });
+
+  it("has a feed of its own", async function () {
+    const watched = new Schema<{ items: Row }>(SCHEMA_ID, DEFINITION);
+    const items = watched.instance("alpha ").table("items");
+    if (OnSqlServer()) {
+      const feed = items.changes().cursor();
+      expect(await Refusal(feed.next())).to.contain("ends in a space");
+      return;
+    }
+    const feed = await Opened(items, "probe");
+    await schema.instance("alpha").table("items").insert({ name: "a" }).run();
+    await items.insert({ _id: "own", name: "b" }).run();
+    const { value } = await feed.next();
+    await feed.return?.();
+    await items.delete().run();
+    expect(value).to.have.nested.property("newValue._id", "own");
   });
 });

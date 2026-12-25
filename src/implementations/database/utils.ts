@@ -1,5 +1,7 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
+import type { NamingSyntax } from "../../dialect/names";
+
 export const ID_COLUMN = "_id";
 export const INSTANCE_COLUMN = "_instance";
 export const EXTRA_COLUMN = "_extra";
@@ -26,6 +28,21 @@ export const MAX_INSTANCE_ID_CHARS = 128;
 
 /** Instance id stored for the unnamed (default) instance. */
 export const DEFAULT_INSTANCE_ID = "";
+
+/**
+ * Refuses an instance id the engine would take for another. Its primary key holds one of the two
+ * alone, so no comparison could keep their rows apart.
+ */
+export function AssertDistinctInstanceId(
+  id: string,
+  { ignoresEndSpaces }: Pick<NamingSyntax, "ignoresEndSpaces">,
+): void {
+  if (ignoresEndSpaces && id.endsWith(" ")) {
+    throw new Error(
+      `The instance id ${JSON.stringify(id)} ends in a space, which this engine ignores as it compares texts: pass an id that ends in another character`,
+    );
+  }
+}
 
 type RecordedOptions = Exclude<QueryStage["options"], undefined>;
 
