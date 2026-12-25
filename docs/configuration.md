@@ -161,14 +161,15 @@ Give the account the [grants of external mode](./external-mode.md#the-account-to
 
 ### What is refused
 
-| What you did                                       | Message                                                                                                                                                      |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Set it in owned mode                               | `instanceDatabases cannot be set with mode "owned": an owned instance keeps every schema instance in the database of its url`                                |
-| Set it on SQLite                                   | `instanceDatabases cannot be set on SQLite: its url names one database file, and no server that holds others`                                                |
-| Left `{instance}` out of `database`                | `instanceDatabases.database must be a database name holding {instance}, received {value}`                                                                    |
-| Left `list.query` out                              | `instanceDatabases.list.query must be a statement answering one instance id a row: without it an id could name any database of the server`                   |
-| Read an instance that `list.query` does not answer | `Instance '{id}' is not one that instanceDatabases.list.query answers, so it names no database`                                                              |
-| Read an instance whose tables differ               | `Instance '{id}' reads database '{database}', which does not hold schema '{schema}' as it was registered: {differences}`                                     |
-| Named two instances in one query                   | `A query reads instance '{id}' and instance '{other}': with instanceDatabases every instance is a database of its own, and one statement reads one database` |
-| Read `CROSS_INSTANCE`                              | `A query cannot read CROSS_INSTANCE: with instanceDatabases every instance is a database of its own, and one statement reads one database`                   |
-| Waited 30 seconds for a pool                       | `no instance pool became free in 30000 ms: the {maxOpenPools} that instanceDatabases.maxOpenPools allows are all in use, …`                                  |
+| What you did                                                                 | Message                                                                                                                                                      |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Set it in owned mode                                                         | `instanceDatabases cannot be set with mode "owned": an owned instance keeps every schema instance in the database of its url`                                |
+| Set it on SQLite                                                             | `instanceDatabases cannot be set on SQLite: its url names one database file, and no server that holds others`                                                |
+| Left `{instance}` out of `database`                                          | `instanceDatabases.database must be a database name holding {instance}, received {value}`                                                                    |
+| Left `list.query` out                                                        | `instanceDatabases.list.query must be a statement answering one instance id a row: without it an id could name any database of the server`                   |
+| Read an instance that `list.query` does not answer                           | `Instance '{id}' is not one that instanceDatabases.list.query answers, so it names no database`                                                              |
+| PostgreSQL and SQL Server: read an instance whose database a URL cannot name | `'{database}' cannot be the database of a connection URL, which would name another one`                                                                      |
+| Read an instance whose tables differ                                         | `Instance '{id}' reads database '{database}', which does not hold schema '{schema}' as it was registered: {differences}`                                     |
+| Named two instances in one query                                             | `A query reads instance '{id}' and instance '{other}': with instanceDatabases every instance is a database of its own, and one statement reads one database` |
+| Read `CROSS_INSTANCE`                                                        | `A query cannot read CROSS_INSTANCE: with instanceDatabases every instance is a database of its own, and one statement reads one database`                   |
+| Waited 30 seconds for a pool                                                 | `no instance pool became free in 30000 ms: the {maxOpenPools} that instanceDatabases.maxOpenPools allows are all in use, …`                                  |
