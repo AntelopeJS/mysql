@@ -67,7 +67,7 @@ The module reads the engine from the scheme of `url`:
 ## Options on PostgreSQL
 
 - `pool` takes the options of [`pg.Pool`](https://node-postgres.com/apis/pool), except `types`, which the module sets itself. An option you leave out keeps the default of `pg`: `max: 10`, `idleTimeoutMillis: 10000` and `connectionTimeoutMillis: 0`. With the last one, a statement waits for a free connection without a deadline.
-- A parameter in the URL wins over the same setting in `pool`. A `pool.connectionString` replaces `url` for the pool, but not for the connection that [listens for changes](./engines/postgresql-change-feeds.md#delivery), which uses `url` alone.
+- A parameter in the URL wins over the same setting in `pool`. A `pool.connectionString` replaces `url`. The connection that [listens for changes](./engines/postgresql-change-feeds.md#delivery) opens with the same options.
 - The `ssl` setting must be one `pg` can use. In a URL that is `ssl=true`, `1`, `0`, empty or `no-verify`, or an `sslmode`. In `pool.ssl` it is `true`, `false` or an object of TLS options. Anything else, such as `ssl=false` in the URL, `pool.ssl: "false"` or `pool.ssl: 1`, fails `construct` with an error that names the value and where it comes from, because `pg` would otherwise end the process when the server accepts TLS. For no TLS, write `ssl=0` or `sslmode=disable`.
 - Every connection is pinned to `TimeZone = 'UTC'` and `DateStyle = 'ISO, MDY'` before its first use.
 - `statementTimeoutMs` becomes the connection's `statement_timeout`, which bounds reads and writes. On a cursor, it bounds each batch. Schema convergence runs without it, because one `CREATE INDEX` can take longer than a query should.
