@@ -276,7 +276,10 @@ const RIGHT = `"${Spelled("café", "é")}": "right", "z": "wrong"`;
 const LEFT_OUT = [
   { _id: "repeated", object: `{"a": "1", "a": "2", ${RIGHT}}` },
   { _id: "empty", object: `{"q\\"r": "1", "": "2", ${RIGHT}}` },
-  { _id: "taken", object: `{"\\"abc${Spelled("é", "é")}": "1", ${RIGHT}}` },
+  {
+    _id: "taken",
+    object: `{"\\"\\"${Spelled("café", "é")}": "1", ${RIGHT}}`,
+  },
 ];
 
 describe("a member read by its escaped key, past keys MariaDB does not list", function () {
