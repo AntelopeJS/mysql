@@ -13,7 +13,7 @@ import { JsonRowSource } from "./row-source";
 import { JsonOf, type KeyTypes } from "./types";
 import type { DecodingContext } from "./context";
 import { Render } from "./render";
-import { EXTRA_COLUMN, ID_COLUMN } from "./utils";
+import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, DocumentKeys, type TableModel } from "./fields";
 import { FreeNames } from "./grouped";
@@ -66,6 +66,7 @@ function RowsOf(target: WriteTarget, readAlias: string): TargetedRows {
     on: IDENTITY.map((column) => ({
       written: QualifiedColumn(WRITE_ALIAS, column),
       selected: QualifiedColumn(readAlias, column),
+      ...(column === INSTANCE_COLUMN && { shared: true }),
     })),
     selection: SelectionOf(target.relation),
   };

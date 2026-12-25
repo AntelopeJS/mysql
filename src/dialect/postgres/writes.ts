@@ -21,7 +21,7 @@ function Tuple(items: readonly Sql[]): Sql {
   return sql`(${join(items, COMMA)})`;
 }
 
-function Keys(on: readonly RowMatch[], side: keyof RowMatch): Sql {
+function Keys(on: readonly RowMatch[], side: "written" | "selected"): Sql {
   return join(
     on.map((match) => match[side]),
     COMMA,
@@ -37,10 +37,17 @@ function Selected({ on, read, readAlias }: TargetedRows): Sql {
  * in the primary key as a read from disk, and with all the keys counted reads the whole table to
  * write one row in a hundred. With a ninth counted it does from about one in twenty, where that is as
  * fast. The "C" collation keeps it from reading an index of the module for the condition.
+ *
+ * {@link Matches} raises the price of a lookup by half for a {@link RowMatch.shared} column, so two
+ * thirds of the keys are counted there.
  */
 function Undercounted(on: readonly RowMatch[]): Sql {
   return join(
-    on.map(({ selected }) => sql`${selected}::text COLLATE "C" >= (SELECT '')`),
+    on.flatMap(({ selected, shared }) => {
+      const text = sql`${selected}::text COLLATE "C"`;
+      const third = sql`${text} >= (SELECT '')`;
+      return shared ? [third, sql`(${text} < (SELECT '')) IS FALSE`] : [third];
+    }),
     AND,
   );
 }
@@ -48,37 +55,57 @@ function Undercounted(on: readonly RowMatch[]): Sql {
 /**
  * Lets the hash table of the keys take 8 times `work_mem`, or what the server allows where that is
  * more. The server sizes the table for the keys counted, and splits it again on disk as more arrive,
- * which makes a large write slower. The setting ends with the statement's transaction.
+ * which makes a large write slower. It stands outside the select of the keys, which the server runs
+ * only once it has sized the table. The setting ends with the statement's transaction.
  */
 const HOLDS_KEYS = sql`(SELECT set_config('hash_mem_multiplier', greatest(current_setting('hash_mem_multiplier')::float8, 8)::text, true)) IS NOT NULL`;
 
-/**
- * Has the keys the read selects. They are computed once and kept: where the planner counts about one
- * row in a full table, it would otherwise run the read again for each row of the table.
- */
-function Keyed(rows: TargetedRows): Sql {
-  return sql`(${Keys(rows.on, "written")}) IN (WITH selected AS MATERIALIZED (${Selected(rows)} WHERE ${Undercounted(rows.on)} AND ${HOLDS_KEYS}) SELECT * FROM selected)`;
+const SELECTED = ident("selected");
+const KEYS = ident("keys");
+
+function KeyName(position: number): Sql {
+  return ident(`k${position}`);
 }
 
 /**
- * What the written row meets. The server checks it again on a row that changed while the write waited
- * for it, but does not select the keys again, so the conditions of the read stand on the row itself
- * where it has a {@link TargetedRows.selection}. Conditions that select the rows by themselves also need
- * no join of the table with itself, which the server may run as one scan of the instance per row where
- * its statistics are older than the rows.
+ * What matches the written row to its key. Where the statistics count one row for each value of a
+ * {@link RowMatch.shared} column, any index that starts with it looks as good as the primary key, and
+ * would read every row that shares the value for each key. Compared with its value given twice, the
+ * column counts two rows, so only the index that holds the whole key counts one. A hash join takes no
+ * such comparison, so the column is also compared under a collation no index has.
+ */
+function Matches(on: readonly RowMatch[]): Sql[] {
+  return on.flatMap(({ written, shared }, position) => {
+    const key = sql`${KEYS}.${KeyName(position)}`;
+    return shared
+      ? [
+          sql`${written} = ANY (ARRAY[${key}, ${key}])`,
+          sql`${written} COLLATE "C" = ${key} COLLATE "C"`,
+        ]
+      : [sql`${written} = ${key}`];
+  });
+}
+
+/**
+ * What the written row meets, beside {@link KEYS} where the conditions do not select the rows by
+ * themselves. The server checks it again on a row that changed while the write waited for it, but does
+ * not select the keys again, so the conditions of the read stand on the row itself where it has a
+ * {@link TargetedRows.selection}. Conditions that select the rows by themselves also need no join of
+ * the table with itself, which the server may run as one scan of the instance per row where its
+ * statistics are older than the rows.
  *
  * A read that bounds its rows needs their keys as well. A `CASE` then keeps the planner from reading
  * an index for the conditions, which would bring that scan per row back.
  */
-function Targeted(rows: TargetedRows): readonly Sql[] {
-  const { selection } = rows;
+function Targeted({ selection, on }: TargetedRows): readonly Sql[] {
   if (selection?.isWhole) {
     return selection.conditions;
   }
+  const matched = [HOLDS_KEYS, ...Matches(on)];
   return selection === undefined || selection.conditions.length === 0
-    ? [Keyed(rows)]
+    ? matched
     : [
-        Keyed(rows),
+        ...matched,
         sql`(CASE WHEN ${join(selection.conditions, AND)} THEN TRUE END)`,
       ];
 }
@@ -108,44 +135,49 @@ function After(isDone: Sql, rows: TargetedRows): TargetedRows {
  */
 const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
 
-function Locked(rows: TargetedRows, selected: Sql): Sql {
-  return sql`SELECT ${selected} FROM ${rows.table}${Where(Targeted(rows))} ORDER BY ${Keys(rows.on, "written")} FOR UPDATE`;
+/** True once the server has locked the rows in the order of their key, which it does before it reads on. */
+function IsLocked(rows: TargetedRows, from: Sql): Sql {
+  return sql`(SELECT COUNT(*) FROM (SELECT 1 FROM ${from}${Where(Targeted(rows))} ORDER BY ${Keys(rows.on, "written")} FOR UPDATE OF ${ident(rows.alias)}) AS ${ident(rows.readAlias)}) IS NOT NULL`;
+}
+
+/**
+ * The keys of the rows to write, as a table beside the written one, behind `clause`. None where the
+ * conditions of {@link Targeted} select the rows alone. The keys are computed once and kept: where the
+ * planner counts about one row in a full table, it would otherwise run the read again for each row of
+ * the table. A write that locks its rows first takes them from the same keys.
+ */
+function KeysOf(clause: Sql, rows: TargetedRows): Sql {
+  if (rows.selection?.isWhole) {
+    return sql``;
+  }
+  const names = Tuple(rows.on.map((_, position) => KeyName(position)));
+  const keys = sql`${KEYS} ${names}`;
+  const locked = rows.locksFirst
+    ? sql` WHERE ${IsLocked(rows, sql`${rows.table}, ${SELECTED} AS ${keys}`)}`
+    : sql``;
+  return sql` ${clause} (WITH ${SELECTED} AS MATERIALIZED (${Selected(rows)} WHERE ${Undercounted(rows.on)}) SELECT * FROM ${SELECTED}${locked}) AS ${keys}`;
 }
 
 /**
  * A write that runs again locks its rows in the order of their key, then changes them. Locking each
- * row first costs a bulk write up to half its time, so only a write held up does it. Rows that
- * conditions select alone are found by them again, and rows chosen with a bound by the keys locked,
- * which the planner already counts low. The locked keys are kept for the reason those of {@link Keyed} are.
+ * row first costs a bulk write up to half its time, so only a write held up does it.
  */
 const TURNS: WriteSyntax["turns"] = {
   first: (rows, write) => write(After(GIVES_UP, rows)),
   again: (rows, write) =>
     write(
       rows.selection?.isWhole
-        ? After(
-            sql`(SELECT COUNT(*) FROM (${Locked(rows, sql`1`)}) AS ${ident(rows.readAlias)}) IS NOT NULL`,
-            rows,
-          )
-        : {
-            ...rows,
-            selection: {
-              isWhole: true,
-              conditions: [
-                HOLDS_KEYS,
-                sql`(${Keys(rows.on, "written")}) IN (WITH locked AS MATERIALIZED (${Locked(rows, Keys(rows.on, "written"))}) SELECT * FROM locked)`,
-              ],
-            },
-          },
+        ? After(IsLocked(rows, rows.table), rows)
+        : { ...rows, locksFirst: true },
     ),
 };
 
 function Update(rows: TargetedRows, { set, where }: RowChange): Sql {
-  return sql`UPDATE ${rows.table} SET ${set}${Where([...Targeted(rows), ...where])}`;
+  return sql`UPDATE ${rows.table} SET ${set}${KeysOf(sql`FROM`, rows)}${Where([...Targeted(rows), ...where])}`;
 }
 
 function Remove(rows: TargetedRows): Sql {
-  return sql`DELETE FROM ${rows.table}${Where(Targeted(rows))}`;
+  return sql`DELETE FROM ${rows.table}${KeysOf(sql`USING`, rows)}${Where(Targeted(rows))}`;
 }
 
 /** `OFFSET 0` keeps the planner from copying the document into the read of each column. */

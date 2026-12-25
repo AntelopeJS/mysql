@@ -4,6 +4,8 @@ import type { Sql } from "../statement";
 export interface RowMatch {
   readonly written: Sql;
   readonly selected: Sql;
+  /** Set for a text column whose value many rows share, though the server's statistics may say one does. */
+  readonly shared?: true;
 }
 
 /** What selects the rows of a write, as conditions on the written row itself. */
@@ -21,6 +23,8 @@ export interface TargetedRows {
   readonly read: Sql;
   readonly readAlias: string;
   readonly on: readonly RowMatch[];
+  /** Set where the write must lock the rows in the order of their key before it changes one. */
+  readonly locksFirst?: true;
   /** Set where the engine {@link WriteSyntax.checksWritten} and no stage of the read nests its table. */
   readonly selection?: WrittenSelection;
 }
