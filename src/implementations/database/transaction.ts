@@ -45,22 +45,34 @@ function Pause(attempt: number): Promise<void> {
   });
 }
 
+/** What becomes of the connection of a unit that failed, once its transaction is rolled back. */
+type AfterFailure = "reuse" | "close";
+
 /**
  * Ends a failed attempt. A rollback that fails leaves the connection in a state nothing can trust,
  * so it is destroyed rather than returned to the pool.
  */
-async function Abandon(connection: HeldConnection): Promise<void> {
+async function Abandon(
+  connection: HeldConnection,
+  after: AfterFailure,
+): Promise<void> {
   try {
     await connection.rollback();
-    connection.release();
   } catch {
     connection.destroy();
+    return;
+  }
+  if (after === "close") {
+    connection.destroy();
+  } else {
+    connection.release();
   }
 }
 
 async function Attempt<T>(
   unit: TransactionUnit<T>,
   isolation: Isolation,
+  after: AfterFailure,
 ): Promise<T> {
   const connection = await AcquireConnection();
   try {
@@ -70,7 +82,7 @@ async function Attempt<T>(
     connection.release();
     return result;
   } catch (err) {
-    await Abandon(connection);
+    await Abandon(connection, after);
     throw err;
   }
 }
@@ -104,14 +116,18 @@ export function InTransaction<T>(
   unit: TransactionUnit<T>,
   retries: RetryPredicate = NEVER,
 ): Promise<T> {
-  return Rerunning(() => Attempt(unit, "read-committed"), retries);
+  return Rerunning(() => Attempt(unit, "read-committed", "reuse"), retries);
 }
 
 /**
  * Runs a unit once, in one transaction at the session's own isolation, on a connection of its own:
  * as its statement would run alone, with no retry, except that a failure the unit raises after
- * the statement wrote rolls back what it wrote, on a table whose engine rolls back.
+ * the statement wrote rolls back what it wrote, on a table whose engine rolls back. A unit that
+ * changes settings of its session has a failed attempt's connection closed: a rollback keeps them.
  */
-export function Atomically<T>(unit: TransactionUnit<T>): Promise<T> {
-  return Attempt(unit, "session");
+export function Atomically<T>(
+  unit: TransactionUnit<T>,
+  after: AfterFailure = "reuse",
+): Promise<T> {
+  return Attempt(unit, "session", after);
 }
