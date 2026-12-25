@@ -3,6 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { HeldConnection, Row, RowStream } from "../../../driver";
 import { Bind, type Bound, type Sql } from "../../../statement";
 import { IsBusy } from "../errors";
+import { RestartMatching } from "../match";
 import { SPELLING } from "../spelling";
 import type { Handle } from "./handle";
 import type { Turn, WriteQueue } from "./write-queue";
@@ -99,6 +100,7 @@ class IteratedRows implements RowStream {
   ) {}
 
   public next(count: number): Promise<Row[]> {
+    RestartMatching();
     const batch: Row[] = [];
     while (batch.length < count) {
       const step = this.rows.next();

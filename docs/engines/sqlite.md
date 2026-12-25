@@ -114,6 +114,8 @@ SQLite changes the type of no column. Under `destructive`, the module renames th
 | `includes` on a value that is not a list                 | Finds nothing                                                                                                                                                                                                                    |
 | `without` over an array                                  | `null`                                                                                                                                                                                                                           |
 
+**A statement whose patterns take too long fails**, with `matching the pattern … took longer than 1000 ms in one statement`. SQLite holds the process while it runs, so the module gives one statement, or one batch of a cursor, a second of matching beyond the time it takes to read each text once. Only a pattern that tries a text in many ways spends it. A pattern that repeats a group, such as `^\w+(\.\w+)*$`, runs under a timer, which adds about 0.15 ms per row.
+
 ## Writes
 
 SQLite lets one connection write at a time, in the whole file. The module takes that turn when a write starts:
