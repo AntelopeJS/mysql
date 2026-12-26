@@ -46,6 +46,11 @@ export interface RowSource {
     nextAlias?: () => string,
   ): Compiled;
   toJson(): Compiled;
+  /**
+   * {@link RowSource.toJson} less the members `names`, whose columns it never reads. Absent where the
+   * row is one value already, which holds them.
+   */
+  toJsonWithout?(names: readonly string[]): Compiled;
   keyTypes(): KeyTypes | undefined;
 }
 
@@ -321,9 +326,18 @@ export class ColumnRowSource implements RowSource {
   }
 
   public toJson(): Compiled {
-    const json = this.dialect.sql.json;
-    const overflow = sql`COALESCE(${this.overflow()}, ${json.emptyObject})`;
-    return BuildDocument(this.dialect, this.members(), overflow);
+    return this.toJsonWithout([]);
+  }
+
+  /** The overflow can hold a key of any name, so the names are removed from the document too. */
+  public toJsonWithout(names: readonly string[]): Compiled {
+    const { json } = this.dialect.sql;
+    const document = BuildDocument(
+      this.dialect,
+      this.members().filter(({ name }) => !names.includes(name)),
+      sql`COALESCE(${this.overflow()}, ${json.emptyObject})`,
+    );
+    return { ...document, sql: json.removeKeys(document.sql, names) };
   }
 
   public keyTypes(): KeyTypes {
@@ -452,8 +466,18 @@ export class JsonRowSource implements RowSource {
   }
 }
 
-/** A member laid over an object by a `merge`, as the merged document answers it. */
+/**
+ * A member laid over an object by a `merge`, as the merged document answers it: a number, as it was
+ * laid, and an instant straight from it where the engine says how.
+ */
 export function MergedMember(dialect: Dialect, member: Compiled): Compiled {
+  if (member.type.kind === "float") {
+    return { sql: member.sql, type: member.type };
+  }
+  const { laidInstant } = dialect.sql.json;
+  if (member.type.kind === "timestamp" && laidInstant) {
+    return { sql: laidInstant(member.sql), type: member.type };
+  }
   const held = Cast(dialect, member, OPAQUE).sql;
   return Cast(
     dialect,
@@ -463,17 +487,49 @@ export function MergedMember(dialect: Dialect, member: Compiled): Compiled {
 }
 
 /**
- * A merged row whose members are read from what it was merged from, so that a read merges nothing.
- * `onMerged` hears of each read that takes a merged member.
+ * A merged row whose laid members are read as the values the `merge` laid, and whose other known
+ * members are read from what it was merged from, so that such a read merges nothing. A key neither
+ * knows is read from the merged row, which holds the last member of a repeated key, where a read of
+ * what it was merged from takes the first on MariaDB.
  */
-export class MergedRowSource extends JsonRowSource {
+export class LaidRowSource extends JsonRowSource {
   public constructor(
     dialect: Dialect,
     merged: Compiled,
-    private readonly laid: LaidMembers,
-    private readonly onMerged: () => void,
+    protected readonly laid: LaidMembers,
   ) {
     super(dialect, merged);
+  }
+
+  public override field(
+    name: string,
+    def?: Compiled,
+    nextAlias?: () => string,
+  ): Compiled {
+    const member = this.laid.members.get(name);
+    if (member) {
+      const value = MergedMember(this.dialect, member);
+      return WithDefault(this.dialect, value, def, nextAlias);
+    }
+    const over = new JsonRowSource(this.dialect, this.laid.over);
+    return Object.hasOwn(over.keyTypes() ?? {}, name)
+      ? over.field(name, def, nextAlias)
+      : super.field(name, def, nextAlias);
+  }
+}
+
+/**
+ * A merged row whose members are all read from what it was merged from, so that a read merges nothing.
+ * `onMerged` hears of each read that takes a merged member.
+ */
+export class MergedRowSource extends LaidRowSource {
+  public constructor(
+    dialect: Dialect,
+    merged: Compiled,
+    laid: LaidMembers,
+    private readonly onMerged: () => void,
+  ) {
+    super(dialect, merged, laid);
   }
 
   public override toJson(): Compiled {
@@ -486,17 +542,11 @@ export class MergedRowSource extends JsonRowSource {
     def?: Compiled,
     nextAlias?: () => string,
   ): Compiled {
-    const member = this.laid.members.get(name);
-    if (!member) {
+    if (!this.laid.members.has(name)) {
       const over = new JsonRowSource(this.dialect, this.laid.over);
       return over.field(name, def, nextAlias);
     }
     this.onMerged();
-    return WithDefault(
-      this.dialect,
-      MergedMember(this.dialect, member),
-      def,
-      nextAlias,
-    );
+    return super.field(name, def, nextAlias);
   }
 }

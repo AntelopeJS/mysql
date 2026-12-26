@@ -4,7 +4,7 @@ description: How change feeds work on PostgreSQL, from statement triggers and an
 mode: explanation
 ---
 
-On PostgreSQL, a change feed is statement triggers that fill one unlogged log, a notification that says a table changed, and a pull-based reader. This page covers what that design does that the one on MySQL and MariaDB does not. [Change feeds](./change-feeds.md) covers the interface, filtered feeds and what a feed cannot see on any engine.
+On PostgreSQL, a change feed is statement triggers that fill one unlogged log, a notification that says a table changed, and a pull-based reader. This page covers what that design does that the one on MySQL and MariaDB does not. [Change feeds](../change-feeds.md) covers the interface, filtered feeds and what a feed cannot see on any engine.
 
 ## Capture
 
@@ -62,6 +62,6 @@ The log is an unlogged table, which makes writes to it cheaper and means that it
 - **The server recovers from a crash.** When a backend dies, for example killed by the operating system for lack of memory, PostgreSQL ends every session, recovers, and empties unlogged tables. Its start time stays the same. The module notices because the log holds a birth row under `seq` 0 with a random marker, which goes with the rest. An open feed ends with an error at its next read.
 - **Someone empties the log**, such as with `TRUNCATE`. The birth row goes too, and open feeds end the same way.
 
-A feed opened afterwards writes a new birth row and delivers from there. [Errors and refusals](./errors.md#change-feeds) lists each message.
+A feed opened afterwards writes a new birth row and delivers from there. [Errors and refusals](../errors.md#change-feeds) lists each message.
 
 A document nested too deep never ends a feed here. PostgreSQL has no limit of 100 levels.

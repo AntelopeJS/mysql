@@ -4,7 +4,7 @@ description: What a registered schema becomes in PostgreSQL, MySQL, MariaDB, SQL
 mode: reference
 ---
 
-How a registered schema becomes tables, which field types map to which column types, and how registration reconciles the declared schema with the database. [Storage on PostgreSQL](./storage-postgres.md), [SQLite](./sqlite.md#storage-layout) and [SQL Server](./sqlserver.md#storage-layout) list what only those engines do.
+How a registered schema becomes tables, which field types map to which column types, and how registration reconciles the declared schema with the database. [PostgreSQL](./engines/postgresql.md#storage-layout), [SQLite](./engines/sqlite.md#storage-layout) and [SQL Server](./engines/sqlserver.md#storage-layout) list what only those engines do.
 
 ## Storage layout
 
@@ -28,12 +28,12 @@ CREATE TABLE `shop__items` (
   COMMENT='antelopejs:1:table:["shop","items"]';
 ```
 
-MariaDB takes the same table with [a few other types](./mariadb.md). PostgreSQL takes [`"shop"."items"`](./storage-postgres.md#storage-layout), in a PostgreSQL schema named after the schema id. SQLite takes [`"shop__items"`](./sqlite.md#storage-layout), and SQL Server [`[shop__items]`](./sqlserver.md#storage-layout).
+MariaDB takes the same table with [a few other types](./engines/mariadb.md). PostgreSQL takes [`"shop"."items"`](./engines/postgresql.md#storage-layout), in a PostgreSQL schema named after the schema id. SQLite takes [`"shop__items"`](./engines/sqlite.md#storage-layout), and SQL Server [`[shop__items]`](./engines/sqlserver.md#storage-layout).
 
 These rules hold on every engine:
 
 - **When `_id` is absent, the module generates one** with `node:crypto.randomUUID` before the statement runs. That is why `insert` answers the keys it created without reading anything back. Callers may supply any string, such as `"user-123"`.
-- **`_instance` is the instance discriminator.** It holds `''` for the unnamed instance, and it leads the primary key, so the primary key serves `WHERE _instance = ?` with no extra index. `CROSS_INSTANCE` is the absence of that condition. Every document that a read answers carries the instance it came from under `_instance`. A document of the default instance carries no `_instance` key at all.
+- **`_instance` is the instance discriminator.** It holds `''` for the unnamed instance, and it leads the primary key, so the primary key serves `WHERE _instance = ?` with no extra index. `CROSS_INSTANCE` is the absence of that condition. A document of a named instance carries that instance under `_instance` in every read. A document of the default instance carries no `_instance` key at all.
 - **`_extra` holds undeclared fields.** You may write a field that your schema does not declare, and it round-trips. It lives in `_extra`, not in a column of its own, with the consequences listed under [Behaviour worth knowing](./behaviour.md).
 - **`_id`, `_instance` and `_extra` are reserved.** Declaring `_instance` or `_extra` is an error at registration. Every engine but PostgreSQL compares these names without case. Declaring `_id` restates the key column, and the module accepts it as `string` and no other type. It adds no column, and the field is dropped from the shape.
 - **A write payload may name `_id` and `_instance`, but not `_extra`.** A payload's `_id` is an assertion about which row is written, not an assignment. The module drops a payload's `_instance`, because no write moves a row between instances. Naming `_extra` is an error at query time.
@@ -66,7 +66,7 @@ Every table, every text column, `_id`, `_instance` and every key column is `utf8
 - **NO PAD.** Trailing spaces are significant. `utf8mb4_bin` is a PAD SPACE collation, so `"a"` and `"a "` would be one primary key there.
 - **One collation on both sides.** A literal in another collation than its column's stops the index from serving the comparison. The server default, `utf8mb4_0900_ai_ci`, never reaches a comparison.
 
-On PostgreSQL, text follows the collation of the database, so choose it when you create the database. On SQLite, text compares by code point too, and trailing spaces are significant. On SQL Server, it compares by UTF-16 unit, and [a key ignores trailing spaces](./sqlserver.md#indexes).
+On PostgreSQL, text follows the collation of the database, so choose it when you create the database. On SQLite, text compares by code point too, and trailing spaces are significant. On SQL Server, it compares by UTF-16 unit, and [a key ignores trailing spaces](./engines/sqlserver.md#indexes).
 
 ## Field types
 
@@ -86,17 +86,17 @@ The set of accepted tokens is closed and case-insensitive. `"date"` and `"Date"`
 
 A field name longer than the engine allows gets a shortened column name, as table names do. A column name is therefore not always the field name verbatim.
 
-**A number in a JSON column is the exact double you wrote**, in an array, in `_extra` or in a value the server computes. A negative zero stays negative on MySQL and MariaDB, and becomes `0` on the other engines. The JSON parser of `mysql:8.4` reads some doubles of 17 significant digits as a neighbour, and JSON text spells -0 as `0`, so on MySQL and MariaDB a number never reaches the server as JSON text. Each one is bound as a `DOUBLE`, and an array a query computes, such as a `map` result, is assembled without printing its elements. A list or document that holds only strings, booleans, nulls and integers up to 2^53 is still bound as one JSON text, so a long list of keys stays one argument.
+**A number in a JSON column is the exact double you wrote**, in an array, in `_extra` or in a value the server computes. A negative zero stays negative on MySQL and MariaDB, and becomes `0` on the other engines. The JSON parser of `mysql:8.4` reads some doubles of 17 significant digits as a neighbour, and JSON text spells -0 as `0`. So on MySQL, the module binds every number as a `DOUBLE`, and assembles an array that a query computes, such as a `map` result, without printing its elements. A list or document whose only numbers are integers up to 2^53 is still bound as one JSON text, so a long list of keys stays one argument. MariaDB [keeps the text it is given](./engines/mariadb.md#session-and-storage), so the module does this only for a negative zero there.
 
 ## Indexes
 
-Declared indexes, the key columns that let JSON paths and text reach an index on MySQL and MariaDB, and which queries an index serves are on their own page: [Indexes](./indexes.md). PostgreSQL's are under [Storage on PostgreSQL](./storage-postgres.md#indexes).
+Declared indexes, the key columns that let JSON paths and text reach an index on MySQL and MariaDB, and which queries an index serves are on their own page: [Indexes](./indexes.md). PostgreSQL's are under [Indexes on PostgreSQL](./engines/postgresql.md#indexes).
 
 ## Schema convergence
 
 Registration reconciles the declared schema with what the database holds.
 
-If it cannot reach the database, the next query runs it again, and the queries made meanwhile wait for that one attempt. A registration that is refused stays refused until a restart, and every query on the schema answers its message.
+If it cannot reach the database, the next query runs it again, and the queries made meanwhile wait for that one attempt. A registration that is refused stays refused until the module connects again or the schema is registered again, and every query on the schema answers its message.
 
 | Change                                  | `safe` (default)                                            | `destructive`                            |
 | --------------------------------------- | ----------------------------------------------------------- | ---------------------------------------- |
@@ -109,21 +109,21 @@ If it cannot reach the database, the next query runs it again, and the queries m
 | Module-signed index no longer declared  | Dropped                                                     | Same                                     |
 | Index the module did not create         | Left alone, unless it holds a name the module derives       | Same                                     |
 | Key column missing, or no longer needed | Added or dropped (MySQL, MariaDB and SQL Server)            | Same                                     |
-| Watched table's columns changed         | New triggers, then the old ones dropped (MySQL and MariaDB) | Same                                     |
+| Watched table's columns changed         | New triggers, then the old ones dropped (not on PostgreSQL) | Same                                     |
 
 A type mismatch is fatal under `safe` because it would otherwise be a failure at query time, silent until the first read. Dropping an index loses no data, which is why the index rows need no opt-in. Under `destructive`, the server converts the stored values itself. A value it cannot convert fails the change, which then changes nothing.
 
-**Tables and columns converge before the schema is ready. Indexes converge after it, in the background.** A schema answers queries once its tables, columns, backfills and triggers have converged. No read ever waits for a secondary index, and results never depend on whether one exists yet. Writes to a schema that declares a unique index wait for the first pass of the index phase.
+**Tables and columns converge before the schema is ready. Indexes converge after it, in the background.** A schema answers queries once its tables, columns, backfills and triggers have converged. No read ever waits for a secondary index, and results never depend on whether one exists yet. Writes to a schema that declares a unique index wait for the first pass of the index phase, unless the database already holds the index.
 
 **A refused index is skipped, and the next registration tries again.** If you add `unique` to an index over rows that already share a key, the build fails with a duplicate. The module logs the failure, keeps the other indexes building, and the previous index, if any, keeps serving. On MySQL, MariaDB and SQL Server, the writes that the unique index would check are then refused until a registration builds it. On PostgreSQL and SQLite they go through. Remove the duplicates, then restart. See [A unique index the server refuses](./indexes.md#a-unique-index-the-server-refuses).
 
-**Several processes may converge the same schema at once.** A lock per schema serializes the tables phase. The process that goes second waits for the first, reads the catalog again, and finds nothing left to do. The index phase takes a second lock. A process that finds it held waits for the holder to finish, then reads the catalog and builds what the holder's plan left out, such as an index only its own schema declares. It drops no index then, because the holder may run a newer definition.
+**Several processes may converge the same schema at once.** A lock per schema serializes the tables phase. The process that goes second waits for the first, reads the catalog again, and finds nothing left to do. The index phase takes a second lock. A process that finds it held waits for the holder to finish, then reads the catalog and builds what the holder's plan left out, such as an index only its own schema declares. It then keeps an index that its own schema does not declare, because the holder may run a newer definition.
 
-The rest of this section is about MySQL and MariaDB. [Storage on PostgreSQL](./storage-postgres.md#schema-convergence), [SQLite](./sqlite.md#schema-convergence) and [SQL Server](./sqlserver.md#schema-convergence) say how those engines do the same work in one transaction.
+The rest of this section is about MySQL and MariaDB. [PostgreSQL](./engines/postgresql.md#schema-convergence), [SQLite](./engines/sqlite.md#schema-convergence) and [SQL Server](./engines/sqlserver.md#schema-convergence) say how those engines do the same work in one transaction.
 
 **The module moves a new column's values out of `_extra` in chunks.** The new column is added with the comment `antelopejs:1:pending`. The module then moves the existing values from `_extra` into it, 1000 rows per statement in key order, and clears the comment. Until it is cleared, the next registration moves values again, so a stop part way finishes on the next start. A value that the column cannot hold, such as a string under a declared `number`, a date string that names no real day, or a JSON `null`, stays in `_extra` and is not coerced. A read through the module does not answer it, because the declared column wins over an `_extra` key of the same name and the column is NULL. SQL still reads it in `_extra`.
 
-**MySQL has no transactional DDL, so every step is one statement.** The module reads the catalog, plans the next step from what it finds, runs it, and reads the catalog again. Progress lives in the catalog only: the table comment, the pending column comment and the index comments. A process that stops after any statement leaves a table that the next registration finishes from where it is, and a test stops convergence after every statement of each kind of change and checks that the end state is the same. A step whose object another process already created or dropped counts as done.
+**MySQL has no transactional DDL, so each statement commits on its own.** The module reads the catalog, plans the next step from what it finds, runs it, and reads the catalog again. Progress lives in the catalog only: the table comment, the pending column comment and the index comments. A process that stops after any statement leaves a table that the next registration finishes from where it is, and a test stops convergence after every statement of each kind of change and checks that the end state is the same. A step whose object another process already created or dropped counts as done.
 
 **Indexes build online, except a `multi` one.** The module builds a btree index with `ALGORITHM=INPLACE, LOCK=NONE`, so the table keeps taking reads and writes while the index builds. MySQL cannot build a multi-valued index that way, so a `multi` index builds with `LOCK=SHARED`, which blocks writes to the table until it is built. An index carries its signature as its comment in the statement that builds it, so there is no unsigned window, and a failed build leaves no index behind.
 

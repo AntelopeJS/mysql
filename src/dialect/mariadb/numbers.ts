@@ -91,7 +91,7 @@ function Normalized(value: Sql): Sql {
   return sql`JSON_NORMALIZE(CONCAT(${value}, ''))`;
 }
 
-function IsNumber(value: Sql): Sql {
+export function IsNumber(value: Sql): Sql {
   return sql`JSON_TYPE(${value}) IN ('INTEGER', 'DOUBLE')`;
 }
 

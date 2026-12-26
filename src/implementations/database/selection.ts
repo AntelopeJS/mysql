@@ -24,7 +24,12 @@ import {
   GetTableModel,
   GetTablePlan,
 } from "./schema";
-import { DEFAULT_INSTANCE_ID, INSTANCE_COLUMN, OptionsOf } from "./utils";
+import {
+  AssertDistinctInstanceId,
+  DEFAULT_INSTANCE_ID,
+  INSTANCE_COLUMN,
+  OptionsOf,
+} from "./utils";
 import { Assert, IsObject, IsString } from "./guards";
 import { IsStagedObject } from "./staged-object";
 import type { ExternalRelation } from "./fields";
@@ -122,7 +127,9 @@ function RootInstanceScope(
     () =>
       `An instance id must be a string or CROSS_INSTANCE, received ${ReceivedKind(instance)}`,
   );
-  return TextParam(context.dialect, id ?? DEFAULT_INSTANCE_ID);
+  const instanceId = id ?? DEFAULT_INSTANCE_ID;
+  AssertDistinctInstanceId(instanceId, context.dialect.names);
+  return TextParam(context.dialect, instanceId);
 }
 
 /** Restricts the relation to one instance, parenthesised as every `where` entry is. */
@@ -163,13 +170,14 @@ function ExternalRoot(
   external: ExternalRelation,
   instance: QueryStage,
   context: DecodingContext,
+  alias: string,
 ): Relation {
   RefuseNamedInstance(external, instance);
   const from = TableReference({
     namespace: external.schema,
     table: external.table,
   });
-  return TableRelation(context.dialect, from, context.nextAlias(), origin);
+  return TableRelation(context.dialect, from, alias, origin);
 }
 
 /** Whether a table query reads its table whole: the root prefix, and no stage after it. */
@@ -179,11 +187,12 @@ export function IsTableRead(stages: readonly QueryStage[]): boolean {
 
 /**
  * Consumes the `schema` / `instance` / `table` prefix every table query opens with, and returns
- * the base relation alongside the pipeline stages that follow it.
+ * the base relation, at `alias`, alongside the pipeline stages that follow it.
  */
 export function BuildRoot(
   stages: QueryStage[],
   context: DecodingContext,
+  alias = context.nextAlias(),
 ): RootSelection {
   const [schema, instance, table] = ROOT_STAGES.map((expected, index) =>
     RootStage(stages, expected, index),
@@ -193,10 +202,9 @@ export function BuildRoot(
   const rest = stages.slice(ROOT_STAGES.length);
   const external = origin.model.external;
   if (external) {
-    const relation = ExternalRoot(origin, external, instance, context);
+    const relation = ExternalRoot(origin, external, instance, context, alias);
     return { relation, rest, instance: CROSS_INSTANCE, external };
   }
-  const alias = context.nextAlias();
   const relation = TableRelation(
     context.dialect,
     TableReference(origin.plan),

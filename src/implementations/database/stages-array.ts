@@ -1,15 +1,16 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { Dialect } from "../../dialect";
-import type { Walk } from "../../dialect/sql-types";
+import type { ScalarConstant, ScalarKind, Walk } from "../../dialect/sql-types";
 import { type Sql, join, sql } from "../../statement";
 import { Cast } from "./coerce";
 import { type Compiled, Truth } from "./sql";
 import { Collecting, Contains } from "./json";
 import { Expected, Guarded, GuardedList } from "./json-guard";
+import type { ListMember, Member } from "./member";
 import { DecodeFunction, RecordedLambda } from "./value";
 import type { DecodingContext } from "./context";
-import { BOOL, FLOAT, OPAQUE, type SqlType } from "./types";
+import { BOOL, FLOAT, IsJsonBacked, OPAQUE, type SqlType } from "./types";
 import { AsFloat, AsJson, Holds, Numeric, ORDERED_KINDS } from "./readings";
 import {
   BuildStages,
@@ -83,13 +84,51 @@ const IndexStage = Lift((value, args, stage, context) => {
   return { sql: Guarded(list, element.sql), type: element.type };
 });
 
+/**
+ * A member of a list as a constant of each kind. A number past `Number.MAX_SAFE_INTEGER` is none,
+ * because JSON compares its digits, which an engine and JavaScript can spell differently.
+ */
+const CONSTANTS: Record<
+  ScalarKind,
+  (member: Member) => ScalarConstant | undefined
+> = {
+  text: (member) => (member.kind === "text" ? member.value : undefined),
+  float: (member) =>
+    member.kind === "number" &&
+    Math.abs(member.value) <= Number.MAX_SAFE_INTEGER
+      ? member.value
+      : undefined,
+  bool: (member) => (member.kind === "boolean" ? member.value : undefined),
+  timestamp: (member) =>
+    member.kind === "date" && !Number.isNaN(member.value.getTime())
+      ? member.value
+      : undefined,
+};
+
+/** Whether a list holds a value, where the engine tests it as a scalar and every member has its kind. */
+function Listed(
+  dialect: Dialect,
+  list: ListMember | undefined,
+  { sql: value, type }: Compiled,
+): Sql | undefined {
+  const { isListed } = dialect.sql.scalar;
+  if (!isListed || !list || IsJsonBacked(type)) {
+    return undefined;
+  }
+  const constants = list.items().map(CONSTANTS[type.kind]);
+  return constants.every((constant) => constant !== undefined)
+    ? isListed(value, constants, type.kind)
+    : undefined;
+}
+
 const IncludesStage = Lift((value, args, stage, context) => {
   const dialect = context.dialect;
-  const other = AsJson(
+  const other = RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND);
+  return Truth(
     dialect,
-    RequireOperand(args[FIRST_OPERAND], stage, FIRST_OPERAND),
+    Listed(dialect, value.list, other) ??
+      Contains(dialect, AsJson(dialect, value), AsJson(dialect, other)),
   );
-  return Truth(dialect, Contains(dialect, AsJson(dialect, value), other));
 });
 
 /**
@@ -225,6 +264,8 @@ function ReducerStage(reducer: Reducer): StageHandler {
  *   both are properties of the SQL rather than promises.
  * - `arr_includes` is `MEMBER OF`, with no guard, because a multi-valued index serves it and a
  *   `CASE` would hide it from the planner. It answers true for a JSON scalar equal to the element.
+ *   On PostgreSQL, a constant list whose members all have the kind of the element is an `= ANY` over
+ *   an array instead, which the server hashes and an index on the element serves.
  * - `arr_slice` translates 0-based end-exclusive bounds onto 1-based ordinals, which is why the
  *   lower bound is a strict `>` and the upper an inclusive `<=`. Either bound counts from the end
  *   when it is negative.

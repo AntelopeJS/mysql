@@ -2,7 +2,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { SplitWrite } from "./writes";
 import { BuildRoot } from "./selection";
-import type { Relation } from "./relation";
+import { type Relation, WrittenRow } from "./relation";
 import { ROW_STAGES } from "./stages-rows";
 import type { DecodingContext } from "./context";
 import { AGGREGATE_STAGES } from "./stages-aggregate";
@@ -11,6 +11,7 @@ import { JOIN_STAGES } from "./stages-join";
 import { SELECTION_STAGES } from "./stages-selection";
 import { PROJECTION_STAGES } from "./stages-projection";
 import { KeyedForPages } from "./paging";
+import { WRITE_ALIAS } from "./writes-shared";
 
 /**
  * One step of the read pipeline: it either absorbs into the relation it is given or wraps it,
@@ -67,6 +68,40 @@ export function IsPipelineStage(name: string): boolean {
   return Object.hasOwn(PIPELINE_STAGES, name);
 }
 
+/** The stages that sort the rows or bound them, which test no row. */
+const PLACING_STAGES: ReadonlySet<string> = new Set([
+  "orderBy",
+  "slice",
+  "nth",
+]);
+
+/** The stages that test each row by itself. */
+const TESTING_STAGES: ReadonlyMap<string, PipelineStage> = new Map(
+  Object.entries({ filter: ROW_STAGES.filter, ...SELECTION_STAGES }),
+);
+
+/**
+ * The {@link Relation.written} of `after`, which `stage` made of `before`. None while `after` reads
+ * the written table itself, nor past a stage that does more than sort, bound or test the rows.
+ */
+function Written(
+  before: Relation,
+  after: Relation,
+  stage: QueryStage,
+  context: DecodingContext,
+): Relation | undefined {
+  if (after.alias === WRITE_ALIAS) {
+    return undefined;
+  }
+  const row =
+    before.written ??
+    (before.alias === WRITE_ALIAS ? WrittenRow(before) : undefined);
+  if (!row || PLACING_STAGES.has(stage.stage)) {
+    return row;
+  }
+  return TESTING_STAGES.get(stage.stage)?.(row, stage, context, []);
+}
+
 function ApplyStage(
   relation: Relation,
   stage: QueryStage,
@@ -76,7 +111,9 @@ function ApplyStage(
   if (!Object.hasOwn(PIPELINE_STAGES, stage.stage)) {
     throw StageError(stage.stage);
   }
-  return PIPELINE_STAGES[stage.stage](relation, stage, context, later);
+  const applied = PIPELINE_STAGES[stage.stage](relation, stage, context, later);
+  applied.written = Written(relation, applied, stage, context);
+  return applied;
 }
 
 /** Folds the pipeline stages that follow a query's root prefix into one relation. */

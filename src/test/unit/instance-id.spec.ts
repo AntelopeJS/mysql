@@ -7,7 +7,9 @@ function Created(id: string | undefined, limit?: number) {
   return NormalizeInstanceId(
     "createInstance",
     QueryStage("createInstance", { id }),
-    limit,
+    {
+      limits: limit === undefined ? undefined : { id: limit, instance: limit },
+    },
   );
 }
 

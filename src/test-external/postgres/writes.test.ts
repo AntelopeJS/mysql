@@ -2,8 +2,10 @@ import { expect } from "chai";
 import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { param, sql } from "../../statement";
+import { CompeteFor } from "../../test/compete";
 import { Failure, Reset } from "../writes-fixture";
 import {
+  Native,
   NativeCount,
   RegisterSales,
   type SalesRow as Row,
@@ -77,5 +79,95 @@ describe("grouping the mapped rows of an external relation", function () {
       .group("email", (_rows, email) => email)
       .run();
     expect(emails).to.have.members(["Ann@x.io", "ann@x.io"]);
+  });
+});
+
+describe("writes of an external relation that wait for a row another transaction changes", function () {
+  this.timeout(30_000);
+  before(async () => {
+    sales = await RegisterSales();
+  });
+
+  beforeEach(async () => {
+    await Reset();
+    await Table("w_lines")
+      .insert([
+        { _id: '["1", "1"]', qty: 4 },
+        { _id: '["1", "2"]', qty: 4 },
+      ])
+      .run();
+  });
+
+  after(Reset);
+
+  const WAITING = "%w_lines%";
+  const Lines = () => Table("w_lines");
+  const Four = (rows: ReturnType<typeof Lines>) =>
+    rows.filter((row) => row.key("qty").eq(4));
+  const SELECTIONS = {
+    "a filter": () => Four(Lines()),
+    "a filter and a bound": () => Four(Lines()).slice(0, 2),
+    "a bound and a filter": () => Four(Lines().slice(0, 2)),
+    "a sort, a computed bound and a filter": () =>
+      Four(Lines().orderBy("line_no").slice(0, Lines().count())),
+  };
+  const CHANGED = sql`UPDATE sales.w_lines SET qty = 5 WHERE line_no = 1`;
+  const TOUCHED = sql`UPDATE sales.w_lines SET qty = 4 WHERE line_no = 1`;
+
+  function StoredLines() {
+    return Native(
+      sql`SELECT line_no::text AS line, qty::text AS qty FROM sales.w_lines ORDER BY line_no`,
+    );
+  }
+
+  for (const [selection, Rows] of Object.entries(SELECTIONS)) {
+    it(`do not update a row that left ${selection}`, async () => {
+      const update = Rows().update({ qty: 6 });
+      expect(await CompeteFor(WAITING, CHANGED, update)).to.equal(1);
+      expect(await StoredLines()).to.deep.equal([
+        { line: "1", qty: "5" },
+        { line: "2", qty: "6" },
+      ]);
+    });
+
+    it(`do not replace a row that left ${selection}`, async () => {
+      const replacement = Rows().replace({ qty: 6 });
+      expect(await CompeteFor(WAITING, CHANGED, replacement)).to.equal(1);
+      expect(await StoredLines()).to.deep.equal([
+        { line: "1", qty: "5" },
+        { line: "2", qty: "6" },
+      ]);
+    });
+
+    it(`do not delete a row that left ${selection}`, async () => {
+      const removal = Rows().delete();
+      expect(await CompeteFor(WAITING, CHANGED, removal)).to.equal(1);
+      expect(await StoredLines()).to.deep.equal([{ line: "1", qty: "5" }]);
+    });
+
+    it(`update a row that changed and still meets ${selection}`, async () => {
+      const update = Rows().update({ qty: 6 });
+      expect(await CompeteFor(WAITING, TOUCHED, update)).to.equal(2);
+      expect(await StoredLines()).to.deep.equal([
+        { line: "1", qty: "6" },
+        { line: "2", qty: "6" },
+      ]);
+    });
+  }
+
+  it("write the rows the same query reads, though a bound has the key compared as text", async () => {
+    await Lines()
+      .insert([
+        { _id: '["9", "1"]', qty: 4 },
+        { _id: '["10", "1"]', qty: 4 },
+      ])
+      .run();
+    const Before = () =>
+      Lines()
+        .slice(0, 10)
+        .filter((row) => row.key("_id").lt('["9", "1"]'));
+    const read = await Before().count().run();
+    expect(read).to.equal(3);
+    expect(await Before().update({ qty: 6 }).run()).to.equal(read);
   });
 });

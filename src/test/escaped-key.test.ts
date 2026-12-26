@@ -268,3 +268,65 @@ describe("a member whose key is stored escaped", function () {
     expect(rows.map((row) => row.merged)).to.deep.equal(["v", "v"]);
   });
 });
+
+/** `café` as PHP, Python, Go and .NET writers spell it, with the value each read of it expects. */
+const RIGHT = `"${Spelled("café", "é")}": "right", "z": "wrong"`;
+
+/** Objects whose keys `JSON_KEYS` of MariaDB does not all list, before the key that is read. */
+const LEFT_OUT = [
+  { _id: "repeated", object: `{"a": "1", "a": "2", ${RIGHT}}` },
+  { _id: "empty", object: `{"q\\"r": "1", "": "2", ${RIGHT}}` },
+  {
+    _id: "taken",
+    object: `{"\\"\\"${Spelled("café", "é")}": "1", ${RIGHT}}`,
+  },
+];
+
+describe("a member read by its escaped key, past keys MariaDB does not list", function () {
+  this.timeout(60_000);
+  const instance = () => schema.instance("left_out");
+
+  before(async () => {
+    await schema.createInstance("left_out").run();
+    for (const table of TABLES) {
+      for (const { _id, object } of LEFT_OUT) {
+        await instance().table(table).insert({ _id, lang: "café" }).run();
+        const stored = `{"lang": "café", "${Spelled("été", "é")}": ${object}}`;
+        await Write(
+          sql`UPDATE ${StoredTable(SCHEMA_ID, table)} SET ${ident("_extra")} = ${param(stored)} WHERE ${ident("_id")} = ${param(_id)}`,
+        );
+      }
+    }
+    await WaitForIndexes(SCHEMA_ID);
+  });
+
+  after(async () => {
+    await schema.destroyInstance("left_out").run();
+  });
+
+  it("takes the member of that key, by a constant key, a computed one and an index", async () => {
+    for (const table of TABLES) {
+      const rows = await instance()
+        .table(table)
+        .map((row) => ({
+          id: row.key("_id"),
+          constant: Labels(row).key("café"),
+          computed: Labels(row).key(row.key("lang")),
+        }))
+        .run();
+      expect(rows, table).to.have.deep.members(
+        LEFT_OUT.map(({ _id }) => ({
+          id: _id,
+          constant: "right",
+          computed: "right",
+        })),
+      );
+      const found = await instance()
+        .table(table)
+        .filter((row) => Labels(row).key("café").eq("right"))
+        .map((row) => row.key("_id"))
+        .run();
+      expect(found, table).to.have.members(LEFT_OUT.map(({ _id }) => _id));
+    }
+  });
+});

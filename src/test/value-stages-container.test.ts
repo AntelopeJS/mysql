@@ -354,6 +354,16 @@ describe("The object stages", function () {
     assert.deepEqual(walked.none, []);
   });
 
+  it("drop the named fields of a row, declared or not", async () => {
+    const row = await First(
+      table
+        .rows()
+        .without("meta", "undeclared", "nums", "tags", "bornAt")
+        .run(),
+    );
+    assert.deepEqual(row, { _id: "row", _instance: "one", name: "ada" });
+  });
+
   it("test for fields: a null value is present, a non-object has none, and an empty list is an object test", async () => {
     assert.deepEqual(
       await First(

@@ -3,7 +3,6 @@ import {
   type QueryStage,
   UpdatesByFunction,
 } from "@antelopejs/interface-database/common";
-import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
 import type { TargetedRows } from "../../dialect/write-types";
@@ -14,7 +13,7 @@ import { JsonRowSource } from "./row-source";
 import { JsonOf, type KeyTypes } from "./types";
 import type { DecodingContext } from "./context";
 import { Render } from "./render";
-import { EXTRA_COLUMN, ID_COLUMN } from "./utils";
+import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { DeclaredColumns, DocumentKeys, type TableModel } from "./fields";
 import { FreeNames } from "./grouped";
@@ -39,6 +38,7 @@ import {
   IDENTITY,
   MergeExtra,
   RequireInstance,
+  SelectionOf,
   WRITE_ALIAS,
   type WriteCompiler,
   WriteRowSource,
@@ -66,7 +66,9 @@ function RowsOf(target: WriteTarget, readAlias: string): TargetedRows {
     on: IDENTITY.map((column) => ({
       written: QualifiedColumn(WRITE_ALIAS, column),
       selected: QualifiedColumn(readAlias, column),
+      ...(column === INSTANCE_COLUMN && { shared: true }),
     })),
+    selection: SelectionOf(target.relation),
   };
 }
 
@@ -385,14 +387,10 @@ export const ReplaceWrite: WriteCompiler = (target, stage, context) => {
 export const DeleteWrite: WriteCompiler = (target, _stage, context) => {
   const rows = RowsOf(target, context.nextAlias());
   const { writes } = context.dialect.sql;
-  const instance =
-    target.instance === CROSS_INSTANCE ? undefined : target.instance.sql;
   return {
     kind: "count",
     ...InTurn(target, rows, (inTurn) =>
-      writes.removeOwned
-        ? writes.removeOwned(inTurn, instance)
-        : writes.remove(inTurn),
+      writes.removeOwned ? writes.removeOwned(inTurn) : writes.remove(inTurn),
     ),
     sets: [],
   };

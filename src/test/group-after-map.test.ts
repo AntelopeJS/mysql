@@ -4,8 +4,11 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
+import { GetDialect } from "../connection";
 import { WaitForIndexes } from "../implementations/database/schema";
+import { Compiled } from "./compiled";
 import { PerFamily } from "./native-sql";
+import { RowsRead } from "./plans";
 
 interface Reading {
   _id: string;
@@ -48,6 +51,28 @@ let schema: Schema<Tables>;
 function Readings() {
   return schema.instance(INSTANCE).table("readings");
 }
+
+/** Each reading beside the groups of all of them, over a count that a first `map` merges into each. */
+function GroupedBesideEach() {
+  return Readings().map((outer) => ({
+    id: outer.key("_id"),
+    groups: Readings()
+      .map((row) =>
+        row.merge({
+          elsewhere: Readings()
+            .filter((other) => other.key("city").ne(row.key("city")))
+            .count(),
+        }),
+      )
+      .map((row) => row.merge({ outer: outer.key("_id") }))
+      .group("city", (rows, city) => ({
+        city,
+        elsewhere: rows.sum("elsewhere"),
+      })),
+  }));
+}
+
+const MOST_ROWS_READ = 5000;
 
 describe("a group after a map that returns a record", function () {
   this.timeout(30_000);
@@ -112,5 +137,31 @@ describe("a group after a map that returns a record", function () {
       .group("city", (rows) => rows.count())
       .run();
     expect(counts).to.have.members([2, 2, 1]);
+  });
+
+  it("sums a count merged two maps ahead, beside each row of the query outside", async () => {
+    const beside = await GroupedBesideEach().run();
+
+    expect(beside.map(({ id }) => id)).to.have.members(
+      Seeded().map(({ _id }) => _id),
+    );
+    for (const { groups } of beside) {
+      expect(groups).to.have.deep.members([
+        { city: "liege", elsewhere: 6 },
+        { city: "Liege", elsewhere: 6 },
+        { city: "liège", elsewhere: 4 },
+      ]);
+    }
+  });
+
+  it("does not count again at each read of the merged row on MariaDB", async function () {
+    if (GetDialect().id !== "mariadb") {
+      this.skip();
+    }
+
+    expect(await RowsRead(Compiled(GroupedBesideEach()))).to.be.within(
+      1,
+      MOST_ROWS_READ,
+    );
   });
 });

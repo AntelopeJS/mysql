@@ -239,6 +239,12 @@ describe("A reshaping stage", () => {
     );
   });
 
+  it("builds the document a without leaves without reading the column it removes", () => {
+    const { sql } = Compile(Root().without("meta"));
+    expect(sql).to.include("`t0`.`name`");
+    expect(sql).to.not.include("`t0`.`meta`");
+  });
+
   it("concatenates two streams as one value-mode relation of both sides' rows", () => {
     const bound = Compile(
       Root()

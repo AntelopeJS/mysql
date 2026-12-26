@@ -249,7 +249,7 @@ function HasFailed(cause: unknown, failure: DdlFailure): boolean {
 /**
  * Runs the tables phase in one transaction, which holds the schema's tables lock until it ends.
  *
- * It ends, and gives its connection back, before it waits for an index build: any wait inside the
+ * It ends, and closes its connection, before it waits for an index build: any wait inside the
  * server may hold a snapshot the build waits for in turn. An object that something outside the lock
  * created since the plan was made aborts the transaction, so the phase plans again. So does a lock
  * the server let it wait for no longer, or took from it to end a deadlock, up to
@@ -278,7 +278,7 @@ async function InTablesTransaction<T>(
       });
       await session.apply(dialect.ddl.lockWait(undefined));
       return result;
-    });
+    }, "close");
   let pause = FIRST_CLAIM_PAUSE_MS;
   let stalePlans = 0;
   let lockWaits = 0;

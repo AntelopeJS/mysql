@@ -65,6 +65,8 @@ export interface Flavour {
   readonly heldNesting: number;
   /** Whether a `multi` index over a JSON array can be built as a multi-valued index. */
   readonly multiValuedIndex: boolean;
+  /** Whether `DEFAULT(column)` names a default that is an expression, and not only a literal one. */
+  readonly namesExpressionDefaults: boolean;
   /** Session assignments of the engine's own that the pin adds to the family's. */
   readonly pinned: readonly Sql[];
   /** The session assignment that stops a read after `ms`, where 0 leaves reads unbounded. */
@@ -80,6 +82,12 @@ export interface Flavour {
    * the orderings already compare two JSON values as JSON rather than as text.
    */
   readonly jsonEquals?: (left: Sql, right: Sql) => Sql;
+  /**
+   * `read` of JSON values, which may spell each many times over. MariaDB reserves memory for each
+   * select of a statement by the columns of the selects nested beside it, so copies of a nested query
+   * cost the square of their number: there a one-row table holds each value that holds a query.
+   */
+  heldOnce(values: readonly Sql[], read: (...held: Sql[]) => Sql): Sql;
   /** JSON text as a JSON value, one the JSON functions take whole rather than as a string. */
   json(text: Sql): Sql;
   /** Absent where the engine stores every key decoded, so a path finds a key however it was written. */
@@ -120,12 +128,19 @@ export interface Flavour {
   boolean(truth: Sql): Sql;
   /** Whether a JSON array holds an element, which a JSON value or a scalar can be. */
   includes(array: Sql, element: Sql): Sql;
+  /** The JSON syntax's `truthy`, which depends on how the engine compares two JSON values. */
+  truthy(value: Sql): Sql;
   /** The JSON syntax's `collect`, which depends on the order the engine's aggregates keep. */
   readonly collect: JsonSyntax["collect"];
   /** The JSON syntax's `collectsDistinct`, which depends on what the engine's aggregates take. */
   readonly collectsDistinct: boolean;
   /** The JSON syntax's `inPlace`, where a derived table reads no outer column. */
   readonly inPlace?: JsonSyntax["inPlace"];
+  /**
+   * Present where an `UPDATE` that reads another table before the written one writes a computed
+   * `DEFAULT` as its type's zero.
+   */
+  readonly zeroesLateDefaults?: true;
   /** Whether an `INSERT` can answer values of the row it wrote, by a `RETURNING` clause. */
   readonly returning: boolean;
   /** The row syntax's `aggregatesGroupTerms`. */
@@ -148,6 +163,8 @@ export interface Flavour {
   holdBare(held: Held): Sql;
   /** A JSON column of `JSON_TABLE` as a JSON value, which the JSON functions take whole. */
   tabled(column: Sql): Sql;
+  /** {@link JsonSyntax.laidInstant}, present where {@link Flavour.instant} spells its text many times. */
+  readonly laidInstant?: (instant: Sql) => Sql;
   /** ISO 8601 text, validated, read as the UTC instant it names, its `Z` or zone offset included. */
   instant(text: Sql): Sql;
   /** The text the engine casts to `DATETIME(6)` as the UTC instant `date` holds. */
@@ -234,6 +251,9 @@ const UTC_OFFSET = "+00:00";
  */
 const MAX_TEXT_CHARS = 4294967295;
 
+/** The JavaScript falsy values a JSON value can hold; `NaN` and `undefined` have no spelling. */
+const FALSY = sql`CAST('[null, false, 0, ""]' AS JSON)`;
+
 /** 2^63, the first magnitude a `SIGNED` cannot hold, as a double. */
 const SIGNED_BOUND = sql`9223372036854775808e0`;
 
@@ -287,6 +307,7 @@ export const MYSQL: Flavour = {
   warnsTooDeep: false,
   heldNesting: 0,
   multiValuedIndex: true,
+  namesExpressionDefaults: false,
   pinned: [],
   readTimeout: (ms) => sql`max_execution_time = ${int(ms)}`,
   uncapped: (statement) => statement,
@@ -295,6 +316,7 @@ export const MYSQL: Flavour = {
     errno: 3819,
     named: /^Check constraint '((?:[^']|'')*)' is violated/,
   },
+  heldOnce: (values, read) => read(...values),
   json: (text) => sql`CAST(${text} AS JSON)`,
   present: (value) => sql`NULLIF(${value}, CAST('null' AS JSON))`,
   absent: (value) =>
@@ -307,8 +329,10 @@ export const MYSQL: Flavour = {
   keepsInText: (value) => Number.isSafeInteger(value) && !Object.is(value, -0),
   boolean: (truth) => sql`CAST(${truth} AS JSON)`,
   includes: (array, element) => sql`(${element} MEMBER OF (${array}))`,
+  truthy: (value) => sql`(NOT (${value} MEMBER OF (${FALSY})))`,
   collect: Collect,
   collectsDistinct: false,
+  zeroesLateDefaults: true,
   returning: false,
   aggregatesGroupTerms: true,
   lateral: true,

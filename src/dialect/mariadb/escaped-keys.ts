@@ -61,15 +61,31 @@ function HeldEscaped(document: Sql, path: Sql): Sql {
   return sql`(LOCATE(${BACKSLASH}, CAST(${document} AS BINARY)) > 0 AND JSON_EXISTS(${document}, ${path}))`;
 }
 
+/** Every key of an object as it is spelled, one for each member, in order. */
+export function EveryKey(object: Sql): Sql {
+  return sql`(CASE WHEN JSON_LENGTH(${object}) = 0 THEN JSON_ARRAY() ELSE JSON_EXTRACT(JSON_OBJECT_TO_ARRAY(${object}), '$[*][0]') END)`;
+}
+
 /**
- * The member of an object by its key as the object spells it. `JSON_SEARCH` finds the key's position
- * among the object's keys, which it decodes, and `$.*` lists the object's members in that same
- * order. It matches in the session's binary collation; in a case-insensitive one it would match `FR`
- * for `fr`.
+ * The member of an object whose key, among `keys`, is the first to match `pattern`, read by that
+ * key as the object spells it. `JSON_SEARCH` decodes the keys it matches, in the session's binary
+ * collation; in a case-insensitive one it would match `FR` for `fr`.
+ */
+function ListedMember(object: Sql, keys: Sql, pattern: Sql): Sql {
+  const position = sql`JSON_UNQUOTE(JSON_SEARCH(${keys}, 'one', ${pattern}))`;
+  return sql`JSON_EXTRACT(${object}, CONCAT('$.', JSON_EXTRACT(${keys}, ${position})))`;
+}
+
+/**
+ * The member of an object by a key it spells another way. `JSON_KEYS` leaves out a spelling it
+ * takes for one already listed, which a key holding `\"` makes it do to other keys too, so where
+ * the key is not listed there and keys are left out, it is looked for among {@link EveryKey}. That
+ * list comes second, since MariaDB 11.8 cannot write it for a deeply nested object.
  */
 function SpelledMember(object: Sql, pattern: Sql): Sql {
-  const position = sql`JSON_UNQUOTE(JSON_SEARCH(JSON_KEYS(${object}), 'one', ${pattern}))`;
-  return sql`JSON_EXTRACT(JSON_EXTRACT(${object}, '$.*'), ${position})`;
+  const listed = sql`JSON_KEYS(${object})`;
+  const omits = sql`JSON_LENGTH(${listed}) < JSON_LENGTH(${object})`;
+  return sql`COALESCE(${ListedMember(object, listed, pattern)}, IF(${omits}, ${ListedMember(object, EveryKey(object), pattern)}, NULL))`;
 }
 
 /** A column of a table, as a generated key column reads its source. */

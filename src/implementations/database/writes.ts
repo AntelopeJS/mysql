@@ -4,11 +4,13 @@ import { InsertWrite } from "./writes-insert";
 import type { DecodingContext } from "./context";
 import { ATOMIC_MUTATION, AtomicWrite } from "./writes-atomic";
 import { DeleteWrite, ReplaceWrite, UpdateWrite } from "./writes-identity";
-import type {
-  WriteCompiler,
-  WriteStatement,
-  WriteTarget,
+import {
+  WRITE_ALIAS,
+  type WriteCompiler,
+  type WriteStatement,
+  type WriteTarget,
 } from "./writes-shared";
+import { BuildRoot, type RootSelection } from "./selection";
 import { type Relation, RequireOrigin } from "./relation";
 import { Assert } from "./guards";
 
@@ -23,7 +25,7 @@ interface WriteSpec {
 }
 
 /** A query's pipeline stages, and the terminal write that follows them if there is one. */
-export interface WriteSplit {
+interface WriteSplit {
   pipeline: QueryStage[];
   write?: QueryStage;
 }
@@ -33,7 +35,7 @@ export interface WriteSplit {
  * write locks each row exclusively as its read reaches it, in the block that reads the table
  * however deep a stage nests that block.
  */
-export function WriteRead(table: Relation, split: WriteSplit): Relation {
+function WriteRead(table: Relation, split: WriteSplit): Relation {
   const owned = !RequireOrigin(table).model.external;
   return split.write !== undefined &&
     owned &&
@@ -92,6 +94,37 @@ export function SplitWrite(stages: QueryStage[]): WriteSplit {
   RefuseWrites(pipeline);
   RefuseDiscardedStages(last, spec, pipeline);
   return { pipeline, write: last };
+}
+
+function ReadsWritten(stages: QueryStage[], context: DecodingContext): boolean {
+  const last = stages.at(-1);
+  return (
+    context.dialect.sql.writes.checksWritten &&
+    last !== undefined &&
+    WRITE_STAGES.has(last.stage)
+  );
+}
+
+/** The root of a query, and what follows it with the terminal write split off. */
+export interface SplitQuery {
+  /** Its relation is the one the pipeline folds from, read as the write needs it. */
+  root: RootSelection;
+  split: WriteSplit;
+}
+
+/** Splits a query into the table it reads or writes, its pipeline and its terminal write. */
+export function SplitRoot(
+  stages: QueryStage[],
+  context: DecodingContext,
+): SplitQuery {
+  const root = ReadsWritten(stages, context)
+    ? BuildRoot(stages, context, WRITE_ALIAS)
+    : BuildRoot(stages, context);
+  const split = SplitWrite(root.rest);
+  return {
+    root: { ...root, relation: WriteRead(root.relation, split) },
+    split,
+  };
 }
 
 export function CompileWrite(

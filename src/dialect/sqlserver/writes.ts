@@ -216,6 +216,7 @@ const CONFLICT: ConflictSyntax = {
  */
 export const WRITES: WriteSyntax = {
   locksRead: true,
+  checksWritten: false,
   transacts: false,
   before: "written",
   assignment: (_alias, column, value) => sql`${ident(column)} = ${value}`,

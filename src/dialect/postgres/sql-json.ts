@@ -25,6 +25,9 @@ const EMPTY_OBJECT = sql`'{}'::jsonb`;
 const EMPTY_ARRAY = sql`'[]'::jsonb`;
 const JSON_NULL = sql`'null'::jsonb`;
 
+/** PostgreSQL refuses a call of more arguments than this. */
+const MAX_ARGUMENTS = 100;
+
 /** The JavaScript falsy values a JSON value can hold; `NaN` and `undefined` have no spelling. */
 const FALSY = sql`array['null', 'false', '0', '""']::jsonb[]`;
 
@@ -70,13 +73,28 @@ const ORDERINGS: Record<Ordering, Sql> = {
   ">=": sql`>=`,
 };
 
+/**
+ * A `jsonb` builder over `items`, `perCall` of them to a call. Several calls are joined with `||`,
+ * which concatenates lists and merges objects into what one call would answer.
+ */
+function Built(builder: Sql, items: readonly Sql[], perCall: number): Sql {
+  const Call = (from: number) =>
+    sql`${builder}(${join(items.slice(from, from + perCall), COMMA)})`;
+  if (items.length <= perCall) return Call(0);
+  const calls = Array.from(
+    { length: Math.ceil(items.length / perCall) },
+    (_, index) => Call(index * perCall),
+  );
+  return sql`(${join(calls, sql` || `)})`;
+}
+
 /** `jsonb_build_object` converts a member as `to_jsonb` does, so it takes the value and converts it once. */
 function BuiltObject(entries: readonly (readonly [string, Sql])[]): Sql {
   const members = entries.map(
     ([name, value]) =>
       sql`${lit(name)}, ${OperandOf(value, "to_jsonb(") ?? value}`,
   );
-  return sql`jsonb_build_object(${join(members, COMMA)})`;
+  return Built(sql`jsonb_build_object`, members, MAX_ARGUMENTS / 2);
 }
 
 function ContainerMember({ name, value }: DocumentMember): Sql {
@@ -209,7 +227,7 @@ export const JSON_SYNTAX: JsonSyntax = {
   emptyArray: EMPTY_ARRAY,
   object: BuiltObject,
   objectText: (entries) => sql`(${BuiltObject(entries)})::text`,
-  array: (items) => sql`jsonb_build_array(${join(items, COMMA)})`,
+  array: (items) => Built(sql`jsonb_build_array`, items, MAX_ARGUMENTS),
   document: Document,
   removeKeys: RemoveKeys,
   without: Without,
