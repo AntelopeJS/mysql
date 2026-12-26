@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased
+
+These changes reached `main` together, in the commit of [#262](https://github.com/AntelopeJS/mysql/pull/262).
+
+### 🔥 Performance
+
+- Read a without from the columns it keeps ([#234](https://github.com/AntelopeJS/mysql/pull/234))
+- **includes:** Match a column against a constant list of its type with = ANY on PostgreSQL ([#246](https://github.com/AntelopeJS/mysql/pull/246))
+
+### 🩹 Fixes
+
+- Answer four PostgreSQL and group queries as JavaScript does ([#231](https://github.com/AntelopeJS/mysql/pull/231))
+- **postgres:** Read only the deleted rows in a small CROSS_INSTANCE delete ([#238](https://github.com/AntelopeJS/mysql/pull/238))
+- **mariadb:** Read a merged field without merging the row again ([#233](https://github.com/AntelopeJS/mysql/pull/233))
+- **mariadb:** Store merged rows once ahead of a group ([#239](https://github.com/AntelopeJS/mysql/pull/239))
+- **postgres:** Build a json value past 100 arguments in several calls ([#241](https://github.com/AntelopeJS/mysql/pull/241))
+- **mariadb:** Spell a value once to read its truth ([#247](https://github.com/AntelopeJS/mysql/pull/247))
+- Write the default an external replace resets a field to ([#244](https://github.com/AntelopeJS/mysql/pull/244))
+- **postgres:** Keep the conditions of a selection on the row it writes ([#243](https://github.com/AntelopeJS/mysql/pull/243))
+- **sqlserver:** Leave a deadlocked write that takes turns to the module's rerun ([#249](https://github.com/AntelopeJS/mysql/pull/249))
+- **mariadb:** Hold a value that holds a query once to compare it ([#250](https://github.com/AntelopeJS/mysql/pull/250))
+- **mariadb:** Read an escaped key past the keys JSON_KEYS leaves out ([#252](https://github.com/AntelopeJS/mysql/pull/252))
+- **mariadb:** Read a merged date straight from what the merge laid ([#253](https://github.com/AntelopeJS/mysql/pull/253))
+- **mysql:** Write a computed default in an external replace whatever the plan ([#256](https://github.com/AntelopeJS/mysql/pull/256))
+- **postgres:** Test a filter after a slice again on the row it writes ([#255](https://github.com/AntelopeJS/mysql/pull/255))
+- **postgres:** Find the rows of a bounded write by their whole key ([#258](https://github.com/AntelopeJS/mysql/pull/258))
+- **postgres:** Choose the keys of a sorted page once ([#259](https://github.com/AntelopeJS/mysql/pull/259))
+- **sqlserver:** Bound the repeat counts of a literal match() pattern ([#260](https://github.com/AntelopeJS/mysql/pull/260))
+- Check instance ids and database names, and bound SQLite matching ([#261](https://github.com/AntelopeJS/mysql/pull/261))
+
+### 📖 Documentation
+
+- Group the engine pages and correct them against the code ([#242](https://github.com/AntelopeJS/mysql/pull/242))
+- Say which deadlocked writes SQL Server and external mode run again ([#251](https://github.com/AntelopeJS/mysql/pull/251))
+- Say how PostgreSQL sorts an empty list ([#254](https://github.com/AntelopeJS/mysql/pull/254))
+
+### ✅ Tests
+
+- **postgres:** Check that a refused insert opens no new session ([#230](https://github.com/AntelopeJS/mysql/pull/230))
+- Catch three reaper bugs no suite failed on ([#232](https://github.com/AntelopeJS/mysql/pull/232))
+- Compare order-independent answers with the previous release ([#240](https://github.com/AntelopeJS/mysql/pull/240))
+- End the update, not the other transaction, when the runner is late ([#245](https://github.com/AntelopeJS/mysql/pull/245))
+- Check the reads of a default chain without a clock ([#257](https://github.com/AntelopeJS/mysql/pull/257))
+- Start the two writing processes once the feed is open ([#262](https://github.com/AntelopeJS/mysql/pull/262))
+
 ## v0.2.14
 
 [compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.13...v0.2.14)
