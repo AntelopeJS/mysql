@@ -124,10 +124,13 @@ JOIN ${OLD_TABLE} ${OLD_ROW} ON ${OLD_ROW}.${ident(INSTANCE_COLUMN)} = ${NEW_ROW
   },
 };
 
-/** Logs what the transition tables hold, announces the table, and stops. */
+/**
+ * Logs what the transition tables hold, announces the table, and stops. It runs in the session of
+ * whoever writes the table, so it states its own `search_path`: `to_jsonb` is the server's own.
+ */
 function CreateFunction(trigger: OperationTrigger): Sql {
   const columns = [SCHEMA, TABLE, INSTANCE, OPERATION, ...trigger.images];
-  return sql`CREATE OR REPLACE FUNCTION ${trigger.function}() RETURNS trigger LANGUAGE plpgsql AS $fn$
+  return sql`CREATE OR REPLACE FUNCTION ${trigger.function}() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
 INSERT INTO ${LOG} (${join(columns, COMMA)})
 SELECT TG_TABLE_SCHEMA, TG_TABLE_NAME, ${trigger.select};

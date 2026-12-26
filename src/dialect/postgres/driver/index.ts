@@ -1,7 +1,7 @@
 import { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 
-import { type ClientBase, Pool } from "pg";
+import { type ClientBase, type ClientConfig, Pool } from "pg";
 
 import type { ResolvedOptions } from "../../../config";
 import type { Driver } from "../../../driver";
@@ -49,10 +49,13 @@ export async function Open({
   statementTimeoutMs,
 }: ResolvedOptions<PostgresPoolSettings>): Promise<Driver> {
   const sockets = new Set<Duplex>();
-  const pool = new Pool({
+  const config: ClientConfig = {
     connectionString: url,
     statement_timeout: statementTimeoutMs,
     ...settings,
+  };
+  const pool = new Pool({
+    ...config,
     types: CELLS,
     onConnect: Pin,
     stream: () => {
@@ -83,7 +86,7 @@ export async function Open({
       "Raise pool.max, or set pool.connectionTimeoutMillis to fail rather than wait",
     acquire: async () => new PostgresConnection(await pool.connect()),
     idle: IdleClients(pool),
-    listen: (channel, heard) => ListenOn(url, channel, heard),
+    listen: (channel, heard) => ListenOn(config, channel, heard),
     end,
   };
 }
