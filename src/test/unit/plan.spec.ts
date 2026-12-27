@@ -308,10 +308,10 @@ describe("BuildTablePlan multi and crossInstance indexes", () => {
       "tags",
     );
     expect(Parts(index)).to.deep.equal([
-      "instance:_instance",
       "elements:tags:text",
+      "instance:_instance",
     ]);
-    expect(index.signature).to.equal("antelopejs:1:mv:_instance,tags[text]");
+    expect(index.signature).to.equal("antelopejs:1:mv:tags[text],_instance");
   });
 
   it("keys a multi index over anything but one array field as a btree", () => {
