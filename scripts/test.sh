@@ -2,7 +2,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
-images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3 postgres:18-alpine sqlite:file sqlite:memory $(printf 'mcr.microsoft.com/mssql/server:%s-latest ' 2017 2019 2022 2025)}
+images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3 $(printf 'mcr.microsoft.com/mssql/server:%s-latest ' 2017 2019 2022 2025) postgres:18-alpine sqlite:file sqlite:memory}
 parallel=${MYSQL_TEST_PARALLEL:-2}
 servers=${MYSQL_TEST_SERVERS:-4}
 record=${MYSQL_TEST_TIMES:-}
@@ -21,10 +21,17 @@ if [[ ! $servers =~ ^[1-9][0-9]*$ ]]; then
   echo "MYSQL_TEST_SERVERS must be a whole number of at least 1, not $servers" >&2
   exit 2
 fi
+if [[ -n ${MYSQL_TEST_URL:-} ]]; then
+  images=$MYSQL_TEST_URL servers=1
+fi
 read -ra all_images <<<"$images"
+image_count=${#all_images[@]}
+image_index=$((shard_index % image_count))
+slice=$((shard_index / image_count))
+slices=$(((shard_count - 1 - image_index) / image_count + 1))
 images=""
 for i in "${!all_images[@]}"; do
-  ((i % shard_count == shard_index)) && images+="${all_images[i]} "
+  ((i % shard_count == image_index)) && images+="${all_images[i]} "
 done
 if [[ ${1:-} == --build ]]; then
   if [[ -z ${MYSQL_TEST_URL:-} ]]; then
@@ -73,10 +80,11 @@ plan_family() {
       print best "\t" units[i]
     }
   }
-' "$weights" "$logs/units.$family" >"$logs/plan.$family"
+' "$weights" "$logs/units.$family" |
+    awk -F'\t' -v slice="$slice" -v slices="$slices" '($1 - 1) % slices == slice { print int(($1 - 1) / slices) + 1 "\t" $2 }' >"$logs/plan.$family"
 }
-for image in ${MYSQL_TEST_URL:-$images}; do
-  plan_family "$image"
+for image in $images; do
+  servers=$((servers * slices)) plan_family "$image"
 done
 
 run_unit() {
@@ -245,20 +253,18 @@ trap 'finish 130' INT
 trap 'finish 143' TERM
 trap 'finish 129' HUP
 
-if ((shard_index == 0)); then
+run_specs() {
   "$root/node_modules/.bin/mocha" "dist/test/unit/**/*.spec.js" --timeout 30000 >"$logs/unit.log" 2>&1 || echo unit >>"$logs/failed"
-fi
+}
+
 if [[ -n "${MYSQL_TEST_URL:-}" ]]; then
-  if ((shard_index == 0)); then
-    servers=1
-    plan="$logs/plan.$(family_of "$MYSQL_TEST_URL")"
-    awk -F'\t' '{ print "1\t" $2 }' "$plan" >"$plan.one" && mv "$plan.one" "$plan"
-    run_bin "$MYSQL_TEST_URL" url 1
-    report url
-  fi
+  ((shard_index == 0)) && run_specs
+  run_bin "$MYSQL_TEST_URL" url 1
+  report url
   finish 0
 fi
 set -m
+((shard_index == 0)) && run_specs &
 for image in $images; do
   while [[ $(jobs -rp | wc -l) -ge $parallel ]]; do
     wait -n
