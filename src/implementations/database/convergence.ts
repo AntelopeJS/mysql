@@ -430,10 +430,11 @@ function SwapIndex(view: IndexView): IndexStep | undefined {
   const index = Building(view).find(
     (wanted) => !Serves(wanted, IndexNamed(view, wanted.name)),
   );
-  if (!index) {
+  const replaced = index && IndexNamed(view, index.name);
+  if (!replaced) {
     return undefined;
   }
-  const statements = view.dialect.ddl.swapIndex(view.plan, index);
+  const statements = view.dialect.ddl.swapIndex(view.plan, index, replaced);
   return { kind: "swapIndex", target: index.name, statements };
 }
 

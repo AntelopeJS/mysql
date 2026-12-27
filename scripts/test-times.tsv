@@ -113,3 +113,4 @@
 1	update-document.test.js
 	localized-null-column.test.js
 	lookup-list.test.js
+4	list-index-changes.test.js
