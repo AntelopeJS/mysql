@@ -1,3 +1,5 @@
+import assert from "node:assert";
+
 import {
   IsQueryStage,
   type QueryStage,
@@ -292,19 +294,21 @@ async function InsertOne(
   connection: HeldConnection,
 ): Promise<string> {
   const upsert = row.upsert;
-  const found =
-    upsert !== undefined && (await connection.read(upsert.lock)).length > 0;
-  if (!found && row.returning) {
+  const [found] = upsert ? await connection.read(upsert.lock) : [];
+  if (found) {
+    if (upsert?.update) {
+      await connection.write(upsert.update);
+    }
+    return String(found.get(ID_COLUMN));
+  }
+  if (row.returning) {
     const [inserted] = await connection.read(row.returning);
     return String(inserted?.get(ID_COLUMN));
   }
-  if (!found) {
-    await connection.write(row.insert);
-  } else if (upsert.update) {
-    await connection.write(upsert.update);
-  }
+  await connection.write(row.insert);
   const [written] = await connection.read(row.readId);
-  return String(written?.get(ID_COLUMN));
+  assert(written, "The row an insert wrote is found by the key it was given");
+  return String(written.get(ID_COLUMN));
 }
 
 /** Refuses the write, naming every constant the server says its column cannot hold. */

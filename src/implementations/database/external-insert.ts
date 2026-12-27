@@ -137,13 +137,22 @@ function KeyValues(
   );
 }
 
-function KeyMatch(values: Map<string, Sql>): Sql {
+/** The key of a row by the values it was written with, each as its column holds it. */
+function KeyMatch(
+  key: readonly ColumnDescriptor[],
+  held: (part: ColumnDescriptor) => Sql,
+): Sql {
   return join(
-    [...values].map(
-      ([column, value]) => sql`${WriteColumn(column)} = ${value}`,
-    ),
+    key.map((part) => sql`${WriteColumn(part.column)} = ${held(part)}`),
     AND,
   );
+}
+
+/** The key of the row just inserted: the server gives a number of its own for a 0 as for none. */
+function WrittenKey(part: ColumnDescriptor, held: Sql): Sql {
+  return part.identity === null || held === GENERATED_KEY
+    ? held
+    : sql`IF(${held} = 0, ${GENERATED_KEY}, ${held})`;
 }
 
 /**
@@ -265,9 +274,15 @@ function InsertRow(
 ): ExternalInsertRow {
   const external = ExternalOf(target);
   const values = KeyValues(external, key, columns);
-  const match = KeyMatch(values);
+  const held = (part: ColumnDescriptor) => {
+    const value = values.get(part.column) ?? GENERATED_KEY;
+    return value === GENERATED_KEY || !part.held ? value : part.held(value);
+  };
+  const match = KeyMatch(key, held);
+  const written = KeyMatch(key, (part) => WrittenKey(part, held(part)));
   const from = AliasedTable(external);
-  const readId = sql`SELECT ${IdOfWrittenRow(context.dialect, key)} AS ${ident(ID_COLUMN)} FROM ${from} WHERE ${match}`;
+  const id = sql`${IdOfWrittenRow(context.dialect, key)} AS ${ident(ID_COLUMN)}`;
+  const readId = sql`SELECT ${id} FROM ${from} WHERE ${written}`;
   const { writes } = context.dialect.sql;
   const parts = InsertOf(external, columns);
   const insert = writes.insert(parts);
@@ -286,7 +301,7 @@ function InsertRow(
     returning,
     readId,
     upsert: {
-      lock: LockedRows(context.dialect, sql`1 AS found`, from, match),
+      lock: LockedRows(context.dialect, id, from, match),
       update:
         sets.length === 0
           ? undefined

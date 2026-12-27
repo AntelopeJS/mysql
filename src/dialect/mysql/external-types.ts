@@ -375,7 +375,7 @@ const SEQUENCE_DEFAULT = /\bnextval\(/i;
 /** The types a `CAST` takes a value into that a column of them would round it to. */
 const ROUNDED_TYPES = /^(?:decimal|datetime|timestamp)(?:\(\d+(?:,\d+)?\))?/;
 
-/** A default expression brought into the column's type, as a write of it would be. */
+/** A value brought into the column's type, as a write of it would be. */
 function Stored(column: CatalogColumn, value: Sql): Sql {
   const { dataType, native } = column;
   if (dataType === "json" || dataType === "date") {
@@ -431,6 +431,19 @@ function ReadingOf(flavour: Flavour, kind: SqlType, column: CatalogColumn) {
   } satisfies ColumnReading;
 }
 
+const FIXED_TEXT = /^char\(/;
+
+/** A `CHAR` drops the spaces its text ends with, and a column of rounded numbers or instants rounds. */
+function Held(family: NativeFamily, column: CatalogColumn): Value {
+  if (!TEXT_FAMILIES.includes(family)) {
+    return (value) => Stored(column, value);
+  }
+  const compared = TextIn(column);
+  return FIXED_TEXT.test(column.native)
+    ? (value) => compared(sql`TRIM(TRAILING ' ' FROM ${value})`, "=")
+    : (value) => compared(value, "=");
+}
+
 function KeyReading(
   flavour: Flavour,
   column: CatalogColumn,
@@ -448,6 +461,7 @@ function KeyReading(
     conversion: ConversionOf(family, column, TEXT_CONVERSIONS[family]),
     numeric: false,
     writing: readOnly ? undefined : (text?.writing ?? Bare),
+    held: Held(family, column),
     readOnly,
     check: CheckFor(flavour, TEXT, family, column),
   };
