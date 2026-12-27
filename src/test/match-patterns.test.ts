@@ -111,6 +111,16 @@ describe("A match of a literal pattern", function () {
     assert.deepEqual(await Mismatches(table, BEYOND_LIKE_CASES), []);
   });
 
+  it("matches every text by an empty pattern", async () => {
+    assert.deepEqual(
+      await Mismatches(table, [
+        ["a", ""],
+        ["", ""],
+      ]),
+      [],
+    );
+  });
+
   it("matches a hyphen beside a class escape in a class as a hyphen, as JavaScript does", async () => {
     assert.deepEqual(await Mismatches(table, HYPHEN_CASES), []);
   });

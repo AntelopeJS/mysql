@@ -245,6 +245,9 @@ export function Holdable(flavour: Flavour, value: Sql): Sql {
 const UTC_DESIGNATOR = /Z$/;
 const UTC_OFFSET = "+00:00";
 
+/** Put before a pattern, it changes nothing the match type does not say, and leaves no pattern empty, which the server refuses. */
+const CASE_SENSITIVE = sql`'(?-i)'`;
+
 /**
  * The longest `CHAR` a `RETURNING` clause takes. `JSON_VALUE` answers SQL NULL for a string longer
  * than its type, `VARCHAR(512)` by default.
@@ -347,7 +350,8 @@ export const MYSQL: Flavour = {
   instant: (text) =>
     sql`CAST(REPLACE(${text}, 'Z', ${lit(UTC_OFFSET)}) AS DATETIME(6))`,
   instantText: (date) => date.toISOString().replace(UTC_DESIGNATOR, UTC_OFFSET),
-  matches: (text, pattern) => sql`REGEXP_LIKE(${text}, ${pattern}, 'c')`,
+  matches: (text, pattern) =>
+    sql`REGEXP_LIKE(${text}, CONCAT(${CASE_SENSITIVE}, ${pattern}), 'c')`,
   captured: (group) => `$${group}`,
   columnDefault: { value: sql`COLUMN_DEFAULT`, extra: sql`EXTRA` },
   indexVisible: sql`IS_VISIBLE`,
