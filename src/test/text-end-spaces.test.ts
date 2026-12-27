@@ -68,4 +68,20 @@ describe("texts that differ only in the spaces they end with", function () {
     expect((await notes.get("a").run())?.text).to.equal("before");
     expect(await mutate("r")).to.equal("applied");
   });
+
+  it("takes a text of spaces only for true, and an empty one for false", async () => {
+    await notes
+      .insert([
+        { _id: "empty", text: "" },
+        { _id: "null", text: null },
+        { _id: "spaces", text: "  " },
+        { _id: "word", text: "a" },
+      ])
+      .run();
+    const kept = await notes
+      .filter((row) => row.key("text").cast<boolean>())
+      .orderBy("_id")
+      .run();
+    expect(kept.map((row) => row._id)).to.deep.equal(["spaces", "word"]);
+  });
 });
