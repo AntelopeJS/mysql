@@ -328,6 +328,7 @@ const BINARY_TYPES: ReadonlySet<string> = new Set([
   "multilinestring",
   "multipolygon",
   "geometrycollection",
+  "vector",
 ]);
 
 /** What reading an instant column at millisecond precision loses, beside what its family loses. */

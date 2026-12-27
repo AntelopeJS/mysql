@@ -55,4 +55,24 @@ describe("a value a column of MySQL or MariaDB holds or refuses", function () {
     expect(failure.kind).to.equal("invalid");
     expect(failure.fields).to.deep.equal(["name"]);
   });
+
+  it("is sampled by its length where it is a vector", async function () {
+    if (GetDialect().id !== "mariadb") {
+      this.skip();
+    }
+    await own.make(
+      "m_vectors",
+      "id int NOT NULL PRIMARY KEY, place VECTOR(2) NOT NULL",
+      { id: "number" },
+    );
+    await own.run(
+      "INSERT INTO sales.m_vectors VALUES (1, VEC_FromText('[1, 2]'))",
+    );
+    const sample = await SampleRows({
+      relation: "sales.m_vectors",
+      columns: ["place"],
+      limit: 5,
+    });
+    expect(sample.rows).to.deep.equal([[{ bytes: 8 }]]);
+  });
 });
