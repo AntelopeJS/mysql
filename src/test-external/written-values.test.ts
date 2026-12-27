@@ -30,4 +30,17 @@ describe("a value an external table holds whole", function () {
       expect(found).to.equal(1);
     }
   });
+
+  it("takes the smallest whole number of a column", async () => {
+    const edges = await own.make(
+      "v_edges",
+      "id int NOT NULL PRIMARY KEY, small smallint, whole int",
+      { id: "number", small: "number", whole: "number" },
+    );
+    const smallest = { small: -32768, whole: -2147483648 };
+    await edges()
+      .insert({ id: 1, ...smallest })
+      .run();
+    expect(await edges().get("1").run()).to.include(smallest);
+  });
 });
