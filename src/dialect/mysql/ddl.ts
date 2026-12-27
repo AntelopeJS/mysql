@@ -273,7 +273,7 @@ function BackfillChunk(
   const key = KeyPath(column.field);
   const value = REPRESENTATIONS[column.type.kind](
     engine,
-    sql`JSON_EXTRACT(${extra}, ${key})`,
+    engine.sql.json.member(extra, column.field),
   );
   const target = ident(column.name);
   return sql`UPDATE ${TableReference(table)} SET ${target} = ${value}, ${extra} = JSON_REMOVE(${extra}, ${key}) WHERE ${target} IS NULL AND ${value} IS NOT NULL AND ${After(after)} AND ${Through(through)}`;

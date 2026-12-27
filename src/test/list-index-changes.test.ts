@@ -97,4 +97,28 @@ describe("a table whose index or field changes", function () {
       await IsTaken(() => items.insert({ _id: "c", rank: "8" }).run()),
     ).to.equal(true);
   });
+
+  it("moves a value into the column declared for it, however its key is spelled", async function () {
+    if (!OnMysql()) {
+      this.skip();
+    }
+    await Reconnect({ ...options, migrations: "safe" });
+    const id = "list_index_spelled";
+    await Run(sql`DROP TABLE IF EXISTS ${StoredTable(id)}`);
+    const items = new Schema<{ items: Item }>(id, {
+      items: { fields: {}, indexes: {} },
+    })
+      .instance()
+      .table("items");
+    await WaitForIndexes(id);
+    await items.insert({ _id: "a" }).run();
+    await Run(
+      sql`UPDATE ${StoredTable(id)} SET ${ident("_extra")} = '{"caf\\\\u00e9": "old"}'`,
+    );
+    await Schemas.register(id, {
+      items: { fields: { café: "string" }, indexes: {} },
+    });
+    await WaitForIndexes(id);
+    expect(await items.get("a").run()).to.deep.equal({ _id: "a", café: "old" });
+  });
 });
