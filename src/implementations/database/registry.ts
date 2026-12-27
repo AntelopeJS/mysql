@@ -22,13 +22,14 @@ export function InstancesOf({ names }: Dialect): InstancesTable {
  * when absent. Every tables phase runs them before it converges a table.
  */
 export function RegistryStatements(dialect: Dialect): readonly Sql[] {
-  const { createInstances, createNamespace } = dialect.ddl;
+  const { createInstances, createMarks, createNamespace } = dialect.ddl;
   const { namespace } = dialect.names.instances;
   return [
     ...(namespace !== undefined && createNamespace
       ? [createNamespace(namespace)]
       : []),
     createInstances(InstancesOf(dialect)),
+    ...(createMarks ? [createMarks] : []),
     ...dialect.capture.bootstrap(randomUUID()),
   ];
 }

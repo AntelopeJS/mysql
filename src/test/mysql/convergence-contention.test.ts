@@ -18,7 +18,7 @@ import { GetOptions, type ResolvedOptions } from "../../config";
 import { SchemaKey } from "../../implementations/database/registry";
 import { ParseTable } from "../../implementations/database/fields";
 import { BuildTablePlan } from "../../implementations/database/plan";
-import { PENDING } from "../../implementations/database/convergence";
+import { PENDING } from "../../implementations/database/left-columns";
 import { ConvergeTable } from "../../implementations/database/migrate-tables";
 import { ConvergeIndexes } from "../../implementations/database/migrate-indexes";
 import {

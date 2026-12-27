@@ -81,7 +81,7 @@ async function Backfill(
 async function BackfillChunks(
   session: ConvergenceSession,
   plan: TablePlan,
-  { moves, column }: BackfillStep,
+  { moves, column, moved }: BackfillStep,
 ): Promise<void> {
   let after: RowKey | undefined;
   for (;;) {
@@ -89,7 +89,7 @@ async function BackfillChunks(
       moves.bound(plan, after, BACKFILL_CHUNK_ROWS),
     );
     const through = bound ? RowKeyOf(bound) : undefined;
-    await session.write(moves.chunk(plan, column, after, through));
+    await session.write(moves.chunk(plan, column, moved, after, through));
     if (!through) {
       return;
     }
@@ -112,6 +112,14 @@ async function Run(
     case "swapTriggers":
       await ApplyTriggerSwap(session, step.swap);
       return;
+    case "leaveColumn": {
+      const [found] = await session.read(step.hidesValue);
+      const moved = Number(found?.get("hidden")) === 1 ? "held" : "all";
+      for (const statement of step.marks[moved]) {
+        await session.apply(statement);
+      }
+      return;
+    }
     default:
       for (const statement of step.statements) {
         await session.apply(statement);

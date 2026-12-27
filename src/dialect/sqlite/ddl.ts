@@ -1,5 +1,6 @@
 import type { DdlFailure, DdlSyntax, InstancesTable } from "../ddl";
 import { type TableName, TableReference } from "../names";
+import { HidesValue, MoveValues, type OverflowRead } from "../overflow-moves";
 import { type Sql, ident, join, lit, param, sql } from "../../statement";
 import type {
   ColumnPlan,
@@ -16,6 +17,7 @@ import {
 import { Unlogged } from "./capture";
 import { CodeOf, IsBusy } from "./errors";
 import { KeysOf } from "./indexes";
+import { CREATE_MARKS, Mark, UnmarkAll } from "./marks";
 import { JSON_SYNTAX } from "./sql-json";
 import { PhysicalType } from "./sql-types";
 import {
@@ -45,28 +47,28 @@ function ColumnDefinition(column: ColumnPlan): Sql {
   }
 }
 
-function CreateTable(plan: TablePlan): readonly Sql[] {
+function CreateTable(plan: TablePlan, comment: string): readonly Sql[] {
   const definitions = [
     ...plan.columns.map(ColumnDefinition),
     sql`PRIMARY KEY (${ident(INSTANCE_COLUMN)}, ${ident(ID_COLUMN)})`,
   ];
   const create = sql`CREATE TABLE IF NOT EXISTS ${TableReference(plan)} (${join(definitions, COMMA)})`;
-  return WithStatistics(plan, PrimaryKeyStatistic(plan), create);
+  return [
+    ...WithStatistics(plan, PrimaryKeyStatistic(plan), create),
+    UnmarkAll(plan),
+    ...Mark(plan, comment),
+  ];
 }
 
-/**
- * Moves a newly declared field out of the overflow document and into its own column. A value the
- * column cannot hold reads as SQL NULL, and stays in the overflow document.
- */
-function Backfill(table: TableName, column: DeclaredColumn): Sql {
-  const extra = ident(EXTRA_COLUMN);
-  const name = ident(column.name);
-  const member = JSON_SYNTAX.member(extra, column.field);
-  const read = IsJsonBacked(column.type)
-    ? JSON_SYNTAX.present(member)
-    : JSON_SYNTAX.as(member, column.type.kind);
-  return sql`UPDATE ${TableReference(table)} SET ${name} = ${read}, ${extra} = ${JSON_SYNTAX.removeKeys(extra, [column.field])} WHERE ${name} IS NULL AND ${read} IS NOT NULL`;
-}
+const OVERFLOW: OverflowRead = {
+  json: JSON_SYNTAX,
+  value: ({ field, type }) => {
+    const member = JSON_SYNTAX.member(ident(EXTRA_COLUMN), field);
+    return IsJsonBacked(type)
+      ? JSON_SYNTAX.present(member)
+      : JSON_SYNTAX.as(member, type.kind);
+  },
+};
 
 /** SQLite keeps the statement that made an index, so the statement carries the signature as a comment. */
 function CreateIndex(table: TableName, index: IndexPlan): readonly Sql[] {
@@ -137,16 +139,24 @@ export const DDL: DdlSyntax = {
     claim: () => FREE,
     hold: () => NOTHING,
     release: () => NOTHING,
+    moveValues: (table, column, moved) =>
+      Unlogged([MoveValues(OVERFLOW, table, column, moved)]),
   },
-  owns: (_comment, observed) =>
+  owns: (comment, observed) =>
     observed.kind === "table" &&
-    observed.columns.some((column) => column.name === ID_COLUMN),
+    observed.columns.some((column) => column.name === ID_COLUMN) &&
+    ["", comment].includes(observed.comment),
+  adopt: Mark,
   createTable: CreateTable,
   addColumn: (table, column) => [
     sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${ColumnDefinition(column)}`,
-    ...(column.role === "declared" ? Unlogged([Backfill(table, column)]) : []),
+    ...(column.role === "declared"
+      ? Unlogged([MoveValues(OVERFLOW, table, column, "held")])
+      : []),
   ],
   modifyColumn: RetypeColumn,
+  markColumn: (table, { name }, comment) => Mark(table, comment, name),
+  hidesValue: (table, column) => HidesValue(OVERFLOW, table, column),
   dropColumns: (table, columns, indexes) => [
     ...indexes.map((name) => DropIndex(table, name)),
     ...columns.map(
@@ -162,6 +172,7 @@ export const DDL: DdlSyntax = {
   dropIndex: DropIndex,
   lockWait: () => NOTHING,
   createInstances: CreateInstances,
+  createMarks: CREATE_MARKS,
   recordInstance: (registry, schema, instance) => {
     const key = sql`${ident(registry.schema)}, ${ident(registry.instance)}`;
     return sql`INSERT INTO ${TableReference(registry)} (${key}) VALUES (${param(schema)}, ${param(instance)}) ON CONFLICT (${key}) DO NOTHING`;

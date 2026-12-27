@@ -5,6 +5,7 @@ import type {
   RetypedColumn,
 } from "../ddl";
 import { type TableName, TableReference } from "../names";
+import { HidesValue, MoveValues, type OverflowRead } from "../overflow-moves";
 import {
   Bind,
   type Sql,
@@ -74,11 +75,14 @@ const OBJECT_PRESENT = 2714;
 /** The errors that say there is nothing of the name to drop. */
 const OBJECT_ABSENT = 3701;
 const COLUMN_ABSENT = 4924;
+/** The error that says an object has a property of the name. */
+const PROPERTY_PRESENT = 15233;
 
 const FAILURES: ReadonlyMap<number, DdlFailure> = new Map([
   [INDEX_PRESENT, "present"],
   [COLUMN_PRESENT, "present"],
   [OBJECT_PRESENT, "present"],
+  [PROPERTY_PRESENT, "present"],
   [OBJECT_ABSENT, "absent"],
   [COLUMN_ABSENT, "absent"],
   [DEADLOCK_VICTIM, "lockTimeout"],
@@ -91,20 +95,61 @@ function Together(statements: readonly Sql[]): Sql {
   return sql`BEGIN TRANSACTION; ${body}`;
 }
 
+/** What {@link Sign} and the like read the schema of the module's tables from. */
+const SCHEMA = sql`DECLARE @schema sysname = SCHEMA_NAME()`;
+
+/** The arguments that name a table of the module to a procedure of extended properties. */
+function OfTable({ table }: TableName): Sql {
+  return sql`@level0type = N'SCHEMA', @level0name = @schema, @level1type = N'TABLE', @level1name = ${lit(table)}`;
+}
+
+/** The signature of a column or an index of a table: what names it, and whether it is there. */
+interface MemberSignature {
+  readonly named: Sql;
+  readonly signed: Sql;
+}
+
+function MemberSignatureOf(
+  table: TableName,
+  kind: "COLUMN" | "INDEX",
+  name: string,
+): MemberSignature {
+  return {
+    named: sql`${OfTable(table)}, @level2type = ${lit(kind)}, @level2name = ${lit(name)}`,
+    signed: sql`EXISTS (SELECT 1 FROM sys.fn_listextendedproperty(${lit(SIGNATURE_PROPERTY)}, N'SCHEMA', @schema, N'TABLE', ${lit(table.table)}, ${lit(kind)}, ${lit(name)}))`,
+  };
+}
+
 /** Signs a column or an index of a table, over the signature it had. */
 function Sign(
-  { table }: TableName,
+  table: TableName,
   kind: "COLUMN" | "INDEX",
   name: string,
   signature: string,
 ): Sql {
-  const property = sql`@name = ${lit(SIGNATURE_PROPERTY)}, @value = ${lit(signature)}, @level0type = N'SCHEMA', @level0name = @schema, @level1type = N'TABLE', @level1name = ${lit(table)}, @level2type = ${lit(kind)}, @level2name = ${lit(name)}`;
-  const signed = sql`SELECT 1 FROM sys.fn_listextendedproperty(${lit(SIGNATURE_PROPERTY)}, N'SCHEMA', @schema, N'TABLE', ${lit(table)}, ${lit(kind)}, ${lit(name)})`;
-  return sql`IF EXISTS (${signed}) EXEC sys.sp_updateextendedproperty ${property} ELSE EXEC sys.sp_addextendedproperty ${property}`;
+  const { named, signed } = MemberSignatureOf(table, kind, name);
+  const property = sql`@name = ${lit(SIGNATURE_PROPERTY)}, @value = ${lit(signature)}, ${named}`;
+  return sql`IF ${signed} EXEC sys.sp_updateextendedproperty ${property} ELSE EXEC sys.sp_addextendedproperty ${property}`;
 }
 
-/** What {@link Sign} reads the schema of the module's tables from. */
-const SCHEMA = sql`DECLARE @schema sysname = SCHEMA_NAME()`;
+/** Signs a table that has no signature: the server refuses a second one, whichever session gave the first. */
+function SignTable(table: TableName, signature: string): readonly Sql[] {
+  const add = sql`EXEC sys.sp_addextendedproperty @name = ${lit(SIGNATURE_PROPERTY)}, @value = ${lit(signature)}, ${OfTable(table)}`;
+  return [join([SCHEMA, add], THEN)];
+}
+
+function MarkColumn(
+  table: TableName,
+  { name }: Pick<DeclaredColumn, "name">,
+  comment: string,
+): readonly Sql[] {
+  if (comment !== "") {
+    return [join([SCHEMA, Sign(table, "COLUMN", name, comment)], THEN)];
+  }
+  const { named, signed } = MemberSignatureOf(table, "COLUMN", name);
+  const drop = sql`IF ${signed} EXEC sys.sp_dropextendedproperty @name = ${lit(SIGNATURE_PROPERTY)}, ${named}`;
+  return [join([SCHEMA, drop], THEN)];
+}
 
 function ColumnDefinition(column: ColumnPlan): Sql {
   const name = ident(column.name);
@@ -148,7 +193,7 @@ function KeyColumnDefinition(key: KeyColumn): Sql {
   return ComputedColumn(key.name, KeyExpression(key), IsStored(key));
 }
 
-function CreateTable(plan: TablePlan): readonly Sql[] {
+function CreateTable(plan: TablePlan, comment: string): readonly Sql[] {
   const definitions = [
     ...plan.columns.map(ColumnDefinition),
     ...plan.keyColumns.map(KeyColumnDefinition),
@@ -158,9 +203,11 @@ function CreateTable(plan: TablePlan): readonly Sql[] {
   const signatures = plan.keyColumns.map((key) =>
     Sign(plan, "COLUMN", key.name, key.definition),
   );
-  return signatures.length === 0
-    ? [create]
-    : [create, join([SCHEMA, ...signatures], THEN)];
+  return [
+    create,
+    ...SignTable(plan, comment),
+    ...(signatures.length === 0 ? [] : [join([SCHEMA, ...signatures], THEN)]),
+  ];
 }
 
 function AddComputed(
@@ -173,19 +220,15 @@ function AddComputed(
   return Together([add, SCHEMA, Sign(table, "COLUMN", name, signature)]);
 }
 
-/**
- * Moves a newly declared field out of the overflow document and into its own column. A value the
- * column cannot hold reads as SQL NULL, and stays in the overflow document.
- */
-function Backfill(table: TableName, column: DeclaredColumn): Sql {
-  const extra = ident(EXTRA_COLUMN);
-  const name = ident(column.name);
-  const member = JSON_SYNTAX.member(extra, column.field);
-  const read = IsJsonBacked(column.type)
-    ? JSON_SYNTAX.present(member)
-    : JSON_SYNTAX.as(member, column.type.kind);
-  return sql`UPDATE ${TableReference(table)} SET ${name} = ${read}, ${extra} = ${JSON_SYNTAX.removeKeys(extra, [column.field])} WHERE ${name} IS NULL AND ${read} IS NOT NULL`;
-}
+const OVERFLOW: OverflowRead = {
+  json: JSON_SYNTAX,
+  value: ({ field, type }) => {
+    const member = JSON_SYNTAX.member(ident(EXTRA_COLUMN), field);
+    return IsJsonBacked(type)
+      ? JSON_SYNTAX.present(member)
+      : JSON_SYNTAX.as(member, type.kind);
+  },
+};
 
 /** A value of a column's old type as text, which every type is read back from. */
 function AsText(value: Sql, from: SqlType): Sql {
@@ -210,11 +253,12 @@ function FromText(text: Sql, to: SqlType): Sql {
 /**
  * Gives a column its declared type: a new one takes its values, then its place and its name. The
  * server changes the type of no column an index or a computed column reads, and turns a `float`
- * into a text of six digits.
+ * into a text of six digits. The new column takes the comment too.
  */
 function RetypeColumn(
   table: TableName,
   { name, type }: DeclaredColumn,
+  comment: string,
   from: RetypedColumn,
 ): readonly Sql[] {
   const was = StoredType(from.type);
@@ -234,6 +278,7 @@ function RetypeColumn(
     ]),
     sql`ALTER TABLE ${target} DROP COLUMN ${ident(name)}`,
     sql`EXEC sp_rename ${lit(path)}, ${lit(name)}, N'COLUMN'`,
+    ...(comment === "" ? [] : MarkColumn(table, { name }, comment)),
   ];
 }
 
@@ -403,19 +448,24 @@ export function DdlOf(building: Building): DdlSyntax {
       hold: (table) =>
         sql`${WaitForLock(TableLock(table), "Session")}; ${NOTHING}`,
       release: (table) => ReleaseLock(TableLock(table)),
+      moveValues: (table, column, moved) =>
+        Unlogged([MoveValues(OVERFLOW, table, column, moved)]),
     },
-    owns: (_comment, observed) =>
+    owns: (comment, observed) =>
       observed.kind === "table" &&
-      observed.columns.some((column) => column.name === ID_COLUMN),
+      observed.columns.some((column) => column.name === ID_COLUMN) &&
+      ["", comment].includes(observed.comment),
+    adopt: SignTable,
     createTable: CreateTable,
     addColumn: (table, column) => [
       sql`ALTER TABLE ${TableReference(table)} ADD ${ColumnDefinition(column)}`,
       ...(column.role === "declared"
-        ? Unlogged([Backfill(table, column)])
+        ? Unlogged([MoveValues(OVERFLOW, table, column, "held")])
         : []),
     ],
-    modifyColumn: (table, column, _comment, from) =>
-      RetypeColumn(table, column, from),
+    modifyColumn: RetypeColumn,
+    markColumn: MarkColumn,
+    hidesValue: (table, column) => HidesValue(OVERFLOW, table, column),
     addKeyColumn: (table, key) =>
       AddComputed(table, KeyColumnDefinition(key), key.name, key.definition),
     dropColumns: DropColumns,

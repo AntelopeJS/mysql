@@ -6,6 +6,7 @@ import type {
   RowKey,
 } from "../ddl";
 import { type TableName, TableReference } from "../names";
+import { HidesValue, MoveValues, type OverflowRead } from "../overflow-moves";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
 import { MAX_IDENTIFIER_CHARS } from "./spelling";
 import {
@@ -30,7 +31,7 @@ import type { SqlSyntax } from "../types";
 import { MOVING } from "./capture";
 import type { Flavour } from "./flavour";
 import { UnplannedExpression } from "./indexes";
-import { type FamilyJson, KeyPath } from "./sql-json";
+import type { FamilyJson } from "./sql-json";
 
 /** The family's expressions, its key columns' included. */
 export interface FamilySql extends SqlSyntax {
@@ -262,21 +263,16 @@ function BackfillBound(
   return sql`SELECT ${ident(INSTANCE_COLUMN)} AS instance, ${ident(ID_COLUMN)} AS id FROM ${TableReference(table)} WHERE ${After(after)} ORDER BY ${ROW_KEY} LIMIT 1 OFFSET ${int(rows - 1)}`;
 }
 
-function BackfillChunk(
-  engine: Engine,
-  table: TableName,
-  column: DeclaredColumn,
-  after: RowKey | undefined,
-  through: RowKey | undefined,
-): Sql {
-  const extra = ident(EXTRA_COLUMN);
-  const key = KeyPath(column.field);
-  const value = REPRESENTATIONS[column.type.kind](
-    engine,
-    engine.sql.json.member(extra, column.field),
-  );
-  const target = ident(column.name);
-  return sql`UPDATE ${TableReference(table)} SET ${target} = ${value}, ${extra} = JSON_REMOVE(${extra}, ${key}) WHERE ${target} IS NULL AND ${value} IS NOT NULL AND ${After(after)} AND ${Through(through)}`;
+function OverflowOf(engine: Engine): OverflowRead {
+  const { json } = engine.sql;
+  return {
+    json,
+    value: ({ field, type }) =>
+      REPRESENTATIONS[type.kind](
+        engine,
+        json.member(ident(EXTRA_COLUMN), field),
+      ),
+  };
 }
 
 /**
@@ -329,6 +325,10 @@ function Failure(error: Error): DdlFailure {
 
 export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
   const engine: Engine = { flavour, sql: syntax };
+  const overflow = OverflowOf(engine);
+  const restate: DdlSyntax["markColumn"] = (table, column, comment) => [
+    sql`ALTER TABLE ${TableReference(table)} MODIFY COLUMN ${DeclaredDefinition(engine, column, comment)}`,
+  ];
   return {
     owns: (comment, observed) =>
       observed.kind === "table" && observed.comment === comment,
@@ -336,9 +336,9 @@ export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
     addColumn: (table, column, comment) => [
       sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${ColumnDefinition(engine, column, comment)}`,
     ],
-    modifyColumn: (table, column, comment) => [
-      sql`ALTER TABLE ${TableReference(table)} MODIFY COLUMN ${DeclaredDefinition(engine, column, comment)}`,
-    ],
+    modifyColumn: restate,
+    markColumn: restate,
+    hidesValue: (table, column) => HidesValue(overflow, table, column),
     addKeyColumn: (table, key) =>
       sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${KeyColumnDefinition(engine, key)}`,
     dropColumns: (table, columns, indexes) => [
@@ -363,8 +363,14 @@ export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
       begin: sql`SET ${MOVING} = 1`,
       end: sql`SET ${MOVING} = NULL`,
       bound: BackfillBound,
-      chunk: (table, column, after, through) =>
-        BackfillChunk(engine, table, column, after, through),
+      chunk: (table, column, moved, after, through) =>
+        MoveValues(
+          overflow,
+          table,
+          column,
+          moved,
+          sql` AND ${After(after)} AND ${Through(through)}`,
+        ),
     },
     lockWait: (seconds) =>
       seconds === undefined

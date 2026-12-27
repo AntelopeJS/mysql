@@ -1,5 +1,5 @@
 import type { MigrationMode } from "../../config";
-import { Bind, type Sql } from "../../statement";
+import type { Sql } from "../../statement";
 import type {
   BackfillSyntax,
   Dialect,
@@ -9,14 +9,22 @@ import type {
   RetypedColumn,
 } from "../../dialect";
 import { TableLabel } from "../../dialect/names";
+import type { MovedValues } from "../../dialect/overflow-moves";
+import {
+  CatalogType,
+  type LeaveStep,
+  LeaveStepOf,
+  PENDING,
+  PendingValues,
+} from "./left-columns";
 import { IsKeyColumnSignature } from "./paths";
 import {
   IndexesOver,
   IsAdapterSigned,
   ObsoleteIndexes,
   type PlanView,
-  VENDOR,
 } from "./obsolete-indexes";
+import { AssertOwned, OwnershipComment } from "./ownership";
 import type { DeclaredColumn, IndexPlan, TablePlan } from "./plan";
 import {
   CapturedColumns,
@@ -26,9 +34,6 @@ import {
 
 const DESTRUCTIVE: MigrationMode = "destructive";
 
-/** The comment of a declared column whose field may still sit in `_extra` on some rows. */
-export const PENDING = `${VENDOR}1:pending`;
-
 /** The statements that change one column or index, in order. */
 interface Statements<Kind extends string> {
   readonly kind: Kind;
@@ -37,7 +42,7 @@ interface Statements<Kind extends string> {
 }
 
 /**
- * One step of the tables phase. Every step but `backfill` and `swapTriggers` is
+ * One step of the tables phase. Every step but `backfill`, `leaveColumn` and `swapTriggers` is
  * statements the server applies atomically one by one. `backfill` moves the column's field out of `_extra` in chunks, each a
  * statement that can run again, then runs `settle`, which clears the pending comment; until then
  * the next convergence backfills again. `swapTriggers` replaces a watched table's triggers while it
@@ -46,17 +51,21 @@ interface Statements<Kind extends string> {
 export type TableStep =
   | Statements<
       | "createTable"
+      | "adoptTable"
       | "addColumn"
       | "dropStaleKeys"
       | "dropObsoleteIndexes"
       | "retypeColumn"
       | "dropColumn"
       | "addKeyColumn"
+      | "moveValues"
     >
+  | LeaveStep
   | {
       readonly kind: "backfill";
       readonly target: string;
       readonly column: DeclaredColumn;
+      readonly moved: MovedValues;
       readonly moves: BackfillSyntax;
       readonly settle: readonly Sql[];
     }
@@ -87,11 +96,6 @@ interface IndexView extends PlanView {
 }
 
 type Rule<View, Step> = (view: View) => Step | undefined;
-
-/** The comment that marks a table as this module's, naming the schema and table it stores. */
-export function OwnershipComment(plan: TablePlan): string {
-  return `${VENDOR}1:table:${JSON.stringify([plan.schemaId, plan.tableId])}`;
-}
 
 /** The names of `named`, as the engine compares them. */
 function FoldedNames(
@@ -124,8 +128,7 @@ function DeclaredColumns(plan: TablePlan): DeclaredColumn[] {
 }
 
 function PhysicalType(view: TableView, column: DeclaredColumn): string {
-  const { sql, spelling } = view.dialect;
-  return Bind(sql.physical(column.type), spelling).sql.toLowerCase();
+  return CatalogType(view.dialect, column.type);
 }
 
 /** Declared columns the catalog holds with another type than the declaration's. */
@@ -159,6 +162,22 @@ function Undeclared(view: TableView): ObservedColumn[] {
     (column) =>
       !known.has(view.dialect.names.fold(column.name)) && !IsKeyColumn(column),
   );
+}
+
+/** Marks a table an earlier release left without an owner as the plan's. */
+function AdoptTable({
+  dialect,
+  plan,
+  observed,
+}: TableView): TableStep | undefined {
+  const { adopt } = dialect.ddl;
+  return adopt && observed.comment === ""
+    ? {
+        kind: "adoptTable",
+        target: plan.table,
+        statements: adopt(plan, OwnershipComment(plan)),
+      }
+    : undefined;
 }
 
 function AddColumn(view: TableView): TableStep | undefined {
@@ -252,21 +271,31 @@ function RetypeColumn(view: TableView): TableStep | undefined {
 }
 
 function Backfill(view: TableView): TableStep | undefined {
-  const pending = DeclaredColumns(view.plan).find(
-    (column) => ColumnNamed(view, column.name)?.comment === PENDING,
-  );
-  const found = pending && ColumnNamed(view, pending.name);
-  const { backfill, modifyColumn } = view.dialect.ddl;
-  if (!found || !backfill) {
+  const { dialect, plan } = view;
+  const [pending] = DeclaredColumns(plan).flatMap((column) => {
+    const moved = PendingValues(ColumnNamed(view, column.name));
+    return moved ? [{ column, moved }] : [];
+  });
+  if (!pending) {
     return undefined;
   }
-  return {
-    kind: "backfill",
-    target: pending.name,
-    column: pending,
-    moves: backfill,
-    settle: modifyColumn(view.plan, pending, "", RetypedOf(view, found)),
-  };
+  const { column, moved } = pending;
+  const { ddl } = dialect;
+  const target = column.name;
+  const settle = ddl.markColumn(plan, column, "");
+  if (ddl.transactional) {
+    const moves = ddl.transactional.moveValues(plan, column, moved);
+    return { kind: "moveValues", target, statements: [...moves, ...settle] };
+  }
+  const moves = ddl.backfill;
+  return moves && { kind: "backfill", target, column, moved, moves, settle };
+}
+
+/** Under `safe`, marks a column that stays without its field, so the field declared again reads what was written last. */
+function LeaveColumn(view: TableView): TableStep | undefined {
+  return view.mode === DESTRUCTIVE
+    ? undefined
+    : LeaveStepOf(view, Undeclared(view));
 }
 
 function DropUndeclared(view: TableView): TableStep | undefined {
@@ -323,12 +352,14 @@ function AddKeyColumn(view: TableView): TableStep | undefined {
  * column reads a column of its declared type; a watched table's triggers follow its columns.
  */
 const TABLE_RULES: readonly Rule<TableView, TableStep>[] = [
+  AdoptTable,
   AddColumn,
   DropStaleKeys,
   DropObsoleteIndexes,
   RetypeColumn,
   SwapTriggers,
   Backfill,
+  LeaveColumn,
   DropUndeclared,
   AddKeyColumn,
 ];
@@ -500,15 +531,6 @@ function FirstStep<View, Step>(
     }
   }
   return undefined;
-}
-
-function AssertOwned({ dialect, plan, observed }: PlanView): void {
-  if (dialect.ddl.owns(OwnershipComment(plan), observed)) {
-    return;
-  }
-  throw new Error(
-    `Table '${TableLabel(plan)}' already exists and was not created by @antelopejs/sql for '${plan.schemaId}.${plan.tableId}'; rename or drop it, or set another schemaPrefix`,
-  );
 }
 
 function AssertSafe(view: TableView): void {

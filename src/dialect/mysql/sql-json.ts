@@ -28,7 +28,7 @@ const EMPTY_OBJECT = sql`JSON_OBJECT()`;
  * A path through keys. The server reads a quoted member as a JSON string, so each key is written
  * as one, with its control characters escaped.
  */
-export function KeyPath(...keys: readonly string[]): Sql {
+function KeyPath(...keys: readonly string[]): Sql {
   return lit(`$${keys.map((key) => `.${JSON.stringify(key)}`).join("")}`);
 }
 

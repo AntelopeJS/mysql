@@ -74,7 +74,7 @@ CREATE INDEX "shop__items__name" ON "shop__items" ("_instance", "name", "_id");
 - **A table is named `<schemaPrefix><schemaId>__<tableId>`**, and an index `<table>__<index>`. SQLite sets no limit on the length of a name, an `_id` or an instance id.
 - **SQLite reads names without case.** Registration refuses two tables, or two fields of one table, whose names differ only by the case of ASCII letters.
 - **The type of a column names what it holds.** SQLite stores a date as an integer and a boolean as 0 or 1. JSON is minified text.
-- **The module's own tables start with `__antelope_`.** `__antelope_instances` is the instance registry, and the ones that start with `__antelope_change` belong to change feeds.
+- **The module's own tables start with `__antelope_`.** `__antelope_instances` is the instance registry, `__antelope_marks` holds [the owner of each table](../storage.md#two-schemas-that-reach-one-table-name) and [the columns whose field went](../storage.md#a-field-that-comes-back), and the ones that start with `__antelope_change` belong to change feeds.
 
 A program that is not AntelopeJS can read and write the tables. No index and no trigger of the module calls a function that only the module defines.
 
