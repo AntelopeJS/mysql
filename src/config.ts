@@ -9,6 +9,7 @@ import {
   KNOWN_SCHEMES,
   type PoolSettings,
 } from "./dialect/families";
+import { LONGEST_TIMER_MS } from "./dialect/timers";
 import { IsString } from "./implementations/database/guards";
 
 /**
@@ -195,8 +196,6 @@ const DEFAULT_CHANGE_BATCH_SIZE = 256;
 export const INSTANCE_PLACEHOLDER = "{instance}";
 const DEFAULT_MAX_OPEN_POOLS = 10;
 const DEFAULT_POOL_IDLE_MS = 60_000;
-/** The longest delay of a Node timer; a longer one fires at once. */
-const LONGEST_TIMER_MS = 2_147_483_647;
 
 const SMALLEST_POSITIVE_INTEGER = 1;
 const SMALLEST_TIMEOUT = 0;
@@ -418,10 +417,13 @@ export function SetOptions(options?: Options): ResolvedOptions {
       options?.cursorBatchSize,
       defaults.cursorBatchSize,
     ),
-    cursorIdleTimeoutMs: SafeInteger(
-      "cursorIdleTimeoutMs",
-      options?.cursorIdleTimeoutMs,
-      DEFAULT_CURSOR_IDLE_TIMEOUT_MS,
+    cursorIdleTimeoutMs: Math.min(
+      SafeInteger(
+        "cursorIdleTimeoutMs",
+        options?.cursorIdleTimeoutMs,
+        DEFAULT_CURSOR_IDLE_TIMEOUT_MS,
+      ),
+      LONGEST_TIMER_MS,
     ),
     maxOpenCursors: SafeInteger(
       "maxOpenCursors",
@@ -442,10 +444,13 @@ export function SetOptions(options?: Options): ResolvedOptions {
       options?.changeBatchSize,
       DEFAULT_CHANGE_BATCH_SIZE,
     ),
-    changePollIntervalMs: SafeInteger(
-      "changePollIntervalMs",
-      options?.changePollIntervalMs,
-      defaults.changePollIntervalMs,
+    changePollIntervalMs: Math.min(
+      SafeInteger(
+        "changePollIntervalMs",
+        options?.changePollIntervalMs,
+        defaults.changePollIntervalMs,
+      ),
+      LONGEST_TIMER_MS,
     ),
     catalog: options?.catalog ?? {},
     instanceDatabases: ResolveInstanceDatabases(

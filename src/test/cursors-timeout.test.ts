@@ -7,6 +7,7 @@ import { type Sql, param, sql } from "../statement";
 import {
   AcquireConnection,
   GetDialect,
+  Read,
   Write,
   type HeldConnection,
 } from "../connection";
@@ -18,6 +19,7 @@ import {
   OnSqlServer,
   OnSqlite,
   Padded,
+  PerFamily,
   PoolOf,
 } from "./native-sql";
 import { Numbers, ReadOn, Reconnect, Run, StoredTable } from "./tables";
@@ -44,6 +46,8 @@ const CAP_MS = 500;
 const SLOW_READER_MS = 1500;
 const CONNECTIONS = 2;
 const SLOW_WRITE_SECONDS = 1;
+const ONE_YEAR_MS = 31_536_000_000;
+const BETWEEN_READS_MS = 50;
 
 async function Seeded(): Promise<Schema<Tables>> {
   const schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
@@ -71,6 +75,55 @@ async function Cap(connection?: HeldConnection) {
   const [row] = await ReadOn(ReadCap(), connection);
   return Number(row.get("cap"));
 }
+
+/** Answers 1 a tenth of a second after it is asked. */
+function Slow(): Sql {
+  return PerFamily({
+    mysql: sql`SELECT 1 + SLEEP(0.1) AS n`,
+    postgres: sql`SELECT 1 AS n FROM pg_sleep(0.1)`,
+    sqlite: sql`SELECT 1 AS n`,
+    sqlserver: sql`WAITFOR DELAY '00:00:00.100'; SELECT 1 AS n`,
+  });
+}
+
+describe("a timeout of one year, longer than a timer of Node.js runs", () => {
+  let restore: Options;
+
+  before(() => {
+    restore = GetOptions();
+  });
+
+  afterEach(() => Reconnect(restore));
+
+  it("does not stop a statement", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
+    await Reconnect({ ...restore, statementTimeoutMs: ONE_YEAR_MS });
+    const [row] = await Read(Slow());
+    expect(Number(row.get("n"))).to.equal(1);
+  });
+
+  it("does not reclaim a cursor between two reads", async () => {
+    await Reconnect({
+      ...restore,
+      cursorIdleTimeoutMs: ONE_YEAR_MS,
+      cursorBatchSize: 1,
+    });
+    const schemaId = "cursors_one_year";
+    const items = new Schema<Tables>(schemaId, DEFINITION)
+      .instance()
+      .table("items");
+    await items.insert([{ _id: "a" }, { _id: "b" }]).run();
+    const seen: string[] = [];
+    for await (const row of items) {
+      seen.push(row._id);
+      await delay(BETWEEN_READS_MS);
+    }
+    Schemas.unregister(schemaId);
+    expect(seen).to.have.members(["a", "b"]);
+  });
+});
 
 describe("a cursor under statementTimeoutMs", function () {
   this.timeout(120_000);

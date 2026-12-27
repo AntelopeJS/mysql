@@ -7,6 +7,7 @@ import type { ResolvedOptions } from "../../../config";
 import type { Driver } from "../../../driver";
 import { Logger } from "../../../logger";
 import { Closed } from "../../sockets";
+import { LONGEST_TIMER_MS } from "../../timers";
 import { postgres } from "..";
 import type { PostgresPoolSettings } from "../options";
 import { CELLS } from "./cells";
@@ -51,7 +52,8 @@ export async function Open({
   const sockets = new Set<Duplex>();
   const config: ClientConfig = {
     connectionString: url,
-    statement_timeout: statementTimeoutMs,
+    statement_timeout:
+      statementTimeoutMs && Math.min(statementTimeoutMs, LONGEST_TIMER_MS),
     ...settings,
   };
   const pool = new Pool({
