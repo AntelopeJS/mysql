@@ -34,4 +34,17 @@ describe("a value another program stored in a SQLite file", function () {
     expect(await moments().get("1").update({ at }).run()).to.equal(1);
     expect((await moments().get("1").run())?.at).to.deep.equal(at);
   });
+
+  it("is read as text where bytes stand in a text column", async () => {
+    const notes = await own.make(
+      "s_notes",
+      "id INTEGER PRIMARY KEY, note TEXT",
+      { id: "number", note: "string" },
+    );
+    await own.run(
+      "INSERT INTO sales.s_notes VALUES (1, 'ok'), (2, x'68656C6C6F')",
+    );
+    const rows = await notes().orderBy("id").run();
+    expect(rows.map((row) => row.note)).to.deep.equal(["ok", "hello"]);
+  });
 });
