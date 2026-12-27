@@ -1,4 +1,10 @@
-import type { DdlFailure, DdlSyntax, InstancesTable, RowKey } from "../ddl";
+import type {
+  DdlFailure,
+  DdlSyntax,
+  InstancesTable,
+  ObservedIndex,
+  RowKey,
+} from "../ddl";
 import { type TableName, TableReference } from "../names";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
 import { MAX_IDENTIFIER_CHARS } from "./spelling";
@@ -267,10 +273,22 @@ function BackfillChunk(
   const key = KeyPath(column.field);
   const value = REPRESENTATIONS[column.type.kind](
     engine,
-    sql`JSON_EXTRACT(${extra}, ${key})`,
+    engine.sql.json.member(extra, column.field),
   );
   const target = ident(column.name);
   return sql`UPDATE ${TableReference(table)} SET ${target} = ${value}, ${extra} = JSON_REMOVE(${extra}, ${key}) WHERE ${target} IS NULL AND ${value} IS NOT NULL AND ${After(after)} AND ${Through(through)}`;
+}
+
+/**
+ * Whether an index keys on an expression, as one over the elements of a list does. The server drops
+ * the hidden column of such an index in place only where the statement adds no other.
+ */
+function KeysOnExpression({ columns }: ObservedIndex): boolean {
+  return columns.includes(undefined);
+}
+
+function DropIndex(table: TableName, name: string): Sql {
+  return sql`ALTER TABLE ${TableReference(table)} DROP INDEX ${ident(name)}, ALGORITHM=INPLACE, LOCK=NONE`;
 }
 
 function DropColumns(
@@ -329,11 +347,18 @@ export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
     addIndex: (table, index) => [
       sql`ALTER TABLE ${TableReference(table)} ADD ${IndexDefinition(engine, index)}, ${Online(index)}`,
     ],
-    swapIndex: (table, index) => [
-      sql`ALTER TABLE ${TableReference(table)} DROP INDEX ${ident(index.name)}, ADD ${IndexDefinition(engine, index)}, ${Online(index)}`,
-    ],
-    dropIndex: (table, name) =>
-      sql`ALTER TABLE ${TableReference(table)} DROP INDEX ${ident(name)}, ALGORITHM=INPLACE, LOCK=NONE`,
+    dropBeforeRetype: (table, indexes) => DropColumns(table, [], indexes),
+    swapIndex: (table, index, replaced) => {
+      const added = sql`ADD ${IndexDefinition(engine, index)}, ${Online(index)}`;
+      const swapped = sql`ALTER TABLE ${TableReference(table)} DROP INDEX ${ident(index.name)}, ${added}`;
+      return KeysOnExpression(replaced)
+        ? [
+            DropIndex(table, index.name),
+            sql`ALTER TABLE ${TableReference(table)} ${added}`,
+          ]
+        : [swapped];
+    },
+    dropIndex: DropIndex,
     backfill: {
       begin: sql`SET ${MOVING} = 1`,
       end: sql`SET ${MOVING} = NULL`,

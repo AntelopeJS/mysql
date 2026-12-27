@@ -10,6 +10,13 @@ import type {
 } from "../../dialect";
 import { TableLabel } from "../../dialect/names";
 import { IsKeyColumnSignature } from "./paths";
+import {
+  IndexesOver,
+  IsAdapterSigned,
+  ObsoleteIndexes,
+  type PlanView,
+  VENDOR,
+} from "./obsolete-indexes";
 import type { DeclaredColumn, IndexPlan, TablePlan } from "./plan";
 import {
   CapturedColumns,
@@ -17,7 +24,6 @@ import {
   type TriggerSwap,
 } from "./change-log";
 
-const VENDOR = "antelopejs:";
 const DESTRUCTIVE: MigrationMode = "destructive";
 
 /** The comment of a declared column whose field may still sit in `_extra` on some rows. */
@@ -71,13 +77,6 @@ export interface TableAdvice {
   readonly warnings: readonly string[];
 }
 
-/** A table's plan beside what the catalog holds of it. */
-interface PlanView {
-  readonly dialect: Dialect;
-  readonly plan: TablePlan;
-  readonly observed: ObservedTable;
-}
-
 interface TableView extends PlanView {
   readonly mode: MigrationMode;
 }
@@ -92,10 +91,6 @@ type Rule<View, Step> = (view: View) => Step | undefined;
 /** The comment that marks a table as this module's, naming the schema and table it stores. */
 export function OwnershipComment(plan: TablePlan): string {
   return `${VENDOR}1:table:${JSON.stringify([plan.schemaId, plan.tableId])}`;
-}
-
-function IsAdapterSigned(comment: string): boolean {
-  return comment.startsWith(VENDOR);
 }
 
 /** The names of `named`, as the engine compares them. */
@@ -166,22 +161,6 @@ function Undeclared(view: TableView): ObservedColumn[] {
   );
 }
 
-/** The indexes any of whose parts is one of `columns`. */
-function IndexesOver(
-  { dialect, observed }: PlanView,
-  columns: readonly string[],
-): string[] {
-  const { fold } = dialect.names;
-  const dropped = new Set(columns.map(fold));
-  return observed.indexes
-    .filter((index) =>
-      index.columns.some(
-        (column) => column !== undefined && dropped.has(fold(column)),
-      ),
-    )
-    .map((index) => index.name);
-}
-
 function AddColumn(view: TableView): TableStep | undefined {
   const missing = view.plan.columns.find(
     (column) => !ColumnNamed(view, column.name),
@@ -221,7 +200,7 @@ function DropStaleKeys(view: TableView): TableStep | undefined {
  * otherwise builds them again over the column's new type.
  */
 function DropObsoleteIndexes(view: TableView): TableStep | undefined {
-  const { ddl, names } = view.dialect;
+  const { ddl } = view.dialect;
   if (
     !ddl.dropBeforeRetype ||
     view.mode !== DESTRUCTIVE ||
@@ -229,17 +208,7 @@ function DropObsoleteIndexes(view: TableView): TableStep | undefined {
   ) {
     return undefined;
   }
-  const signatures = new Map(
-    view.plan.indexes.map((index) => [names.fold(index.name), index.signature]),
-  );
-  const obsolete = view.observed.indexes.flatMap(({ name, comment }) => {
-    const signature = signatures.get(names.fold(name));
-    const isObsolete =
-      signature === undefined
-        ? IsAdapterSigned(comment)
-        : signature !== comment;
-    return isObsolete ? [name] : [];
-  });
+  const obsolete = ObsoleteIndexes(view);
   if (obsolete.length === 0) {
     return undefined;
   }
@@ -430,10 +399,11 @@ function SwapIndex(view: IndexView): IndexStep | undefined {
   const index = Building(view).find(
     (wanted) => !Serves(wanted, IndexNamed(view, wanted.name)),
   );
-  if (!index) {
+  const replaced = index && IndexNamed(view, index.name);
+  if (!replaced) {
     return undefined;
   }
-  const statements = view.dialect.ddl.swapIndex(view.plan, index);
+  const statements = view.dialect.ddl.swapIndex(view.plan, index, replaced);
   return { kind: "swapIndex", target: index.name, statements };
 }
 

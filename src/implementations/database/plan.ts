@@ -44,8 +44,10 @@ export type DeclaredColumn = Extract<ColumnPlan, { role: "declared" }>;
 
 /**
  * One physical index. `parts` is the key in order, `_instance` first on the index of every
- * declaration; the unprefixed twin of a `crossInstance` declaration is never unique, since rows of
- * different instances may share a key. `signature` is stored with the index and changes whenever
+ * declaration but one over a list's elements, which holds it last: MySQL reads an index that starts
+ * with `_instance` for every row of the instance, and an empty list has no entry in it. The
+ * unprefixed twin of a `crossInstance` declaration is never unique, since rows of different instances
+ * may share a key. `signature` is stored with the index and changes whenever
  * anything the index is built from changes.
  */
 export interface IndexPlan {
@@ -295,7 +297,7 @@ function PlanIndex(
     indexes,
     indexId,
     name,
-    [INSTANCE_PART, ...parts],
+    elements ? [...parts, INSTANCE_PART] : [INSTANCE_PART, ...parts],
     unique,
   );
   if (index.crossInstance !== true) {

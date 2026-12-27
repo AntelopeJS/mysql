@@ -211,7 +211,8 @@ export function IndexColumns(
 ): IndexedMember[] {
   const origin = relation.origin;
   const planned = origin?.plan.indexes.find(
-    (index) => index.id === name && index.parts[0]?.kind === "instance",
+    (index) =>
+      index.id === name && index.parts.some(({ kind }) => kind === "instance"),
   );
   const source = relation.source;
   if (planned && source instanceof ColumnRowSource) {

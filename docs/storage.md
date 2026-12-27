@@ -37,7 +37,7 @@ These rules hold on every engine:
 - **`_extra` holds undeclared fields.** You may write a field that your schema does not declare, and it round-trips. It lives in `_extra`, not in a column of its own, with the consequences listed under [Behaviour worth knowing](./behaviour.md).
 - **`_id`, `_instance` and `_extra` are reserved.** Declaring `_instance` or `_extra` is an error at registration. Every engine but PostgreSQL compares these names without case. Declaring `_id` restates the key column, and the module accepts it as `string` and no other type. It adds no column, and the field is dropped from the shape.
 - **A write payload may name `_id` and `_instance`, but not `_extra`.** A payload's `_id` is an assertion about which row is written, not an assignment. The module drops a payload's `_instance`, because no write moves a row between instances. Naming `_extra` is an error at query time.
-- **`destroyInstance` deletes rows and never drops a table.** It deletes the instance's rows from every table of the schema, and the registry row, in one transaction.
+- **`destroyInstance` deletes rows and never drops a table.** It deletes the instance's rows from every table of the schema, and the registry row, in one transaction. That transaction runs again when it meets a deadlock or a lock-wait timeout.
 
 The engines differ here:
 

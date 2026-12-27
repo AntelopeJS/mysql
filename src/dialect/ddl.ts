@@ -171,7 +171,11 @@ export interface DdlSyntax {
   /** Builds an index and signs it, without blocking writes where the engine can. */
   addIndex(table: TableName, index: IndexPlan): readonly Sql[];
   /** Replaces an index by the plan's under the same name, which serves reads until then where the engine can. */
-  swapIndex(table: TableName, index: IndexPlan): readonly Sql[];
+  swapIndex(
+    table: TableName,
+    index: IndexPlan,
+    replaced: ObservedIndex,
+  ): readonly Sql[];
   dropIndex(table: TableName, name: string): Sql;
   /** Gives a replacement built under another name the index's own. */
   readonly renameIndex?: (table: TableName, from: string, to: string) => Sql;

@@ -2,9 +2,15 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, param, sql } from "../../statement";
-import { GetDialect, GetSchemaPrefix, Read, Write } from "../../connection";
+import {
+  GetDialect,
+  GetSchemaPrefix,
+  type HeldConnection,
+  Read,
+  Write,
+} from "../../connection";
 import { type NamingSyntax, TableReference } from "../../dialect/names";
-import { Atomically } from "./transaction";
+import { Atomically, Rerunning } from "./transaction";
 import { IsBoolean, IsNumber, IsObject, IsString } from "./guards";
 import { InstancesOf, SchemaKey } from "./registry";
 import {
@@ -118,7 +124,7 @@ export async function CreateInstance(
  * An instance is a discriminator column rather than a namespace, so nothing here drops a table: the
  * same tables still hold every other instance's rows. A failure part way rolls the transaction
  * back, so no rows are left behind for a later `createInstance` of the same id
- * to adopt.
+ * to adopt. One that another transaction deadlocked, such as an index build, runs again whole.
  *
  * @param tableIds The schema's table ids, as the registered declaration names them.
  */
@@ -133,7 +139,7 @@ export async function DestroyInstance(
   );
   const prefix = GetSchemaPrefix();
   const registry = Registry();
-  await Atomically(async (session) => {
+  const destroy = async (session: HeldConnection) => {
     for (const tableId of tableIds) {
       const table = TableReference(names.table(prefix, schemaId, tableId));
       await session.write(
@@ -143,7 +149,8 @@ export async function DestroyInstance(
     await session.write(
       sql`DELETE FROM ${registry.table} WHERE ${registry.schema} = ${param(SchemaKey(schemaId))} AND ${registry.instance} = ${instanceId}`,
     );
-  });
+  };
+  await Rerunning(() => Atomically(destroy));
 }
 
 /** Lists the schema's named instances; the default instance is not one. */

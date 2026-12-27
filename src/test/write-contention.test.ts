@@ -5,7 +5,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { type Sql, int, sql } from "../statement";
 import { GetDialect, OnDedicatedConnection, Read } from "../connection";
 import type { Failure } from "../dialect/error-types";
-import { WaitForSchemaReady } from "../implementations/database/schema";
+import { WaitForIndexes } from "../implementations/database/schema";
 import { UntilWaiting } from "./compete";
 import { OnPostgres, OnSqlite, OnSqlServer, Padded } from "./native-sql";
 import { AsRead, Numbers, PhysicalTable, Run, StoredTable } from "./tables";
@@ -172,7 +172,7 @@ function SortedBy(i: number) {
 
 /** Fills `name` with `rows` rows, `n` from 0 up, and no `g`. */
 async function Seeded(name: string, rows = SEEDED): Promise<void> {
-  await WaitForSchemaReady(SCHEMA_ID);
+  await WaitForIndexes(SCHEMA_ID);
   await Run(sql`DELETE FROM ${table(name)}`);
   await Run(
     sql`INSERT INTO ${table(name)} (_id, _instance, n) SELECT ${Padded(sql`n`, 4)}, '', n FROM ${Numbers(4)} AS numbers WHERE n < ${int(rows)}`,
@@ -356,6 +356,31 @@ describe("a deadlocked write of one statement", function () {
     expect(await items().count().run()).to.equal(
       OnSqlServer() ? SEEDED + 2 : SEEDED,
     );
+  });
+});
+
+describe("an instance destroyed while another transaction holds its rows", function () {
+  this.timeout(60_000);
+
+  it("is destroyed whole once that transaction has deadlocked it", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
+    await Seeded("sorted");
+    await contended.createInstance("doomed").run();
+    const doomed = contended.instance("doomed");
+    await doomed.table("items").insert({ _id: "a" }).run();
+    await doomed.table("sorted").insert({ _id: "a" }).run();
+    const outcome = await Deadlock(
+      "sorted",
+      () => contended.destroyInstance("doomed").run(),
+      sql`UPDATE ${table("sorted")} SET g = 1 WHERE _instance = 'doomed' AND _id = 'a'`,
+      sql`UPDATE ${table("items")} SET g = 1 WHERE _instance = 'doomed' AND _id = 'a'`,
+    );
+    expect(outcome).to.deep.equal({ answer: undefined });
+    expect(await doomed.table("items").count().run()).to.equal(0);
+    expect(await doomed.table("sorted").count().run()).to.equal(0);
+    expect(await contended.listInstances().run()).to.not.include("doomed");
   });
 });
 

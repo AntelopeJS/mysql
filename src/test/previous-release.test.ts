@@ -6,7 +6,7 @@ import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import type { TableName } from "../dialect/names";
 import { Read } from "../connection";
 import { ident, sql } from "../statement";
-import { OnPostgres, OnSqlServer, OnSqlite } from "./native-sql";
+import { OnMysql, OnPostgres, OnSqlServer, OnSqlite } from "./native-sql";
 import {
   Answers,
   type Book,
@@ -47,6 +47,23 @@ async function Stored(): Promise<Map<string, TableSnapshot>> {
     });
   }
   return tables;
+}
+
+/**
+ * The tables without the index over a list's elements, which MySQL keys on them first since this
+ * module: it is built again under its name, and every other definition stays.
+ */
+function BesideElements(
+  tables: ReadonlyMap<string, TableSnapshot>,
+): Record<string, TableSnapshot> {
+  const isKept = (cells: readonly string[]) =>
+    !OnMysql() || !cells.includes("tags");
+  return Object.fromEntries(
+    [...tables].map(([name, table]) => [
+      name,
+      { ...table, indexes: table.indexes.filter(isKept) },
+    ]),
+  );
 }
 
 /** Whether no module published before this one wrote databases of the engine under test. */
@@ -96,8 +113,8 @@ describe("a database the module's published predecessor wrote", function () {
 
   it("opens with no change to a table, an index, a trigger or a row", async () => {
     expect([...stored.keys()]).to.have.length.above(4);
-    expect(Object.fromEntries(await Stored())).to.deep.equal(
-      Object.fromEntries(stored),
+    expect(BesideElements(await Stored())).to.deep.equal(
+      BesideElements(stored),
     );
   });
 

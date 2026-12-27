@@ -56,6 +56,7 @@
 4	escaped-key.test.js
 4	feeds-convergence.test.js
 4	join-plan.test.js
+4	list-index-changes.test.js
 4	merge-map-stages.test.js
 4	mysql/probe-relay.test.js
 4	mysql/probe.test.js
