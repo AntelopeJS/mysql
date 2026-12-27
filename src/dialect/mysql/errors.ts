@@ -32,8 +32,8 @@ const BARE: ReadonlyMap<number, Failure> = new Map([
   [STATEMENT_BINLOG, { kind: "binlogFormat" }],
 ]);
 
-/** `Duplicate entry '<value>' for key '<table>.<index>'`; the value may itself hold quotes. */
-const DUPLICATE_KEY = /for key '(.*)'$/s;
+/** `Duplicate entry '<value>' for key '<table>.<index>'`; the value may itself hold quotes, and these words. */
+const DUPLICATE_KEY = /^.*for key '(.*)'$/s;
 const PRIMARY_KEY = "primary";
 const TABLE_SEPARATOR = ".";
 

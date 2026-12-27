@@ -23,7 +23,7 @@ interface Mapping {
 
 const NAMED_COLUMN = /column '((?:[^']|'')*)'/i;
 const NAMED_FIELD = /^Field '((?:[^']|'')*)'/;
-const NAMED_KEY = /for key '(.*)'$/s;
+const NAMED_KEY = /^.*for key '(.*)'$/s;
 const NAMED_FOREIGN_KEY = /CONSTRAINT `((?:[^`]|``)*)` FOREIGN KEY/;
 
 const MAPPINGS = new Map<number, Mapping>([
