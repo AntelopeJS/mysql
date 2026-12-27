@@ -116,3 +116,4 @@
 	localized-null-column.test.js
 	lookup-list.test.js
 1	text-end-spaces.test.js
+1	sqlserver/split-insert.test.js
