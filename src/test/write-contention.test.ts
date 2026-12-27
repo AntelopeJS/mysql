@@ -5,7 +5,7 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { type Sql, int, sql } from "../statement";
 import { GetDialect, OnDedicatedConnection, Read } from "../connection";
 import type { Failure } from "../dialect/error-types";
-import { WaitForSchemaReady } from "../implementations/database/schema";
+import { WaitForIndexes } from "../implementations/database/schema";
 import { UntilWaiting } from "./compete";
 import { OnPostgres, OnSqlite, OnSqlServer, Padded } from "./native-sql";
 import { AsRead, Numbers, PhysicalTable, Run, StoredTable } from "./tables";
@@ -172,7 +172,7 @@ function SortedBy(i: number) {
 
 /** Fills `name` with `rows` rows, `n` from 0 up, and no `g`. */
 async function Seeded(name: string, rows = SEEDED): Promise<void> {
-  await WaitForSchemaReady(SCHEMA_ID);
+  await WaitForIndexes(SCHEMA_ID);
   await Run(sql`DELETE FROM ${table(name)}`);
   await Run(
     sql`INSERT INTO ${table(name)} (_id, _instance, n) SELECT ${Padded(sql`n`, 4)}, '', n FROM ${Numbers(4)} AS numbers WHERE n < ${int(rows)}`,
