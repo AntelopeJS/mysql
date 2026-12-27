@@ -73,4 +73,16 @@ describe("a value that is not there", function () {
       "both",
     ]);
   });
+
+  it("has no field, which is false and not unknown", async () => {
+    await readers.insert([{ _id: "held", a: { x: 1 } }, { _id: "none" }]).run();
+    const has = (row: ValueProxy<Reader>) => row.key("a").hasfields("x");
+    expect(await readers.orderBy("_id").map(has).run()).to.deep.equal([
+      true,
+      false,
+    ]);
+    expect(await Ids(has)).to.deep.equal(["held"]);
+    expect(await Ids((row) => has(row).eq(false))).to.deep.equal(["none"]);
+    expect(await Ids((row) => has(row).not())).to.deep.equal(["none"]);
+  });
 });
