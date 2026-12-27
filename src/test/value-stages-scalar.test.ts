@@ -132,6 +132,20 @@ describe("The numeric stages", function () {
     );
   });
 
+  it("divide a number of more than 15 digits without losing one", async () => {
+    assert.deepEqual(
+      await First(
+        table
+          .rows()
+          .map(() => ({
+            mod: ValueProxy.constant(1234567890123457).mod(1000),
+          }))
+          .run(),
+      ),
+      { mod: 457 },
+    );
+  });
+
   it("move a date by seconds either way and measure the seconds between two", async () => {
     const born = new Date("2023-01-15T13:45:30.250Z");
     assert.deepEqual(

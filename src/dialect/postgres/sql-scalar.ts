@@ -22,6 +22,11 @@ const CASTS: Record<ScalarKind, (value: Sql) => Sql> = {
   timestamp: (value) => sql`((${value})::timestamptz)`,
 };
 
+/** A number with every digit it has: the server's own cast to `numeric` keeps 15 of them. */
+function Exact(value: Sql): Sql {
+  return sql`((${value})::text::numeric)`;
+}
+
 const YEAR_DIGITS = 4;
 
 /**
@@ -134,8 +139,7 @@ export const SCALAR: ScalarSyntax = {
   isListed: IsListed,
   parseNumber: (text) =>
     sql`(CASE WHEN ${text} ~ ${NUMERIC_TEXT} THEN ((${text})::double precision) END)`,
-  modulo: (left, right) =>
-    sql`mod((${left})::numeric, NULLIF((${right})::numeric, 0))`,
+  modulo: (left, right) => sql`mod(${Exact(left)}, NULLIF(${Exact(right)}, 0))`,
   truncate: (value) => sql`trunc(${value})`,
   ceiling: (value) => sql`CEIL(${value})`,
   greatest: (left, right) => sql`float8larger(${left}, ${right})`,
