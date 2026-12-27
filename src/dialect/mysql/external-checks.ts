@@ -5,6 +5,7 @@ import type {
   ValueCheck,
 } from "../external";
 import type { SqlType } from "../../implementations/database/types";
+import type { Flavour } from "./flavour";
 
 /** The bits of each integer type, which with its sign give the range a written value must fit. */
 const INTEGER_BITS = new Map([
@@ -28,11 +29,8 @@ const INTEGER_TEXT = /^\s*[+-]?\d+\s*$/;
 const DECIMAL_TEXT = /^\s*[+-]?(\d+)(?:\.\d*)?\s*$|^\s*[+-]?\.\d+\s*$/;
 const UNSIGNED = /\bunsigned\b/;
 
-/** `TIMESTAMP`'s range: one second after the epoch to the last second of 2038-01-19, UTC. */
-const TIMESTAMP_RANGE = [
-  Date.UTC(1970, 0, 1, 0, 0, 1),
-  Date.UTC(2038, 0, 19, 3, 14, 7, 999),
-] as const;
+/** The first instant a `TIMESTAMP` holds: one second after the epoch, UTC. */
+const FIRST_TIMESTAMP = Date.UTC(1970, 0, 1, 0, 0, 1);
 
 /** `DATE`'s and `DATETIME`'s range: the years 1000 to 9999. */
 const CALENDAR_RANGE = [
@@ -253,7 +251,10 @@ function InstantWithin(
   };
 }
 
-type CheckOf = (column: CatalogColumn) => ValueCheck | undefined;
+type CheckOf = (
+  column: CatalogColumn,
+  flavour: Flavour,
+) => ValueCheck | undefined;
 
 /**
  * What a written constant is checked against before the statement runs, per declared kind and
@@ -280,7 +281,8 @@ const CHECKS: Partial<
     double: FiniteNumber,
   },
   timestamp: {
-    timestamp: (column) => InstantWithin(column, TIMESTAMP_RANGE),
+    timestamp: (column, { lastTimestamp }) =>
+      InstantWithin(column, [FIRST_TIMESTAMP, lastTimestamp]),
     datetime: (column) => InstantWithin(column, CALENDAR_RANGE),
     date: (column) => InstantWithin(column, CALENDAR_RANGE),
   },
@@ -288,9 +290,10 @@ const CHECKS: Partial<
 
 /** The check a written value of `kind` must pass for a column of `family`, if any. */
 export function CheckFor(
+  flavour: Flavour,
   kind: SqlType,
   family: NativeFamily,
   column: CatalogColumn,
 ): ValueCheck | undefined {
-  return CHECKS[kind.kind]?.[family]?.(column);
+  return CHECKS[kind.kind]?.[family]?.(column, flavour);
 }

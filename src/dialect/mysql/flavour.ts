@@ -67,6 +67,8 @@ export interface Flavour {
   readonly multiValuedIndex: boolean;
   /** Whether `DEFAULT(column)` names a default that is an expression, and not only a literal one. */
   readonly namesExpressionDefaults: boolean;
+  /** The last instant a `TIMESTAMP` holds, in epoch milliseconds. */
+  readonly lastTimestamp: number;
   /** Session assignments of the engine's own that the pin adds to the family's. */
   readonly pinned: readonly Sql[];
   /** The session assignment that stops a read after `ms`, where 0 leaves reads unbounded. */
@@ -311,6 +313,7 @@ export const MYSQL: Flavour = {
   heldNesting: 0,
   multiValuedIndex: true,
   namesExpressionDefaults: false,
+  lastTimestamp: Date.UTC(2038, 0, 19, 3, 14, 7, 999),
   pinned: [],
   readTimeout: (ms) => sql`max_execution_time = ${int(ms)}`,
   uncapped: (statement) => statement,

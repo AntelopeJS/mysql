@@ -426,11 +426,14 @@ function ReadingOf(flavour: Flavour, kind: SqlType, column: CatalogColumn) {
     numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),
     writing: readOnly ? undefined : reading.writing,
     readOnly,
-    check: CheckFor(kind, family, column),
+    check: CheckFor(flavour, kind, family, column),
   } satisfies ColumnReading;
 }
 
-function KeyReading(column: CatalogColumn): ColumnReading | undefined {
+function KeyReading(
+  flavour: Flavour,
+  column: CatalogColumn,
+): ColumnReading | undefined {
   const family = Family(column);
   if (!family || !KEY_FAMILIES.includes(family)) {
     return undefined;
@@ -445,7 +448,7 @@ function KeyReading(column: CatalogColumn): ColumnReading | undefined {
     numeric: false,
     writing: readOnly ? undefined : (text?.writing ?? Bare),
     readOnly,
-    check: CheckFor(TEXT, family, column),
+    check: CheckFor(flavour, TEXT, family, column),
   };
 }
 
@@ -517,7 +520,7 @@ export function TypesOf(flavour: Flavour): ExternalTypeSyntax {
   return {
     family: Family,
     reading: (kind, column) => ReadingOf(flavour, kind, column),
-    keyReading: KeyReading,
+    keyReading: (column) => KeyReading(flavour, column),
     proposed: (column) => {
       const family = Family(column);
       return family && PROPOSED[family];
