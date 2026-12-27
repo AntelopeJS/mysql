@@ -21,10 +21,12 @@ import { InstanceLookupColumns } from "./plan";
 import { ExternalNames } from "./external-row-source";
 import type { RowsRead } from "./row-window";
 import {
+  CurrentValue,
   OUTPUT_COLUMN,
   type OrderTerm,
   type Relation,
   RequireOrigin,
+  SetProjection,
   TableRelation,
   ValueRelation,
 } from "./relation";
@@ -321,6 +323,15 @@ export function Render(relation: Relation): Sql {
   return RenderClauses(relation, CLAUSES);
 }
 
+/** The value of a single-row relation as a scalar subselect, SQL NULL where it reads no row. */
+export function RowValueOf(relation: Relation): Compiled {
+  const value = CurrentValue(relation);
+  return {
+    sql: sql`(${Render(SetProjection(relation, value))})`,
+    type: value.type,
+  };
+}
+
 /** The statement that reads a relation, with what its compilation asked the whole of it to end with. */
 export function RenderStatement(
   relation: Relation,
@@ -433,6 +444,7 @@ function Wrapped(
         "output",
       );
   wrapped.single = relation.single;
+  wrapped.alwaysAnswers = relation.alwaysAnswers;
   wrapped.absent = relation.absent;
   wrapped.overUnmerged = IsUnmerged(relation) || undefined;
   wrapped.rowKey =

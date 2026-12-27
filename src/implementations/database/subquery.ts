@@ -14,7 +14,7 @@ import {
   type NestedRelation,
 } from "./context";
 import { CurrentValue, LiftInto, SetProjection } from "./relation";
-import { Numbered, type RelationFlag, Render } from "./render";
+import { Numbered, type RelationFlag, Render, RowValueOf } from "./render";
 import { CollectedInPlace, Prepare } from "./wrap";
 
 /**
@@ -114,9 +114,5 @@ export function CompileSubquery(
   if (!relation.single) {
     return Aggregated(nested, context);
   }
-  const value = CurrentValue(relation);
-  return {
-    sql: sql`(${Render(SetProjection(relation, value))})`,
-    type: value.type,
-  };
+  return RowValueOf(relation);
 }

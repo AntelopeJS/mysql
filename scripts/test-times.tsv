@@ -94,6 +94,7 @@
 3	mysql/equal-numbers.test.js
 3	nested-sort.test.js
 3	nth-after-slice.test.js
+3	missing-row-default.test.js
 3	outer-row-distinct.test.js
 2	close-definitions-queries.test.js
 2	computed-update.test.js

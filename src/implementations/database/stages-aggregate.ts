@@ -155,6 +155,7 @@ function SetAggregate(relation: Relation, value: Compiled): Relation {
   const aggregate = SetProjection(relation, value);
   AbsorbOrder(aggregate);
   aggregate.single = true;
+  aggregate.alwaysAnswers = true;
   aggregate.aggregated = true;
   return aggregate;
 }

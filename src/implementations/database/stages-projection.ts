@@ -1,3 +1,4 @@
+import { ident, sql } from "../../statement";
 import { AsJson } from "./readings";
 import { WithDefault } from "./coerce";
 import { JsonOf, OPAQUE, KeyTypesOf, type SqlType } from "./types";
@@ -15,19 +16,22 @@ import {
   FieldNames,
   FieldOf,
   RequireOperand,
+  SECOND_OPERAND,
 } from "./stage";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import {
   Anchored,
   CurrentValue,
+  OUTPUT_COLUMN,
   type Relation,
   RowAnchor,
   SetPlainProjection,
   SetProjection,
+  ValueRelation,
 } from "./relation";
 import { MergedAhead } from "./paging";
-import { HasFlag, type RelationFlag } from "./render";
+import { HasFlag, type RelationFlag, RowValueOf } from "./render";
 import type { Compiled } from "./sql";
 import type { DecodingContext, OuterRowRead } from "./context";
 import { RowsReadBy } from "./row-window";
@@ -39,13 +43,55 @@ import { Prepare } from "./wrap";
  */
 const PROJECTION_BLOCKERS: readonly RelationFlag[] = ["projection"];
 
+/**
+ * A single row's value that is SQL NULL where the row is not there, over a row that always is, so that
+ * a default stands for both. Any other relation is returned as it is.
+ */
+function RowOrNull(relation: Relation, context: DecodingContext): Relation {
+  const { dialect, single, alwaysAnswers } = relation;
+  if (!single || alwaysAnswers) {
+    return relation;
+  }
+  const value = RowValueOf(relation);
+  const row = ValueRelation(
+    dialect,
+    sql`(SELECT 1 AS ${ident(OUTPUT_COLUMN)})`,
+    context.nextAlias(),
+    value.type,
+  );
+  row.single = true;
+  row.alwaysAnswers = true;
+  return SetProjection(
+    row,
+    context.readsOuterRow ? Anchored(dialect, RowAnchor(row), value) : value,
+  );
+}
+
 const KeyStage: PipelineStage = (relation, stage, context, later) => {
   const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
-  return SetProjection(prepared, FieldOf(prepared.source, stage, context));
+  const field = SetProjection(
+    prepared,
+    FieldOf(prepared.source, stage, context),
+  );
+  const mayMiss = field.single && !field.alwaysAnswers;
+  const def = mayMiss
+    ? DecodeOperand(stage, SECOND_OPERAND, context)
+    : undefined;
+  if (!def) {
+    return field;
+  }
+  const read = RowOrNull(field, context);
+  return SetProjection(
+    read,
+    WithDefault(context.dialect, CurrentValue(read), def),
+  );
 };
 
 const DefaultStage: PipelineStage = (relation, stage, context, later) => {
-  const prepared = Prepare(relation, PROJECTION_BLOCKERS, context, later);
+  const prepared = RowOrNull(
+    Prepare(relation, PROJECTION_BLOCKERS, context, later),
+    context,
+  );
   const def =
     DecodeOperand(stage, FIRST_OPERAND, context) ?? NullJson(context.dialect);
   return SetProjection(

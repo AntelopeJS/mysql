@@ -139,6 +139,7 @@ function NestedRecord(
     new RecordRowSource(relation.dialect, document),
   );
   wrapped.single = relation.single;
+  wrapped.alwaysAnswers = relation.alwaysAnswers;
   wrapped.absent = relation.absent;
   return wrapped;
 }
