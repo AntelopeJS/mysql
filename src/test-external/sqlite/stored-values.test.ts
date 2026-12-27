@@ -1,0 +1,37 @@
+import { expect } from "chai";
+
+import { sql } from "../../statement";
+import { OwnTables } from "../own-table";
+import { Native } from "../sales";
+
+const own = OwnTables();
+
+describe("a value another program stored in a SQLite file", function () {
+  this.timeout(60_000);
+  before(() => own.setup());
+  after(() => own.teardown());
+
+  it("keeps its form when the row is written back as it was read", async () => {
+    const moments = await own.make(
+      "s_moments",
+      "id INTEGER PRIMARY KEY, at DATETIME, doc JSON, flag BOOLEAN",
+      { id: "number", at: "date", doc: "object", flag: "boolean" },
+    );
+    await own.run(
+      `INSERT INTO sales.s_moments VALUES (1, 1700000000, '{"b": 1, "a": 2}', 1), (2, 1700000000123, '[1]', 0), (3, 1700000000.123, NULL, NULL), (4, '2023-11-14 22:13:20', '"x"', 1)`,
+    );
+    const stored = () =>
+      Native(
+        sql`SELECT id, typeof(at) AS kind, at, doc, flag FROM sales.s_moments ORDER BY id`,
+      );
+    const before = await stored();
+    for (const row of await moments().orderBy("id").run()) {
+      const { _id, ...rest } = row;
+      expect(await moments().get(String(_id)).update(rest).run()).to.equal(0);
+    }
+    expect(await stored()).to.deep.equal(before);
+    const at = new Date("2026-01-01T00:00:00.000Z");
+    expect(await moments().get("1").update({ at }).run()).to.equal(1);
+    expect((await moments().get("1").run())?.at).to.deep.equal(at);
+  });
+});
