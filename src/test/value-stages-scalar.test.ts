@@ -263,6 +263,29 @@ describe("The date stages", function () {
   });
 });
 
+describe("Date parts away from UTC and from today", function () {
+  this.timeout(30_000);
+  before(() => table.setup());
+  after(() => table.teardown());
+
+  it("read a date part east and west of UTC", async () => {
+    const evening = ValueProxy.constant(new Date("2023-12-31T22:30:00Z"));
+    assert.deepEqual(
+      await First(
+        table
+          .rows()
+          .map(() => ({
+            east: evening.hours("+02:00"),
+            eastYear: evening.year("+02:00"),
+            west: evening.hours("-05:30"),
+          }))
+          .run(),
+      ),
+      { east: 0, eastYear: 2024, west: 17 },
+    );
+  });
+});
+
 /** What the module refuses on a database that has no regular expressions. */
 const WORD_BOUNDARY = "\\b";
 const NEXT_LINE = String.fromCodePoint(0x85);

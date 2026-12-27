@@ -26,10 +26,18 @@ const FIELDS: Record<Exclude<TimePart, "timeOfDay">, Sql> = {
   second: sql`SECOND`,
 };
 
-/** Reads the wall clock of a named zone, UTC included, so no reading depends on the session's. */
+const OFFSET = /^[+-]\d\d:\d\d$/;
+
+/** A zone as `AT TIME ZONE` takes it: an offset as an interval, since as text it counts west of UTC. */
+function ZoneOf(zone: string): Sql {
+  return OFFSET.test(zone)
+    ? sql`(${param(zone)}::interval)`
+    : sql`(${param(zone)}::text)`;
+}
+
+/** Reads the wall clock of a zone, UTC included, so no reading depends on the session's. */
 function Part(moment: Sql, part: TimePart, zone?: string): Sql {
-  const named = zone === undefined ? UTC : sql`(${param(zone)}::text)`;
-  const local = sql`(${moment} AT TIME ZONE ${named})`;
+  const local = sql`(${moment} AT TIME ZONE ${zone === undefined ? UTC : ZoneOf(zone)})`;
   return part === "timeOfDay"
     ? sql`EXTRACT(EPOCH FROM (${local} - date_trunc('day', ${local})))`
     : sql`EXTRACT(${FIELDS[part]} FROM ${local})`;
