@@ -28,6 +28,7 @@ const CONFLICT: ConflictSyntax = {
   merged: (stored, incoming) => sql`ajs_merge(${stored}, ${incoming})`,
   together: (statements) => statements,
   answered: (inserts) => inserts,
+  checksProposed: true,
 };
 
 /**
