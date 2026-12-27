@@ -123,6 +123,10 @@ const REGEX: RegexSyntax = {
   matches: (text, pattern) => sql`(${text} ~ ${pattern})`,
 };
 
+/**
+ * `GREATEST` and `LEAST` skip a SQL NULL, which here stands for a bound that bounds nothing. The
+ * functions `max` and `min` run over doubles answer SQL NULL for one.
+ */
 export const SCALAR: ScalarSyntax = {
   cast: (value, kind) => CASTS[kind](value),
   boolNumber: (value) => sql`((${value})::int::double precision)`,
@@ -134,8 +138,8 @@ export const SCALAR: ScalarSyntax = {
     sql`mod((${left})::numeric, NULLIF((${right})::numeric, 0))`,
   truncate: (value) => sql`trunc(${value})`,
   ceiling: (value) => sql`CEIL(${value})`,
-  greatest: (left, right) => sql`GREATEST(${left}, ${right})`,
-  least: (left, right) => sql`LEAST(${left}, ${right})`,
+  greatest: (left, right) => sql`float8larger(${left}, ${right})`,
+  least: (left, right) => sql`float8smaller(${left}, ${right})`,
   characters: (text) => sql`CHAR_LENGTH(${text})`,
   upper: (text) => sql`UPPER(${text})`,
   lower: (text) => sql`LOWER(${text})`,

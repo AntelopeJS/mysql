@@ -389,9 +389,9 @@ export interface ScalarSyntax {
   truncate(value: Sql): Sql;
   /** The least whole number not below a number. */
   ceiling(value: Sql): Sql;
-  /** The larger of two numbers. */
+  /** The larger of two numbers, SQL NULL where either is. */
   greatest(left: Sql, right: Sql): Sql;
-  /** The smaller of two numbers. */
+  /** The smaller of two numbers, SQL NULL where either is. */
   least(left: Sql, right: Sql): Sql;
   /** The characters in a text. */
   characters(text: Sql): Sql;
