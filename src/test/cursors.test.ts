@@ -7,7 +7,11 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { param, sql } from "../statement";
 import type { TableName } from "../dialect/names";
-import { AcquireConnection, Read } from "../connection";
+import {
+  AcquireConnection,
+  Read,
+  RegisterBeforeDisconnect,
+} from "../connection";
 import { GetOptions, type Options } from "../config";
 import { CountOpenCursors } from "../implementations/database/cursors";
 import { Schemas } from "../implementations/database/schema";
@@ -405,6 +409,28 @@ describe("a cursor whose statement the server still streams", function () {
         break;
       }
     });
+  });
+});
+
+describe("a cursor first read while the module disconnects", () => {
+  const schemaId = "cursors_disconnect";
+
+  it("ends rather than hold a connection the disconnect would wait for", async () => {
+    const items = (await Seeded(schemaId, 3, 1)).instance().table("items");
+    const cursor = items[Symbol.asyncIterator]();
+    let first: IteratorResult<Item> | undefined;
+    const withdraw = RegisterBeforeDisconnect(async () => {
+      await delay(POLL_MS);
+      first = await cursor.next();
+      await cursor.return?.();
+    });
+    try {
+      await Reconnect(GetOptions());
+    } finally {
+      withdraw();
+      Schemas.unregister(schemaId);
+    }
+    expect(first).to.have.property("done", true);
   });
 });
 

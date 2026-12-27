@@ -2,6 +2,7 @@ import type { Sql } from "../../statement";
 import { GetOptions, type ResolvedOptions } from "../../config";
 import {
   AcquireConnection,
+  IsDisconnecting,
   RegisterBeforeDisconnect,
   type Row,
 } from "../../connection";
@@ -385,7 +386,7 @@ async function Advance(
   open: CursorOpener,
   options: ResolvedOptions,
 ): Promise<RowValue[]> {
-  if (isSweeping) {
+  if (isSweeping || IsDisconnecting()) {
     await Teardown(reqId, state, CLOSED);
   }
   if (state.reason) {
@@ -478,7 +479,8 @@ export function CloseOneCursor(reqId: number): Promise<void> {
  * A snapshot of the registry is not enough on its own: a read arriving while the sweep runs would
  * register after the snapshot was taken and open a connection that nothing then closes. So the
  * sweep latches, every read that starts while it is latched ends its cursor instead of opening one,
- * and the loop runs until nothing is left pending.
+ * and the loop runs until nothing is left pending. A read that starts after the sweep, while the
+ * disconnect still waits for something else, ends its cursor too.
  *
  * Pending, not live: a state marked ended may still be waiting on its source to close, and a sweep
  * that filtered on liveness would step over it and end the pool underneath a connection still held.
