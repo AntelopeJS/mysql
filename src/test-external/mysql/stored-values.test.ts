@@ -42,4 +42,17 @@ describe("a value a column of MySQL or MariaDB holds or refuses", function () {
     });
     expect(failure.fields).to.deep.equal(["at"]);
   });
+
+  it("names the field whose character set does not hold a text", async () => {
+    const names = await own.make(
+      "m_names",
+      "id int NOT NULL PRIMARY KEY, name text CHARACTER SET latin2",
+      { id: "number", name: "string" },
+    );
+    const failure = await WriteFailure(async () => {
+      await names().insert({ id: 1, name: "日本" }).run();
+    });
+    expect(failure.kind).to.equal("invalid");
+    expect(failure.fields).to.deep.equal(["name"]);
+  });
 });
