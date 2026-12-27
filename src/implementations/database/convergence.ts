@@ -10,6 +10,13 @@ import type {
 } from "../../dialect";
 import { TableLabel } from "../../dialect/names";
 import { IsKeyColumnSignature } from "./paths";
+import {
+  IndexesOver,
+  IsAdapterSigned,
+  ObsoleteIndexes,
+  type PlanView,
+  VENDOR,
+} from "./obsolete-indexes";
 import type { DeclaredColumn, IndexPlan, TablePlan } from "./plan";
 import {
   CapturedColumns,
@@ -17,7 +24,6 @@ import {
   type TriggerSwap,
 } from "./change-log";
 
-const VENDOR = "antelopejs:";
 const DESTRUCTIVE: MigrationMode = "destructive";
 
 /** The comment of a declared column whose field may still sit in `_extra` on some rows. */
@@ -71,13 +77,6 @@ export interface TableAdvice {
   readonly warnings: readonly string[];
 }
 
-/** A table's plan beside what the catalog holds of it. */
-interface PlanView {
-  readonly dialect: Dialect;
-  readonly plan: TablePlan;
-  readonly observed: ObservedTable;
-}
-
 interface TableView extends PlanView {
   readonly mode: MigrationMode;
 }
@@ -92,10 +91,6 @@ type Rule<View, Step> = (view: View) => Step | undefined;
 /** The comment that marks a table as this module's, naming the schema and table it stores. */
 export function OwnershipComment(plan: TablePlan): string {
   return `${VENDOR}1:table:${JSON.stringify([plan.schemaId, plan.tableId])}`;
-}
-
-function IsAdapterSigned(comment: string): boolean {
-  return comment.startsWith(VENDOR);
 }
 
 /** The names of `named`, as the engine compares them. */
@@ -164,39 +159,6 @@ function Undeclared(view: TableView): ObservedColumn[] {
     (column) =>
       !known.has(view.dialect.names.fold(column.name)) && !IsKeyColumn(column),
   );
-}
-
-/** The indexes the index phase would replace, or drop as signed and undeclared. */
-function ObsoleteIndexes({ dialect, plan, observed }: PlanView): string[] {
-  const { fold } = dialect.names;
-  const signatures = new Map(
-    plan.indexes.map((index) => [fold(index.name), index.signature]),
-  );
-  return observed.indexes.flatMap(({ name, comment }) => {
-    const signature = signatures.get(fold(name));
-    const isObsolete =
-      signature === undefined
-        ? IsAdapterSigned(comment)
-        : signature !== comment;
-    return isObsolete ? [name] : [];
-  });
-}
-
-/**
- * The indexes any of whose parts is one of `columns`. The catalog names no column of a part that is
- * an expression, which only an obsolete index can key on a column that goes.
- */
-function IndexesOver(view: PlanView, columns: readonly string[]): string[] {
-  const { fold } = view.dialect.names;
-  const dropped = new Set(columns.map(fold));
-  const obsolete = new Set(ObsoleteIndexes(view));
-  return view.observed.indexes
-    .filter(({ name, columns: parts }) =>
-      parts.some((part) =>
-        part === undefined ? obsolete.has(name) : dropped.has(fold(part)),
-      ),
-    )
-    .map((index) => index.name);
 }
 
 function AddColumn(view: TableView): TableStep | undefined {
