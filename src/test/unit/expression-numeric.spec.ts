@@ -63,10 +63,10 @@ describe("The arithmetic stages", () => {
     expect(Projected(bound)).to.equal(`(${AGE} * CAST(? AS DOUBLE))`);
   });
 
-  it("round half up as FLOOR(x + 0.5), and ceil and floor through their functions", () => {
+  it("round the half below a number up, and ceil and floor through their functions", () => {
     expect(
       Projected(Compile(Root().map((doc) => doc.key("age").round()))),
-    ).to.equal(`CAST(FLOOR(${AGE} + 0.5) AS DOUBLE)`);
+    ).to.equal(`CAST((CEIL(FLOOR(${AGE} * 2) / 2) + 0) AS DOUBLE)`);
     expect(
       Projected(Compile(Root().map((doc) => doc.key("age").ceil()))),
     ).to.equal(`CAST(CEIL(${AGE}) AS DOUBLE)`);

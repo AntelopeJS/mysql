@@ -132,17 +132,20 @@ describe("The numeric stages", function () {
     );
   });
 
-  it("divide a number of more than 15 digits without losing one", async () => {
+  it("round and divide a number of more than 15 digits, and the one below a half, without losing a digit", async () => {
     assert.deepEqual(
       await First(
         table
           .rows()
           .map(() => ({
+            odd: ValueProxy.constant(4503599627370497).round(),
+            belowHalf: ValueProxy.constant(0.49999999999999994).round(),
+            minusHalf: ValueProxy.constant(-1.5).round(),
             mod: ValueProxy.constant(1234567890123457).mod(1000),
           }))
           .run(),
       ),
-      { mod: 457 },
+      { odd: 4503599627370497, belowHalf: 0, minusHalf: -1, mod: 457 },
     );
   });
 
