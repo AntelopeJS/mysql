@@ -14,7 +14,7 @@ function Tuple(items: readonly Sql[]): Sql {
   return items.length === 1 ? items[0] : sql`(${join(items, COMMA)})`;
 }
 
-function Side(on: readonly RowMatch[], side: keyof RowMatch): Sql[] {
+function Side(on: readonly RowMatch[], side: "written" | "selected"): Sql[] {
   return on.map((match) => match[side]);
 }
 
@@ -36,6 +36,7 @@ const CONFLICT: ConflictSyntax = {
  */
 export const WRITES: WriteSyntax = {
   locksRead: false,
+  checksWritten: false,
   transacts: false,
   before: "written",
   assignment: (_alias, column, value) => sql`${ident(column)} = ${value}`,

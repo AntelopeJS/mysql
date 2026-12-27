@@ -15,6 +15,7 @@ import { Connect } from "../connection";
 import { WaitForSchemaReady } from "../implementations/database/schema";
 import { OnMysql, OnSqlite, Quoted } from "../test/native-sql";
 import {
+  ASTRAY,
   AsOwner,
   CENTRAL,
   CreateTenant,
@@ -142,6 +143,11 @@ describe("schema instances as databases", function () {
   it("reads the database of an instance by its whole id, whatever characters it holds", async () => {
     expect(await FirstAccount(ODD)).to.equal(`${ODD} account 1`);
     expect(await Iterated(ODD)).to.have.length(ROW_COUNT);
+  });
+
+  it("reads no other database for an instance whose id holds a step of a path", async () => {
+    expect(await Refusal(FirstAccount(ASTRAY))).to.contain(DatabaseOf(ASTRAY));
+    expect(await FirstAccount("alpha")).to.equal("alpha account 1");
   });
 
   it("answers statements of several instances at once, each from its own", async () => {

@@ -182,6 +182,7 @@ function Matches(on: readonly RowMatch[]): Sql[] {
 
 const MASKED_WRITES: WriteSyntax = {
   locksRead: false,
+  checksWritten: false,
   transacts: false,
   before: "written",
   assignment: (_alias, _column, value) => Marked(value),

@@ -31,8 +31,8 @@ function CodePoints(text: string): string {
   ).join(" ");
 }
 
-/** How many cases one statement matches at once. */
-const CASES_PER_STATEMENT = 200;
+/** How many cases one statement matches at once: a PostgreSQL function takes 100 arguments at most. */
+const CASES_PER_STATEMENT = 100;
 
 /**
  * What the module answers for each case, in one statement per batch. A batch the server refuses is

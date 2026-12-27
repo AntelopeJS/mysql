@@ -14,7 +14,10 @@ export interface RowWindow {
 
 /** The rows a run of stages reads of the relation ahead of it. */
 export interface RowsRead extends RowWindow {
-  /** Whether the query answers each of them, since no stage past the run chooses among them. */
+  /**
+   * Whether the query computes its answer from each of them: no stage past the run chooses among
+   * them, or a `group` folds them all.
+   */
   readonly answered: boolean;
 }
 
@@ -73,7 +76,7 @@ export function RowsReadBy(
       continue;
     }
     if (next.stage !== "slice" && next.stage !== "nth") {
-      return { ...window, answered: false };
+      return { ...window, answered: next.stage === "group" };
     }
     const offset = LaterBound(next, FIRST_OPERAND);
     const limit =

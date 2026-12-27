@@ -79,7 +79,7 @@ export async function DeliveredRow<T extends { _id?: string }>(
  */
 export async function OpenedOver<T extends { _id?: string }>(
   feed: FeedOf<T>,
-  table: Table<Row>,
+  table: Pick<Table<Row>, "insert">,
   probe: Row,
 ): Promise<FeedOf<T>> {
   const first = feed.next();

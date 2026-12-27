@@ -42,9 +42,9 @@ function UnusableIn(config: ClientConfig): string | undefined {
 }
 
 /**
- * Where an `ssl` setting can come from, in the order to blame them: `url` alone, as the change-feed
- * listener connects; `pool.connectionString`, which replaces `url` in the pool; and `url` with `pool`
- * merged over it, as the pool connects.
+ * Where an `ssl` setting can come from, in the order to blame them: `url` alone;
+ * `pool.connectionString`, which replaces it; and `url` with `pool` merged over it, as every
+ * connection opens.
  */
 function Sources(url: string, pool: PostgresPoolSettings): SslSource[] {
   const { connectionString } = pool;

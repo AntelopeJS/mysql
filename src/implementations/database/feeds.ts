@@ -37,7 +37,11 @@ import {
   ReadPoll,
   RequestOf,
 } from "./feed-poll";
-import { DEFAULT_INSTANCE_ID, OptionsOf } from "./utils";
+import {
+  AssertDistinctInstanceId,
+  DEFAULT_INSTANCE_ID,
+  OptionsOf,
+} from "./utils";
 import { IsString } from "./guards";
 
 /**
@@ -400,7 +404,11 @@ async function Open(state: FeedState, stages: QueryStage[]): Promise<void> {
     throw new Error(EXTERNAL_FEED);
   }
   const origin = state.env.origin(schemaId, tableId);
-  const plan = CompileFeed(Between(stages), origin, state.env.dialect());
+  const dialect = state.env.dialect();
+  if (instance !== CROSS_INSTANCE) {
+    AssertDistinctInstanceId(instance, dialect.names);
+  }
+  const plan = CompileFeed(Between(stages), origin, dialect);
   await state.env.install(origin.plan);
   const position = await state.env.open();
   const target: FeedTarget = {

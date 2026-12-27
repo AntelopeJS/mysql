@@ -5,7 +5,7 @@ import type {
   ExternalTypeSyntax,
   NativeFamily,
 } from "../external";
-import { type Sql, ident, join, lit, sql } from "../../statement";
+import { type Sql, ident, join, lit, sql, stored } from "../../statement";
 import {
   BOOL,
   FLOAT,
@@ -369,7 +369,46 @@ function ConversionOf(
   return TEXT_FAMILIES.includes(family) ? TextIn(column) : conversion;
 }
 
-function ReadingOf(kind: SqlType, column: CatalogColumn) {
+const SEQUENCE_DEFAULT = /\bnextval\(/i;
+
+/** The types a `CAST` takes a value into that a column of them would round it to. */
+const ROUNDED_TYPES = /^(?:decimal|datetime|timestamp)(?:\(\d+(?:,\d+)?\))?/;
+
+/** A default expression brought into the column's type, as a write of it would be. */
+function Stored(column: CatalogColumn, value: Sql): Sql {
+  const { dataType, native } = column;
+  if (dataType === "json" || dataType === "date") {
+    return sql`CAST(${value} AS ${stored(dataType)})`;
+  }
+  const rounded = ROUNDED_TYPES.exec(native)?.[0].replace(
+    "timestamp",
+    "datetime",
+  );
+  return rounded ? sql`CAST(${value} AS ${stored(rounded)})` : value;
+}
+
+/**
+ * `DEFAULT(column)` names a literal default, and on MariaDB an expression too. MySQL refuses it for
+ * an expression, which its catalog answers with a backslash before every quote and backslash.
+ */
+function DefaultRead(
+  flavour: Flavour,
+  column: CatalogColumn,
+  read: Value,
+): ColumnReading["defaultRead"] {
+  const { defaultExpression } = column;
+  if (!column.hasDefault || SEQUENCE_DEFAULT.test(defaultExpression ?? "")) {
+    return undefined;
+  }
+  if (defaultExpression === null || flavour.namesExpressionDefaults) {
+    return (name) => read(sql`DEFAULT(${name})`);
+  }
+  const text = defaultExpression.replace(/\\(.)/gs, "$1");
+  const held = read(Stored(column, sql`(${stored(text)})`));
+  return () => held;
+}
+
+function ReadingOf(flavour: Flavour, kind: SqlType, column: CatalogColumn) {
   const family = Family(column);
   const reading = family ? READINGS[kind.kind][family] : undefined;
   if (!family || !reading) {
@@ -381,6 +420,7 @@ function ReadingOf(kind: SqlType, column: CatalogColumn) {
     value: reading.value,
     unchanged: UnchangedOf(kind, family, column),
     present: reading.present,
+    defaultRead: DefaultRead(flavour, column, reading.value),
     lossy: InstantLoss(kind, family, column, reading.lossy),
     conversion: ConversionOf(family, column, reading.conversion),
     numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),
@@ -476,7 +516,7 @@ function IdParts(flavour: Flavour, id: Sql, width: number): Sql[] {
 export function TypesOf(flavour: Flavour): ExternalTypeSyntax {
   return {
     family: Family,
-    reading: ReadingOf,
+    reading: (kind, column) => ReadingOf(flavour, kind, column),
     keyReading: KeyReading,
     proposed: (column) => {
       const family = Family(column);

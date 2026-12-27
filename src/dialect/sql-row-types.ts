@@ -121,6 +121,12 @@ export type SortedPageSyntax =
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
   nullSafeEqual(left: Sql, right: Sql): Sql;
+  /**
+   * A value, never SQL NULL, that two values {@link RowSyntax.nullSafeEqual} finds equal share, and
+   * two others may share too. A join tests it for equality ahead of that. Present where the engine
+   * compares every pair of rows of a join on {@link RowSyntax.nullSafeEqual} alone.
+   */
+  readonly nullSafeKey?: (value: Sql, type: SqlType) => Sql;
   /** Two rows compared part by part, on an engine that takes no `(a, b) = (c, d)`. */
   readonly compared?: (
     left: readonly Sql[],
@@ -177,8 +183,9 @@ export interface RowSyntax {
   readonly sortedPage?: SortedPageSyntax;
   /**
    * Set where a `merge` costs far more per row than the sort of a page, so that a page sorted by a
-   * member the merge lays over each row is cut first and only its own rows are merged. MariaDB
-   * parses the text of the whole row several times for each of its keys.
+   * member the merge lays over each row is cut first and only its own rows are merged, and a mapper
+   * that reads such a member back reads its value rather than the merged row. MariaDB parses the text
+   * of the whole row several times for each of its keys.
    */
   readonly mergesPageLast?: true;
   /** An `_id` as a derived table hands it to a sort, in the collation that sort compares it by. */

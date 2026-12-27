@@ -1,10 +1,12 @@
 import { expect } from "chai";
+import { parse } from "pg-connection-string";
 
 import {
   GetOptions,
   type InstanceDatabasesOptions,
   type Options,
 } from "../../config";
+import { ConfigurationOf } from "../../dialect/sqlserver/options";
 import { WithOptions } from "./spec-fixture";
 
 const URL = "postgres://dms:x@db/template";
@@ -101,5 +103,64 @@ describe("instanceDatabases", () => {
         instanceDatabases: { ...TENANTS, poolIdleMs: 2 ** 31 },
       }),
     ).to.match(/instanceDatabases\.poolIdleMs/);
+  });
+});
+
+/** The options that reach another database of the server of a URL. */
+function OptionsAt(url: string, database: string) {
+  return WithOptions({ mode: "external", url }, () => {
+    const options = GetOptions();
+    const { databases } = options.family;
+    if (databases?.kind !== "apart") {
+      throw new Error(
+        "the family of the URL opens no other database by its URL",
+      );
+    }
+    return databases.at(options, database);
+  });
+}
+
+describe("the URL of an instance's database", () => {
+  const POSTGRES = "postgres://dms:x@db:5433/template?application_name=dms";
+  const SOCKET = "socket:/var/run/postgresql?db=template";
+  const SQLSERVER = "sqlserver://dms:x@db/template";
+
+  it("names the database whatever characters it holds", () => {
+    for (const name of [
+      "tenant acme",
+      "10% $& off",
+      "a/b",
+      "a\\b",
+      "/a",
+      "a..b",
+      "%2e%2e",
+      "é",
+    ]) {
+      expect(parse(OptionsAt(POSTGRES, name).url).database).to.equal(name);
+      expect(
+        ConfigurationOf(OptionsAt(SQLSERVER, name).url, {}).options.database,
+      ).to.equal(name);
+    }
+    for (const name of ["a/../b", "..", "a?b#c"]) {
+      expect(parse(OptionsAt(SOCKET, name).url).database).to.equal(name);
+    }
+    for (const name of ["a/../b", "a?b#c"]) {
+      expect(
+        ConfigurationOf(OptionsAt(SQLSERVER, name).url, {}).options.database,
+      ).to.equal(name);
+    }
+  });
+
+  it("refuses a name that the URL would hold as another one", () => {
+    for (const name of ["a/../b", "a/./b", "a/..", ".", "..", "a?b", "a#b"]) {
+      expect(() => OptionsAt(POSTGRES, name), name).to.throw(
+        `'${name}' cannot be the database of a connection URL`,
+      );
+    }
+    for (const name of [".", ".."]) {
+      expect(() => OptionsAt(SQLSERVER, name), name).to.throw(
+        `'${name}' cannot be the database of a connection URL`,
+      );
+    }
   });
 });

@@ -189,6 +189,16 @@ const WriteTables = (engine: Engine): readonly string[] => [
   "CREATE TABLE sales.w_serial (id INT AUTO_INCREMENT PRIMARY KEY, label TEXT)",
   "CREATE TABLE sales.w_events (at TIMESTAMP(6) PRIMARY KEY, msg TEXT)",
   "CREATE TABLE sales.w_big (id BIGINT PRIMARY KEY, label TEXT)",
+  `CREATE TABLE sales.w_defaults (
+    id INT PRIMARY KEY,
+    label VARCHAR(20),
+    word VARCHAR(20) NOT NULL DEFAULT 'it''s',
+    memo TEXT DEFAULT ('it''s \\\\ x'),
+    doc JSON DEFAULT ('{"k": 1}'),
+    amount DECIMAL(12,2) DEFAULT 1.005,
+    day DATE DEFAULT (NOW()),
+    num INT DEFAULT (FLOOR(RAND() * 1000000000))
+  )`,
   `CREATE TABLE sales.w_lines (
     order_id INT NOT NULL, line_no INT NOT NULL, qty INT, PRIMARY KEY (order_id, line_no)
   )`,
@@ -254,6 +264,7 @@ const READABLE: readonly string[] = [
   "w_serial",
   "w_events",
   "w_big",
+  "w_defaults",
   "w_lines",
   "w_pairs",
   "w_bin_pairs",

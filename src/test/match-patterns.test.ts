@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 
+import { GetDialect } from "../connection";
 import {
   ClassFuzzCases,
+  KnowsPatterns,
   Mismatches,
   type PatternCase,
-} from "../match-patterns";
-import { ValueStageTable } from "../value-stage-table";
+} from "./match-patterns";
+import { ValueStageTable } from "./value-stage-table";
 
 const table = ValueStageTable("match-patterns");
 
@@ -27,8 +29,6 @@ const CLASS_ESCAPE_CASES: readonly PatternCase[] = [
   [NEXT_LINE, "^\\s$"],
   [NO_BREAK_SPACE, "^\\s$"],
   [NEXT_LINE, "^\\S$"],
-  ["aé", "a\\b"],
-  ["ab", "a\\B"],
   [VERTICAL_TAB, "^\\v$"],
   ["\n", "^\\v$"],
   [BACKSPACE, "^[\\b]$"],
@@ -39,8 +39,21 @@ const CLASS_ESCAPE_CASES: readonly PatternCase[] = [
   [BYTE_ORDER_MARK, "^[\\s]$"],
 ];
 
+/** Patterns `LIKE` cannot tell, which an SQL Server before 2025 refuses. */
+const BEYOND_LIKE_CASES: readonly PatternCase[] = [
+  ["aé", "a\\b"],
+  ["ab", "a\\B"],
+  ["é a", "\\bé"],
+  ["a@b-c.com", "^[\\w-.]+@([\\w-]+\\.)+[\\w-]{2,4}$"],
+  ["a.b+c@d.co", "^[\\w.+-]+@[\\w-]+\\.[\\w.-]+$"],
+  ["my-host.example", "^[\\w-]+(\\.[\\w-]+)*$"],
+];
+
 /** A hyphen beside a class escape inside a class, which JavaScript reads as a hyphen and never as a range. */
 const HYPHEN_CASES: readonly PatternCase[] = [
+  ["a.b-c_9", "^[\\w-.]+$"],
+  ["a b", "^[\\w-.]+$"],
+  ["é", "^[\\w-.]+$"],
   ["a", "^[\\w-.]$"],
   [".", "^[\\w-.]$"],
   ["-", "^[\\w-.]$"],
@@ -73,22 +86,29 @@ const HYPHEN_CASES: readonly PatternCase[] = [
   ["a", "^[\\w--0]$"],
   [".", "^[--e]$"],
   ["-", "^[---]$"],
-  ["a@b-c.com", "^[\\w-.]+@([\\w-]+\\.)+[\\w-]{2,4}$"],
-  ["a.b+c@d.co", "^[\\w.+-]+@[\\w-]+\\.[\\w.-]+$"],
-  ["my-host.example", "^[\\w-]+(\\.[\\w-]+)*$"],
 ];
 
-describe("A match on MySQL and MariaDB", function () {
+describe("A match of a literal pattern", function () {
   this.timeout(30_000);
   before(() => table.setup());
   after(() => table.teardown());
 
-  it("reads a named capture group, which PostgreSQL's engine refuses", async () => {
+  it("reads a named capture group, which PostgreSQL's engine refuses", async function () {
+    if (GetDialect().id === "postgres" || !(await KnowsPatterns())) {
+      this.skip();
+    }
     assert.deepEqual(await Mismatches(table, [["ab", "(?<first>a)b"]]), []);
   });
 
   it("matches a JavaScript class escape the way JavaScript does, with ASCII digits and word characters and its own whitespace", async () => {
     assert.deepEqual(await Mismatches(table, CLASS_ESCAPE_CASES), []);
+  });
+
+  it("reads word boundaries and repeated groups as JavaScript does", async function () {
+    if (!(await KnowsPatterns())) {
+      this.skip();
+    }
+    assert.deepEqual(await Mismatches(table, BEYOND_LIKE_CASES), []);
   });
 
   it("matches a hyphen beside a class escape in a class as a hyphen, as JavaScript does", async () => {

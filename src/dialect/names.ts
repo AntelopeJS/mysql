@@ -36,6 +36,8 @@ export interface NamingSyntax {
   readonly fold: (name: string) => string;
   /** What bounds the columns that store the keys of a row; absent where they hold any text. */
   readonly limits?: KeyLimits;
+  /** Whether `=` and a unique key take texts for equal that differ only in the spaces they end with. */
+  readonly ignoresEndSpaces?: boolean;
   /** The physical table of a schema's table. */
   table(prefix: string, schemaId: string, tableId: string): TableName;
   /** The table every schema's named instances are recorded in, shared by every prefix in the database. */

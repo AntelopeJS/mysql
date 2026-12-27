@@ -10,7 +10,7 @@ mode: reference
 
 A deadlock or a lock-wait timeout rolls the batch back and runs it again from its first query, inserts and atomic mutations included. The limits are those of [a single write](./behaviour.md#writing).
 
-Two batches that change the same rows in opposite orders wait for each other. On PostgreSQL, a batch held up for 250 ms gives way and runs again, one batch of a schema at a time. SQL Server looks for a deadlock only every five seconds, so such batches can take that long there. Write the rows in the same order in every batch to avoid the wait.
+Two batches that change the same rows in opposite orders wait for each other. On PostgreSQL, a batch held up for 250 ms gives way and runs again, one batch of a schema at a time. SQL Server looks for a deadlock only every five seconds, and can need more than one round: eight such batches took 7 to 12 seconds there. Write the rows in the same order in every batch to avoid the wait.
 
 A batch holds one connection and its row locks until its last query ends. On SQLite, no other write runs meanwhile.
 

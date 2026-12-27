@@ -98,7 +98,7 @@
 2	close-definitions-queries.test.js
 2	computed-update.test.js
 2	duplicate-key.test.js
-2	mysql/match-patterns.test.js
+2	match-patterns.test.js
 2	null-string.test.js
 2	postgres/feeds-crash.test.js
 1	group-after-map.test.js

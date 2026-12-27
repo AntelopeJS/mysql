@@ -9,7 +9,7 @@ import { JsonOf } from "./sql-json";
 import { ScalarOf } from "./sql-scalar";
 import { TimeOf } from "./sql-time";
 import { RowsOf } from "./sql-rows";
-import { WRITES } from "./writes";
+import { WritesOf } from "./writes";
 import { errors } from "./errors";
 import { DdlOf, type FamilySql } from "./ddl";
 import { CatalogOf } from "./catalog";
@@ -33,7 +33,7 @@ export function FamilyDialect(flavour: Flavour): MysqlDialect {
     scalar: ScalarOf(flavour),
     time: TimeOf(flavour),
     rows: RowsOf(flavour),
-    writes: { ...WRITES, answersInserts: flavour.returning },
+    writes: { ...WritesOf(flavour), answersInserts: flavour.returning },
   };
   return {
     id: flavour.id,

@@ -180,6 +180,14 @@ describe("eq on JSON numbers another writer spelled", function () {
     expect(ids.map((id) => Texts(id.split("-"))).sort()).to.deep.equal(EQUAL);
   });
 
+  it("takes every spelling of zero for false", async () => {
+    const singles = schema.instance().table("singles");
+    const untrue = await singles.filter((row) => row.key("n").not()).run();
+    expect(
+      Texts(untrue.map(({ _id }) => _id).sort((l, r) => +l - +r)),
+    ).to.equal(NUMBERS.filter((text) => Number(text) === 0).join(" "));
+  });
+
   it("answers as MySQL's JSON = between two arrays of one number", async () => {
     const ids = await schema
       .instance()
@@ -338,6 +346,7 @@ describe("eq on JSON numbers beyond the doubles", function () {
       ),
       overflows().distinct("n"),
       overflows().distinct("na"),
+      overflows().filter((row) => row.key("n").not()),
       overflows().group("n", (rows) => ({ size: rows.count() })),
       pairs().filter((row) => row.key("l").eq(row.key("r"))),
       pairs().filter((row) => row.key("la").eq(row.key("ra"))),

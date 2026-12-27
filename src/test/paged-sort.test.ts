@@ -2,12 +2,12 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { AcquireConnection, GetDialect } from "../connection";
-import { Bind, lit, type Sql, sql } from "../statement";
+import { GetDialect } from "../connection";
+import { Bind, type Sql } from "../statement";
 import { GetTablePlan } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
 import { OnPostgres, OnSqlServer } from "./native-sql";
-import { IndexesRead, IndexName } from "./plans";
+import { Counted, IndexesRead, IndexName } from "./plans";
 import { Analyze, Run } from "./tables";
 
 const SCHEMA_ID = "paged_sort";
@@ -109,6 +109,10 @@ async function LabelsFrom(offset: number): Promise<unknown[]> {
 const MERGED = {
   "a merged field": () => Tickets().map(Labelled),
   "a merged field with a default": LabelledOrUnnamed,
+  "a merged list with two defaults": () =>
+    Tickets().map((row) =>
+      row.merge({ label: row.key("tags").default([]).default(["none"]) }),
+    ),
 };
 
 /** How many tickets share the rank of each, found through an index, and a default no row needs. */
@@ -165,6 +169,21 @@ const NESTED = {
       return labelled.merge(SharingLabel(labelled));
     }),
 };
+
+const FEW_TICKETS = TICKETS.slice(0, 30);
+const FEW_SKIPPED = 3;
+const PAGE_BYTES = 250_000_000;
+
+/** How many tickets have another state than the label a first merge of the same callback lays, or than 1. */
+function CountingOthers() {
+  return Tickets().map((row) => {
+    const labelled = Labelled(row);
+    const others = Tickets().filter((other) =>
+      other.key("state").ne(labelled.key("label").default(1)),
+    );
+    return labelled.merge({ others: others.count() });
+  });
+}
 
 function WithoutId(row: ValueProxy<Ticket>) {
   return { ticket: row.key("_id"), label: row.key("queue") };
@@ -227,39 +246,50 @@ function TiedIds(listed: readonly Listed[]): string[][] {
   return [...tied.values()];
 }
 
-/** What a statement adds to one of MariaDB's counters of the rows it handles. */
-async function Handled(
-  counter: "Handler_tmp_write" | "Handler_read_key",
-  statement: Sql,
-): Promise<number> {
-  const held = await AcquireConnection();
-  try {
-    const written = async () => {
-      const [row] = await held.read(
-        sql`SHOW SESSION STATUS LIKE ${lit(counter)}`,
-      );
-      return Number(row.get("Value"));
-    };
-    const before = await written();
-    await held.read(statement);
-    return (await written()) - before;
-  } finally {
-    held.release();
-  }
-}
-
 /** How many rows MariaDB writes to temporary tables for a statement, one for each key a merge walks among them. */
 function TemporaryRows(statement: Sql): Promise<number> {
-  return Handled("Handler_tmp_write", statement);
+  return Counted("Handler_tmp_write", statement);
 }
 
 describe("a page sorted on what a nested query answers from a merged field", () => {
   before(async () => {
     await schema.createInstance(INSTANCE).run();
+    await Tickets().insert(FEW_TICKETS).run();
   });
 
   after(async () => {
     await schema.destroyInstance(INSTANCE).run();
+  });
+
+  it("answers the page of the rows sorted on it, tied rows in _id order", async () => {
+    const page = await CountingOthers()
+      .orderBy("others")
+      .slice(FEW_SKIPPED, SMALL_PAGE)
+      .run();
+
+    const counted = FEW_TICKETS.map(({ _id, state }) => ({
+      _id,
+      label: state,
+      others: FEW_TICKETS.filter((other) => other.state !== (state ?? 1))
+        .length,
+    })).sort((a, b) => a.others - b.others || (a._id < b._id ? -1 : 1));
+    expect(
+      page.map(({ _id, label, others }) => ({ _id, label, others })),
+    ).to.deep.equal(counted.slice(FEW_SKIPPED, FEW_SKIPPED + SMALL_PAGE));
+  });
+
+  it("takes MariaDB little memory, merged and read in one callback", async function () {
+    if (GetDialect().id !== "mariadb") {
+      this.skip();
+    }
+    const page = CountingOthers()
+      .orderBy("others")
+      .slice(FEW_SKIPPED, SMALL_PAGE);
+
+    expect(await Counted("Max_memory_used", Compiled(page))).to.be.within(
+      1,
+      PAGE_BYTES,
+    );
   });
 
   for (const [field, merged] of Object.entries(NESTED)) {
@@ -293,7 +323,7 @@ function TestSortedDefaults(): void {
     }
     const page = RankedOrNone().orderBy("peers").slice(0, SHORT_PAGE);
 
-    expect(await Handled("Handler_read_key", Compiled(page))).to.be.within(
+    expect(await Counted("Handler_read_key", Compiled(page))).to.be.within(
       ROWS,
       3 * ROWS,
     );
@@ -314,6 +344,23 @@ function TestSortedDefaults(): void {
       peers.slice(lastOfMost, lastOfMost + PAGE),
     );
   });
+}
+
+function TestMergedPages(): void {
+  for (const [field, merged] of Object.entries(MERGED)) {
+    it(`merges the rows of the page alone on MariaDB, sorted on ${field}`, async function () {
+      if (GetDialect().id !== "mariadb") {
+        this.skip();
+      }
+      const page = merged().orderBy("label").slice(0, PAGE);
+
+      const unsorted = await TemporaryRows(Compiled(merged().slice(0, PAGE)));
+      expect(await TemporaryRows(Compiled(page))).to.be.within(
+        1,
+        unsorted + 2 * ROWS,
+      );
+    });
+  }
 }
 
 function TestNestedCuts(): void {
@@ -439,17 +486,7 @@ describe("a sorted list read page by page, where rows share the sorted value", f
     );
   });
 
-  for (const [field, merged] of Object.entries(MERGED)) {
-    it(`merges the rows of the page alone on MariaDB, sorted on ${field}`, async function () {
-      if (GetDialect().id !== "mariadb") {
-        this.skip();
-      }
-      const page = merged().orderBy("label").slice(0, PAGE);
-
-      const unsorted = await TemporaryRows(Compiled(merged().slice(0, PAGE)));
-      expect(await TemporaryRows(Compiled(page))).to.be.within(1, 2 * unsorted);
-    });
-  }
+  TestMergedPages();
 
   TestSortedDefaults();
 

@@ -3,11 +3,10 @@ import type { StagedObject } from "@antelopejs/interface-database/common";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { type Sql, param, sql } from "../statement";
-import { AcquireConnection, Read } from "../connection";
 import { WaitForIndexes } from "../implementations/database/schema";
-import { BuiltObject, OnPostgres, OnSqlite, PerFamily } from "./native-sql";
-import { PhysicalTable, Run, StoredTable } from "./tables";
-import { Pause } from "./watch";
+import { CompeteFor } from "./compete";
+import { BuiltObject } from "./native-sql";
+import { PhysicalTable, StoredTable } from "./tables";
 
 interface RecordValue {
   _id: string;
@@ -23,10 +22,6 @@ interface Tables {
 const SCHEMA_ID = "atomic_contention";
 const INSTANCE = "tenant";
 const ID = "record";
-const WAIT_DEADLINE_MS = 10_000;
-
-/** Longer than InnoDB keeps the snapshot it answers `INNODB_TRX` from. */
-const POLL_MS = 150;
 
 const schema = new Schema<Tables>(SCHEMA_ID, {
   records: { fields: { revision: "string", value: "string" }, indexes: {} },
@@ -40,66 +35,34 @@ function Winner(tableId: keyof Tables, set: Sql): Sql {
   return sql`UPDATE ${StoredTable(SCHEMA_ID, tableId)} SET ${set} WHERE _instance = ${param(INSTANCE)} AND _id = ${param(ID)}`;
 }
 
-/** Long enough for a write to take its place behind the transaction that is open, which no catalog of SQLite shows. */
-const QUEUED_MS = 50;
-
-/** Whether a write of the table waits for a lock another transaction holds. */
-function Waits(tableId: keyof Tables): Sql {
-  const pattern = `%${PhysicalTable(SCHEMA_ID, tableId)}%`;
-  return PerFamily({
-    mysql: sql`SELECT 1 FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT' AND trx_query LIKE ${param(pattern)}`,
-    postgres: sql`SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE ${param(pattern)}`,
-    sqlite: sql`SELECT 1`,
-    sqlserver: sql`SELECT 1 AS waits FROM sys.dm_exec_requests AS r CROSS APPLY sys.dm_exec_sql_text(r.sql_handle) AS t WHERE r.blocking_session_id <> 0 AND t.text LIKE ${param(pattern)}`,
-  });
-}
-
-async function UntilWaiting(tableId: keyof Tables): Promise<void> {
-  if (OnSqlite()) {
-    await Pause(QUEUED_MS);
-    return;
-  }
-  const deadline = Date.now() + WAIT_DEADLINE_MS;
-  while ((await Read(Waits(tableId))).length === 0) {
-    if (Date.now() > deadline) {
-      throw new Error("the competing write never waited for the row's lock");
-    }
-    await Pause(POLL_MS);
-  }
-}
-
-/** Answers what `query` does to a row `winner` changed in a transaction that commits while it waits. */
-async function Compete<T>(
+function Compete<T>(
   tableId: keyof Tables,
   winner: Sql,
   query: StagedObject & { run(): Promise<T> },
 ): Promise<T> {
-  const first = await AcquireConnection();
-  try {
-    await first.begin("session");
-    await Run(winner, first);
-    const pending = query.run();
-    void pending.catch(() => {});
-    await UntilWaiting(tableId);
-    await first.commit();
-    return await pending;
-  } catch (err) {
-    await first.rollback();
-    throw err;
-  } finally {
-    first.release();
-  }
+  return CompeteFor(`%${PhysicalTable(SCHEMA_ID, tableId)}%`, winner, query);
 }
 
 const REVISED = sql`revision = 'next-a', value = 'writer-a'`;
 
-const Stale = () => records().filter((row) => row.key("revision").eq("old"));
+const StaleOf = (rows: ReturnType<typeof records>) =>
+  rows.filter((row) => row.key("revision").eq("old"));
+const Stale = () => StaleOf(records());
 
-/**
- * What a filtered write answers for the row that stopped matching while the write waited for it.
- * PostgreSQL still writes it, as docs/behaviour.md says, and the other engines read it again first.
- */
-const Unmatched = () => (OnPostgres() ? 1 : 0);
+const REPLACED = sql`value = 'writer-a'`;
+
+const SELECTIONS = {
+  "a filter": Stale,
+  "a filter and a bound": () => Stale().slice(0, 1),
+  "a filter, a sort and a bound": () => Stale().orderBy("value").slice(0, 1),
+  "a bound and a filter": () => StaleOf(records().slice(0, 1)),
+  "a sort, an offset and a filter": () =>
+    StaleOf(records().orderBy("value").slice(0)),
+  "a bound the query computes and a filter": () =>
+    StaleOf(records().orderBy("value").slice(0, records().count())),
+  "a filter between two bounds": () =>
+    StaleOf(records().slice(0, 2)).orderBy("value").slice(0, 1),
+};
 
 describe("writes that wait for a row another transaction changes", function () {
   this.timeout(60_000);
@@ -113,23 +76,54 @@ describe("writes that wait for a row another transaction changes", function () {
       .run();
   });
 
-  it("updates a row that stopped matching its filter on PostgreSQL alone", async () => {
-    const patch = Stale().update({ revision: "next-b", value: "writer-b" });
-    expect(
-      await Compete("records", Winner("records", REVISED), patch),
-    ).to.equal(Unmatched());
-    expect((await records().get(ID).run())?.value).to.equal(
-      OnPostgres() ? "writer-b" : "writer-a",
-    );
-  });
+  for (const [selection, Selected] of Object.entries(SELECTIONS)) {
+    const Patch = () =>
+      Selected().update({ revision: "next-b", value: "writer-b" });
 
-  it("deletes a row that stopped matching its filter on PostgreSQL alone", async () => {
-    const removal = Stale().delete();
-    expect(
-      await Compete("records", Winner("records", REVISED), removal),
-    ).to.equal(Unmatched());
-    expect(await records().count().run()).to.equal(1 - Unmatched());
-  });
+    it(`do not update a row that left ${selection}`, async () => {
+      expect(
+        await Compete("records", Winner("records", REVISED), Patch()),
+      ).to.equal(0);
+      expect(await records().get(ID).run()).to.include({
+        revision: "next-a",
+        value: "writer-a",
+      });
+    });
+
+    it(`do not replace a row that left ${selection}`, async () => {
+      const replacement = Selected().replace({ value: "writer-b" });
+      expect(
+        await Compete("records", Winner("records", REVISED), replacement),
+      ).to.equal(0);
+      expect(await records().get(ID).run()).to.include({
+        revision: "next-a",
+        value: "writer-a",
+      });
+    });
+
+    it(`do not delete a row that left ${selection}`, async () => {
+      const removal = Selected().delete();
+      expect(
+        await Compete("records", Winner("records", REVISED), removal),
+      ).to.equal(0);
+      expect(await records().count().run()).to.equal(1);
+    });
+
+    it(`update a row that changed and still meets ${selection}`, async () => {
+      expect(
+        await Compete("records", Winner("records", REPLACED), Patch()),
+      ).to.equal(1);
+      expect((await records().get(ID).run())?.value).to.equal("writer-b");
+    });
+
+    it(`delete a row that changed and still meets ${selection}`, async () => {
+      const removal = Selected().delete();
+      expect(
+        await Compete("records", Winner("records", REPLACED), removal),
+      ).to.equal(1);
+      expect(await records().count().run()).to.equal(0);
+    });
+  }
 
   it("applies one of two atomic patches of the same revision", async () => {
     const second = records().atomicMutation(ID, {

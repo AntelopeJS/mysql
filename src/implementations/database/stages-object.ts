@@ -22,11 +22,7 @@ interface ObjectWalk {
   elem: SqlType;
 }
 
-/**
- * The members a document literal lays over an object, beside those the object was merged from.
- * Nothing where a query nested in the literal reads one of those, which a sort by a member of the
- * literal would spell many times over.
- */
+/** The members a document literal lays over an object, beside those the object was merged from. */
 function LaidOver(
   value: Compiled,
   { parts }: Compiled,
@@ -35,14 +31,15 @@ function LaidOver(
   if (!value.object || !parts?.names) {
     return undefined;
   }
-  const { over, members, values } = value.laid ?? {
+  const { over, members, values, ...laid } = value.laid ?? {
     over: value,
     members: [],
     values: [],
+    readByQuery: false,
   };
-  if (value.laid && context.readsMergedInside(over.sql)) {
-    return undefined;
-  }
+  const readByQuery =
+    laid.readByQuery ||
+    (value.laid !== undefined && context.readsMergedInside(over.sql));
   context.readMerged(over.sql);
   const literal = parts.names.map(
     (name, index) => [name, parts.values[index]] as const,
@@ -51,6 +48,7 @@ function LaidOver(
     over,
     members: new Map([...members, ...literal]),
     values: [...values, ...parts.values],
+    readByQuery,
   };
 }
 

@@ -32,11 +32,7 @@ import {
 } from "../../implementations/database/selection";
 import type { Relation } from "../../implementations/database/relation";
 import { Render } from "../../implementations/database/render";
-import {
-  CompileWrite,
-  SplitWrite,
-  WriteRead,
-} from "../../implementations/database/writes";
+import { CompileWrite, SplitRoot } from "../../implementations/database/writes";
 import {
   type WriteStatement,
   WriteTargetOf,
@@ -234,14 +230,9 @@ export function Written(
   dialect?: Dialect,
 ): WriteStatement {
   const context = NewContext(dialect);
-  const root = BuildRoot(query.build(), context);
-  const split = SplitWrite(root.rest);
+  const { root, split } = SplitRoot(query.build(), context);
   assert(split.write, "this fixture compiles a query that ends in a write");
-  const relation = ApplyStages(
-    WriteRead(root.relation, split),
-    split.pipeline,
-    context,
-  );
+  const relation = ApplyStages(root.relation, split.pipeline, context);
   return CompileWrite(WriteTargetOf(root, relation), split.write, context);
 }
 

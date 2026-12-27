@@ -1,12 +1,24 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect } from "chai";
 
-import type { Sql, SqlValue } from "../../statement";
+import { GetOptions } from "../../config";
+import { Open } from "../../dialect/sqlite/driver";
+import type { Driver } from "../../driver";
+import { type Sql, type SqlValue, int, sql } from "../../statement";
 import { Bind } from "../bind";
-import type { Row } from "../../connection";
+import { OnDriver, type Row } from "../../connection";
 import { DIALECTS } from "../../dialect";
 import type { ConvergenceSession } from "../../implementations/database/locks";
-import { ReapInterval, ReapOnce } from "../../implementations/database/reaper";
+import {
+  IsReaperRunning,
+  ReapInterval,
+  ReapOnce,
+  StartReaper,
+} from "../../implementations/database/reaper";
 import { SequenceOnce } from "../../implementations/database/sequencer";
+import { WithOptions } from "./spec-fixture";
 
 const MYSQL = DIALECTS.mysql;
 const NUMBERING = MYSQL.capture.numbering;
@@ -173,13 +185,21 @@ describe("the change log's reaper", () => {
     expect(kinds()).to.deep.equal(["present"]);
   });
 
-  it("does not reap when another process holds the lock, and does not release it either", async () => {
-    const { session, kinds } = Recording({
-      rows: { present: PRESENT, database: DATABASE, lock: HELD },
+  const NOT_TAKEN: [string, Record<string, Cell>[][]][] = [
+    ["another process holds it", HELD],
+    ["the answer has no acquired column", [[{}]]],
+    ["the answer has no row", [[]]],
+  ];
+
+  for (const [answer, lock] of NOT_TAKEN) {
+    it(`neither reaps nor releases a lock it did not take: ${answer}`, async () => {
+      const { session, kinds } = Recording({
+        rows: { present: PRESENT, database: DATABASE, lock },
+      });
+      expect(await ReapOnce(session, MYSQL, RETENTION_MS)).to.equal(false);
+      expect(kinds()).to.deep.equal(["present", "database", "lock"]);
     });
-    expect(await ReapOnce(session, MYSQL, RETENTION_MS)).to.equal(false);
-    expect(kinds()).to.deep.equal(["present", "database", "lock"]);
-  });
+  }
 
   it("numbers what committed, raises the high-water, deletes, then releases, in that order", async () => {
     const { session, kinds } = Recording({
@@ -299,5 +319,88 @@ describe("a reaper pass", () => {
   it("gives a retention window two passes, and never a zero interval", () => {
     expect(ReapInterval(300_000)).to.equal(150_000);
     expect(ReapInterval(1)).to.equal(1);
+  });
+});
+
+describe("the reaper on a SQLite file", () => {
+  let folder: string;
+  let driver: Driver;
+
+  beforeEach(async () => {
+    folder = mkdtempSync(path.join(tmpdir(), "sqlite-reaper-"));
+    driver = await WithOptions(
+      { url: `sqlite:${path.join(folder, "one.db")}` },
+      () => Open({ ...GetOptions(), pool: {} }),
+    );
+    const held = await driver.acquire();
+    for (const statement of driver.dialect.capture.bootstrap("spec")) {
+      await held.apply(statement);
+    }
+    held.release();
+  });
+
+  afterEach(async () => {
+    await driver.end();
+    rmSync(folder, { recursive: true });
+  });
+
+  it("leaves no row past its retention when the first batch is exactly full", async () => {
+    const { capture } = driver.dialect;
+    const batch = (!capture.numbering && capture.reaper.batch) || 0;
+    const held = await driver.acquire();
+    await held.write(
+      sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${int(batch + 4)}) INSERT INTO __antelope_changes (logged_at, tbl, inst, op) SELECT 0, 't', '', 'added' FROM n`,
+    );
+    await ReapOnce(held, driver.dialect, 0);
+    const [row] = await held.read(
+      sql`SELECT count(*) AS n FROM __antelope_changes WHERE logged_at = 0`,
+    );
+    held.release();
+    expect(row.get("n")).to.equal(0);
+  });
+
+  it("takes no second connection for a tick that comes while a pass is running", async () => {
+    let acquisitions = 0;
+    let resume = () => {};
+    const held = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const slow: Driver = {
+      ...driver,
+      acquire: async () => {
+        acquisitions += 1;
+        await held;
+        return driver.acquire();
+      },
+    };
+    const wasRunning = IsReaperRunning();
+    const realInterval = globalThis.setInterval;
+    let tick = () => {};
+    await OnDriver(slow, async () => {
+      WithOptions({ url: "sqlite::memory:" }, () => {
+        globalThis.setInterval = <TArgs extends unknown[]>(
+          handler: (...args: TArgs) => void,
+          ms?: number,
+          ...rest: TArgs
+        ): NodeJS.Timeout => {
+          tick = () => handler(...rest);
+          return realInterval(() => {}, ms);
+        };
+        try {
+          StartReaper();
+        } finally {
+          globalThis.setInterval = realInterval;
+        }
+        tick();
+        tick();
+      });
+    });
+    const taken = acquisitions;
+    resume();
+    await new Promise(setImmediate);
+    if (wasRunning) {
+      StartReaper();
+    }
+    expect(taken).to.equal(1);
   });
 });

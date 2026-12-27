@@ -10,6 +10,7 @@ export interface Fixture {
   nums: number[];
   tags: string[];
   meta: { a: number; b: { x: number }; empty: null };
+  undeclared: string;
 }
 
 export const FIXTURE: Fixture = {
@@ -19,6 +20,7 @@ export const FIXTURE: Fixture = {
   nums: [3, 1, 2],
   tags: ["b", "a", "c"],
   meta: { a: 1, b: { x: 1 }, empty: null },
+  undeclared: "kept beside the declared fields",
 };
 
 /** A schema of its own per test file, with the fixture row inserted before and the instance dropped after. */

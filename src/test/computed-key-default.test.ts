@@ -2,18 +2,13 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { ExpectEachLinkReadOnce } from "./compiled";
+
 const INSTANCE = "one";
 const ROWS = 200;
 const DEPTH = 14;
 /** How deep the document of the row a default answers on goes before a stored null. */
 const SHALLOW = 5;
-/**
- * Twenty times the chain's run time, about 25 ms, and a fifth of a chain evaluating each link's
- * value twice, 2^14 reads per row: 2.8 s on MySQL 8.4 and 29 s on MariaDB 11.8. It bounds a second
- * run, since the first one waits for the plan: 40 ms on an idle SQL Server, and 971 ms beside the
- * other suites, for 51 ms of reads.
- */
-const BUDGET_MS = 500;
 /** MariaDB 11.8's deepest JSON value: a row whose member is nested one level less. */
 const DEEPEST = 31;
 
@@ -37,12 +32,12 @@ function NestOf(depth: number, leaf: string | null): Nested {
 
 const Docs = () => schema.instance(INSTANCE).table("docs");
 
-/** The document read `DEPTH` times by the key the row names, each read falling back to `{}`. */
-function Chain() {
+/** The document read `links` times by the key the row names, each read falling back to `{}`. */
+function Chain(links = DEPTH) {
   return Docs()
     .orderBy("_id")
     .map((row) =>
-      Array.from({ length: DEPTH }).reduce(
+      Array.from({ length: links }).reduce(
         (value: ValueProxy<Nested | string | null>) =>
           value
             .cast<Nested>()
@@ -91,14 +86,10 @@ describe("a chain of computed-key reads each followed by default()", function ()
   });
 
   it("reads each link's value once", async () => {
-    await Chain().run();
-    const start = performance.now();
-    const read = await Chain().run();
-    const elapsed = performance.now() - start;
-    expect(read).to.deep.equal([
+    ExpectEachLinkReadOnce(Chain, DEPTH);
+    expect(await Chain().run()).to.deep.equal([
       {},
       ...Array.from({ length: ROWS - 1 }, () => "w"),
     ]);
-    expect(elapsed).to.be.below(BUDGET_MS);
   });
 });

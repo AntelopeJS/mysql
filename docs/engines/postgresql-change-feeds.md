@@ -4,7 +4,7 @@ description: How change feeds work on PostgreSQL, from statement triggers and an
 mode: explanation
 ---
 
-On PostgreSQL, a change feed is statement triggers that fill one unlogged log, a notification that says a table changed, and a pull-based reader. This page covers what that design does that the one on MySQL and MariaDB does not. [Change feeds](./change-feeds.md) covers the interface, filtered feeds and what a feed cannot see on any engine.
+On PostgreSQL, a change feed is statement triggers that fill one unlogged log, a notification that says a table changed, and a pull-based reader. This page covers what that design does that the one on MySQL and MariaDB does not. [Change feeds](../change-feeds.md) covers the interface, filtered feeds and what a feed cannot see on any engine.
 
 ## Capture
 
@@ -42,7 +42,7 @@ An open transaction delays only its own events. While a writing transaction stay
 
 A feed delivers exactly the events committed after it opened. That includes the events of a transaction that was already open at that moment, whenever it wrote them. An event committed before the feed opened is not delivered.
 
-Each commit that logged rows announces its tables with `NOTIFY` on the channel `antelopejs_changes`. A process that has opened a feed keeps one connection that listens there, and wakes the feeds of the announced tables. That connection is outside the pool, and it connects with `url` alone. A TLS setting given only in `pool.ssl` does not reach it, so put TLS in the URL when the server asks for it.
+Each commit that logged rows announces its tables with `NOTIFY` on the channel `antelopejs_changes`. A process that has opened a feed keeps one connection that listens there, and wakes the feeds of the announced tables. That connection is outside the pool, and it opens with the same `url` and `pool` options, TLS included. It needs a session of its own on the server, so where they lead to a connection pooler in transaction mode, feeds wait for `changePollIntervalMs` instead.
 
 When the listening connection fails, the module logs a warning and opens it again after 50 ms, doubled up to 5 s. No event is lost meanwhile: every feed also reads the log each `changePollIntervalMs`, 5 s by default, without being woken.
 
@@ -62,6 +62,6 @@ The log is an unlogged table, which makes writes to it cheaper and means that it
 - **The server recovers from a crash.** When a backend dies, for example killed by the operating system for lack of memory, PostgreSQL ends every session, recovers, and empties unlogged tables. Its start time stays the same. The module notices because the log holds a birth row under `seq` 0 with a random marker, which goes with the rest. An open feed ends with an error at its next read.
 - **Someone empties the log**, such as with `TRUNCATE`. The birth row goes too, and open feeds end the same way.
 
-A feed opened afterwards writes a new birth row and delivers from there. [Errors and refusals](./errors.md#change-feeds) lists each message.
+A feed opened afterwards writes a new birth row and delivers from there. [Errors and refusals](../errors.md#change-feeds) lists each message.
 
 A document nested too deep never ends a feed here. PostgreSQL has no limit of 100 levels.

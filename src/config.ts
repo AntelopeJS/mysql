@@ -58,7 +58,7 @@ export interface Options {
   url?: string;
   /**
    * Additional pool options of the engine's client library, `pg`, `mysql2` or `tedious`, or those
-   * of SQLite's connections. The URL wins over a connection setting given in both.
+   * of SQLite's connections. The URL wins over a connection setting given in both, except on MySQL and MariaDB.
    */
   pool?: PoolSettings;
   /** Which engine's SQL to speak. Defaults to `auto`: the URL's scheme, and the version the server reports. */

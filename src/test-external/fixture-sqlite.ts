@@ -147,6 +147,16 @@ const STATEMENTS: readonly string[] = [
   "CREATE TABLE w_serial (id INTEGER PRIMARY KEY, label TEXT)",
   "CREATE TABLE w_events (at DATETIME PRIMARY KEY NOT NULL, msg TEXT)",
   "CREATE TABLE w_big (id BIGINT PRIMARY KEY NOT NULL, label TEXT)",
+  `CREATE TABLE w_defaults (
+    id INTEGER PRIMARY KEY,
+    label VARCHAR(20),
+    word VARCHAR(20) NOT NULL DEFAULT 'it''s',
+    memo TEXT DEFAULT ('it''s ' || char(92) || ' x'),
+    doc JSON DEFAULT '{"k": 1}',
+    amount DECIMAL(12,2) DEFAULT 1.005,
+    day DATE DEFAULT CURRENT_DATE,
+    num INTEGER DEFAULT (abs(random() % 1000000000))
+  )`,
   `CREATE TABLE w_lines (
     order_id INT NOT NULL, line_no INT NOT NULL, qty INT, PRIMARY KEY (order_id, line_no)
   ) STRICT`,

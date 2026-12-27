@@ -198,9 +198,11 @@ class Reader {
     return CharsOf(String.fromCharCode(Number.parseInt(digits, 16)));
   }
 
+  /** The atom before, as often as its counts say. An atom that asks for nothing asks for nothing however often it is repeated. */
   #repeated(read: readonly Sequence[]): readonly Sequence[] {
     const [min, max] = this.#counts();
-    if (min === 1 && max === 1) {
+    const isEmpty = read.every((sequence) => sequence.length === 0);
+    if (isEmpty || (min === 1 && max === 1)) {
       return read;
     }
     let least: readonly Sequence[] = [[]];
@@ -223,8 +225,9 @@ class Reader {
   /** How often the atom before is repeated. A lazy repetition finds the same texts. */
   #counts(): readonly [number, number] {
     const [text, simple, min, comma, max] =
-      /^(?:([*+?])|\{(\d+)(,)?(\d+)?\})\??/.exec(this.text.slice(this.#at)) ??
-      [];
+      /^(?:([*+?])|\{(\d+)(?:(,)(\d+)?)?\})\??/.exec(
+        this.text.slice(this.#at),
+      ) ?? [];
     if (text === undefined) {
       return [1, 1];
     }

@@ -5,11 +5,27 @@ import type {
   HeldKeys,
   HeldTexts,
 } from "../sql-in-place-types";
-import { Bind, type Sql, ident, int, join, lit, sql } from "../../statement";
+import {
+  Bind,
+  HoldsSubselect,
+  type Sql,
+  ident,
+  int,
+  join,
+  lit,
+  sql,
+} from "../../statement";
+import { IsoText } from "../mysql/sql-time";
 import { CATALOG } from "./catalog";
-import { ESCAPED_KEYS } from "./escaped-keys";
+import { ESCAPED_KEYS, EveryKey } from "./escaped-keys";
 import { BINARY_COLLATION, Json } from "./json-text";
-import { CanonicalNumber, JsonEquals, JsonHash, JsonNumber } from "./numbers";
+import {
+  CanonicalNumber,
+  IsNumber,
+  JsonEquals,
+  JsonHash,
+  JsonNumber,
+} from "./numbers";
 
 /**
  * The largest `group_concat_max_len`, 1 GiB. MariaDB builds `JSON_ARRAYAGG` and `JSON_OBJECTAGG` on
@@ -95,10 +111,24 @@ function Includes(array: Sql, element: Sql): Sql {
   const member = ident("__member");
   const value = ident("value");
   const sought = sql`JSON_EXTRACT(JSON_ARRAY(${element}), '$[0]')`;
-  const elements = sql`JSON_TABLE(${array}, '$[*]' COLUMNS (${value} JSON PATH '$')) AS ${member}`;
-  const found = sql`EXISTS (SELECT 1 FROM ${elements} WHERE ${JsonEquals(sql`${member}.${value}`, sought)})`;
-  const itself = JsonEquals(array, sought);
-  return sql`(CASE WHEN ${array} IS NULL OR ${element} IS NULL THEN NULL WHEN JSON_TYPE(${array}) = 'ARRAY' THEN ${found} ELSE ${itself} END)`;
+  return HeldOnce([array, sought], (list, one) => {
+    const elements = sql`JSON_TABLE(${list}, '$[*]' COLUMNS (${value} JSON PATH '$')) AS ${member}`;
+    const found = sql`EXISTS (SELECT 1 FROM ${elements} WHERE ${JsonEquals(sql`${member}.${value}`, one)})`;
+    return sql`(CASE WHEN ${list} IS NULL OR ${element} IS NULL THEN NULL WHEN JSON_TYPE(${list}) = 'ARRAY' THEN ${found} ELSE ${JsonEquals(list, one)} END)`;
+  });
+}
+
+/**
+ * MariaDB keeps every copy of a nested query a statement spells in memory, and {@link JsonEquals}
+ * spells its operands over a hundred times, so a one-row table holds the value. A number has many
+ * spellings of 0, where any other falsy value has one compact text.
+ */
+function Truthy(value: Sql): Sql {
+  const alias = ident("__truth");
+  const column = ident("value");
+  const held = Json(sql`${alias}.${column}`);
+  const truthy = sql`CASE WHEN ${IsNumber(held)} THEN NOT ${JsonEquals(held, lit("0"))} ELSE CAST(JSON_COMPACT(${held}) AS BINARY) NOT IN ('null', 'false', '""') END`;
+  return sql`(SELECT ${truthy} FROM JSON_TABLE(${value}, '$' COLUMNS (${column} JSON PATH '$')) AS ${alias})`;
 }
 
 /**
@@ -265,6 +295,15 @@ function Instant(text: Sql): Sql {
   return sql`(CASE WHEN ${text} REGEXP ${ZONE_OFFSET} THEN ${shifted} ELSE CAST(REPLACE(${text}, 'Z', '') AS DATETIME(6)) END)`;
 }
 
+/**
+ * The instant cut to the milliseconds its ISO text holds, without the text read back:
+ * {@link Instant} spells its text 14 times, so each `merge` an instant passed through would multiply
+ * the statement by that.
+ */
+function LaidInstant(instant: Sql): Sql {
+  return sql`CAST(REPLACE(${IsoText(instant)}, 'Z', '') AS DATETIME(6))`;
+}
+
 const HELD_TEXT = sql`LONGTEXT COLLATE utf8mb4_nopad_bin`;
 
 /** How each kind of held value goes into the array, and the column type that reads it back. */
@@ -292,6 +331,23 @@ function Hold(columns: readonly Held[]): Sql {
       sql`${ident(held.name)} ${HOLDINGS[held.kind].type} PATH ${lit(`$[${position}]`)}`,
   );
   return sql`JSON_TABLE(JSON_ARRAY(${values}), '$' COLUMNS (${join(definitions, sql`, `)}))`;
+}
+
+const HELD_ONCE = "__held";
+
+function HeldOnce(values: readonly Sql[], read: (...held: Sql[]) => Sql): Sql {
+  const columns: Held[] = [];
+  const held = values.map((value, position) => {
+    if (!HoldsSubselect(value)) {
+      return value;
+    }
+    const name = `v${position}`;
+    columns.push({ name, value, kind: "jsonText" });
+    return Json(sql`${ident(HELD_ONCE)}.${ident(name)}`);
+  });
+  return columns.length === 0
+    ? read(...held)
+    : sql`(SELECT ${read(...held)} FROM ${Hold(columns)} AS ${ident(HELD_ONCE)})`;
 }
 
 /**
@@ -326,6 +382,7 @@ const MARIADB: Flavour = {
   warnsTooDeep: true,
   heldNesting: 1,
   multiValuedIndex: false,
+  namesExpressionDefaults: true,
   pinned: [
     sql`group_concat_max_len = ${int(UNBOUNDED_AGGREGATE_BYTES)}`,
     sql`max_sort_length = ${int(SORT_BYTES)}`,
@@ -340,21 +397,22 @@ const MARIADB: Flavour = {
     errno: 4025,
     named: /^CONSTRAINT `((?:[^`]|``)*)` failed for /,
   },
-  jsonEquals: JsonEquals,
+  jsonEquals: (left, right) => HeldOnce([left, right], JsonEquals),
+  heldOnce: HeldOnce,
   json: Json,
   escapedKeys: ESCAPED_KEYS,
-  memberKeys: (object) =>
-    sql`(CASE WHEN JSON_LENGTH(${object}) = 0 THEN JSON_ARRAY() ELSE JSON_EXTRACT(JSON_OBJECT_TO_ARRAY(${object}), '$[*][0]') END)`,
+  memberKeys: EveryKey,
   present: Present,
   absent: (value) => sql`(${PresentText(value)} IS NULL)`,
   value: (document, path) => sql`JSON_VALUE(${document}, ${path})`,
   valueIsRead: false,
   number: JsonNumber,
-  canonicalNumber: CanonicalNumber,
+  canonicalNumber: (value) => HeldOnce([value], CanonicalNumber),
   keepsInText: (value) => !Object.is(value, -0),
   boolean: (truth) =>
     sql`(CASE ${truth} WHEN TRUE THEN ${Json(lit("true"))} WHEN FALSE THEN ${Json(lit("false"))} END)`,
   includes: Includes,
+  truthy: Truthy,
   collect: Collect,
   collectsDistinct: true,
   inPlace: {
@@ -375,12 +433,13 @@ const MARIADB: Flavour = {
   aggregatesGroupTerms: false,
   lateral: false,
   outerInTableFunction: true,
-  nestedLoopJoin: { jsonHash: JsonHash },
+  nestedLoopJoin: { jsonHash: (value) => HeldOnce([value], JsonHash) },
   hold: Hold,
   holdBare: (held) =>
     sql`JSON_TABLE(${held.value}, '$' COLUMNS (${ident(held.name)} JSON PATH '$'))`,
   tabled: Json,
   instant: Instant,
+  laidInstant: LaidInstant,
   instantText: (date) =>
     date.toISOString().replace("T", " ").replace(UTC_DESIGNATOR, ""),
   matches: (text, pattern) => sql`(${text} REGEXP CONCAT('(?-i)', ${pattern}))`,

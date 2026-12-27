@@ -26,6 +26,9 @@ const COMPILED_ONLY = "SET NOEXEC ON; ";
 /** A statement of the module that starts so changes nothing. */
 const READS = /^\s*(?:SELECT|WITH|DECLARE @frontier)\b/i;
 
+/** A batch of a write that takes turns, which the module runs again itself, after a pause. */
+const TAKES_TURNS = /^SET (?:LOCK_TIMEOUT \d+; SET )?DEADLOCK_PRIORITY /;
+
 const BEGIN: Bound = { sql: "BEGIN TRANSACTION", args: [] };
 const COMMIT: Bound = { sql: "COMMIT TRANSACTION", args: [] };
 /** The server has ended the transaction itself after some failures, such as a deadlock. */
@@ -89,7 +92,10 @@ export class SqlServerConnection implements HeldConnection {
 
   public async write(statement: Sql): Promise<number> {
     const bound = Bind(statement, SPELLING);
-    const { count } = await this.#changing(this.#alone(() => this.#run(bound)));
+    const run = () => this.#run(bound);
+    const { count } = await this.#changing(
+      TAKES_TURNS.test(bound.sql) ? run() : this.#alone(run),
+    );
     return count;
   }
 

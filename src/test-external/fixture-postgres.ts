@@ -117,6 +117,16 @@ const STATEMENTS: readonly string[] = [
   "CREATE TABLE sales.w_serial (id serial PRIMARY KEY, label text)",
   "CREATE TABLE sales.w_events (at timestamptz PRIMARY KEY, msg text)",
   "CREATE TABLE sales.w_big (id bigint PRIMARY KEY, label text)",
+  `CREATE TABLE sales.w_defaults (
+    id int PRIMARY KEY,
+    label varchar(20),
+    word varchar(20) NOT NULL DEFAULT 'it''s',
+    memo text DEFAULT 'it''s ' || chr(92) || ' x',
+    doc json DEFAULT '{"k": 1}',
+    amount numeric(12,2) DEFAULT 1.005,
+    day date DEFAULT now(),
+    num serial
+  )`,
   `CREATE TABLE sales.w_lines (
     order_id int NOT NULL, line_no int NOT NULL, qty int, PRIMARY KEY (order_id, line_no)
   )`,
@@ -185,6 +195,7 @@ const WRITABLE_TABLES: readonly string[] = [
   "sales.w_lines",
   "sales.w_events",
   "sales.w_big",
+  "sales.w_defaults",
   "sales.w_pairs",
 ];
 

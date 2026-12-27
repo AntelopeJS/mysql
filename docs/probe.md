@@ -51,9 +51,9 @@ On SQLite, `database` stands for a path with nothing at it and for a file that i
 
 ## `unreachable`
 
-No server answered. That covers a wrong host or port, a socket path nothing listens on, a connection cut after the sign-in, and a step that took longer than `timeoutMs`. `timeoutMs` bounds the connect and each statement.
+No server answered. That covers a wrong host or port, a socket path nothing listens on, a connection cut after the sign-in, and a step that took longer than `timeoutMs`. `timeoutMs` bounds the connect and each statement, but not the read of the session id that follows a SQL Server sign-in, which only `signal` ends.
 
-A SQLite URL never answers it, except for a `signal` that has already aborted: the probe opens the file and reads it in one step, which neither `timeoutMs` nor `signal` can stop.
+A SQLite URL answers it only when `signal` aborts. The probe opens and reads the file in one step, which neither `timeoutMs` nor `signal` can stop. While another program writes the file, the probe tries that step again, for up to `timeoutMs`.
 
 When `signal` aborts before the probe has answered, the probe shuts its sockets at once and answers `{ outcome: "unreachable", message: "The probe was aborted." }`, whatever the server has said so far. It opens nothing for a signal that has already aborted. Once the probe has answered, it says goodbye and shuts its socket, even when the server ignores the goodbye.
 

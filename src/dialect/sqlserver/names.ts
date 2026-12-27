@@ -23,6 +23,7 @@ export const KeyColumnName = keyColumn;
 export const NAMES: NamingSyntax = {
   ...names,
   limits: { id: MAX_ID_CHARS, instance: MAX_INSTANCE_ID_CHARS },
+  ignoresEndSpaces: true,
 };
 
 /** A table's name as the server's functions take it: quoted, inside a text. */

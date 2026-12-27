@@ -5,7 +5,7 @@ import type {
   ExternalTypeSyntax,
   NativeFamily,
 } from "../external";
-import { type Sql, ident, int, join, lit, sql } from "../../statement";
+import { type Sql, ident, int, join, lit, sql, stored } from "../../statement";
 import {
   ArrayOf,
   BOOL,
@@ -431,6 +431,23 @@ function UnchangedOf(kind: SqlType): ColumnReading["unchanged"] {
     sql`(${read(stored)} IS NOT DISTINCT FROM ${read(incoming)})`;
 }
 
+const SEQUENCE_DEFAULT = /\bnextval\(/;
+
+/** The default brought into the column's type, so that a numeric default is rounded to its scale. */
+function DefaultRead(
+  column: CatalogColumn,
+  read: Value,
+): ColumnReading["defaultRead"] {
+  const { defaultExpression, native } = column;
+  if (defaultExpression === null || SEQUENCE_DEFAULT.test(defaultExpression)) {
+    return undefined;
+  }
+  const held = read(
+    sql`CAST(${stored(defaultExpression)} AS ${stored(native)})`,
+  );
+  return () => held;
+}
+
 function ReadOnlyReason(
   column: CatalogColumn,
   isWritten: boolean,
@@ -457,6 +474,7 @@ function Described(
     family: SHARED[family],
     value: reading.value,
     unchanged: UnchangedOf(kind),
+    defaultRead: DefaultRead(column, reading.value),
     lossy: reading.lossy,
     conversion: reading.conversion?.(column),
     numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),

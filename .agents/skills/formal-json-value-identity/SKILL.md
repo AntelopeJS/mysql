@@ -53,13 +53,13 @@ Each finding is excluded from the main property and pinned by a test under "know
 | Covers | What it holds to |
 | --- | --- |
 | `src/dialect/mysql/sql-json.ts`, `src/dialect/mysql/sql-key-columns.ts`, `src/dialect/mysql/sql-json-kinds.ts`, `src/dialect/mysql/flavour.ts`, `src/dialect/mariadb/numbers.ts`, `json-text.ts` | the SQL that reads one value in one spelling |
-| `src/implementations/database/stages-aggregate.ts`, `stages-group.ts`, `sub-stream.ts`, `grouped.ts`, `join-key.ts`, `value-key.ts`, `ranked-key.ts` | the dedup, the group, the join key and the sort key built from it |
+| `src/implementations/database/stages-aggregate.ts`, `stages-group.ts`, `sub-stream.ts`, `group-fold.ts`, `grouped.ts`, `join-key.ts`, `value-key.ts`, `ranked-key.ts` | the dedup, the group, the join key and the sort key built from it |
 
 Sync commit: `0328962`. Move it forward only after you confirm the check still describes the covered code at the new commit.
 
 - Only MySQL 8.4 and 9.7 and MariaDB 11.8 and 12.3 are run, one at a time.
 - MySQL's own parser reads a significand of more than 15 digits scaled past 10^22 as a double one step from the nearest, which MariaDB does not. The generator writes only spellings both parse alike (`ParsesExactly` in `src/test/json-spell.ts`), so that a parser limit is never read as the module's. Numbers beyond the doubles, which MariaDB stores as written and MySQL refuses, are out of scope; `equal-numbers.test.ts` covers them.
-- MariaDB keeps a document as written, and `docs/mariadb.md` says a dedup compares its text there. So on MariaDB the check writes strings and keys without `\uXXXX` escapes and an object's keys in MySQL's order; a spelling that varies the escapes or the key order of one value is a documented MariaDB limit and not drawn.
+- MariaDB keeps a document as written, and `docs/engines/mariadb.md` says a dedup compares its text there. So on MariaDB the check writes strings and keys without `\uXXXX` escapes and an object's keys in MySQL's order; a spelling that varies the escapes or the key order of one value is a documented MariaDB limit and not drawn.
 - An object or an array is compared for equality only; their order is undefined by contract.
 - No declared field, index or computed key is read: `v` and `w` are undeclared.
 

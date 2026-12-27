@@ -207,6 +207,11 @@ export interface ColumnReading {
   readonly writing?: (value: Sql) => Sql;
   /** The value of the column's default, on an engine whose `UPDATE` has no `DEFAULT` to name it by. */
   readonly initial?: Sql;
+  /**
+   * What the column reads where it holds its default. Absent for a column without one, and for a
+   * default that takes a value of a sequence each time it is evaluated, which no column holds yet.
+   */
+  readonly defaultRead?: (column: Sql) => Sql;
   readonly readOnly?: string;
   readonly check?: ValueCheck;
   /** Whether the server can bring a value into the column's type, which it answers without failing. */

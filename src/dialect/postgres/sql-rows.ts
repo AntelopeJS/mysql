@@ -23,6 +23,7 @@ function Hold(value: Sql, alias: string) {
 
 export const ROWS: RowSyntax = {
   nullSafeEqual: (left, right) => sql`(${left} IS NOT DISTINCT FROM ${right})`,
+  nullSafeKey: (value) => sql`ARRAY[${value}]`,
   alwaysReading: (value) => sql`(${value} IS NULL OR true)`,
   concatenated: (left, right) => sql`((${left}) UNION ALL (${right}))`,
   dropsUnreadValue: true,

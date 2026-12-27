@@ -10,8 +10,18 @@ export const MAIN = `${PREFIX}main`;
 export const CENTRAL = "ajs_central";
 /** A tenant whose id a URL, or a text put in place of another, reads as something else. */
 export const ODD = "10% $& off";
+/** A tenant with no database, whose name a URL takes for the one of `alpha`. */
+export const ASTRAY = `astray/../${PREFIX}alpha`;
 /** The tenants the central database lists: `drifted` has tables of another shape, and `missing` no database. */
-export const LISTED = [ODD, "alpha", "beta", "delta", "drifted", "missing"];
+export const LISTED = [
+  ODD,
+  "alpha",
+  ASTRAY,
+  "beta",
+  "delta",
+  "drifted",
+  "missing",
+];
 const FILLED = ["main", ODD, "alpha", "beta", "delta", "drifted"];
 /** The rows each table of a tenant is filled with. */
 export const ROW_COUNT = 40;

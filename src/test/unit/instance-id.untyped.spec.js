@@ -7,12 +7,12 @@ import { NormalizeInstanceId } from "../../implementations/database/instances";
 describe("NormalizeInstanceId from an untyped caller", () => {
   it("maps a null id to the default instance", () => {
     const stage = QueryStage("createInstance", { id: null });
-    expect(NormalizeInstanceId("createInstance", stage)).to.equal("");
+    expect(NormalizeInstanceId("createInstance", stage, {})).to.equal("");
   });
 
   it("rejects CROSS_INSTANCE, naming the operation", () => {
     const stage = QueryStage("destroyInstance", { id: CROSS_INSTANCE });
-    expect(() => NormalizeInstanceId("destroyInstance", stage)).to.throw(
+    expect(() => NormalizeInstanceId("destroyInstance", stage, {})).to.throw(
       /destroyInstance does not accept CROSS_INSTANCE/,
     );
   });
@@ -24,7 +24,7 @@ describe("NormalizeInstanceId from an untyped caller", () => {
       [{}, /received document/],
     ]) {
       const stage = QueryStage("createInstance", { id });
-      expect(() => NormalizeInstanceId("createInstance", stage)).to.throw(
+      expect(() => NormalizeInstanceId("createInstance", stage, {})).to.throw(
         received,
       );
     }

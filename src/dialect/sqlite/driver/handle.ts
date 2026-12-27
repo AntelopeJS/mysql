@@ -12,6 +12,7 @@ import {
   IsString,
 } from "../../../implementations/database/guards";
 import { FUNCTIONS, type FunctionValue } from "../functions";
+import { RestartMatching } from "../match";
 import type { Location } from "../options";
 import { SPELLING } from "../spelling";
 
@@ -169,6 +170,7 @@ export class Handle {
   }
 
   public rows({ sql, args }: Bound): Row[] {
+    RestartMatching();
     return this.#statement(sql)
       .all(...args)
       .map((row) => new ClientRow(row));
@@ -176,11 +178,13 @@ export class Handle {
 
   /** Runs a statement and answers the rows it changed. */
   public run({ sql, args }: Bound): number {
+    RestartMatching();
     return Number(this.#statement(sql).run(...args).changes);
   }
 
   /** The rows of a statement one at a time, through a statement no other call can reset. */
   public iterate({ sql, args }: Bound): Iterator<Row> {
+    RestartMatching();
     return new SteppedRows(this.#database.prepare(sql).iterate(...args));
   }
 

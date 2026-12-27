@@ -6,7 +6,7 @@ import { expect } from "chai";
 import { GetOptions } from "../config";
 import { WaitForSchemaReady } from "../implementations/database/schema";
 import { IsInMemory } from "./sqlite/file";
-import { Delivered } from "./watch";
+import { Delivered, OpenedOver } from "./watch";
 import {
   COUNTED,
   Counters,
@@ -47,18 +47,15 @@ describe("two processes that write one database at once", function () {
   });
 
   it("lose no write, meet no error, and a feed of a third delivers every row once, each writer's in the order it wrote them", async () => {
-    const feed = Rows().changes().cursor();
-    const first = feed.next();
-    await Rows().insert({ _id: "opening", writer: "test", n: 0 }).run();
+    const feed = await OpenedOver(Rows().changes().cursor(), Rows(), {
+      _id: "opening",
+    });
     const writing = Promise.all(WRITERS.map(Write));
     const delivered: Written[] = [];
-    for (let next = first; ; next = feed.next()) {
-      const { newValue } = await Delivered(next);
-      if (newValue && newValue._id !== "opening") {
+    while (delivered.length < WRITERS.length * WRITES) {
+      const { newValue } = await Delivered(feed.next());
+      if (newValue) {
         delivered.push(newValue);
-      }
-      if (delivered.length === WRITERS.length * WRITES) {
-        break;
       }
     }
     await feed.return();

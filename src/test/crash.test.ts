@@ -35,7 +35,7 @@ import {
   OnSqlServer,
   Padded,
 } from "./native-sql";
-import { Numbers, Snapshot } from "./tables";
+import { LogTable, LoggedBy, Numbers, Snapshot } from "./tables";
 
 /** What a session that dies mid-convergence throws in place of its next statement. */
 class Crash extends Error {}
@@ -195,6 +195,10 @@ const CASES: readonly CrashCase[] = [
   },
 ];
 
+function SchemaIdOf(crash: CrashCase): string {
+  return `crash_${crash.name.replaceAll(/[^a-z]/g, "_")}`;
+}
+
 /** The operations the table's capture triggers log, each once however many triggers log it. */
 async function CapturedEvents(
   table: TableName,
@@ -350,13 +354,18 @@ describe("convergence stopped after any statement", function () {
     session = connection;
   });
 
-  after(() => {
+  after(async () => {
+    for (const crash of CASES.filter(({ watched }) => watched)) {
+      await connection.write(
+        sql`DELETE FROM ${LogTable()} WHERE ${LoggedBy(SchemaIdOf(crash), "items")}`,
+      );
+    }
     connection.destroy();
   });
 
   for (const crash of CASES) {
     it(`finishes '${crash.name}' with the catalog and rows of an uninterrupted run`, async () => {
-      const schemaId = `crash_${crash.name.replaceAll(/[^a-z]/g, "_")}`;
+      const schemaId = SchemaIdOf(crash);
       const plan = await Start(session, schemaId, crash);
       const counted = Budget(session, Number.POSITIVE_INFINITY);
       await Converge(counted.session, plan, crash.mode, session);

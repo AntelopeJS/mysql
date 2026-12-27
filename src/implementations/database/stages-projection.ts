@@ -169,6 +169,19 @@ function RemainingType(type: SqlType, removed: readonly string[]): SqlType {
   return JsonOf(Object.fromEntries(kept));
 }
 
+/** A value already built, less the members `removed` names. */
+function Cut(
+  dialect: Dialect,
+  value: Compiled,
+  removed: readonly string[],
+  alias: string,
+): Compiled {
+  return {
+    sql: dialect.sql.json.without(AsJson(dialect, value).sql, removed, alias),
+    type: RemainingType(value.type, removed),
+  };
+}
+
 /** The pending flags under which a `without` cannot join the plain projection before it. */
 const APART_FROM_WITHOUT: readonly RelationFlag[] = ["distinct", "aggregated"];
 
@@ -195,15 +208,14 @@ const WithoutStage: PipelineStage = (relation, stage, context, later) => {
       removed,
     });
   }
-  const value = plain ? source.toJson() : CurrentValue(prepared);
-  const kept: Compiled = {
-    sql: dialect.sql.json.without(
-      AsJson(dialect, value).sql,
+  const kept =
+    source.toJsonWithout?.(removed) ??
+    Cut(
+      dialect,
+      plain ? source.toJson() : CurrentValue(prepared),
       removed,
       context.nextAlias(),
-    ),
-    type: RemainingType(value.type, removed),
-  };
+    );
   return SetPlainProjection(prepared, kept, { source, removed });
 };
 

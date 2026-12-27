@@ -1,6 +1,7 @@
-import { type Sql, sql } from "../statement";
+import { type Sql, lit, sql } from "../statement";
 import { AcquireConnection, type HeldConnection, Read } from "../connection";
 import { IsDocument, IsString } from "../implementations/database/guards";
+import { OpenElsewhere } from "./elsewhere";
 import { NativeSql, OnPostgres, OnSqlite, OnSqlServer } from "./native-sql";
 import { ReadOn } from "./tables";
 
@@ -371,14 +372,27 @@ async function PostgresRowsOfOneStep(statement: Sql): Promise<number> {
   }
 }
 
+/** A step that sorts the rows a write selects, or locks them. */
+const SELECTS_KEYS = /Sort$|^LockRows$/;
+
+/** The most times one step that selects the keys of a write ran, as PostgreSQL runs the statement. */
+export async function RunsOfKeySelection(statement: Sql): Promise<number> {
+  const nodes = await Explained(sql`EXPLAIN (ANALYZE, FORMAT JSON)`, statement);
+  return Math.max(
+    ...nodes
+      .filter((node) => SELECTS_KEYS.test(node["Node Type"]))
+      .map((node) => node["Actual Loops"] ?? 0),
+  );
+}
+
 const ROWS_READ = /\bActualRowsRead="(\d+)"/g;
 
 /**
- * Runs a delete and answers how many rows it read: the most one step of its plan read on
+ * Runs a write and answers how many rows it read: the most one step of its plan read on
  * PostgreSQL and SQL Server, and all it read on MySQL and MariaDB. SQLite counts none, so it
  * answers none where every step finds its rows through an index, and runs nothing.
  */
-export async function RowsReadByDelete(statement: Sql): Promise<number> {
+export async function RowsReadByWrite(statement: Sql): Promise<number> {
   if (OnPostgres()) {
     return PostgresRowsOfOneStep(statement);
   }
@@ -399,6 +413,26 @@ export async function RowsReadByDelete(statement: Sql): Promise<number> {
     return (await RowsReadSoFar(held)) - before;
   } finally {
     held.release();
+  }
+}
+
+/** One of MariaDB's counters of a session that holds nothing another test left, once it runs a statement. */
+export async function Counted(
+  counter: "Handler_tmp_write" | "Handler_read_key" | "Max_memory_used",
+  statement: Sql,
+): Promise<number> {
+  const elsewhere = await OpenElsewhere();
+  const held = await elsewhere.acquire();
+  try {
+    await held.apply(sql`FLUSH STATUS`);
+    await held.read(statement);
+    const [row] = await held.read(
+      sql`SHOW SESSION STATUS LIKE ${lit(counter)}`,
+    );
+    return Number(row.get("Value"));
+  } finally {
+    held.release();
+    await elsewhere.end();
   }
 }
 

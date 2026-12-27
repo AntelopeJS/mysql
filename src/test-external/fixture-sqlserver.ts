@@ -138,6 +138,18 @@ const STATEMENTS: readonly string[] = [
   "CREATE TABLE sales.w_serial (id int IDENTITY PRIMARY KEY, label nvarchar(50))",
   "CREATE TABLE sales.w_events (at datetime2(6) PRIMARY KEY, msg nvarchar(50))",
   "CREATE TABLE sales.w_big (id bigint PRIMARY KEY, label nvarchar(50))",
+  "CREATE SEQUENCE sales.w_numbers AS int START WITH 1",
+  `CREATE TABLE sales.w_defaults (
+    id int PRIMARY KEY,
+    label nvarchar(20),
+    word nvarchar(20) NOT NULL DEFAULT N'it''s',
+    memo nvarchar(max) DEFAULT concat(N'it''s ', nchar(92), N' x'),
+    doc nvarchar(max) DEFAULT N'{"k": 1}',
+    amount decimal(12,2) DEFAULT 1.005,
+    day date DEFAULT getdate(),
+    num int DEFAULT (NEXT VALUE FOR sales.w_numbers)
+  )`,
+  "ALTER TABLE sales.w_defaults ADD CHECK (ISJSON(doc) = 1)",
   `CREATE TABLE sales.w_lines (
     order_id int NOT NULL, line_no int NOT NULL, qty int, PRIMARY KEY (order_id, line_no)
   )`,
@@ -192,6 +204,7 @@ const WRITABLE_TABLES: readonly string[] = [
   "w_lines",
   "w_events",
   "w_big",
+  "w_defaults",
   "w_pairs",
 ];
 
@@ -205,6 +218,7 @@ const GRANTS: readonly string[] = [
   `GRANT SELECT, VIEW DEFINITION ON SCHEMA::sales TO ${READER_ROLE}`,
   `DENY SELECT ON sales.people (ssn) TO ${READER_ROLE}`,
   `GRANT SHOWPLAN TO ${CLIENT_USER}`,
+  `GRANT UPDATE ON sales.w_numbers TO ${CLIENT_USER}`,
   ...WRITABLE_TABLES.map(
     (table) =>
       `GRANT INSERT, UPDATE, DELETE ON sales.${table} TO ${CLIENT_USER}`,

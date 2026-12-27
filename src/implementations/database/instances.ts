@@ -3,11 +3,16 @@ import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, param, sql } from "../../statement";
 import { GetDialect, GetSchemaPrefix, Read, Write } from "../../connection";
-import { TableReference } from "../../dialect/names";
+import { type NamingSyntax, TableReference } from "../../dialect/names";
 import { Atomically } from "./transaction";
 import { IsBoolean, IsNumber, IsObject, IsString } from "./guards";
 import { InstancesOf, SchemaKey } from "./registry";
-import { DEFAULT_INSTANCE_ID, INSTANCE_COLUMN, OptionsOf } from "./utils";
+import {
+  AssertDistinctInstanceId,
+  DEFAULT_INSTANCE_ID,
+  INSTANCE_COLUMN,
+  OptionsOf,
+} from "./utils";
 
 const CREATE_INSTANCE = "createInstance";
 const DESTROY_INSTANCE = "destroyInstance";
@@ -37,13 +42,14 @@ const RECEIVED_KINDS = [
  * name happens to be empty — the two are indistinguishable by construction.
  * `CROSS_INSTANCE` selects rows across instances and so has no meaning for an
  * operation that creates, destroys or enumerates one; it is rejected by name so
- * the caller sees which stage refused it. An id longer than `limit`, the width of an `_instance`
- * column the engine bounds, is refused by a message that names the limit, before any statement runs.
+ * the caller sees which stage refused it. An id longer than the width of an `_instance` column the
+ * engine bounds is refused by a message that names the limit, and one the engine would take for
+ * another by a message that says why, before any statement runs.
  */
 export function NormalizeInstanceId(
   operation: InstanceOperation,
   stage: QueryStage,
-  limit: number | undefined,
+  names: Pick<NamingSyntax, "limits" | "ignoresEndSpaces">,
 ): string {
   const id: unknown = OptionsOf(stage)?.id;
   if (id === CROSS_INSTANCE) {
@@ -59,11 +65,13 @@ export function NormalizeInstanceId(
       `${operation} expects a string instance id, received ${RECEIVED_KINDS.find(([, test]) => test(id))?.[0] ?? "value"}`,
     );
   }
+  const limit = names.limits?.instance;
   if (limit !== undefined && Array.from(id).length > limit) {
     throw new Error(
       `${operation} received an instance id longer than ${limit} characters, the most an instance id may hold`,
     );
   }
+  AssertDistinctInstanceId(id, names);
   return id;
 }
 
@@ -92,7 +100,7 @@ export async function CreateInstance(
   const instanceId = NormalizeInstanceId(
     "createInstance",
     stage,
-    dialect.names.limits?.instance,
+    dialect.names,
   );
   await Write(
     dialect.ddl.recordInstance(
@@ -119,14 +127,10 @@ export async function DestroyInstance(
   tableIds: readonly string[],
   stage: QueryStage,
 ): Promise<void> {
-  const instanceId = param(
-    NormalizeInstanceId(
-      "destroyInstance",
-      stage,
-      GetDialect().names.limits?.instance,
-    ),
-  );
   const { names } = GetDialect();
+  const instanceId = param(
+    NormalizeInstanceId("destroyInstance", stage, names),
+  );
   const prefix = GetSchemaPrefix();
   const registry = Registry();
   await Atomically(async (session) => {

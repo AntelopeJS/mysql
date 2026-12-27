@@ -129,6 +129,11 @@ export interface Relation {
    * root, and kept by every stage that keeps `from`, whatever it projects.
    */
   table?: TableOrigin;
+  /**
+   * Set where a stage nested the table a write reads: that table alone, under every condition of the
+   * query and none of its bounds, so that the write can test the conditions on the row it writes.
+   */
+  written?: Relation;
   /** The plain projection the relation yields — see {@link SetPlainProjection}. */
   plain?: PlainProjection;
   /** The projection, where a `map` built it as a document whose members are known. */
@@ -257,10 +262,11 @@ export function SortedTerms(
 }
 
 /**
- * Where a row-mode relation reads its columns: the table itself, whose key columns it can name, or
- * a subselect over it, which selected the stored columns only.
+ * Where a row-mode relation reads its columns: the table itself, whose key columns it can name, a
+ * subselect over it, which selected the stored columns only, or the table itself with each value as
+ * such a subselect holds it.
  */
-export type TableReads = "table" | "output";
+export type TableReads = "table" | "output" | "held";
 
 /** A row-mode relation over a table, or over a subselect that selected one's rows. */
 export function TableRelation(
@@ -277,6 +283,19 @@ export function TableRelation(
     source: TableSource(dialect, alias, origin, reads),
     origin,
   });
+}
+
+/**
+ * The table a block reads, under its conditions and none of its bounds. A condition added to it
+ * compares the values that one on a subselect over the block would.
+ */
+export function WrittenRow(block: Relation): Relation {
+  const { dialect, from, alias, where } = block;
+  const origin = RequireOrigin(block);
+  return {
+    ...TableRelation(dialect, from, alias, origin, "held"),
+    where: [...where],
+  };
 }
 
 /**

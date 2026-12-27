@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { ValueProxy } from "@antelopejs/interface-database";
 import {
   CROSS_INSTANCE,
   Schema,
@@ -68,7 +69,7 @@ async function SeedPeople(): Promise<void> {
   await Analyze(SCHEMA_ID, "people");
 }
 
-describe("an aggregate over a mapped column", () => {
+describe("a query over an indexed column", () => {
   before(async function () {
     this.timeout(SEED_TIMEOUT_MS);
     await SeedPeople();
@@ -76,6 +77,20 @@ describe("an aggregate over a mapped column", () => {
 
   after(async () => {
     await schema.destroyInstance(INSTANCE).run();
+  });
+
+  it("finds the rows whose column is in a constant list through the index", async () => {
+    const nodes = await PlanNodes(
+      Compiled(
+        People().filter((doc) =>
+          ValueProxy.constant(["name-001", "name-002"]).includes(
+            doc.key("name"),
+          ),
+        ),
+      ),
+    );
+    const conditions = nodes.map((node) => node["Index Cond"]).join();
+    expect(conditions).to.include("name = ANY");
   });
 
   it("groups a mapped record on its columns, not on a document built for each row", async () => {
@@ -131,8 +146,9 @@ describe("an aggregate over a mapped column", () => {
     expect(nodes).to.not.include("Function Scan");
   });
 
-  it("holds the document a without tests and cuts, not building it for each", async () => {
-    const nodes = await NodeTypes(People().slice(0, 3).without("city"));
+  it("holds the stored value a without tests and cuts, not reading it for each", async () => {
+    const friends = People().key("friends").cast<Record<string, string>>();
+    const nodes = await NodeTypes(friends.without("name-1"));
     expect(nodes).to.include("Subquery Scan");
   });
 });

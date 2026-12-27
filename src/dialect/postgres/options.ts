@@ -1,6 +1,7 @@
 import type { PoolConfig } from "pg";
 
 import type { ResolvedOptions } from "../../config";
+import { NameDatabase } from "../database-url";
 
 /** `pg` pool options a project may set: connection limits, timeouts, TLS. The module parses every cell itself. */
 export type PostgresPoolSettings = Omit<PoolConfig, "types">;
@@ -19,7 +20,7 @@ export function OnDatabase(
   if (target.protocol === "socket:") {
     target.searchParams.set("db", database);
   } else {
-    target.pathname = `/${encodeURI(database)}`;
+    NameDatabase(target, database, { encode: encodeURI, decode: decodeURI });
   }
   return { ...options, url: target.toString(), pool };
 }

@@ -86,7 +86,7 @@ const FIRST_UNESCAPED: Filtered = {
   equalsX: ["escapedLast", "plain"],
 };
 
-/** What each read answers, as `docs/mariadb-repeated-keys.md`, `docs/sqlite.md` and `docs/sqlserver.md` state it. */
+/** What each read answers, as `mariadb-queries.md`, `sqlite.md` and `sqlserver.md` of `docs/engines/` state it. */
 const EXPECTED: Readonly<
   Record<"mysql" | "mariadb" | "sqlite" | "sqlserver", Reads>
 > = {

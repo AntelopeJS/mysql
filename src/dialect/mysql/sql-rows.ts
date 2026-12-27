@@ -1,4 +1,5 @@
 import type { RowSyntax, SortedPageSyntax } from "../sql-row-types";
+import type { SqlType } from "../../implementations/database/types";
 import { type Sql, ident, param, sql } from "../../statement";
 import { type Flavour, type Held, HeldRead } from "./flavour";
 
@@ -53,6 +54,16 @@ const EVERY_ROW = sql`LIMIT ${NO_LIMIT}`;
 /** MySQL drops the order of a derived table with no row bound, and `STRAIGHT_JOIN` reads that table first. */
 function InKeyOrder(keys: Sql, alias: string, table: Sql): Sql {
   return sql`(${keys} ${EVERY_ROW}) AS ${ident(alias)} STRAIGHT_JOIN ${table}`;
+}
+
+/**
+ * A number stays one, so that a negative zero equals 0. Any other value is its text's CRC-32, since
+ * MariaDB keys no `LONGTEXT`, which a declared string is.
+ */
+function NullSafeKey(value: Sql, { kind }: SqlType): Sql {
+  return kind === "float"
+    ? sql`COALESCE(${value}, 0)`
+    : sql`CRC32(COALESCE(${value}, ''))`;
 }
 
 /** MariaDB keys a derived table on an equality that reads its column bare, and on nothing else. */
@@ -116,6 +127,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     ? {
         ...rows,
         mergesPageLast: true,
+        nullSafeKey: NullSafeKey,
         fence: { clause: EVERY_ROW, streams: false },
         keyedJoin: {
           unmerged: (select) => sql`${select} ${EVERY_ROW}`,

@@ -120,6 +120,20 @@ const SHARED_DEFINITION: SchemaDefinition = {
     fields: { _id: "string", id: "number", label: "string" },
     indexes: {},
   },
+  w_defaults: {
+    fields: {
+      _id: "string",
+      id: "number",
+      label: "string",
+      word: "string",
+      memo: "string",
+      doc: "object",
+      amount: "number",
+      day: "date",
+      num: "number",
+    },
+    indexes: {},
+  },
   w_lines: {
     fields: {
       _id: "string",

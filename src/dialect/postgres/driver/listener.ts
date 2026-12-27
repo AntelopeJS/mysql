@@ -1,4 +1,4 @@
-import { Client } from "pg";
+import { Client, type ClientConfig } from "pg";
 
 import type { Heard } from "../../../driver";
 import { Logger } from "../../../logger";
@@ -25,7 +25,7 @@ class Listener {
   #isStopped = false;
 
   public constructor(
-    private readonly url: string,
+    private readonly config: ClientConfig,
     private readonly channel: string,
     private readonly heard: Heard,
   ) {}
@@ -49,7 +49,7 @@ class Listener {
   }
 
   async #establish(): Promise<void> {
-    const client = new Client({ connectionString: this.url });
+    const client = new Client(this.config);
     client.on("error", (err) => {
       if (this.#client === client) {
         this.#client = undefined;
@@ -102,13 +102,13 @@ class Listener {
   }
 }
 
-/** Listens on `channel` over a connection to `url` alone, and answers the function that stops it. */
+/** Listens on `channel` over a connection of its own, and answers the function that stops it. */
 export async function ListenOn(
-  url: string,
+  config: ClientConfig,
   channel: string,
   heard: Heard,
 ): Promise<() => Promise<void>> {
-  const listener = new Listener(url, channel, heard);
+  const listener = new Listener(config, channel, heard);
   await listener.start();
   return () => listener.stop();
 }

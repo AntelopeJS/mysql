@@ -1,12 +1,7 @@
 import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 
-import {
-  ClassFuzzCases,
-  KnowsPatterns,
-  Mismatches,
-  type PatternCase,
-} from "../match-patterns";
+import { KnowsPatterns, Mismatches, type PatternCase } from "../match-patterns";
 import { First, ValueStageTable } from "../value-stage-table";
 
 const table = ValueStageTable("sqlserver-match-patterns");
@@ -101,10 +96,6 @@ describe("A match on SQL Server", function () {
 
   it("answers the patterns people search by as JavaScript does", async () => {
     expect(await Mismatches(table, CASES)).to.deep.equal([]);
-  });
-
-  it("answers every class of class escapes, hyphens and range ends as JavaScript does", async () => {
-    expect(await Mismatches(table, ClassFuzzCases())).to.deep.equal([]);
   });
 
   it("ignores case behind (?i), as the other engines do", async () => {

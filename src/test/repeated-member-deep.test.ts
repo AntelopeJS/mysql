@@ -259,7 +259,7 @@ describe("a merge operand that spells a key escaped and nests deep", function ()
     const remove = schema
       .instance(DEEP_INSTANCE)
       .table("deep")
-      .filter((stored) => stored.merge({ k: "1" }).key("k").eq("1").not())
+      .filter((stored) => stored.merge({ k: "1" }).key("é").eq("neither"))
       .delete()
       .run();
     expect(await Written(remove, row._id)).to.deep.equal({

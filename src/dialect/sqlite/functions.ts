@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsString,
 } from "../../implementations/database/guards";
+import { Matches } from "./match";
 
 /** What a registered function takes and answers: every value SQLite hands it but a blob. */
 export type FunctionValue = string | number | null;
@@ -22,8 +23,6 @@ export interface RegisteredFunction {
 const MS_PER_SECOND = 1000;
 const MS_PER_DAY = 86_400_000;
 const DAYS_PER_WEEK = 7;
-/** Patterns a process keeps compiled, which a statement asks for again on each row. */
-const MAX_PATTERNS = 256;
 
 const NUMERIC_TEXT = /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*$/;
 
@@ -68,25 +67,6 @@ function Split(text: string, separator: string, limit: number): string {
   return JSON.stringify(
     limit < 0 ? text.split(separator) : text.split(separator, limit),
   );
-}
-
-const patterns = new Map<string, RegExp>();
-
-/** The flags a pattern may open with on every engine, as `(?i)` does to ignore case. */
-const LEADING_FLAGS = /^\(\?([ims]+)\)/;
-
-function Compiled(pattern: string): RegExp {
-  const known = patterns.get(pattern);
-  if (known) {
-    return known;
-  }
-  if (patterns.size >= MAX_PATTERNS) {
-    patterns.clear();
-  }
-  const [opening = "", flags = ""] = LEADING_FLAGS.exec(pattern) ?? [];
-  const compiled = new RegExp(pattern.slice(opening.length), flags);
-  patterns.set(pattern, compiled);
-  return compiled;
 }
 
 /** The last day of a month, whose number runs from 1. */
@@ -272,7 +252,7 @@ export const FUNCTIONS: readonly RegisteredFunction[] = [
   Taking("ajs_concat", [IsString, IsString], Concatenated),
   Taking("ajs_split", [IsString, IsString, IsNumber], Split),
   Taking("ajs_matches", [IsString, IsString], (text, pattern) =>
-    Compiled(pattern).test(text) ? 1 : 0,
+    Matches(text, pattern) ? 1 : 0,
   ),
   Taking("ajs_text", [IsArgument], String),
   Taking("ajs_upper", [IsString], (text) => text.toUpperCase()),

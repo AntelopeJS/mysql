@@ -1,3 +1,4 @@
+import { NameDatabase } from "../database-url";
 import type { EngineFamily } from "../families";
 import { DescribeConnectFailure } from "./connect-failure";
 import { AssertPoolSettings, type SqlServerPoolSettings } from "./options";
@@ -16,7 +17,10 @@ export const FAMILY: EngineFamily = {
     kind: "apart",
     at: (options, database) => {
       const url = new URL(options.url);
-      url.pathname = `/${encodeURIComponent(database)}`;
+      NameDatabase(url, database, {
+        encode: encodeURIComponent,
+        decode: decodeURIComponent,
+      });
       return { ...options, url: url.toString() };
     },
   },

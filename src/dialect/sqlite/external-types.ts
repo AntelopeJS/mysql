@@ -187,6 +187,10 @@ function Described(
 ): ColumnReading {
   const { defaultExpression } = column;
   const same = reading.identity ?? Bare;
+  const initial =
+    defaultExpression === null
+      ? undefined
+      : sql`(${stored(defaultExpression)})`;
   return {
     family,
     value: reading.value,
@@ -196,10 +200,8 @@ function Described(
     conversion: reading.conversion,
     numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),
     writing: column.generated ? undefined : reading.writing,
-    initial:
-      defaultExpression === null
-        ? undefined
-        : sql`(${stored(defaultExpression)})`,
+    initial,
+    defaultRead: initial && (() => reading.value(initial)),
     readOnly: column.generated ? "a generated column" : undefined,
   };
 }
