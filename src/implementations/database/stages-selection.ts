@@ -41,7 +41,7 @@ import {
   ScanColumns,
   type TableOrigin,
 } from "./relation";
-import { WHERE_BLOCKERS } from "./render";
+import { WHERE_BLOCKERS } from "./relation-flags";
 import { SINGLE_ROW } from "./row-window";
 import { Prepare } from "./wrap";
 import { Assert, IsString } from "./guards";

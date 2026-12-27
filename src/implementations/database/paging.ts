@@ -22,13 +22,8 @@ import {
 import { KeyColumnsOf, TextCapacity } from "./paths";
 import { type IndexPlan, InstanceLookupColumns } from "./plan";
 import type { OrderTerm, Relation } from "./relation";
-import {
-  HasFlag,
-  IsLookupColumn,
-  type RelationFlag,
-  RenderColumns,
-  RowKeyOf,
-} from "./render";
+import { IsLookupColumn, RenderColumns, RowKeyOf } from "./render";
+import { HasFlag, type RelationFlag } from "./relation-flags";
 import { RowsReadBy } from "./row-window";
 import { MergedMember, MergedRowSource, type RowSource } from "./row-source";
 import {

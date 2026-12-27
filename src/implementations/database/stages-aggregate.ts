@@ -14,7 +14,8 @@ import {
   type Relation,
   SetProjection,
 } from "./relation";
-import { AbsorbOrder, HasFlag, type RelationFlag } from "./render";
+import { AbsorbOrder } from "./render";
+import { HasFlag, type RelationFlag } from "./relation-flags";
 import { Prepare } from "./wrap";
 import { Assert, IsString } from "./guards";
 import { OptionsOf } from "./utils";

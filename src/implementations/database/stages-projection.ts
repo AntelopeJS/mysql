@@ -31,7 +31,8 @@ import {
   ValueRelation,
 } from "./relation";
 import { MergedAhead } from "./paging";
-import { HasFlag, type RelationFlag, RowValueOf } from "./render";
+import { RowValueOf } from "./render";
+import { HasFlag, type RelationFlag } from "./relation-flags";
 import type { Compiled } from "./sql";
 import type { DecodingContext, OuterRowRead } from "./context";
 import { RowsReadBy } from "./row-window";

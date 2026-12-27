@@ -10,7 +10,7 @@ import type { InstanceScope, RootSelection } from "./selection";
 import { TableReference } from "../../dialect/names";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { type Relation, RequireOrigin, type TableOrigin } from "./relation";
-import { HasFlag, WHERE_BLOCKERS } from "./render";
+import { HasFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { AliasedColumns, ColumnRowSource, type RowSource } from "./row-source";
 import type { OverflowMembers } from "./payload";
 import { FIRST_OPERAND } from "./stage";

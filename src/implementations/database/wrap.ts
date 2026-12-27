@@ -15,15 +15,14 @@ import {
 } from "./relation";
 import {
   Fenced,
-  HasFlag,
   KeyBeside,
   Nested,
   NestedInOrder,
   type NumberedRows,
   OrderTerms,
-  type RelationFlag,
   Render,
 } from "./render";
+import { HasFlag, type RelationFlag } from "./relation-flags";
 import { RowsReadBy } from "./row-window";
 import type { Compiled } from "./sql";
 import { ArrayOf, OPAQUE, type SqlType } from "./types";

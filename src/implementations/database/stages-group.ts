@@ -19,7 +19,8 @@ import {
   type Relation,
   SetProjection,
 } from "./relation";
-import { AbsorbOrder, type RelationFlag } from "./render";
+import { AbsorbOrder } from "./render";
+import type { RelationFlag } from "./relation-flags";
 import {
   HeldStreamProvider,
   type StreamReads,

@@ -14,7 +14,8 @@ import {
   type NestedRelation,
 } from "./context";
 import { CurrentValue, LiftInto, SetProjection } from "./relation";
-import { Numbered, type RelationFlag, Render, RowValueOf } from "./render";
+import { Numbered, Render, RowValueOf } from "./render";
+import type { RelationFlag } from "./relation-flags";
 import { CollectedInPlace, Prepare } from "./wrap";
 
 /**
