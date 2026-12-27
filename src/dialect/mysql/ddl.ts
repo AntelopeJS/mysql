@@ -347,6 +347,7 @@ export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
     addIndex: (table, index) => [
       sql`ALTER TABLE ${TableReference(table)} ADD ${IndexDefinition(engine, index)}, ${Online(index)}`,
     ],
+    dropBeforeRetype: (table, indexes) => DropColumns(table, [], indexes),
     swapIndex: (table, index, replaced) => {
       const added = sql`ADD ${IndexDefinition(engine, index)}, ${Online(index)}`;
       const swapped = sql`ALTER TABLE ${TableReference(table)} DROP INDEX ${ident(index.name)}, ${added}`;

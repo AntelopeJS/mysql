@@ -71,4 +71,30 @@ describe("a table whose index or field changes", function () {
       await IsTaken(() => items.insert({ _id: "c", tags: ["y"] }).run()),
     ).to.equal(true);
   });
+
+  it("drops a list and its index with it", async () => {
+    await Reconnect({ ...options, migrations: "destructive" });
+    const schema = await Declared(LIST, [{ _id: "a", tags: ["x"] }], {
+      items: { fields: { label: "string" }, indexes: {} },
+    });
+    const items = schema.instance().table("items");
+    await items.insert({ _id: "b", label: "kept" }).run();
+    expect(await items.count().run()).to.equal(2);
+  });
+
+  it("makes a unique number a text", async () => {
+    await Reconnect({ ...options, migrations: "destructive" });
+    const unique = { rank: { unique: true } };
+    const schema = await Declared(
+      { items: { fields: { rank: "number" }, indexes: unique } },
+      [{ _id: "a", rank: 7 }],
+      { items: { fields: { rank: "string" }, indexes: unique } },
+    );
+    const items = schema.instance().table("items");
+    expect((await items.get("a").run())?.rank).to.equal("7");
+    await items.insert({ _id: "b", rank: "8" }).run();
+    expect(
+      await IsTaken(() => items.insert({ _id: "c", rank: "8" }).run()),
+    ).to.equal(true);
+  });
 });

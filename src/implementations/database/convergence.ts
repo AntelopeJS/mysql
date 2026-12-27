@@ -166,17 +166,34 @@ function Undeclared(view: TableView): ObservedColumn[] {
   );
 }
 
-/** The indexes any of whose parts is one of `columns`. */
-function IndexesOver(
-  { dialect, observed }: PlanView,
-  columns: readonly string[],
-): string[] {
+/** The indexes the index phase would replace, or drop as signed and undeclared. */
+function ObsoleteIndexes({ dialect, plan, observed }: PlanView): string[] {
   const { fold } = dialect.names;
+  const signatures = new Map(
+    plan.indexes.map((index) => [fold(index.name), index.signature]),
+  );
+  return observed.indexes.flatMap(({ name, comment }) => {
+    const signature = signatures.get(fold(name));
+    const isObsolete =
+      signature === undefined
+        ? IsAdapterSigned(comment)
+        : signature !== comment;
+    return isObsolete ? [name] : [];
+  });
+}
+
+/**
+ * The indexes any of whose parts is one of `columns`. The catalog names no column of a part that is
+ * an expression, which only an obsolete index can key on a column that goes.
+ */
+function IndexesOver(view: PlanView, columns: readonly string[]): string[] {
+  const { fold } = view.dialect.names;
   const dropped = new Set(columns.map(fold));
-  return observed.indexes
-    .filter((index) =>
-      index.columns.some(
-        (column) => column !== undefined && dropped.has(fold(column)),
+  const obsolete = new Set(ObsoleteIndexes(view));
+  return view.observed.indexes
+    .filter(({ name, columns: parts }) =>
+      parts.some((part) =>
+        part === undefined ? obsolete.has(name) : dropped.has(fold(part)),
       ),
     )
     .map((index) => index.name);
@@ -221,7 +238,7 @@ function DropStaleKeys(view: TableView): TableStep | undefined {
  * otherwise builds them again over the column's new type.
  */
 function DropObsoleteIndexes(view: TableView): TableStep | undefined {
-  const { ddl, names } = view.dialect;
+  const { ddl } = view.dialect;
   if (
     !ddl.dropBeforeRetype ||
     view.mode !== DESTRUCTIVE ||
@@ -229,17 +246,7 @@ function DropObsoleteIndexes(view: TableView): TableStep | undefined {
   ) {
     return undefined;
   }
-  const signatures = new Map(
-    view.plan.indexes.map((index) => [names.fold(index.name), index.signature]),
-  );
-  const obsolete = view.observed.indexes.flatMap(({ name, comment }) => {
-    const signature = signatures.get(names.fold(name));
-    const isObsolete =
-      signature === undefined
-        ? IsAdapterSigned(comment)
-        : signature !== comment;
-    return isObsolete ? [name] : [];
-  });
+  const obsolete = ObsoleteIndexes(view);
   if (obsolete.length === 0) {
     return undefined;
   }
