@@ -45,4 +45,29 @@ describe("a date far from today", function () {
       .run();
     expect(mapped.map(({ at }) => at)).to.deep.equal(kept.map(({ at }) => at));
   });
+
+  it("answers each part of itself", async () => {
+    const parts = await items
+      .orderBy("_id")
+      .slice(DATES.length - LATER.length)
+      .map((row) => ({
+        year: row.key("at").year(),
+        month: row.key("at").month(),
+        day: row.key("at").day(),
+        weekday: row.key("at").dayofweek(),
+        hours: row.key("at").hours(),
+        seconds: row.key("at").seconds(),
+      }))
+      .run();
+    expect(parts).to.deep.equal(
+      LATER.map(({ at }) => ({
+        year: at.getUTCFullYear(),
+        month: at.getUTCMonth() + 1,
+        day: at.getUTCDate(),
+        weekday: at.getUTCDay() || 7,
+        hours: at.getUTCHours(),
+        seconds: at.getUTCSeconds() + at.getUTCMilliseconds() / 1000,
+      })),
+    );
+  });
 });
