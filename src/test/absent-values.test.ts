@@ -85,4 +85,32 @@ describe("a value that is not there", function () {
     expect(await Ids((row) => has(row).eq(false))).to.deep.equal(["none"]);
     expect(await Ids((row) => has(row).not())).to.deep.equal(["none"]);
   });
+
+  it("is no key a lookup finds another absent one by", async () => {
+    await readers
+      .insert([{ _id: "found", owner: "a", owners: ["a"] }, { _id: "none" }])
+      .run();
+    await users
+      .insert([
+        { _id: "u1", email: "a", tags: ["a"], alias: "a" },
+        { _id: "u2" },
+      ])
+      .run();
+    const byList = await readers
+      .orderBy("_id")
+      .lookup(users, "owners", "alias")
+      .map((row) => ({ found: row.key("owners") }))
+      .run();
+    expect(
+      byList.map(({ found }) => Array.isArray(found) && found.length),
+    ).to.deep.equal([1, 0]);
+    const byScalar = await readers
+      .orderBy("_id")
+      .lookup(users, "owner", "tags")
+      .run();
+    expect(byScalar.map((row) => row.owner?._id)).to.deep.equal([
+      "u1",
+      undefined,
+    ]);
+  });
 });

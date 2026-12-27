@@ -471,7 +471,7 @@ export const JSON_SYNTAX: JsonSyntax = {
     sql`(json_type(${document}, ${lit(ROOT + PathTo(key))}) IS NOT NULL)`,
   includes: Includes,
   keyHolds: (key, value) =>
-    sql`(${Same(key, value)} OR COALESCE(${Includes(key, value)}, 0))`,
+    sql`(${Compare(key, value, "=")} OR COALESCE(${Includes(key, value)}, 0))`,
   indexedElements: (column) => column,
   truthy: (value) =>
     sql`(${value} NOT IN ('null', 'false', '0', '0.0', '-0.0', '""'))`,
