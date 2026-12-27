@@ -121,4 +121,5 @@
 1	mysql/distant-date.test.js
 3	postgres/query-timeout.test.js
 1	far-dates.test.js
+1	sqlserver/edge-dates.test.js
 1	text-apart.test.js
