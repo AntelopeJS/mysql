@@ -1,5 +1,7 @@
 import { Schema } from "@antelopejs/interface-database/schema";
 
+import { WaitForIndexes } from "../implementations/database/schema";
+
 const SCHEMA_ID = "outer_row";
 export const INSTANCE = "one";
 const ITEMS = 24;
@@ -133,6 +135,8 @@ export async function Seed(): Promise<void> {
   await Owners().insert(OWNERS).run();
 }
 
+/** Deletes the instance once the indexes are built: SQL Server may end a delete that meets their build as a deadlock. */
 export async function Unseed(): Promise<void> {
+  await WaitForIndexes(SCHEMA_ID);
   await schema.destroyInstance(INSTANCE).run();
 }
