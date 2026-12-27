@@ -482,7 +482,7 @@ export const JSON_SYNTAX: JsonSyntax = {
     sql`(${Compare(key, value, "=")} OR COALESCE(${Includes(key, value)}, 0))`,
   indexedElements: (column) => column,
   truthy: (value) =>
-    sql`(${value} NOT IN ('null', 'false', '0', '0.0', '-0.0', '""'))`,
+    sql`(${value} <> ${JSON_NULL} AND (${value} ->> ${lit(ROOT)}) NOT IN (0, ''))`,
   collect: Collect,
   collectsDistinct: true,
   length: (array) => sql`json_array_length(${array})`,

@@ -48,6 +48,28 @@ describe("a value another program stored in a SQLite file", function () {
     expect(rows.map((row) => row.note)).to.deep.equal(["ok", "hello"]);
   });
 
+  it("is false where JSON holds a zero, however it is spelled", async () => {
+    const docs = await own.make(
+      "s_docs",
+      "id INTEGER PRIMARY KEY, doc JSON_TEXT",
+      {
+        id: "number",
+        doc: "object",
+      },
+    );
+    const falsy = ["0", "-0", "0.00", "0e5", "false", "null", '""'];
+    const truthy = ["1", "0.5", "true", '"0"', '"false"', "[]", "{}"];
+    const spelled = [...falsy, ...truthy];
+    await own.run(
+      `INSERT INTO sales.s_docs VALUES ${spelled.map((value, id) => `(${id}, '${value}')`).join(", ")}`,
+    );
+    const rows = await docs()
+      .orderBy("id")
+      .map((row) => row.key("doc").and(true))
+      .run();
+    expect(rows).to.deep.equal(spelled.map((_, at) => at >= falsy.length));
+  });
+
   it("is the year it spells, before the year 100 too", async () => {
     const days = await own.make(
       "s_days",
