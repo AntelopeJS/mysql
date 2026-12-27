@@ -2,7 +2,7 @@ import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { int, type Sql } from "../../statement";
-import { IsOpaque, OPAQUE, type SqlType } from "./types";
+import { FLOAT, IsOpaque, OPAQUE, type SqlType } from "./types";
 import { type Compiled, LeavesOf, OverMembers } from "./sql";
 import { RecordRows } from "./mapped-record";
 import { DecodeFunction, RecordedLambda } from "./value";
@@ -102,6 +102,19 @@ function GroupValue(
   );
 }
 
+/** The terms that tell apart two texts the others hold for equal, where the engine has such texts. */
+function SizesOf(
+  terms: readonly Compiled[],
+  { dialect }: DecodingContext,
+): Compiled[] {
+  const { textSize } = dialect.sql.scalar;
+  return textSize
+    ? terms
+        .filter(({ type }) => type.kind === "text")
+        .map((term) => ({ sql: textSize(term.sql), type: FLOAT }))
+    : [];
+}
+
 /**
  * The group's key, terms and folds as one row per group, and the mapper built over those rows, so a
  * `map` of a dedup's values reads them outside the select that aggregates them.
@@ -185,7 +198,8 @@ const GroupStage: PipelineStage = (relation, stage, context) => {
     GroupValue(rows.aggregatesGroupTerms ? aggregated : parts, context),
   );
   const leaves = columns.flatMap(({ value: part }) => LeavesOf(part));
-  prepared.groupBy.push(...(lift ? leaves : leaves.map(term)));
+  const terms = lift ? leaves : leaves.map(term);
+  prepared.groupBy.push(...terms, ...SizesOf(terms, context));
   const joins: Sql[] = [];
   const reads: StreamReads = { folds: [], mapsValues: false };
   const map = (provider: SubqueryProvider, key: Compiled) =>

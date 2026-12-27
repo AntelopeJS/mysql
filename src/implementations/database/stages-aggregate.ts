@@ -3,7 +3,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { type Sql, sql } from "../../statement";
 import type { Dialect } from "../../dialect";
 import type { Compiled } from "./sql";
-import { IsJsonBacked, type SqlType } from "./types";
+import { FLOAT, IsJsonBacked, type SqlType } from "./types";
 import { AsFloat, Numeric } from "./readings";
 import type { DecodingContext } from "./context";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
@@ -209,9 +209,20 @@ export function DistinctTally(
   );
 }
 
+/** A value as a distinct count tells it from every other the dedup keeps apart from it. */
+export function Apart(dialect: Dialect, value: Compiled): Compiled {
+  const { distinctText } = dialect.sql.scalar;
+  return value.type.kind === "text" && distinctText
+    ? { sql: distinctText(value.sql), type: value.type }
+    : value;
+}
+
 /** What a count of a field answers: the contract asserts `count("car")` against `new Set(cars).size`. */
 export const CountedValues: Aggregation = (dialect, operand, rows) =>
-  Tally(dialect, Deduplicable(dialect, operand), { ...rows, distinct: true });
+  Tally(dialect, Apart(dialect, Deduplicable(dialect, operand)), {
+    ...rows,
+    distinct: true,
+  });
 
 /** The one aggregate that reads the *presence* of its field rather than the field. */
 const CountStage: PipelineStage = (relation, stage, context) => {
@@ -262,18 +273,33 @@ const DistinctStage: PipelineStage = (relation, stage, context) => {
     field === undefined ? VALUE_DISTINCT_BLOCKERS : AGGREGATE_BLOCKERS;
   const prepared = Prepare(relation, blockers, context);
   AbsorbOrder(prepared);
+  const value =
+    field === undefined ? prepared.projection : prepared.source.field(field);
+  const deduped = value && Deduplicable(context.dialect, value);
+  const { textSize } = context.dialect.sql.scalar;
+  if (deduped?.type.kind === "text" && textSize) {
+    return OnePerText(prepared, deduped, textSize, context);
+  }
   prepared.distinct = true;
-  if (field !== undefined) {
-    const value = prepared.source.field(field);
-    return SetProjection(prepared, Deduplicable(context.dialect, value));
-  }
-  const projection = prepared.projection;
-  if (projection === undefined) {
-    return prepared;
-  }
-  const deduped = Deduplicable(context.dialect, projection);
-  return deduped === projection ? prepared : SetProjection(prepared, deduped);
+  return deduped === undefined || deduped === prepared.projection
+    ? prepared
+    : SetProjection(prepared, deduped);
 };
+
+/** A dedup of texts that a `SELECT DISTINCT` would merge where they differ in the spaces they end with. */
+function OnePerText(
+  relation: Relation,
+  value: Compiled,
+  textSize: (text: Sql) => Sql,
+  context: DecodingContext,
+): Relation {
+  const lift = LiftOf(relation, context);
+  const text = { sql: lift ? lift(value.sql) : value.sql, type: value.type };
+  relation.groupBy.push(text, { sql: textSize(text.sql), type: FLOAT });
+  const grouped = SetProjection(relation, text);
+  grouped.aggregated = true;
+  return grouped;
+}
 
 /**
  * The value a dedup compares, which `eq` finds equal exactly where the dedup keeps one of them: a

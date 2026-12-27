@@ -14,6 +14,7 @@ import { JsonRowSource, type RowSource } from "./row-source";
 import {
   type Aggregation,
   Deduplicable,
+  Apart,
   CountedValues,
   DistinctTally,
   Maximum,
@@ -165,7 +166,7 @@ const CountSubStream: SubStreamStage = (state, stage, context) => {
   return deduped
     ? DistinctTally(
         dialect,
-        Lifted(state, deduped.sql),
+        Lifted(state, Apart(dialect, deduped).sql),
         KeptRows(state, dialect),
         row.sql,
       )
