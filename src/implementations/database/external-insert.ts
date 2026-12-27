@@ -183,6 +183,7 @@ function UpsertSets(
         "An external field needs the column it was resolved to",
       );
       if (
+        descriptor.identity === null &&
         !named.has(descriptor.column) &&
         !keyColumns.has(descriptor.column) &&
         !IsReadOnly(descriptor)
