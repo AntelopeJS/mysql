@@ -287,6 +287,24 @@ describe("Date parts away from UTC and from today", function () {
       { east: 0, eastYear: 2024, west: 17, widest: 12, before: 1970 },
     );
   });
+
+  it("read the day of the week at the last millisecond of a day, and before 1753", async () => {
+    const day = (text: string) =>
+      ValueProxy.constant(new Date(text)).dayofweek();
+    assert.deepEqual(
+      await First(
+        table
+          .rows()
+          .map(() => ({
+            last: day("2024-01-07T23:59:59.999Z"),
+            next: day("2024-01-08T00:00:00.000Z"),
+            early: day("1700-01-01T00:00:00.000Z"),
+          }))
+          .run(),
+      ),
+      { last: 7, next: 1, early: 5 },
+    );
+  });
 });
 
 /** What the module refuses on a database that has no regular expressions. */

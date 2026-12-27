@@ -13,9 +13,12 @@ const LATEST_MS = sql`253402300799999`;
 const DATE = sql`N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`;
 const DATE_TIME = sql`N'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9][T ][0-9][0-9]:[0-9][0-9]%'`;
 
-/** Day 0 of SQL Server's calendar, 1 January 1900, is a Monday; its own `weekday` depends on the session. */
+/** 1 January 1900, a Monday. As the number 0 it is a `datetime`, which rounds the instant and starts in 1753. */
+const A_MONDAY = sql`CAST('19000101' AS date)`;
+
+/** Counted from a known Monday, since the server's own `weekday` depends on the session. */
 function Weekday(moment: Sql): Sql {
-  return sql`((DATEDIFF(day, 0, ${moment}) % 7 + 7) % 7 + 1)`;
+  return sql`((DATEDIFF(day, ${A_MONDAY}, ${moment}) % 7 + 7) % 7 + 1)`;
 }
 
 const PARTS: Record<TimePart, (moment: Sql) => Sql> = {
