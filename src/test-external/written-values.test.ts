@@ -43,4 +43,17 @@ describe("a value an external table holds whole", function () {
       .run();
     expect(await edges().get("1").run()).to.include(smallest);
   });
+
+  it("stands in a column whose name holds the characters names are quoted by", async () => {
+    const odd = 'a.b "c" [d]';
+    const names = await own.make(
+      "v_names",
+      `id int NOT NULL PRIMARY KEY, ${Quoted(odd)} int`,
+      { id: "number", [odd]: "number" },
+    );
+    await names()
+      .insert({ id: 1, [odd]: 5 })
+      .run();
+    expect((await names().get("1").run())?.[odd]).to.equal(5);
+  });
 });
