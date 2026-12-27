@@ -131,6 +131,16 @@ describe("includes", function () {
 
   after(() => schema.destroyInstance("one").run());
 
+  it("finds a whole element and no part of one", async () => {
+    const holding = (value: Stored) =>
+      Ids((row) => row.key("list").includes(value));
+    expect(await holding({ a: 1 })).to.deep.equal([]);
+    expect(await holding({ a: 1, b: 2 })).to.deep.equal(["object"]);
+    expect(await holding([1])).to.deep.equal([]);
+    expect(await holding([1, 2])).to.deep.equal(["list"]);
+    expect(await holding(1)).to.deep.equal(["null"]);
+  });
+
   it("finds a null", async () => {
     expect(await Ids((row) => row.key("list").includes(null))).to.deep.equal([
       "null",

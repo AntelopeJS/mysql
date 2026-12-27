@@ -206,6 +206,20 @@ function Split(text: Sql, separator: string, limit: number | undefined): Sql {
     : sql`(to_jsonb((${pieces})[1:${int(limit)}]))`;
 }
 
+/** Whether a list holds an element that equals a value, rather than one that contains it; SQL NULL for no list. */
+function HoldsEqual(array: Sql, element: Sql): Sql {
+  const held = sql`${ident("held")}.${ident(VALUE)}`;
+  return sql`(SELECT bool_or(${held} = ${element}) FROM jsonb_array_elements(CASE WHEN ${Is(array, ["array"])} THEN ${array} END) AS ${ident("held")}(${ident(VALUE)}))`;
+}
+
+/** `@>`, which a GIN index serves, finds the objects and the lists that contain the element too. */
+function Includes(array: Sql, element: Sql, kind?: ScalarKind): Sql {
+  const contains = sql`(${array} @> jsonb_build_array(${element}))`;
+  return kind
+    ? contains
+    : sql`(${contains} AND (NOT ${Is(element, ["array", "object"])} OR ${HoldsEqual(array, element)}))`;
+}
+
 /** The JSON operators, over `jsonb`, whose own equality and ordering compare values as JSON. */
 export const JSON_SYNTAX: JsonSyntax = {
   member: Member,
@@ -236,9 +250,9 @@ export const JSON_SYNTAX: JsonSyntax = {
       ? document
       : sql`(${document} || ${BuiltObject(entries)})`,
   hasKey: HasKey,
-  includes: (array, element) =>
-    sql`(${array} @> jsonb_build_array(${element}))`,
-  keyHolds: (key, value) => sql`(${key} @> ${value})`,
+  includes: Includes,
+  keyHolds: (key, value) =>
+    sql`(${key} @> ${value} AND (NOT ${Is(value, ["array", "object"])} OR ${key} = ${value} OR ${HoldsEqual(key, value)}))`,
   indexedElements: (column) => column,
   truthy: (value) => sql`(${value} <> ALL (${FALSY}))`,
   collect: Collect,
