@@ -115,3 +115,4 @@
 1	update-document.test.js
 	localized-null-column.test.js
 	lookup-list.test.js
+1	text-end-spaces.test.js

@@ -9,6 +9,7 @@ import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import type { InstanceScope, RootSelection } from "./selection";
 import { TableReference } from "../../dialect/names";
 import { type Compiled, QualifiedColumn } from "./sql";
+import type { SqlType } from "./types";
 import { type Relation, RequireOrigin, type TableOrigin } from "./relation";
 import { HasFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { AliasedColumns, ColumnRowSource, type RowSource } from "./row-source";
@@ -142,10 +143,11 @@ export function WriteRowSource(
   return new ColumnRowSource(dialect, AliasedColumns(alias), origin.model);
 }
 
-/** One column a write assigns, beside the value it assigns to it. */
+/** One column a write assigns, beside the value it assigns to it, and that value's type where a payload names one. */
 export interface WrittenColumn {
   column: string;
   value: Sql;
+  type?: SqlType;
 }
 
 /** One `SET` assignment, to a column of the targeted row; the column is already the physical one. */
