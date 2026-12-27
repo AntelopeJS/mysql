@@ -1,5 +1,5 @@
 import type { TimePart, TimeSyntax } from "../sql-time-types";
-import { type Sql, param, sql } from "../../statement";
+import { type Sql, int, param, sql } from "../../statement";
 import type { Flavour } from "./flavour";
 
 /** `DATETIME`'s range in epoch milliseconds: 1000-01-01 to the last millisecond of 9999. */
@@ -54,14 +54,27 @@ const PARTS: Record<TimePart, (moment: Sql) => Sql> = {
     sql`(TIME_TO_SEC(TIME(DATE_FORMAT(${moment}, '%H:%i:%s'))) + MICROSECOND(${moment}) / ${MICROSECONDS_PER_SECOND})`,
 };
 
+const OFFSET = /^([+-])(0\d|1[0-3]):([0-5]\d)$|^([+-])(14):(00)$/;
+
+/**
+ * The wall clock of a zone. An offset is added, since `CONVERT_TZ` shifts no instant before 1970 and
+ * MariaDB's takes no offset past 13 hours.
+ */
+function Local(moment: Sql, zone: string): Sql {
+  const [sign, hours, minutes] = (OFFSET.exec(zone) ?? [])
+    .slice(1)
+    .filter((part) => part !== undefined);
+  if (sign === undefined) {
+    return sql`CONVERT_TZ(${moment}, '+00:00', ${param(zone)})`;
+  }
+  const shift = Number(hours) * 60 + Number(minutes);
+  return sql`TIMESTAMPADD(MINUTE, ${int(sign === "-" ? -shift : shift)}, ${moment})`;
+}
+
 export function TimeOf(flavour: Flavour): TimeSyntax {
   return {
     part: (moment, part, zone) =>
-      PARTS[part](
-        zone === undefined
-          ? moment
-          : sql`CONVERT_TZ(${moment}, '+00:00', ${param(zone)})`,
-      ),
+      PARTS[part](zone === undefined ? moment : Local(moment, zone)),
     isoText: IsoText,
     toEpochMs: ToEpochMs,
     fromEpochMs: FromEpochMs,

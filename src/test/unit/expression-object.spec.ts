@@ -129,7 +129,7 @@ describe("obj_has", () => {
       Compile(Root().map((doc) => doc.key("meta").hasfields("title", "owner"))),
     );
     expect(sql).to.equal(
-      `(JSON_CONTAINS_PATH(${META}, 'one', '$."title"') AND JSON_CONTAINS_PATH(${META}, 'one', '$."owner"'))`,
+      `COALESCE((JSON_CONTAINS_PATH(${META}, 'one', '$."title"') AND JSON_CONTAINS_PATH(${META}, 'one', '$."owner"')), FALSE)`,
     );
   });
 
@@ -145,7 +145,7 @@ describe("obj_has", () => {
       Compile(Root().map((doc) => doc.key("meta").hasfields())),
     );
     expect(sql).to.equal(
-      `(JSON_TYPE(${META}) IN ('OBJECT' COLLATE utf8mb4_bin))`,
+      `COALESCE((JSON_TYPE(${META}) IN ('OBJECT' COLLATE utf8mb4_bin)), FALSE)`,
     );
   });
 });

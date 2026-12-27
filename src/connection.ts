@@ -247,6 +247,11 @@ export function PoolGeneration(): number | undefined {
   return driver ? generation : undefined;
 }
 
+/** Whether `Disconnect` is settling the `RegisterBeforeDisconnect` callbacks, on a pool still open. */
+export function IsDisconnecting(): boolean {
+  return isEnding;
+}
+
 /**
  * Whether no pool is open, or `Disconnect` is ending the open one, so work started now cannot
  * finish on it.

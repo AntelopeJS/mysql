@@ -63,10 +63,10 @@ function Concatenated(left: string, right: string): string {
   return JSON.stringify(sides.flat());
 }
 
+/** An empty separator occurs nowhere, so the whole text is the one piece. */
 function Split(text: string, separator: string, limit: number): string {
-  return JSON.stringify(
-    limit < 0 ? text.split(separator) : text.split(separator, limit),
-  );
+  const pieces = separator === "" ? [text] : text.split(separator);
+  return JSON.stringify(limit < 0 ? pieces : pieces.slice(0, limit));
 }
 
 /** The last day of a month, whose number runs from 1. */
@@ -86,7 +86,8 @@ function InstantOf(text: string): number | null {
     return null;
   }
   const isZoned = read.offset !== undefined || !text.includes(":");
-  const ms = Date.parse(isZoned ? text : `${text}Z`);
+  const spelled = text.replace(" ", "T");
+  const ms = Date.parse(isZoned ? spelled : `${spelled}Z`);
   return Number.isNaN(ms) ? null : ms;
 }
 
@@ -255,6 +256,7 @@ export const FUNCTIONS: readonly RegisteredFunction[] = [
     Matches(text, pattern) ? 1 : 0,
   ),
   Taking("ajs_text", [IsArgument], String),
+  Taking("ajs_length", [IsString], (text) => Array.from(text).length),
   Taking("ajs_upper", [IsString], (text) => text.toUpperCase()),
   Taking("ajs_lower", [IsString], (text) => text.toLowerCase()),
   Taking("ajs_hash", [IsArgument], (value) => crc32(String(value))),

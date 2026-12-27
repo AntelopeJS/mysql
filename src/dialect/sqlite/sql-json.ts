@@ -360,8 +360,16 @@ function WalkRows(kind: WalkKind, source: Sql, alias: string): Walk {
  */
 function Includes(array: Sql, element: Sql, kind?: ScalarKind): Sql {
   const walk = WalkRows("elements", array, "held");
+  const known = walked.get(walk.value);
+  const held = Item(walk.value);
+  if (known) {
+    walked.set(held, {
+      type: sql`COALESCE(${known.type}, 'null')`,
+      value: known.value,
+    });
+  }
   const sought = kind ? Of(element, kind) : element;
-  const found = walk.select(sql`1`, Same(walk.value, sought));
+  const found = walk.select(sql`1`, Compare(held, sought, "="));
   return sql`(CASE WHEN ${Is(array, ["array"])} THEN EXISTS ${found} WHEN ${array} IS NOT NULL THEN 0 END)`;
 }
 
@@ -471,10 +479,10 @@ export const JSON_SYNTAX: JsonSyntax = {
     sql`(json_type(${document}, ${lit(ROOT + PathTo(key))}) IS NOT NULL)`,
   includes: Includes,
   keyHolds: (key, value) =>
-    sql`(${Same(key, value)} OR COALESCE(${Includes(key, value)}, 0))`,
+    sql`(${Compare(key, value, "=")} OR COALESCE(${Includes(key, value)}, 0))`,
   indexedElements: (column) => column,
   truthy: (value) =>
-    sql`(${value} NOT IN ('null', 'false', '0', '0.0', '-0.0', '""'))`,
+    sql`(${value} <> ${JSON_NULL} AND (${value} ->> ${lit(ROOT)}) NOT IN (0, ''))`,
   collect: Collect,
   collectsDistinct: true,
   length: (array) => sql`json_array_length(${array})`,

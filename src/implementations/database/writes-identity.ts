@@ -8,6 +8,7 @@ import type { Dialect } from "../../dialect";
 import type { TargetedRows } from "../../dialect/write-types";
 import { type Sql, join, sql } from "../../statement";
 import { AsJson } from "./readings";
+import { SameOrAbsent } from "./json";
 import { FIRST_OPERAND } from "./stage";
 import { JsonRowSource } from "./row-source";
 import { JsonOf, type KeyTypes } from "./types";
@@ -106,10 +107,13 @@ interface ChangedColumns {
  * null-safe inequality per column, since a NULL on either side is an ordinary value here.
  */
 function ModifiedRows(dialect: Dialect, written: WrittenColumn[]): Sql {
-  const tests = written.map(
-    (one) =>
-      sql`NOT ${dialect.sql.rows.nullSafeEqual(QualifiedColumn(WRITE_ALIAS, one.column), one.value)}`,
-  );
+  const tests = written.map(({ column, value, type }) => {
+    const stored = QualifiedColumn(WRITE_ALIAS, column);
+    const same = type
+      ? SameOrAbsent(dialect, { sql: stored, type }, { sql: value, type })
+      : dialect.sql.rows.nullSafeEqual(stored, value);
+    return sql`NOT ${same}`;
+  });
   return sql`(${join(tests, OR)})`;
 }
 
@@ -208,9 +212,10 @@ function UpdatedColumns(
   split: PayloadSplit,
   stage: QueryStage,
 ): WrittenColumn[] {
-  const written = split.members.map((member) => ({
+  const written: WrittenColumn[] = split.members.map((member) => ({
     column: member.column,
     value: member.value.sql,
+    type: member.value.type,
   }));
   for (const column of split.cleared) {
     written.push({ column, value: NULL_VALUE });
@@ -249,9 +254,10 @@ function ReplacedColumns(
   model: TableModel,
 ): WrittenColumn[] {
   const supplied = MembersByColumn(split);
-  const written = DeclaredColumns(model).map((column) => ({
+  const written: WrittenColumn[] = DeclaredColumns(model).map((column) => ({
     column,
     value: supplied.get(column)?.sql ?? NULL_VALUE,
+    type: supplied.get(column)?.type,
   }));
   written.push({
     column: EXTRA_COLUMN,

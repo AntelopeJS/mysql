@@ -26,13 +26,8 @@ import {
   TableRelation,
   ValueRelation,
 } from "./relation";
-import {
-  ComputedOnce,
-  Numbered,
-  type RelationFlag,
-  Render,
-  WHERE_BLOCKERS,
-} from "./render";
+import { ComputedOnce, Numbered, Render } from "./render";
+import { type RelationFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { ConstantCount, SINGLE_ROW } from "./row-window";
 import { ConcatenatedInPlace, InPlaceFor, Prepare, Walked } from "./wrap";
 import { IsString } from "./guards";

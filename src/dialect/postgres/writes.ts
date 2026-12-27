@@ -229,6 +229,7 @@ const CONFLICT: ConflictSyntax = {
   merged: (stored, incoming) => sql`(${stored} || ${incoming})`,
   together: (statements) => [Together(statements)],
   answered: (inserts, column) => [Answered(inserts, column)],
+  checksProposed: true,
 };
 
 export const WRITES: WriteSyntax = {

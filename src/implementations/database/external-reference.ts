@@ -6,7 +6,11 @@ import type {
 } from "@antelopejs/interface-database-catalog";
 
 import { GetDialect } from "../../connection";
-import type { CatalogColumn, RelationRow } from "../../dialect/external";
+import type {
+  CatalogColumn,
+  NativeFamily,
+  RelationRow,
+} from "../../dialect/external";
 import { type Sql, sql } from "../../statement";
 import { ReadColumns, ReadIndexes } from "./external-catalog";
 import { EstimateOf, KeyFrom } from "./external-discovery";
@@ -40,11 +44,27 @@ async function KeyOfSide(side: Side): Promise<readonly string[]> {
   return KeyFrom(await ReadIndexes(side.row), side.columns)?.columns ?? [];
 }
 
-/** Native equality when both columns share a type, so the target's index serves it; text otherwise. */
+const NUMBERS: readonly NativeFamily[] = [
+  "int",
+  "bigint",
+  "decimal",
+  "float",
+  "double",
+];
+
+function HoldsNumbers({ column }: Side): boolean {
+  const family = GetDialect().external.types.family(column);
+  return family !== undefined && NUMBERS.includes(family);
+}
+
+/** Native equality when both columns share a type or hold numbers, so the target's index serves it; text otherwise. */
 function Equality(from: Side, to: Side): Sql {
   const left = QualifiedColumn("t", to.column.name);
   const right = QualifiedColumn("f", from.column.name);
-  if (from.column.compared === to.column.compared) {
+  if (
+    from.column.compared === to.column.compared ||
+    (HoldsNumbers(from) && HoldsNumbers(to))
+  ) {
     return sql`${left} = ${right}`;
   }
   const scalar = GetDialect().sql.scalar;

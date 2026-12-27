@@ -7,16 +7,23 @@ const INSTANT = 1184;
 const YEAR_CHARS = 4;
 const UTC_OFFSET = "+00";
 
+const INFINITE: ReadonlyMap<string, number> = new Map([
+  ["infinity", Infinity],
+  ["-infinity", -Infinity],
+]);
+
 /**
- * An instant as the decoder reads one, in the UTC every session is pinned to. Only a year outside
- * 1 to 9999 needs the driver's own parser, which answers a number for an infinite instant.
+ * An instant as the decoder reads one, in the UTC every session is pinned to: one of a year outside
+ * 1 to 9999 as a document spells it, and an infinite one as a number.
  */
 function InstantCell(text: string): string | number {
   if (text[YEAR_CHARS] === "-" && text.endsWith(UTC_OFFSET)) {
     return text.slice(0, -UTC_OFFSET.length);
   }
-  const parsed: unknown = types.getTypeParser(INSTANT)(text);
-  return parsed instanceof Date ? parsed.toISOString() : Number(parsed);
+  return (
+    INFINITE.get(text) ??
+    text.replace(" ", "T").replace(UTC_OFFSET, `${UTC_OFFSET}:00`)
+  );
 }
 
 /** Bytes, whichever of its two spellings the server's `bytea_output` picks. */

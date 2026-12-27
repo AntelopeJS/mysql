@@ -216,7 +216,10 @@ export function BuiltObject(members: Record<string, Sql>): Sql {
 /** A name of dotted parts as the engine's messages quote it. */
 export function Quoted(...parts: string[]): string {
   const [opening, closing] = NativeSql().quotes;
-  return parts.map((part) => `${opening}${part}${closing}`).join(".");
+  return parts
+    .map((part) => part.replaceAll(closing, closing + closing))
+    .map((part) => `${opening}${part}${closing}`)
+    .join(".");
 }
 
 /** Whether the server is MariaDB 11.8, which lists no member of an object deeper than 31. */

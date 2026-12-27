@@ -15,15 +15,14 @@ import {
 } from "./relation";
 import {
   Fenced,
-  HasFlag,
   KeyBeside,
   Nested,
   NestedInOrder,
   type NumberedRows,
   OrderTerms,
-  type RelationFlag,
   Render,
 } from "./render";
+import { HasFlag, type RelationFlag } from "./relation-flags";
 import { RowsReadBy } from "./row-window";
 import type { Compiled } from "./sql";
 import { ArrayOf, OPAQUE, type SqlType } from "./types";
@@ -98,7 +97,7 @@ export function Walked(
   const type = CurrentValue(relation).type;
   const origin = relation.origin;
   const ordered = relation.orderBy.length > 0;
-  const { single, absent, readsOuterRow } = relation;
+  const { single, absent, alwaysAnswers, readsOuterRow } = relation;
   const key = ordered ? [] : KeyBeside(relation);
   if (key.length > 0) {
     relation.orderBy = key.map((column) => ({
@@ -117,6 +116,7 @@ export function Walked(
   walked.origin = origin;
   walked.single = single;
   walked.absent = absent;
+  walked.alwaysAnswers = alwaysAnswers;
   walked.readsOuterRow = readsOuterRow;
   if (key.length > 0) {
     walked.rowKey = [numbered.rowNumber];

@@ -383,6 +383,7 @@ const MARIADB: Flavour = {
   heldNesting: 1,
   multiValuedIndex: false,
   namesExpressionDefaults: true,
+  lastTimestamp: Date.UTC(2106, 1, 7, 6, 28, 15, 999),
   pinned: [
     sql`group_concat_max_len = ${int(UNBOUNDED_AGGREGATE_BYTES)}`,
     sql`max_sort_length = ${int(SORT_BYTES)}`,
