@@ -218,10 +218,17 @@ function OnlySortedName(relation: Relation): string | undefined {
   return names.size === 1 ? sorted[0].sortedBy?.name : undefined;
 }
 
+/**
+ * The index that holds the rows in the order of every term, read one way. None where a second sort by
+ * the same name turned the order around and left the ties as they were.
+ */
 function ServingIndex(relation: Relation): IndexPlan | undefined {
-  const { table, crossInstance } = relation;
+  const { table, crossInstance, orderBy } = relation;
   const name = OnlySortedName(relation);
-  return crossInstance
+  const turns = orderBy.some(
+    ({ descending }) => descending !== orderBy[0].descending,
+  );
+  return crossInstance || turns
     ? undefined
     : table?.plan.indexes.find(
         ({ id, parts }) =>
