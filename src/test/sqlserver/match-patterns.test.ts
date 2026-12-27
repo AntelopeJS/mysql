@@ -100,6 +100,8 @@ describe("A match on SQL Server", function () {
 
   it("ignores case behind (?i), as the other engines do", async () => {
     expect(await Answer("Les ÉCOLES", "(?i)école")).to.equal(true);
+    expect(await Answer("5 µm", "(?i)^5 µM$")).to.equal(true);
+    expect(await Answer("5 µm", "(?i)^5 [^µ]")).to.equal(false);
     expect(await Answer("Les ÉCOLES", "école")).to.equal(false);
     expect(await Answer("ABC", "(?i)^[a-c]+$")).to.equal(true);
   });
