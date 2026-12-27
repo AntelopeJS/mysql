@@ -68,8 +68,8 @@ plan_family() {
     printf '%s\n' external decorators chains
   } >"$logs/units.$family"
   awk -F'\t' -v servers="$servers" '
-  FILENAME == ARGV[1] { weight[$2] = $1; if ($1 > top) top = $1; next }
-  { units[++n] = $1; w[n] = ($1 in weight) ? weight[$1] : top + 1 }
+  FILENAME == ARGV[1] { weight[$2] = $1; total += $1; known++; next }
+  { units[++n] = $1; w[n] = ($1 in weight) ? weight[$1] : total / known }
   END {
     for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)
       if (w[j] > w[i] || (w[j] == w[i] && units[j] < units[i])) { t = w[i]; w[i] = w[j]; w[j] = t; t = units[i]; units[i] = units[j]; units[j] = t }
@@ -244,7 +244,7 @@ finish() {
     done <"$logs/failed"
   fi
   if [[ -n $record && -f "$logs/times" ]]; then
-    awk -F'\t' '$1 > top[$2] || !($2 in top) { top[$2] = $1 } END { for (unit in top) print top[unit] "\t" unit }' "$logs/times" | sort -k1,1nr -k2 >"$record"
+    awk -F'\t' '!($2 in top) || $1 > top[$2] { top[$2] = $1 } END { for (unit in top) print top[unit] "\t" unit }' "$logs/times" | sort -k1,1nr -k2 >"$record"
   fi
   rm -rf "$logs"
   exit "$status"

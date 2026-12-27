@@ -14,7 +14,8 @@ import { JsonRowSource, type RowSource } from "./row-source";
 import {
   type Aggregation,
   Deduplicable,
-  DISTINCT_VALUES,
+  Apart,
+  CountedValues,
   DistinctTally,
   Maximum,
   Mean,
@@ -158,17 +159,14 @@ const CountSubStream: SubStreamStage = (state, stage, context) => {
   const dialect = context.dialect;
   const field = NamedField(stage);
   if (field !== undefined) {
-    return Tally(dialect, Operand(state, stage, context), {
-      ...state,
-      ...DISTINCT_VALUES,
-    });
+    return CountedValues(dialect, Operand(state, stage, context), state);
   }
   const row = Anchored(dialect, state.term, { sql: sql`1`, type: FLOAT });
   const deduped = Deduped(state, context);
   return deduped
     ? DistinctTally(
         dialect,
-        Lifted(state, deduped.sql),
+        Lifted(state, Apart(dialect, deduped).sql),
         KeptRows(state, dialect),
         row.sql,
       )

@@ -173,7 +173,12 @@ function PolymorphicStage(
   });
 }
 
-const NEAREST_INTEGER: Rounding = (value) => sql`FLOOR(${value} + 0.5)`;
+/**
+ * `Math.round`: the half below a number, rounded up. Doubling loses no digit, where adding a half
+ * does from 2^52 on. The 0 added takes the sign off a -0.
+ */
+const NEAREST_INTEGER: Rounding = (value, { sql: { scalar } }) =>
+  sql`(${scalar.ceiling(sql`FLOOR(${value} * 2) / 2`)} + 0)`;
 const UPPER_INTEGER: Rounding = (value, { sql: { scalar } }) =>
   scalar.ceiling(value);
 const LOWER_INTEGER: Rounding = (value) => sql`FLOOR(${value})`;

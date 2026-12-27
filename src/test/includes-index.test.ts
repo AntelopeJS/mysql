@@ -93,3 +93,61 @@ describe("a membership test on a column with a multi-valued index", function () 
     expect(found.map((item) => item._id).sort()).to.deep.equal(["i6", "i7"]);
   });
 });
+
+describe("rows whose list in a `multi` index is empty", function () {
+  this.timeout(60_000);
+
+  const TENANT = "empty_lists";
+  const EMPTY = 100;
+  const HELD = 200;
+  const NOTE_TOO_LONG_TO_SCAN = "n".repeat(2000);
+
+  interface Post {
+    _id: string;
+    tags: string[];
+    note: string;
+    seen: number;
+  }
+
+  const posts = new Schema<{ posts: Post }>("empty_multi_lists", {
+    posts: {
+      fields: { tags: "string[]", note: "string", seen: "number" },
+      indexes: { tags: { multi: true } },
+    },
+  });
+  const Posts = () => posts.instance(TENANT).table("posts");
+
+  before(async () => {
+    for (const instance of [TENANT, "beside", "besides"]) {
+      await posts.createInstance(instance).run();
+      await posts
+        .instance(instance)
+        .table("posts")
+        .insert(
+          Array.from({ length: EMPTY + HELD }, (_, n) => ({
+            _id: `p${n}`,
+            tags: n % 3 === 0 ? [] : ["held"],
+            note: NOTE_TOO_LONG_TO_SCAN,
+            seen: 0,
+          })),
+        )
+        .run();
+    }
+    await WaitForIndexes("empty_multi_lists");
+    await Analyze("empty_multi_lists", "posts");
+  });
+
+  it("are read, counted, updated and deleted with the others", async () => {
+    expect(await Posts().run()).to.have.length(EMPTY + HELD);
+    expect(await Posts().count().run()).to.equal(EMPTY + HELD);
+    const held = Posts().filter((post) => post.key("tags").includes("held"));
+    expect(await held.count().run()).to.equal(HELD);
+    const free = Posts().filter((post) =>
+      post.key("tags").includes("held").not(),
+    );
+    expect(await free.count().run()).to.equal(EMPTY);
+    expect(await Posts().update({ seen: 1 }).run()).to.equal(EMPTY + HELD);
+    expect(await Posts().delete().run()).to.equal(EMPTY + HELD);
+    expect(await Posts().getAll("p0").run()).to.deep.equal([]);
+  });
+});

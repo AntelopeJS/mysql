@@ -3,6 +3,7 @@ import { GetOptions } from "../../config";
 import type { Dialect } from "../../dialect";
 import type { AnnouncedCapture, NumberingSyntax } from "../../dialect/capture";
 import { OptionalUnsignedOf } from "../../dialect/log-cells";
+import { LONGEST_TIMER_MS } from "../../dialect/timers";
 import type { Sql } from "../../statement";
 import {
   GetDialect,
@@ -172,9 +173,9 @@ function Tick(): void {
 }
 
 export function ReapInterval(retentionMs: number): number {
-  return Math.max(
-    SHORTEST_INTERVAL_MS,
-    Math.floor(retentionMs / PASSES_PER_WINDOW),
+  return Math.min(
+    Math.max(SHORTEST_INTERVAL_MS, Math.floor(retentionMs / PASSES_PER_WINDOW)),
+    LONGEST_TIMER_MS,
   );
 }
 

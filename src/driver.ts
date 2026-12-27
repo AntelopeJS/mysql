@@ -121,7 +121,11 @@ export class ClientRow<
     if (!Object.hasOwn(this.cells, column)) {
       return undefined;
     }
-    const cell = this.cells[column];
+    const held = this.cells[column];
+    const cell =
+      held instanceof Uint8Array && !Buffer.isBuffer(held)
+        ? Buffer.from(held.buffer, held.byteOffset, held.byteLength)
+        : held;
     if (!IsCell(cell)) {
       const kind = Object.prototype.toString.call(cell);
       throw new Error(

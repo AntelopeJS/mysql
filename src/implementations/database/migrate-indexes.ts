@@ -304,6 +304,9 @@ async function RunPass(
         steps += table.steps;
         unbuilt.push(...table.unbuilt);
       }
+      if (build.stop.signal.aborted) {
+        throw INDEX_BUILD_STOPPED;
+      }
       return { steps, unbuilt };
     } finally {
       build.session = undefined;

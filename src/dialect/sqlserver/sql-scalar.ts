@@ -19,7 +19,14 @@ import { LOGIC } from "./logic";
 import { JsonConstant, OrElse } from "./sql-json-read";
 import { NumberText } from "./sql-numbers";
 import { IsoText } from "./sql-time";
-import { BINARY, Characters, InCollation, TextSize, WholeText } from "./text";
+import {
+  BINARY,
+  Characters,
+  InCollation,
+  TEXT_END,
+  TextSize,
+  WholeText,
+} from "./text";
 import { IsString } from "../../implementations/database/guards";
 
 /** The text of each kind, as JavaScript writes it. */
@@ -155,6 +162,7 @@ export const SCALAR: ScalarSyntax = {
   documentFloat: (value) => value,
   exactText: (value) => InCollation(value, BINARY),
   textSize: TextSize,
+  distinctText: (text) => sql`(${text} + ${TEXT_END})`,
   isShorter: IsShorter,
   orElse: (value, other, kind) => {
     if (kind === "json") {

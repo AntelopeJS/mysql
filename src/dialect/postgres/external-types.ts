@@ -193,7 +193,7 @@ const BIGINT_LIMIT = sql`9223372036854775807`;
 const TakesWhole: ForColumn<Value> = ({ dataType }) => {
   const limit = INTEGER_LIMITS.get(dataType) ?? BIGINT_LIMIT;
   return (value) =>
-    sql`(${value} = trunc(${value}) AND abs(${value}) <= ${limit})`;
+    sql`(${value} = trunc(${value}) AND ${value} BETWEEN -${limit} - 1 AND ${limit})`;
 };
 
 /** How a column of one family is read as one declared kind, compared and written. */
@@ -279,7 +279,7 @@ const FLOAT_READINGS: Partial<Record<Family, Reading>> = {
     value: AsFloat,
     lossy: LOSSY_NUMERIC,
     conversion: Always(ExactNumber),
-    writing: Always(AsNumeric),
+    writing: Always((value) => AsNumeric(AsText(value))),
     valid: TakesNumber,
   },
   float4: {

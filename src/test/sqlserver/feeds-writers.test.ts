@@ -20,6 +20,9 @@ interface Order {
 const SCHEMA_ID = "sqlserver_feed_writers";
 const SHOP = "shop";
 
+/** The server takes at most 2,100 parameters with one request. */
+const MORE_THAN_A_REQUEST_BINDS = 2200;
+
 const DEFINITION: SchemaDefinition = {
   orders: { fields: { name: "string" }, indexes: {} },
 };
@@ -134,6 +137,22 @@ describe("a change feed on SQL Server beside open transactions", function () {
       Added("late"),
       Added("after"),
     ]);
+  });
+
+  it("delivers a row that commits after the feed opened, however many had committed above it", async () => {
+    const late = await Writer.begin();
+    await late.insert("late");
+    await orders()
+      .insert(
+        Array.from({ length: MORE_THAN_A_REQUEST_BINDS }, (_, index) => ({
+          _id: `before-${index}`,
+          name: "before",
+        })),
+      )
+      .run();
+    feed = await PolledFeed.open(Changes());
+    await late.end("commit");
+    expect(await feed.receives(1)).to.deep.equal([Added("late")]);
   });
 
   it("outlives the reaping of the rows it has read, while another transaction is open", async () => {

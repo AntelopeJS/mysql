@@ -107,6 +107,8 @@ export interface Relation {
   offset?: number;
   distinct: boolean;
   single: boolean;
+  /** Whether a single relation answers its row whatever the tables hold, as an aggregate does. */
+  alwaysAnswers?: true;
   /**
    * Whether a filter compares `_id` with one value, so the block reads at most one row of its
    * instance. Only the join planner reads it: no clause the statement renders depends on it.
@@ -209,7 +211,8 @@ export function IndexColumns(
 ): IndexedMember[] {
   const origin = relation.origin;
   const planned = origin?.plan.indexes.find(
-    (index) => index.id === name && index.parts[0]?.kind === "instance",
+    (index) =>
+      index.id === name && index.parts.some(({ kind }) => kind === "instance"),
   );
   const source = relation.source;
   if (planned && source instanceof ColumnRowSource) {

@@ -285,9 +285,12 @@ export function Bind(
  * one engine repeat.
  */
 export function Settled(fragment: Sql, spelling: Spelling): Sql {
-  const settler = new Settler(spelling);
-  Sql.Write(fragment, settler);
-  return new Template([...settler.texts, settler.sql], settler.values);
+  const settle = (isIndexMissing: boolean) => {
+    const settler = new Settler(spelling, isIndexMissing);
+    Sql.Write(fragment, settler);
+    return new Template([...settler.texts, settler.sql], settler.values);
+  };
+  return throughIndex(settle(false), settle(true));
 }
 
 /** The operand of a call of one operand written as `opening`, such as `to_jsonb(`; undefined for any other fragment. */

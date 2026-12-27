@@ -37,7 +37,7 @@ function MayDo(permission: Sql): Sql {
 
 /** How many columns of a relation the account may do something with. An aggregate mixes no column of its own with one from outside. */
 function MayDoOver(permission: Sql): Sql {
-  const may = sql`HAS_PERMS_BY_NAME(${OBJECT}, 'OBJECT', ${permission}, c.name, 'COLUMN')`;
+  const may = sql`HAS_PERMS_BY_NAME(${OBJECT}, 'OBJECT', ${permission}, QUOTENAME(c.name), 'COLUMN')`;
   return sql`(SELECT SUM(a.may) FROM sys.columns AS c CROSS APPLY (SELECT ${may} AS may) AS a WHERE c.object_id = o.object_id)`;
 }
 

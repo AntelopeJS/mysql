@@ -483,7 +483,7 @@ describe("NextIndexStep", () => {
       NOTHING_SKIPPED,
     );
     expect(Text(step)).to.match(
-      /ADD INDEX `tags` \(`_instance`, \(CAST\(JSON_EXTRACT\(`tags`, '\$'\) AS CHAR\(512\) ARRAY\)\)\) COMMENT '[^']+', LOCK=SHARED$/,
+      /ADD INDEX `tags` \(\(CAST\(JSON_EXTRACT\(`tags`, '\$'\) AS CHAR\(512\) ARRAY\)\), `_instance`\) COMMENT '[^']+', LOCK=SHARED$/,
     );
   });
 });

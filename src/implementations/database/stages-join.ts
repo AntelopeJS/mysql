@@ -38,16 +38,8 @@ import { InstanceLookupColumns } from "./plan";
 import { NarrowToElements } from "./lookup-elements";
 import { BuildRoot, IsTableRead, type RootSelection } from "./selection";
 import { Aggregated } from "./subquery";
-import {
-  FromItem,
-  HasFlag,
-  type JoinKind,
-  JoinOn,
-  Nested,
-  type RelationFlag,
-  Render,
-  WHERE_BLOCKERS,
-} from "./render";
+import { FromItem, type JoinKind, JoinOn, Nested, Render } from "./render";
+import { HasFlag, type RelationFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { SINGLE_ROW } from "./row-window";
 import { InPlaceFor, Prepare, Walked } from "./wrap";
 import { Assert, IsString } from "./guards";

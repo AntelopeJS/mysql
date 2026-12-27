@@ -106,7 +106,10 @@ export function Moment(dialect: Dialect, value: Compiled): Compiled {
 const TRUTHINESS: Record<SqlType["kind"], Rendering> = {
   bool: (dialect, value) => dialect.sql.scalar.logic.holds(value),
   float: (_dialect, value) => sql`(${value} <> 0)`,
-  text: (_dialect, value) => sql`(${value} <> '')`,
+  text: ({ sql: { scalar } }, value) =>
+    scalar.textSize
+      ? sql`(${scalar.textSize(value)} > 0)`
+      : sql`(${value} <> '')`,
   timestamp: (_dialect, value) => sql`(${value} IS NOT NULL)`,
   json: (dialect, value) => dialect.sql.json.truthy(value),
   array: (dialect, value) => dialect.sql.json.truthy(value),

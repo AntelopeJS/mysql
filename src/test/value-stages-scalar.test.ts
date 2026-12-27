@@ -58,6 +58,11 @@ async function Bitwise(left: number, right: number) {
   );
 }
 
+/** An empty separator splits nothing here, where JavaScript cuts the text into its units. */
+function Pieces(text: string, separator = " "): string[] {
+  return separator === "" ? [text] : text.split(separator);
+}
+
 function Expected(left: number, right: number) {
   return {
     and: left & right,
@@ -129,6 +134,23 @@ describe("The numeric stages", function () {
           .run(),
       ),
       { mod: -1, halfUp: 3, halfDown: -2, ceil: -1, floor: -2 },
+    );
+  });
+
+  it("round and divide a number of more than 15 digits, and the one below a half, without losing a digit", async () => {
+    assert.deepEqual(
+      await First(
+        table
+          .rows()
+          .map(() => ({
+            odd: ValueProxy.constant(4503599627370497).round(),
+            belowHalf: ValueProxy.constant(0.49999999999999994).round(),
+            minusHalf: ValueProxy.constant(-1.5).round(),
+            mod: ValueProxy.constant(1234567890123457).mod(1000),
+          }))
+          .run(),
+      ),
+      { odd: 4503599627370497, belowHalf: 0, minusHalf: -1, mod: 457 },
     );
   });
 
@@ -263,6 +285,50 @@ describe("The date stages", function () {
   });
 });
 
+describe("Date parts away from UTC and from today", function () {
+  this.timeout(30_000);
+  before(() => table.setup());
+  after(() => table.teardown());
+
+  it("read a date part east and west of UTC, at the widest offset and before 1970", async () => {
+    const evening = ValueProxy.constant(new Date("2023-12-31T22:30:00Z"));
+    const early = ValueProxy.constant(new Date("1969-12-31T23:30:00Z"));
+    assert.deepEqual(
+      await First(
+        table
+          .rows()
+          .map(() => ({
+            east: evening.hours("+02:00"),
+            eastYear: evening.year("+02:00"),
+            west: evening.hours("-05:30"),
+            widest: evening.hours("+14:00"),
+            before: early.year("+01:00"),
+          }))
+          .run(),
+      ),
+      { east: 0, eastYear: 2024, west: 17, widest: 12, before: 1970 },
+    );
+  });
+
+  it("read the day of the week at the last millisecond of a day, and before 1753", async () => {
+    const day = (text: string) =>
+      ValueProxy.constant(new Date(text)).dayofweek();
+    assert.deepEqual(
+      await First(
+        table
+          .rows()
+          .map(() => ({
+            last: day("2024-01-07T23:59:59.999Z"),
+            next: day("2024-01-08T00:00:00.000Z"),
+            early: day("1700-01-01T00:00:00.000Z"),
+          }))
+          .run(),
+      ),
+      { last: 7, next: 1, early: 5 },
+    );
+  });
+});
+
 /** What the module refuses on a database that has no regular expressions. */
 const WORD_BOUNDARY = "\\b";
 const NEXT_LINE = String.fromCodePoint(0x85);
@@ -299,6 +365,21 @@ describe("The string stages", function () {
           .run(),
       ),
       { upper: "ÉA", lower: "éa", length: 3 },
+    );
+  });
+
+  it("count the codepoints past a NUL, which PostgreSQL stores in no text", async function () {
+    if (OnPostgres()) {
+      this.skip();
+    }
+    assert.equal(
+      await First(
+        table
+          .rows()
+          .map(() => ValueProxy.constant("a\0😀b").strlen())
+          .run(),
+      ),
+      4,
     );
   });
 
@@ -354,12 +435,13 @@ describe("The string stages", function () {
       ["é-ü-😀", "-"],
       ["a,b,c,d", ",", 2],
       ["a,b,c,d", ",", 0],
+      ["a😀b", ""],
     ];
     for (const [text, separator, maxSplits] of cases) {
       const expected =
         text === "" && OnPostgres()
           ? []
-          : text.split(separator ?? " ").slice(0, maxSplits ?? undefined);
+          : Pieces(text, separator).slice(0, maxSplits ?? undefined);
       assert.deepEqual(
         await First(
           table

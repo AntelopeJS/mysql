@@ -21,6 +21,30 @@ function Formatted(format: Sql, moment: Sql): Sql {
   return sql`strftime(${format}, ${moment} / ${MS_PER_SECOND}, 'unixepoch')`;
 }
 
+/** The years and the milliseconds after which the calendar repeats, its days of the week included. */
+const CYCLE_YEARS = sql`400`;
+const CYCLE_MS = sql`12622780800000`;
+
+/** The instant whole cycles away that `strftime` formats, with the same day and time. */
+function WithinCycle(moment: Sql): Sql {
+  return sql`((${moment} % ${CYCLE_MS} + ${CYCLE_MS}) % ${CYCLE_MS})`;
+}
+
+/** The year of any instant, off the one {@link WithinCycle} answers for it. */
+function DistantYear(moment: Sql, within: Sql): Sql {
+  const cycles = sql`((${moment} - ${within}) / ${CYCLE_MS})`;
+  return sql`(CAST(${Formatted(FORMATS.year, within)} AS INTEGER) + ${CYCLE_YEARS} * ${cycles})`;
+}
+
+/** A number read off an instant's text, whatever its year: `strftime` formats the years 0 to 9999 alone. */
+function Read(format: Sql, moment: Sql, type: Sql): Sql {
+  const read = (from: Sql) => sql`CAST(${Formatted(format, from)} AS ${type})`;
+  const within = WithinCycle(moment);
+  const distant =
+    format === FORMATS.year ? DistantYear(moment, within) : read(within);
+  return sql`COALESCE(${read(moment)}, ${distant})`;
+}
+
 /** SQLite knows no named zone, so a reading in one is JavaScript's. */
 function Part(moment: Sql, part: TimePart, zone?: string): Sql {
   if (zone) {
@@ -30,25 +54,19 @@ function Part(moment: Sql, part: TimePart, zone?: string): Sql {
     case "timeOfDay":
       return sql`(((${moment} % ${MS_PER_DAY} + ${MS_PER_DAY}) % ${MS_PER_DAY}) / ${MS_PER_SECOND})`;
     case "second":
-      return sql`CAST(${Formatted(sql`'%f'`, moment)} AS REAL)`;
+      return Read(sql`'%f'`, moment, sql`REAL`);
     default:
-      return sql`CAST(${Formatted(FORMATS[part], moment)} AS INTEGER)`;
+      return Read(FORMATS[part], moment, sql`INTEGER`);
   }
 }
-
-/** The years and the milliseconds after which the calendar repeats. */
-const CYCLE_YEARS = sql`400`;
-const CYCLE_MS = sql`12622780800000`;
 
 /**
  * An instant outside the years 0 to 9999, which `strftime` does not format: its day and time are those
  * of the instant whole cycles away that it does, and its year has a sign and six digits.
  */
 function DistantIsoText(moment: Sql): Sql {
-  const within = sql`((${moment} % ${CYCLE_MS} + ${CYCLE_MS}) % ${CYCLE_MS})`;
-  const cycles = sql`((${moment} - ${within}) / ${CYCLE_MS})`;
-  const year = sql`(CAST(${Formatted(FORMATS.year, within)} AS INTEGER) + ${CYCLE_YEARS} * ${cycles})`;
-  return sql`(printf('%+07d', ${year}) || ${Formatted(sql`'-%m-%dT%H:%M:%fZ'`, within)})`;
+  const within = WithinCycle(moment);
+  return sql`(printf('%+07d', ${DistantYear(moment, within)}) || ${Formatted(sql`'-%m-%dT%H:%M:%fZ'`, within)})`;
 }
 
 /** Epoch milliseconds as ISO 8601, by SQLite's own functions alone, so a trigger may spell it. */
