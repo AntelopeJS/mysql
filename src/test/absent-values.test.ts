@@ -114,3 +114,26 @@ describe("a value that is not there", function () {
     ]);
   });
 });
+
+describe("includes", function () {
+  this.timeout(60_000);
+
+  before(async () => {
+    await schema.createInstance("one").run();
+    await readers
+      .insert([
+        { _id: "list", list: [[1, 2]] },
+        { _id: "null", list: [1, null] },
+        { _id: "object", list: [{ a: 1, b: 2 }] },
+      ])
+      .run();
+  });
+
+  after(() => schema.destroyInstance("one").run());
+
+  it("finds a null", async () => {
+    expect(await Ids((row) => row.key("list").includes(null))).to.deep.equal([
+      "null",
+    ]);
+  });
+});
