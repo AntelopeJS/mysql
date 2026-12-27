@@ -106,6 +106,7 @@
 1	lookup-array-key.test.js
 1	lookup-cost.test.js
 1	lookup-page.test.js
+1	mysql/pool-end.test.js
 1	nested-paths.test.js
 1	null-columns.test.js
 1	postgres/index-plan.test.js
