@@ -268,8 +268,9 @@ describe("Date parts away from UTC and from today", function () {
   before(() => table.setup());
   after(() => table.teardown());
 
-  it("read a date part east and west of UTC", async () => {
+  it("read a date part east and west of UTC, at the widest offset and before 1970", async () => {
     const evening = ValueProxy.constant(new Date("2023-12-31T22:30:00Z"));
+    const early = ValueProxy.constant(new Date("1969-12-31T23:30:00Z"));
     assert.deepEqual(
       await First(
         table
@@ -278,10 +279,12 @@ describe("Date parts away from UTC and from today", function () {
             east: evening.hours("+02:00"),
             eastYear: evening.year("+02:00"),
             west: evening.hours("-05:30"),
+            widest: evening.hours("+14:00"),
+            before: early.year("+01:00"),
           }))
           .run(),
       ),
-      { east: 0, eastYear: 2024, west: 17 },
+      { east: 0, eastYear: 2024, west: 17, widest: 12, before: 1970 },
     );
   });
 });
