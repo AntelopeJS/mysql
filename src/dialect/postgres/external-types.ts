@@ -279,7 +279,7 @@ const FLOAT_READINGS: Partial<Record<Family, Reading>> = {
     value: AsFloat,
     lossy: LOSSY_NUMERIC,
     conversion: Always(ExactNumber),
-    writing: Always(AsNumeric),
+    writing: Always((value) => AsNumeric(AsText(value))),
     valid: TakesNumber,
   },
   float4: {
