@@ -244,10 +244,7 @@ function Poll(
     ...(passed.length === 0
       ? []
       : [
-          sql`${ev}.${SEQ} NOT IN (${join(
-            passed.map((seq) => Version(param(seq))),
-            COMMA,
-          )})`,
+          sql`NOT EXISTS (SELECT 1 FROM OPENJSON(${param(`[${passed.join(",")}]`)}) WITH (${SEQ} bigint '$') AS s WHERE ${Version(sql`s.${SEQ}`)} = ${ev}.${SEQ})`,
         ]),
   ];
   const state = sql`SELECT ${EPOCH} AS epoch, (SELECT r.${HIGH_WATER} FROM ${REAPED} AS r WHERE r.${TABLE} = ${table}) AS high_water`;
