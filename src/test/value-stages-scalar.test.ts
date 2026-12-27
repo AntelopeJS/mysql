@@ -368,6 +368,21 @@ describe("The string stages", function () {
     );
   });
 
+  it("count the codepoints past a NUL, which PostgreSQL stores in no text", async function () {
+    if (OnPostgres()) {
+      this.skip();
+    }
+    assert.equal(
+      await First(
+        table
+          .rows()
+          .map(() => ValueProxy.constant("a\0😀b").strlen())
+          .run(),
+      ),
+      4,
+    );
+  });
+
   it("match a JavaScript pattern the way JavaScript does: `.` stops at four line terminators, `$` at the end", async () => {
     const isRead = await KnowsPatterns();
     const cases = LINE_CASES.filter(

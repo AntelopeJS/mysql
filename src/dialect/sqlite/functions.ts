@@ -256,6 +256,7 @@ export const FUNCTIONS: readonly RegisteredFunction[] = [
     Matches(text, pattern) ? 1 : 0,
   ),
   Taking("ajs_text", [IsArgument], String),
+  Taking("ajs_length", [IsString], (text) => Array.from(text).length),
   Taking("ajs_upper", [IsString], (text) => text.toUpperCase()),
   Taking("ajs_lower", [IsString], (text) => text.toLowerCase()),
   Taking("ajs_hash", [IsArgument], (value) => crc32(String(value))),
