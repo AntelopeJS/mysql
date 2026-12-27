@@ -82,6 +82,19 @@ function JsonConstant(flavour: Flavour, value: ConstantJson): Sql {
   return sql`JSON_OBJECT(${join(members, COMMA)})`;
 }
 
+/** The last year a `DATETIME` holds. The server reads a date outside its years as NULL, which no comparison finds. */
+const LAST_YEAR = 9999;
+
+function InstantText(flavour: Flavour, value: Date): string {
+  const year = value.getUTCFullYear();
+  if (year < 0 || year > LAST_YEAR) {
+    throw new RangeError(
+      `${value.toISOString()} is outside the years 0 to ${LAST_YEAR}, which are those this engine holds a date of`,
+    );
+  }
+  return flavour.instantText(value);
+}
+
 /**
  * A number is cast to `DOUBLE`, since the driver sends an integer as a `BIGINT`. A boolean goes as
  * 1 or 0 and is compared with 0, which also marks it a boolean wherever the server turns it into
@@ -95,7 +108,7 @@ function BindOf(flavour: Flavour): BindSyntax {
     timestamp: (value) =>
       Number.isNaN(value.getTime())
         ? sql`CAST(NULL AS DATETIME(6))`
-        : sql`CAST(${param(flavour.instantText(value))} AS DATETIME(6))`,
+        : sql`CAST(${param(InstantText(flavour, value))} AS DATETIME(6))`,
     json: (value) => JsonConstant(flavour, value),
   };
 }
