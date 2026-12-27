@@ -209,6 +209,7 @@ This repository documents what is specific to the SQL backend. A page that names
 | [Indexes](./docs/indexes.md)                                            | How a declared index becomes an index of the database, and which queries reach it                                                                     |
 | [Change feeds](./docs/change-feeds.md)                                  | `changes()`, its ordering guarantee, its retention contract and its blind spots                                                                       |
 | [Behaviour worth knowing](./docs/behaviour.md)                          | Things that answer rather than throw, where the answer may surprise you, and a comparison of the engines                                              |
+| [Batches](./docs/batches.md)                                            | Several queries that apply all or none, and what happens when two batches wait for each other                                                         |
 | [Group callbacks](./docs/group-callbacks.md)                            | Nested queries and aggregates inside the callback of a `group`, and what MariaDB refuses                                                              |
 | [Errors and refusals](./docs/errors.md)                                 | Everything the module refuses, with the message it refuses by                                                                                         |
 | [External mode](./docs/external-mode.md)                                | Reading and writing tables the module did not create, in a database it does not own                                                                   |
@@ -224,11 +225,11 @@ This repository documents what is specific to the SQL backend. A page that names
 
 <!-- antelopejs-docs-compat:start -->
 
-| Package                                  | Supported | Tested with |
-| ---------------------------------------- | --------- | ----------- |
-| `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.6`     |
-| `@antelopejs/interface-database`         | `~0.4.6`  | `0.4.8`     |
-| `@antelopejs/interface-database-catalog` | `~0.1.1`  | `0.1.2`     |
+| Package                                  | Supported                                                   | Tested with                                                 |
+| ---------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------- |
+| `@antelopejs/interface-core`             | `~0.5.1`                                                    | `0.5.6`                                                     |
+| `@antelopejs/interface-database`         | `https://pkg.pr.new/@antelopejs/interface-database@66c6b66` | `https://pkg.pr.new/@antelopejs/interface-database@66c6b66` |
+| `@antelopejs/interface-database-catalog` | `~0.1.1`                                                    | `0.1.2`                                                     |
 
 <!-- antelopejs-docs-compat:end -->
 

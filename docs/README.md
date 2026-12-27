@@ -14,6 +14,7 @@ If you come from `@antelopejs/postgres` or `@antelopejs/mysql`, start with [the 
 | [External mode](./external-mode.md)       | Reading and writing tables the module did not create, in a database it does not own                                                              |
 | [Change feeds](./change-feeds.md)         | `changes()`, its ordering guarantee, its retention contract and its blind spots                                                                  |
 | [Behaviour worth knowing](./behaviour.md) | Things that answer rather than throw, where the answer may surprise you                                                                          |
+| [Batches](./batches.md)                   | Several queries that apply all or none, and what happens when two batches wait for each other                                                    |
 | [Group callbacks](./group-callbacks.md)   | Nested queries and aggregates inside the callback of a `group`, and what MariaDB refuses                                                         |
 | [Errors and refusals](./errors.md)        | Everything the module refuses, with the message it refuses by                                                                                    |
 | [The connection probe](./probe.md)        | Checking a URL and what its account may do, outside the AntelopeJS runtime                                                                       |

@@ -133,7 +133,7 @@ function After(isDone: Sql, rows: TargetedRows): TargetedRows {
  * for a deadlock only after `deadlock_timeout`, a second by default, which only a superuser sets.
  * The setting ends with the statement's transaction.
  */
-const GIVES_UP = sql`(SELECT set_config('lock_timeout', '250ms', true)) IS NOT NULL`;
+const GIVES_UP = sql`SELECT set_config('lock_timeout', '250ms', true)`;
 
 /** True once the server has locked the rows in the order of their key, which it does before it reads on. */
 function IsLocked(rows: TargetedRows, from: Sql): Sql {
@@ -163,7 +163,8 @@ function KeysOf(clause: Sql, rows: TargetedRows): Sql {
  * row first costs a bulk write up to half its time, so only a write held up does it.
  */
 const TURNS: WriteSyntax["turns"] = {
-  first: (rows, write) => write(After(GIVES_UP, rows)),
+  givesUp: GIVES_UP,
+  first: (rows, write) => write(After(sql`(${GIVES_UP}) IS NOT NULL`, rows)),
   again: (rows, write) =>
     write(
       rows.selection?.isWhole
