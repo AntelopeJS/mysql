@@ -3,7 +3,11 @@ import type { TableDefinition } from "@antelopejs/interface-database/schema";
 
 import type { MigrationMode } from "../../config";
 import { Bind } from "../bind";
-import { DIALECTS, type ObservedTable } from "../../dialect";
+import {
+  DIALECTS,
+  type ObservedColumn,
+  type ObservedTable,
+} from "../../dialect";
 import { ParseTable } from "../../implementations/database/fields";
 import {
   KeyColumnsOf,
@@ -17,10 +21,13 @@ import {
   type IndexStep,
   NextIndexStep,
   NextTableStep,
-  OwnershipComment,
-  PENDING,
   type TableStep,
 } from "../../implementations/database/convergence";
+import {
+  PENDING,
+  PENDING_HELD,
+} from "../../implementations/database/left-columns";
+import { OwnershipComment } from "../../implementations/database/ownership";
 import {
   CapturedColumns,
   PlanTriggerSwap,
@@ -130,6 +137,8 @@ function Text(step: TableStep | IndexStep | undefined): string {
   switch (step.kind) {
     case "backfill":
       return step.settle.map((one) => Bind(one).sql).join("; ");
+    case "leaveColumn":
+      return step.marks.all.map((one) => Bind(one).sql).join("; ");
     case "swapTriggers":
       return step.swap.statements.map((one) => Bind(one).sql).join("; ");
     default:
@@ -189,7 +198,9 @@ describe("NextTableStep", () => {
       ...created,
       comment: OwnershipComment({ ...other, tableId: "Items" }),
     };
-    expect(() => Step(plan, renamed)).to.throw(/'shop.items'/);
+    expect(() => Step(plan, renamed)).to.throw(
+      /holds the rows of 'shop\.Items', so 'shop\.items' cannot use it/,
+    );
   });
 });
 
@@ -236,6 +247,33 @@ describe("NextTableStep on a declared column", () => {
   });
 });
 
+/** The table with one more column, which no field declares. */
+function Legacy(
+  created: ObservedTable,
+  column: Partial<ObservedColumn> = {},
+): ObservedTable {
+  const legacy = {
+    name: "legacy",
+    type: "longtext",
+    generated: false,
+    comment: "",
+  };
+  return {
+    ...created,
+    columns: [...created.columns, { ...legacy, ...column }],
+  };
+}
+
+/** What a column has that is marked already, or that the module did not make so. */
+const LEFT_ALONE: readonly Partial<ObservedColumn>[] = [
+  { comment: PENDING },
+  { comment: PENDING_HELD },
+  { comment: "made by hand" },
+  { type: "int" },
+  { constrained: true },
+  { generated: true },
+];
+
 describe("NextTableStep on columns nothing declares", () => {
   const plan = Plan(ITEMS);
   const created = Created(plan);
@@ -244,18 +282,22 @@ describe("NextTableStep on columns nothing declares", () => {
     const advice = NextTableStep(MYSQL, SAFE, Plan(BARE), Created(plan));
     expect(advice.step).to.equal(undefined);
     expect(advice.warnings).to.have.length(0);
-    const extra = {
-      ...created,
-      columns: [
-        ...created.columns,
-        { name: "legacy", type: "longtext", generated: false, comment: "" },
-      ],
-    };
-    const warned = NextTableStep(MYSQL, SAFE, plan, extra);
-    expect(warned.step).to.equal(undefined);
+    const warned = NextTableStep(MYSQL, SAFE, plan, Legacy(created));
+    expect(warned.step).to.include({ kind: "leaveColumn", target: "legacy" });
     expect(warned.warnings).to.deep.equal([
       `Column 'legacy' on 'shop__items' is no longer declared and was left in place; set migrations: "destructive" to drop it`,
     ]);
+  });
+
+  it("marks an undeclared column of the module's once, and restates no other", () => {
+    expect(Text(Step(plan, Legacy(created)))).to.equal(
+      `ALTER TABLE \`shop__items\` MODIFY COLUMN \`legacy\` LONGTEXT NULL COMMENT '${PENDING}'`,
+    );
+    for (const kept of LEFT_ALONE) {
+      expect(Step(plan, Legacy(created, kept)), JSON.stringify(kept)).to.equal(
+        undefined,
+      );
+    }
   });
 
   it("drops an undeclared column in destructive mode, with the indexes over it", () => {
@@ -349,7 +391,10 @@ describe("NextTableStep on columns nothing declares", () => {
     });
     const newer = Plan(BARE);
     const watched = { ...Created(newer), triggers: Installed(newer) };
-    expect(Step(fewer, watched, SAFE)).to.equal(undefined);
+    expect(Step(fewer, watched, SAFE)?.kind).to.equal("leaveColumn");
+    expect(Step(fewer, Commented(watched, "title", PENDING), SAFE)).to.equal(
+      undefined,
+    );
   });
 });
 

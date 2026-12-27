@@ -4,7 +4,7 @@ import type { CatalogSyntax, ObservedIndex, ObservedTable } from "../ddl";
 import type { TableName } from "../names";
 import { SIGNATURE_PROPERTY } from "./names";
 
-/** The classes `sys.extended_properties` files a column's and an index's properties under. */
+/** The classes `sys.extended_properties` files an index's properties under, and a column's, whose table is its member 0. */
 const COLUMN_CLASS = sql`1`;
 const INDEX_CLASS = sql`7`;
 
@@ -42,7 +42,7 @@ function ObjectOf(table: TableName): Sql {
   return sql`(SELECT n.object_id FROM sys.objects AS n ${DIRTY} WHERE ${Named(table, sql`n`)})`;
 }
 
-/** The signature the module gave a column or an index of a table. */
+/** The signature the module gave a table, or a column or an index of one. */
 function SignatureOf(kind: Sql, table: Sql, member: Sql): Sql {
   return sql`(SELECT CONVERT(nvarchar(4000), p.value) FROM sys.extended_properties AS p ${DIRTY} WHERE p.class = ${kind} AND p.major_id = ${table} AND p.minor_id = ${member} AND p.name = ${lit(SIGNATURE_PROPERTY)})`;
 }
@@ -77,7 +77,7 @@ function ParseTable(
   }
   return {
     kind: Text(table, "kind") === "table" ? "table" : "other",
-    comment: "",
+    comment: Text(table, "signature"),
     columns: columns.map((row) => ({
       name: Text(row, "name"),
       type: Text(row, "type"),
@@ -92,7 +92,7 @@ function ParseTable(
 /** The catalog views of the database, read for the tables of the account's default schema. */
 export const CATALOG: CatalogSyntax = {
   readTable: (table) =>
-    sql`SELECT CASE o.type WHEN 'U' THEN 'table' ELSE 'other' END AS kind FROM sys.objects AS o ${DIRTY} WHERE ${Named(table, sql`o`)}`,
+    sql`SELECT CASE o.type WHEN 'U' THEN 'table' ELSE 'other' END AS kind, ${SignatureOf(COLUMN_CLASS, sql`o.object_id`, sql`0`)} AS signature FROM sys.objects AS o ${DIRTY} WHERE ${Named(table, sql`o`)}`,
   readColumns: (table) =>
     sql`SELECT c.name AS name, ${TYPE} AS type, c.is_computed AS generated, ${SignatureOf(COLUMN_CLASS, sql`c.object_id`, sql`c.column_id`)} AS signature FROM sys.columns AS c ${DIRTY} WHERE c.object_id = ${ObjectOf(table)} ORDER BY c.column_id`,
   readIndexes: (table) =>

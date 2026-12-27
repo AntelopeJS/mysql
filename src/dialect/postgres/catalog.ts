@@ -34,7 +34,7 @@ function ParseTable(
       name: Text(row, "name"),
       type: Text(row, "type"),
       generated: Flag(row, "generated"),
-      comment: "",
+      comment: Text(row, "comment"),
     })),
     indexes: indexes.map((row) => ({
       name: Text(row, "name"),
@@ -55,7 +55,7 @@ export const CATALOG: CatalogSyntax = {
   readTable: (name) =>
     sql`SELECT CASE t.relkind WHEN 'r' THEN 'table' ELSE 'other' END AS kind FROM pg_catalog.pg_class t JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE ${Named(name)}`,
   readColumns: (name) =>
-    sql`SELECT a.attname AS name, CASE a.atttypid WHEN 'timestamptz'::regtype THEN 'timestamptz' ELSE pg_catalog.format_type(a.atttypid, a.atttypmod) END AS type, (a.attgenerated <> '')::int AS generated FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class t ON t.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE ${Named(name)} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`,
+    sql`SELECT a.attname AS name, CASE a.atttypid WHEN 'timestamptz'::regtype THEN 'timestamptz' ELSE pg_catalog.format_type(a.atttypid, a.atttypmod) END AS type, (a.attgenerated <> '')::int AS generated, pg_catalog.col_description(a.attrelid, a.attnum) AS comment FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class t ON t.oid = a.attrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE ${Named(name)} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`,
   readIndexes: (name) =>
     sql`SELECT c.relname AS name, i.indisunique::int AS is_unique, i.indisvalid::int AS valid, pg_catalog.obj_description(c.oid, 'pg_class') AS signature FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid JOIN pg_catalog.pg_class t ON t.oid = i.indrelid JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace WHERE ${Named(name)} AND NOT i.indisprimary ORDER BY c.relname`,
   parseTable: ParseTable,

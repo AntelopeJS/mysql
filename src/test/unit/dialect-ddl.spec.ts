@@ -69,7 +69,13 @@ describe("the MySQL catalog parser", () => {
     const observed = catalog.parseTable(
       Rows({ kind: "BASE TABLE", comment: Buffer.from("owned") }),
       Rows(
-        { name: "_id", type: "VARCHAR(512)", extra: "", comment: "" },
+        {
+          name: "_id",
+          type: "VARCHAR(512)",
+          extra: "",
+          comment: "",
+          constrained: 1,
+        },
         {
           name: "__k_a_00000000",
           type: "varchar(640)",
@@ -94,12 +100,19 @@ describe("the MySQL catalog parser", () => {
       kind: "table",
       comment: "owned",
       columns: [
-        { name: "_id", type: "varchar(512)", generated: false, comment: "" },
+        {
+          name: "_id",
+          type: "varchar(512)",
+          generated: false,
+          comment: "",
+          constrained: true,
+        },
         {
           name: "__k_a_00000000",
           type: "varchar(640)",
           generated: true,
           comment: "antelopejs:1:key:x",
+          constrained: true,
         },
       ],
       indexes: [

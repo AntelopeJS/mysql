@@ -1,5 +1,6 @@
 import type { DdlFailure, DdlSyntax, InstancesTable } from "../ddl";
 import { type TableName, TableReference } from "../names";
+import { HidesValue, MoveValues, type OverflowRead } from "../overflow-moves";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
 import type {
   ColumnPlan,
@@ -74,18 +75,24 @@ function CreateTable(plan: TablePlan): Sql {
   return sql`CREATE TABLE IF NOT EXISTS ${TableReference(plan)} (${join(definitions, COMMA)})`;
 }
 
-/**
- * Moves a newly declared field out of the overflow document and into its own column. A value the
- * column cannot hold reads as NULL, and stays in the overflow document.
- */
-function Backfill(table: TableName, column: DeclaredColumn): Sql {
-  const extra = ident(EXTRA_COLUMN);
-  const name = ident(column.name);
-  const stored = JSON_SYNTAX.present(JSON_SYNTAX.member(extra, column.field));
-  const read = IsJsonBacked(column.type)
-    ? stored
-    : JSON_SYNTAX.as(stored, column.type.kind);
-  return sql`UPDATE ${TableReference(table)} SET ${name} = ${read}, ${extra} = ${extra} - ${lit(column.field)} WHERE ${name} IS NULL AND ${read} IS NOT NULL`;
+const OVERFLOW: OverflowRead = {
+  json: JSON_SYNTAX,
+  value: ({ field, type }) => {
+    const stored = JSON_SYNTAX.present(
+      JSON_SYNTAX.member(ident(EXTRA_COLUMN), field),
+    );
+    return IsJsonBacked(type) ? stored : JSON_SYNTAX.as(stored, type.kind);
+  },
+};
+
+function MarkColumn(
+  table: TableName,
+  { name }: Pick<DeclaredColumn, "name">,
+  comment: string,
+): readonly Sql[] {
+  return [
+    sql`COMMENT ON COLUMN ${TableReference(table)}.${ident(name)} IS ${lit(comment)}`,
+  ];
 }
 
 /** Builds an index without blocking writes, and signs it in a comment once it is built. */
@@ -155,6 +162,9 @@ export const DDL: DdlSyntax = {
     hold: (table) => sql`SELECT pg_advisory_lock(${TableLock(table)})::text`,
     release: (table) =>
       sql`SELECT pg_advisory_unlock(${TableLock(table)})::text`,
+    moveValues: (table, column, moved) => [
+      MoveValues(OVERFLOW, table, column, moved),
+    ],
   },
   createNamespace: (name) => sql`CREATE SCHEMA IF NOT EXISTS ${ident(name)}`,
   owns: (_comment, observed) =>
@@ -163,11 +173,15 @@ export const DDL: DdlSyntax = {
   createTable: (plan) => [CreateTable(plan)],
   addColumn: (table, column) => [
     sql`ALTER TABLE ${TableReference(table)} ADD COLUMN IF NOT EXISTS ${ColumnDefinition(column)}`,
-    ...(column.role === "declared" ? [Backfill(table, column)] : []),
+    ...(column.role === "declared"
+      ? [MoveValues(OVERFLOW, table, column, "held")]
+      : []),
   ],
   modifyColumn: (table, { name, type }) => [
     sql`ALTER TABLE ${TableReference(table)} ALTER COLUMN ${ident(name)} TYPE ${PhysicalType(type)} USING (${ident(name)}::text::${PhysicalType(type)})`,
   ],
+  markColumn: MarkColumn,
+  hidesValue: (table, column) => HidesValue(OVERFLOW, table, column),
   dropColumns: (table, columns) => [
     sql`ALTER TABLE ${TableReference(table)} ${join(
       columns.map((name) => sql`DROP COLUMN ${ident(name)}`),

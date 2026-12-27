@@ -8,6 +8,7 @@ import type {
   TablePlan,
 } from "../implementations/database/plan";
 import type { TableName } from "./names";
+import type { MovedValues } from "./overflow-moves";
 
 /** A column as the catalog reports it. `type` is the engine's full column type, lowercased. */
 export interface ObservedColumn {
@@ -15,6 +16,11 @@ export interface ObservedColumn {
   readonly type: string;
   readonly generated: boolean;
   readonly comment: string;
+  /**
+   * Whether it is more than a type and a comment, such as a default, on an engine that has to state
+   * the whole column to change its comment.
+   */
+  readonly constrained?: boolean;
 }
 
 /** A secondary index as the catalog reports it. A part over an expression has no column name. */
@@ -99,6 +105,7 @@ export interface BackfillSyntax {
   chunk(
     table: TableName,
     column: DeclaredColumn,
+    moved: MovedValues,
     after: RowKey | undefined,
     through: RowKey | undefined,
   ): Sql;
@@ -117,6 +124,12 @@ export interface TransactionalDdl {
   /** Waits for a table's lock, which the session holds while it builds the table's indexes. */
   hold(table: TableName): Sql;
   release(table: TableName): Sql;
+  /** Moves a declared field's values out of `_extra` and into its column, which logs no change where the engine can. */
+  moveValues(
+    table: TableName,
+    column: DeclaredColumn,
+    moved: MovedValues,
+  ): readonly Sql[];
 }
 
 /**
@@ -129,8 +142,13 @@ export interface DdlSyntax {
   readonly transactional?: TransactionalDdl;
   /** Creates the namespace a schema's tables live in when absent, where the engine gives each one. */
   readonly createNamespace?: (name: string) => Sql;
-  /** Whether the module created the table, as far as the catalog tells. */
+  /** Whether the module created the table for the schema and table `comment` names, as far as the catalog tells. */
   owns(comment: string, observed: ObservedTable): boolean;
+  /**
+   * Marks a table with `comment` that has none, on an engine where an earlier release created tables
+   * without one. It fails where another session marked the table meanwhile.
+   */
+  readonly adopt?: (table: TableName, comment: string) => readonly Sql[];
   /** The table with every column of the plan, marked with `comment` where the engine tells it by one. */
   createTable(plan: TablePlan, comment: string): readonly Sql[];
   /**
@@ -152,6 +170,17 @@ export interface DdlSyntax {
     comment: string,
     from: RetypedColumn,
   ) => readonly Sql[];
+  /** Gives a declared column `comment` and changes nothing else of it; an empty one takes it away. */
+  markColumn(
+    table: TableName,
+    column: DeclaredColumn,
+    comment: string,
+  ): readonly Sql[];
+  /**
+   * Whether some row holds in `_extra`, under a value of the column, one the column cannot hold: one
+   * row, `hidden` 1 or 0.
+   */
+  hidesValue(table: TableName, column: DeclaredColumn): Sql;
   /** Adds a generated key column, signed with its definition, where the engine keys an index on one. */
   readonly addKeyColumn?: (table: TableName, key: KeyColumn) => Sql;
   /** Drops `indexes` and then `columns`, in one statement where the engine has one for both. */
@@ -192,6 +221,8 @@ export interface DdlSyntax {
   readonly killQuery?: (connectionId: number) => Sql;
   /** The table instance ids are recorded in, created when absent. */
   readonly createInstances: (registry: InstancesTable) => Sql;
+  /** Creates what holds the comments of tables and columns when absent, on an engine whose catalog holds none. */
+  readonly createMarks?: Sql;
   /** Records an instance of a schema, and changes nothing where it is recorded already. */
   recordInstance(
     registry: InstancesTable,

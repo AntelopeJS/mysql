@@ -72,7 +72,7 @@ CREATE TABLE [shop__items] (
 );
 ```
 
-- **A table is named `<schemaPrefix><schemaId>__<tableId>`**, in the default schema of the account. A name longer than 128 characters is cut, and ends in a digest of the whole name.
+- **A table is named `<schemaPrefix><schemaId>__<tableId>`**, in the default schema of the account. Its extended property `antelopejs` names [the schema that owns it](../storage.md#two-schemas-that-reach-one-table-name). A name longer than 128 characters is cut, and ends in a digest of the whole name.
 - **An `_id` holds 322 characters and an instance id 128.** The two fill the 900 bytes that SQL Server gives a clustered key.
 - **An instance id cannot end in a space.** SQL Server compares texts without the spaces at their end, so the module refuses such an id in every query, feed, `createInstance` and `destroyInstance`, with `The instance id "{id}" ends in a space, …`.
 - **JSON is text**, on every version. The module writes the keys of each object in the order of their UTF-16 units, so two objects with the same members have the same text.
@@ -81,7 +81,7 @@ CREATE TABLE [shop__items] (
 
 ## Indexes
 
-SQL Server keys an index on columns, and on no text of any length. So each part of an index that is not a declared number, boolean or date, or `_id`, is one or two computed columns named `__k_<field>_<digest>`, as [on MySQL](../indexes.md#key-columns). The extended property `antelopejs` of a column or an index holds its definition, and tells the module that it made it.
+SQL Server keys an index on columns, and on no text of any length. So each part of an index that is not a declared number, boolean or date, or `_id`, is one or two computed columns named `__k_<field>_<digest>`, as [on MySQL](../indexes.md#key-columns). The extended property `antelopejs` of a computed column or an index holds its definition, and tells the module that it made it.
 
 - **Declare an index on a nested field that a query filters, sorts, groups or joins by.** JSON is text here, so without an index the server parses the document of every row. Over a large table, that can take more than twice as long as on PostgreSQL. A page of 20 rows out of 100,000, sorted by a nested field, takes 2 ms through an index and 200 to 390 ms without one.
 - **No index serves a sort after a `map`**, which reads every row. Sort first where you can.

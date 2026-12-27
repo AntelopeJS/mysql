@@ -41,16 +41,38 @@ These rules hold on every engine:
 
 The engines differ here:
 
-|                                 | PostgreSQL                                             | MySQL and MariaDB                                                              | SQLite                                                                       | SQL Server                                       |
-| ------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------ |
-| Table                           | `<tableId>` in the schema `<schemaPrefix><schemaId>`   | `<schemaPrefix><schemaId>__<tableId>`                                          | `<schemaPrefix><schemaId>__<tableId>`                                        | `<schemaPrefix><schemaId>__<tableId>`            |
-| Longest name                    | 63 bytes                                               | 64 characters                                                                  | No limit                                                                     | 128 characters                                   |
-| Longest `_id` and instance id   | about 2,700 bytes together, what one index entry holds | 512 and 128 characters                                                         | No limit                                                                     | 322 and 128 characters                           |
-| What marks a table              | an `_id` column                                        | the table comment, `antelopejs:1:table:` and the schema and table ids, as JSON | an `_id` column                                                              | an `_id` column                                  |
-| Instance registry               | `__antelope.instances`                                 | `__antelope_instances`                                                         | `__antelope_instances`                                                       | `__antelope_instances`                           |
-| [Change log](./change-feeds.md) | `__antelope.changes`, `__antelope.changes_reaped`      | `__antelope_changes`, `__antelope_change_clock`, `__antelope_change_reaped`    | `__antelope_changes`, `__antelope_change_reaped`, `__antelope_change_moving` | `__antelope_changes`, `__antelope_change_reaped` |
+|                                 | PostgreSQL                                             | MySQL and MariaDB                                                              | SQLite                                                                       | SQL Server                                                             |
+| ------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Table                           | `<tableId>` in the schema `<schemaPrefix><schemaId>`   | `<schemaPrefix><schemaId>__<tableId>`                                          | `<schemaPrefix><schemaId>__<tableId>`                                        | `<schemaPrefix><schemaId>__<tableId>`                                  |
+| Longest name                    | 63 bytes                                               | 64 characters                                                                  | No limit                                                                     | 128 characters                                                         |
+| Longest `_id` and instance id   | about 2,700 bytes together, what one index entry holds | 512 and 128 characters                                                         | No limit                                                                     | 322 and 128 characters                                                 |
+| What marks a table              | an `_id` column                                        | the table comment, `antelopejs:1:table:` and the schema and table ids, as JSON | the schema and table ids, in `__antelope_marks`                              | the extended property `antelopejs`, with the text of the MySQL comment |
+| Instance registry               | `__antelope.instances`                                 | `__antelope_instances`                                                         | `__antelope_instances`                                                       | `__antelope_instances`                                                 |
+| [Change log](./change-feeds.md) | `__antelope.changes`, `__antelope.changes_reaped`      | `__antelope_changes`, `__antelope_change_clock`, `__antelope_change_reaped`    | `__antelope_changes`, `__antelope_change_reaped`, `__antelope_change_moving` | `__antelope_changes`, `__antelope_change_reaped`                       |
 
 Registration refuses a table at the derived name that lacks the mark, so the module never converges a table it did not create.
+
+### Two schemas that reach one table name
+
+Everywhere but on PostgreSQL, the schema `shop` with the table `eu__items` and the schema `shop__eu` with the table `items` both give the name `shop__eu__items`. On SQLite, and on SQL Server unless the database compares names with case, `Shop` and `shop` give one name too. **The table belongs to the schema that registers it first.** The other is refused with `Table '…' holds the rows of '…'`, and so is every query on it, `destroyInstance` included. Rename one of the two.
+
+Earlier versions did not refuse the second schema on SQLite and SQL Server, so the two shared the table, and `destroyInstance` on one deleted the rows of the other. **A table made by such a version has no owner until a schema registers it again. The first to do so becomes its owner, with every row in it.** The module deletes and moves nothing, because no row says which schema wrote it. If two schemas share a table in your project:
+
+1. Before you upgrade, choose the schema that keeps the table, and rename the other schema or its table in the code.
+2. Upgrade and start the project. The renamed one gets an empty table of its own.
+3. Copy the rows that belong to it with SQL, then delete them from the first table. Until you do, `destroyInstance` on the owner also deletes the rows of that instance that the other schema wrote.
+
+To hand a table to another schema on purpose, for example after you renamed a schema from `Shop` to `shop`, take its owner away. The next schema that registers it becomes the owner. On SQLite:
+
+```sql
+DELETE FROM __antelope_marks WHERE table_name = 'shop__items' AND column_name = '';
+```
+
+On SQL Server, with the schema that holds the tables in the place of `dbo`:
+
+```sql
+EXEC sys.sp_dropextendedproperty @name = N'antelopejs', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'shop__items';
+```
 
 On MySQL and MariaDB:
 
@@ -98,20 +120,50 @@ Registration reconciles the declared schema with what the database holds.
 
 If it cannot reach the database, the next query runs it again, and the queries made meanwhile wait for that one attempt. A registration that is refused stays refused until the module connects again or the schema is registered again, and every query on the schema answers its message.
 
-| Change                                  | `safe` (default)                                            | `destructive`                            |
-| --------------------------------------- | ----------------------------------------------------------- | ---------------------------------------- |
-| New table                               | Created                                                     | Same                                     |
-| New declared field                      | Column added, then its values moved out of `_extra`         | Same                                     |
-| Declared type differs from the column   | Error naming the column                                     | Column type changed                      |
-| Column exists, no longer declared       | Warning, column kept                                        | Column dropped, with the indexes over it |
-| Index missing                           | Built                                                       | Same                                     |
-| Index definition changed                | Rebuilt                                                     | Same                                     |
-| Module-signed index no longer declared  | Dropped                                                     | Same                                     |
-| Index the module did not create         | Left alone, unless it holds a name the module derives       | Same                                     |
-| Key column missing, or no longer needed | Added or dropped (MySQL, MariaDB and SQL Server)            | Same                                     |
-| Watched table's columns changed         | New triggers, then the old ones dropped (not on PostgreSQL) | Same                                     |
+| Change                                           | `safe` (default)                                                    | `destructive`                            |
+| ------------------------------------------------ | ------------------------------------------------------------------- | ---------------------------------------- |
+| New table                                        | Created                                                             | Same                                     |
+| New declared field                               | Column added, then its values moved out of `_extra`                 | Same                                     |
+| Declared type differs from the column            | Error naming the column                                             | Column type changed                      |
+| Column exists, no longer declared                | Warning, column kept and [marked](#a-field-that-comes-back)         | Column dropped, with the indexes over it |
+| Field declared again over a column that was kept | Values written meanwhile moved out of `_extra`, over the older ones | Same                                     |
+| Index missing                                    | Built                                                               | Same                                     |
+| Index definition changed                         | Rebuilt                                                             | Same                                     |
+| Module-signed index no longer declared           | Dropped                                                             | Same                                     |
+| Index the module did not create                  | Left alone, unless it holds a name the module derives               | Same                                     |
+| Key column missing, or no longer needed          | Added or dropped (MySQL, MariaDB and SQL Server)                    | Same                                     |
+| Watched table's columns changed                  | New triggers, then the old ones dropped (not on PostgreSQL)         | Same                                     |
 
 A type mismatch is fatal under `safe` because it would otherwise be a failure at query time, silent until the first read. Dropping an index loses no data, which is why the index rows need no opt-in. Under `destructive`, the server converts the stored values itself. A value it cannot convert fails the change, which then changes nothing.
+
+### A field that comes back
+
+Under `safe`, a column stays when its field is no longer declared. From then on the field is an undeclared one: a write puts it in `_extra`, and the column keeps the older value. **When you declare the field again, a row reads the value that was written last.** Registration moves each value of `_extra` into the column, over what the column holds. A row that nothing wrote meanwhile reads its older value.
+
+- **Registration marks the column when the field goes**, and moves the values only for a marked column. Earlier versions, `@antelopejs/mysql` and `@antelopejs/postgres` included, gave it no mark. If you upgrade while the field is undeclared, start the project once before you declare it again. If the field was declared again under such a version, the column keeps the value it has, and the other one stays in `_extra`. The module cannot tell which is newer.
+- **A null written last reads as null**, and so does a value of another type, such as a number written to a field that is declared a `string` again. That value stays in `_extra`. There is one exception. If the table already held such a null or such a value under a value of the column when the field went, the column keeps its value on every row whose value in `_extra` it cannot hold. So does the column of a field whose name passes the engine's limit, or comes within three characters of it.
+- **Removing the field is no value.** If you set it to `undefined`, or replace the document without it, while it is undeclared, the older value reads again.
+- **Do not write one field from two definitions at once.** When a process that declares the field and one that does not both write it on the same row, the next registration that declares it takes the value in `_extra`.
+- **If you go back to an earlier version, take the marks away before you upgrade again.** An earlier version leaves them, so a field that it declared and wrote again would lose those writes to the older values of `_extra`. See [the statements](#take-the-marks-away).
+
+The mark is `antelopejs:1:pending` or `antelopejs:1:pending:held`. It is the comment of the column on MySQL, MariaDB and PostgreSQL, its extended property on SQL Server, and a row of `__antelope_marks` on SQLite. A column with a comment of your own gets no mark. On MySQL and MariaDB, neither does one that you gave a default or made `NOT NULL`.
+
+#### Take the marks away
+
+Run the statement of your engine for each marked column, here `city` of the table `shop__items`:
+
+```sql
+-- PostgreSQL
+COMMENT ON COLUMN "shop"."items"."city" IS NULL;
+-- MySQL and MariaDB, with the type the column has
+ALTER TABLE `shop__items` MODIFY COLUMN `city` LONGTEXT NULL;
+-- SQLite
+DELETE FROM __antelope_marks WHERE table_name = 'shop__items' AND column_name = 'city';
+-- SQL Server, with the schema that holds the tables in the place of dbo
+EXEC sys.sp_dropextendedproperty @name = N'antelopejs', @level0type = N'SCHEMA', @level0name = N'dbo', @level1type = N'TABLE', @level1name = N'shop__items', @level2type = N'COLUMN', @level2name = N'city';
+```
+
+### How convergence runs
 
 **Tables and columns converge before the schema is ready. Indexes converge after it, in the background.** A schema answers queries once its tables, columns, backfills and triggers have converged. No read ever waits for a secondary index, and results never depend on whether one exists yet. Writes to a schema that declares a unique index wait for the first pass of the index phase, unless the database already holds the index.
 
