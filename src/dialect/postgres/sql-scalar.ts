@@ -27,6 +27,14 @@ function Exact(value: Sql): Sql {
   return sql`((${value})::text::numeric)`;
 }
 
+/** The numbers JavaScript writes without an exponent. PostgreSQL writes one from 1e15 on, and below 1e-4. */
+const PLAIN_NUMBERS = sql`BETWEEN 1e-6 AND 999999999999999934463`;
+
+/** A number as text, as JavaScript writes it. */
+function NumberText(value: Sql): Sql {
+  return sql`(CASE WHEN abs(${value}) ${PLAIN_NUMBERS} THEN ${Exact(value)}::text ELSE (${value})::text END)`;
+}
+
 const YEAR_DIGITS = 4;
 
 /**
@@ -133,7 +141,10 @@ const REGEX: RegexSyntax = {
  * functions `max` and `min` run over doubles answer SQL NULL for one.
  */
 export const SCALAR: ScalarSyntax = {
-  cast: (value, kind) => CASTS[kind](value),
+  cast: (value, kind, from) =>
+    kind === "text" && from === "float"
+      ? NumberText(value)
+      : CASTS[kind](value),
   boolNumber: (value) => sql`((${value})::int::double precision)`,
   bind: BIND,
   isListed: IsListed,
