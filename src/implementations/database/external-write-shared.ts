@@ -18,8 +18,8 @@ import { Assert } from "./guards";
 
 /**
  * One document an `insert` writes: the statement, the read that answers the row's `_id` in the
- * same transaction, and, for an upsert whose key the document names, the read that finds an
- * existing row and the update that replaces the insert when it does.
+ * same transaction, and, for an upsert whose key the document names, the read that answers the
+ * `_id` of an existing row and the update that replaces the insert when it does.
  */
 export interface ExternalInsertRow {
   readonly insert: Sql;

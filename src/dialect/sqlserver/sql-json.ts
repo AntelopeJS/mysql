@@ -34,7 +34,7 @@ import {
 import { JSON_TEXTS } from "./sql-json-texts";
 import { NumberText } from "./sql-numbers";
 import { IsoText } from "./sql-time";
-import { BINARY, Concatenated, WholeText } from "./text";
+import { BINARY, Concatenated, TEXT_END, WholeText } from "./text";
 
 const COMMA = sql`, `;
 const EMPTY_OBJECT = TextConstant(sql`N'{}'`, "{}");
@@ -152,6 +152,17 @@ function Built(parts: readonly DocumentMember[], overflow?: Sql): Sql {
     : Enclosed(sql`N'{'`, texts, sql`N'}'`);
 }
 
+/** A key and the end of it, which tells apart two that differ in the spaces before it. */
+function Whole(key: Sql): Sql {
+  return sql`${key} + ${TEXT_END}`;
+}
+
+/** Whether a member's key is none of those given. */
+function IsNoneOf(keys: readonly string[]): Sql {
+  const names = keys.map((key) => Whole(lit(key)));
+  return sql`${Whole(KEY)} NOT IN (${join(names, COMMA)})`;
+}
+
 /** Where a member stands in its object. `OPENJSON` answers the members in that order, and does not number them. */
 const PLACE = sql`ROW_NUMBER() OVER (ORDER BY (SELECT NULL))`;
 
@@ -166,7 +177,7 @@ function MembersOf(object: Sql, kept?: Sql): Sql {
 /** An object of members given as the rows of selects, its keys in order. The last of a repeated key stays the last. */
 function ObjectOf(members: readonly Sql[]): Sql {
   const rows = join(members, sql` UNION ALL `);
-  return sql`(SELECT CONCAT(N'{', STRING_AGG(m.${VALUE}, N',') WITHIN GROUP (ORDER BY m.${KEY}, m.${ORDINAL}), N'}') FROM (${rows}) AS m)`;
+  return sql`(SELECT CONCAT(N'{', STRING_AGG(m.${VALUE}, N',') WITHIN GROUP (ORDER BY ${Whole(sql`m.${KEY}`)}, m.${ORDINAL}), N'}') FROM (${rows}) AS m)`;
 }
 
 /** A document the statement builds, with values of its own members replaced before it is built. */
@@ -199,16 +210,12 @@ function SetKeys(
     return rebuilt;
   }
   const held = sql`d.${VALUE}`;
-  const names = join(
-    entries.map(([key]) => lit(key)),
-    COMMA,
-  );
   const set = entries.map(
     ([key, value]) =>
       sql`SELECT ${lit(key)}, ${WholeText(sql`${lit(`${JSON.stringify(key)}:`)} + ${Item(value)}`)}, 0`,
   );
   const built = ObjectOf([
-    MembersOf(held, sql`${KEY} NOT IN (${names})`),
+    MembersOf(held, IsNoneOf(entries.map(([key]) => key))),
     ...set,
   ]);
   return sql`(SELECT CASE WHEN ${held} IS NOT NULL THEN ${built} END FROM ${HeldRow({ value: document })} AS d)`;
@@ -217,8 +224,7 @@ function SetKeys(
 /** An object without the keys whose spelling no path knows. */
 function RemoveSpelled(document: Sql, keys: readonly string[]): Sql {
   const held = sql`d.${VALUE}`;
-  const names = join(keys.map(lit), COMMA);
-  const built = ObjectOf([MembersOf(held, sql`${KEY} NOT IN (${names})`)]);
+  const built = ObjectOf([MembersOf(held, IsNoneOf(keys))]);
   return sql`(SELECT CASE WHEN ${held} IS NOT NULL THEN ${built} END FROM ${HeldRow({ value: document })} AS d)`;
 }
 
@@ -244,7 +250,7 @@ function ShallowMerge(left: Sql, right: Sql, alias: string): Sql {
   const name = ident(alias);
   const onto = sql`${name}.${ident("l")}`;
   const from = sql`${name}.${ident("r")}`;
-  const isTaken = sql`${KEY} NOT IN (SELECT ${KEY} FROM OPENJSON(${Guarded(from, "object")}))`;
+  const isTaken = sql`${Whole(KEY)} NOT IN (SELECT ${Whole(KEY)} FROM OPENJSON(${Guarded(from, "object")}))`;
   const merged = ObjectOf([MembersOf(from), MembersOf(onto, isTaken)]);
   return sql`(SELECT CASE WHEN NOT (${Is(onto, ["object"])} AND ${Is(from, ["object"])}) THEN NULL WHEN ${from} = ${EMPTY_OBJECT} THEN ${onto} WHEN ${onto} = ${EMPTY_OBJECT} THEN ${from} ELSE ${merged} END FROM ${HeldRow({ l: left, r: right })} AS ${name})`;
 }
@@ -433,7 +439,7 @@ export const JSON_SYNTAX: JsonSyntax = {
   without: Without,
   setKeys: SetKeys,
   hasKey: (document, key) =>
-    sql`EXISTS (SELECT 1 FROM ${Opened(document, "object").from} WHERE ${KEY} = ${lit(key)})`,
+    sql`EXISTS (SELECT 1 FROM ${Opened(document, "object").from} WHERE ${Whole(KEY)} = ${Whole(lit(key))})`,
   includes: Includes,
   keyHolds: (key, value) =>
     sql`(${Compare(key, value, "=")} OR ${Includes(key, value)})`,

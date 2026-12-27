@@ -328,6 +328,7 @@ const BINARY_TYPES: ReadonlySet<string> = new Set([
   "multilinestring",
   "multipolygon",
   "geometrycollection",
+  "vector",
 ]);
 
 /** What reading an instant column at millisecond precision loses, beside what its family loses. */
@@ -374,7 +375,7 @@ const SEQUENCE_DEFAULT = /\bnextval\(/i;
 /** The types a `CAST` takes a value into that a column of them would round it to. */
 const ROUNDED_TYPES = /^(?:decimal|datetime|timestamp)(?:\(\d+(?:,\d+)?\))?/;
 
-/** A default expression brought into the column's type, as a write of it would be. */
+/** A value brought into the column's type, as a write of it would be. */
 function Stored(column: CatalogColumn, value: Sql): Sql {
   const { dataType, native } = column;
   if (dataType === "json" || dataType === "date") {
@@ -426,11 +427,27 @@ function ReadingOf(flavour: Flavour, kind: SqlType, column: CatalogColumn) {
     numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),
     writing: readOnly ? undefined : reading.writing,
     readOnly,
-    check: CheckFor(kind, family, column),
+    check: CheckFor(flavour, kind, family, column),
   } satisfies ColumnReading;
 }
 
-function KeyReading(column: CatalogColumn): ColumnReading | undefined {
+const FIXED_TEXT = /^char\(/;
+
+/** A `CHAR` drops the spaces its text ends with, and a column of rounded numbers or instants rounds. */
+function Held(family: NativeFamily, column: CatalogColumn): Value {
+  if (!TEXT_FAMILIES.includes(family)) {
+    return (value) => Stored(column, value);
+  }
+  const compared = TextIn(column);
+  return FIXED_TEXT.test(column.native)
+    ? (value) => compared(sql`TRIM(TRAILING ' ' FROM ${value})`, "=")
+    : (value) => compared(value, "=");
+}
+
+function KeyReading(
+  flavour: Flavour,
+  column: CatalogColumn,
+): ColumnReading | undefined {
   const family = Family(column);
   if (!family || !KEY_FAMILIES.includes(family)) {
     return undefined;
@@ -444,8 +461,9 @@ function KeyReading(column: CatalogColumn): ColumnReading | undefined {
     conversion: ConversionOf(family, column, TEXT_CONVERSIONS[family]),
     numeric: false,
     writing: readOnly ? undefined : (text?.writing ?? Bare),
+    held: Held(family, column),
     readOnly,
-    check: CheckFor(TEXT, family, column),
+    check: CheckFor(flavour, TEXT, family, column),
   };
 }
 
@@ -517,7 +535,7 @@ export function TypesOf(flavour: Flavour): ExternalTypeSyntax {
   return {
     family: Family,
     reading: (kind, column) => ReadingOf(flavour, kind, column),
-    keyReading: KeyReading,
+    keyReading: (column) => KeyReading(flavour, column),
     proposed: (column) => {
       const family = Family(column);
       return family && PROPOSED[family];

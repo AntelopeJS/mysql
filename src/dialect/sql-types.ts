@@ -375,6 +375,8 @@ export interface ScalarSyntax {
    * number of spaces. Absent where `=` tells every two apart.
    */
   readonly textSize?: (text: Sql) => Sql;
+  /** A text no `DISTINCT` of an aggregate takes for another that differs in the spaces it ends with. Goes with {@link textSize}. */
+  readonly distinctText?: (text: Sql) => Sql;
   /**
    * Whether a text is a constant of fewer than `width` characters, which a column cut to `width`
    * holds whole wherever it holds it. Absent where testing the value beside its key costs nothing.
@@ -389,9 +391,9 @@ export interface ScalarSyntax {
   truncate(value: Sql): Sql;
   /** The least whole number not below a number. */
   ceiling(value: Sql): Sql;
-  /** The larger of two numbers. */
+  /** The larger of two numbers, SQL NULL where either is. */
   greatest(left: Sql, right: Sql): Sql;
-  /** The smaller of two numbers. */
+  /** The smaller of two numbers, SQL NULL where either is. */
   least(left: Sql, right: Sql): Sql;
   /** The characters in a text. */
   characters(text: Sql): Sql;

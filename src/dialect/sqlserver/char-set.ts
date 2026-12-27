@@ -40,7 +40,12 @@ export function Complement(set: CharSet): CharSet {
   return gaps;
 }
 
-/** Every character of the set in upper case, where that is one character. */
+const LAST_ASCII = 0x7f;
+
+/**
+ * Every character of the set in upper case, where that is one character. One past ASCII is kept as
+ * well, since the server's `UPPER` leaves some as they are that JavaScript raises, such as `µ`.
+ */
 export function UpperCased(set: CharSet): CharSet {
   const units: [number, number][] = [];
   for (const [low, high] of set) {
@@ -48,6 +53,9 @@ export function UpperCased(set: CharSet): CharSet {
       const upper = String.fromCharCode(unit).toUpperCase();
       const to = upper.length === 1 ? upper.charCodeAt(0) : unit;
       units.push([to, to]);
+      if (unit > LAST_ASCII) {
+        units.push([unit, unit]);
+      }
     }
   }
   return SetOf(...units);

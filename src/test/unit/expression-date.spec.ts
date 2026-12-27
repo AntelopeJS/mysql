@@ -64,7 +64,7 @@ describe("date_with_timezone", () => {
   });
 
   it("read the time of day in the zone named", () => {
-    expect(Part((doc) => doc.key("joined").timeofday("+05:30"))).to.include(
+    expect(Part((doc) => doc.key("joined").timeofday("Asia/Tokyo"))).to.include(
       `CONVERT_TZ(${JOINED}, '+00:00', ?)`,
     );
   });

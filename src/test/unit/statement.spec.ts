@@ -1,7 +1,17 @@
 import { expect } from "chai";
 
 import { DIALECTS } from "../../dialect";
-import { ident, int, join, lit, param, sql } from "../../statement";
+import {
+  Bind as BindAs,
+  Settled,
+  ident,
+  int,
+  join,
+  lit,
+  param,
+  sql,
+  throughIndex,
+} from "../../statement";
 import { Bind } from "../bind";
 
 describe("Bind", () => {
@@ -24,6 +34,22 @@ describe("Bind", () => {
   it("leaves a `?` inside a literal as text, not as a placeholder", () => {
     const bound = Bind(sql`SELECT ${lit("a?b")}, ${param(null)}`);
     expect(bound).to.deep.equal({ sql: "SELECT 'a?b', ?", args: [null] });
+  });
+});
+
+describe("a settled fragment", () => {
+  it("is still written without an index the server does not have", () => {
+    const { spelling } = DIALECTS.mysql;
+    const page = sql`SELECT ${param(1)}${throughIndex(sql` FORCE INDEX (i)`, sql``)} LIMIT ${param(2)}`;
+    const settled = Settled(page, spelling);
+    expect(BindAs(settled, spelling)).to.deep.equal({
+      sql: "SELECT ? FORCE INDEX (i) LIMIT ?",
+      args: [1, 2],
+    });
+    expect(BindAs(settled, spelling, true)).to.deep.equal({
+      sql: "SELECT ? LIMIT ?",
+      args: [1, 2],
+    });
   });
 });
 

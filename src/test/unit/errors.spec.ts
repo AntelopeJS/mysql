@@ -37,6 +37,16 @@ describe("A driver error", () => {
     ).to.deep.equal({ index: "title", isPrimary: false });
   });
 
+  it("names the key where the server folds the table's name, as MySQL does on Windows", () => {
+    const refused = ServerError(
+      1062,
+      "Duplicate entry 'x' for key 'shop__lineitems.bySku'",
+    );
+    expect(
+      DIALECTS.mysql.errors.duplicated(refused, "shop__lineItems"),
+    ).to.deep.equal({ index: "bySku", isPrimary: false });
+  });
+
   it("takes only the table's own name off a key, where both hold the separator", () => {
     const { errors } = DIALECTS.mysql;
     const refused = ServerError(

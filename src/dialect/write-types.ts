@@ -88,6 +88,11 @@ export interface ConflictSyntax {
   together(statements: readonly Sql[]): readonly Sql[];
   /** Several inserts that each answer one `column`, as statements that answer them in the order given. */
   answered(inserts: readonly Sql[], column: string): readonly Sql[];
+  /**
+   * Set where the row an insert proposes is checked before the row that holds its key is found: it
+   * needs every required column, and may name a key another insert of the statement names.
+   */
+  readonly checksProposed?: true;
 }
 
 /**

@@ -20,11 +20,14 @@ import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
 import { InstanceLookupColumns } from "./plan";
 import { ExternalNames } from "./external-row-source";
 import type { RowsRead } from "./row-window";
+import { IsUnmerged } from "./relation-flags";
 import {
+  CurrentValue,
   OUTPUT_COLUMN,
   type OrderTerm,
   type Relation,
   RequireOrigin,
+  SetProjection,
   TableRelation,
   ValueRelation,
 } from "./relation";
@@ -321,6 +324,15 @@ export function Render(relation: Relation): Sql {
   return RenderClauses(relation, CLAUSES);
 }
 
+/** The value of a single-row relation as a scalar subselect, SQL NULL where it reads no row. */
+export function RowValueOf(relation: Relation): Compiled {
+  const value = CurrentValue(relation);
+  return {
+    sql: sql`(${Render(SetProjection(relation, value))})`,
+    type: value.type,
+  };
+}
+
 /** The statement that reads a relation, with what its compilation asked the whole of it to end with. */
 export function RenderStatement(
   relation: Relation,
@@ -433,6 +445,7 @@ function Wrapped(
         "output",
       );
   wrapped.single = relation.single;
+  wrapped.alwaysAnswers = relation.alwaysAnswers;
   wrapped.absent = relation.absent;
   wrapped.overUnmerged = IsUnmerged(relation) || undefined;
   wrapped.rowKey =
@@ -547,59 +560,4 @@ export function Numbered(
   const rowNumber = QualifiedColumn(numbered.alias, column);
   numbered.orderBy = [{ sql: rowNumber, descending: false }];
   return { relation: numbered, rowNumber };
-}
-
-export type RelationFlag =
-  | "projection"
-  | "limit"
-  | "offset"
-  | "distinct"
-  | "ordered"
-  | "aggregated";
-
-/**
- * The flags that block absorbing a predicate into `WHERE`, which is the relation's own clause order.
- * A `WHERE` runs before the clauses that choose rows and cannot mention an aggregate, and a pending
- * projection blocks it as it blocks every stage that resolves a field.
- */
-export const WHERE_BLOCKERS: readonly RelationFlag[] = [
-  "projection",
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
-];
-
-type RelationPredicate = (relation: Relation) => boolean;
-
-const FLAG_PREDICATES: Record<RelationFlag, RelationPredicate> = {
-  projection: (relation) => relation.projection !== undefined,
-  limit: (relation) => relation.limit !== undefined,
-  offset: (relation) => relation.offset !== undefined,
-  distinct: (relation) => relation.distinct,
-  ordered: (relation) => relation.orderBy.length > 0,
-  aggregated: (relation) => relation.aggregated,
-};
-
-const UNMERGED: readonly RelationFlag[] = [
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
-];
-
-function IsUnmerged(relation: Relation): boolean {
-  return (
-    relation.fenced === true ||
-    relation.overUnmerged === true ||
-    HasFlag(relation, UNMERGED)
-  );
-}
-
-/** Whether any of the flags is set on the relation. */
-export function HasFlag(
-  relation: Relation,
-  flags: readonly RelationFlag[],
-): boolean {
-  return flags.some((flag) => FLAG_PREDICATES[flag](relation));
 }

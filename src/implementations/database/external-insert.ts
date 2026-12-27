@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
-import { type Sql, ident, join, sql } from "../../statement";
+import { Bind, type Sql, ident, join, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import type { ExternalRelation } from "./fields";
 import { ID_COLUMN, OptionsOf } from "./utils";
@@ -137,13 +137,22 @@ function KeyValues(
   );
 }
 
-function KeyMatch(values: Map<string, Sql>): Sql {
+/** The key of a row by the values it was written with, each as its column holds it. */
+function KeyMatch(
+  key: readonly ColumnDescriptor[],
+  held: (part: ColumnDescriptor) => Sql,
+): Sql {
   return join(
-    [...values].map(
-      ([column, value]) => sql`${WriteColumn(column)} = ${value}`,
-    ),
+    key.map((part) => sql`${WriteColumn(part.column)} = ${held(part)}`),
     AND,
   );
+}
+
+/** The key of the row just inserted: the server gives a number of its own for a 0 as for none. */
+function WrittenKey(part: ColumnDescriptor, held: Sql): Sql {
+  return part.identity === null || held === GENERATED_KEY
+    ? held
+    : sql`IF(${held} = 0, ${GENERATED_KEY}, ${held})`;
 }
 
 /**
@@ -162,9 +171,7 @@ function UpsertSets(
   const assigned = columns.filter((column) => !keyColumns.has(column.column));
   const set = (column: string, value: Sql) =>
     writes.assignment(WRITE_ALIAS, column, value);
-  const sets = assigned.map(({ column, value }) =>
-    set(column, writes.conflict ? writes.conflict.incoming(column) : value),
-  );
+  const sets = assigned.map(({ column, value }) => set(column, value));
   if (conflict === "replace") {
     const named = new Set(assigned.map((column) => column.column));
     for (const spec of Object.values(target.origin.model.fields)) {
@@ -176,6 +183,7 @@ function UpsertSets(
       if (
         !named.has(descriptor.column) &&
         !keyColumns.has(descriptor.column) &&
+        descriptor.identity === null &&
         !IsReadOnly(descriptor)
       ) {
         sets.push(set(descriptor.column, Cleared(descriptor)));
@@ -234,7 +242,11 @@ function SettledInsert(
     return Answering(insert, key, dialect);
   }
   const { conflict, syntax } = upsert;
-  const sets = UpsertSets(target, key, columns, conflict, dialect);
+  const incoming = columns.map(({ column }) => ({
+    column,
+    value: syntax.incoming(column),
+  }));
+  const sets = UpsertSets(target, key, incoming, conflict, dialect);
   if (sets.length === 0) {
     const [{ column }] = key;
     Assert(
@@ -265,9 +277,15 @@ function InsertRow(
 ): ExternalInsertRow {
   const external = ExternalOf(target);
   const values = KeyValues(external, key, columns);
-  const match = KeyMatch(values);
+  const held = (part: ColumnDescriptor) => {
+    const value = values.get(part.column) ?? GENERATED_KEY;
+    return value === GENERATED_KEY || !part.held ? value : part.held(value);
+  };
+  const match = KeyMatch(key, held);
+  const written = KeyMatch(key, (part) => WrittenKey(part, held(part)));
   const from = AliasedTable(external);
-  const readId = sql`SELECT ${IdOfWrittenRow(context.dialect, key)} AS ${ident(ID_COLUMN)} FROM ${from} WHERE ${match}`;
+  const id = sql`${IdOfWrittenRow(context.dialect, key)} AS ${ident(ID_COLUMN)}`;
+  const readId = sql`SELECT ${id} FROM ${from} WHERE ${written}`;
   const { writes } = context.dialect.sql;
   const parts = InsertOf(external, columns);
   const insert = writes.insert(parts);
@@ -286,7 +304,7 @@ function InsertRow(
     returning,
     readId,
     upsert: {
-      lock: LockedRows(context.dialect, sql`1 AS found`, from, match),
+      lock: LockedRows(context.dialect, id, from, match),
       update:
         sets.length === 0
           ? undefined
@@ -298,6 +316,41 @@ function InsertRow(
   };
 }
 
+/** Whether a document leaves out a declared column that takes no NULL and that nothing else fills. */
+function LeavesOutRequired(
+  target: WriteTarget,
+  columns: readonly InsertedColumn[],
+): boolean {
+  const named = new Set(columns.map(({ column }) => column));
+  return Object.values(target.origin.model.fields).some(
+    ({ native }) =>
+      native?.notNull &&
+      !native.hasDefault &&
+      native.identity === null &&
+      !IsReadOnly(native) &&
+      !named.has(native.column),
+  );
+}
+
+/** Whether two documents give one key the same value. */
+function RepeatsKey(
+  key: readonly ColumnDescriptor[],
+  inserted: readonly (readonly InsertedColumn[])[],
+  { spelling }: Dialect,
+): boolean {
+  const keys = inserted
+    .map((columns) =>
+      key.flatMap(({ column }) =>
+        columns
+          .filter((one) => one.column === column)
+          .map(({ value }) => Bind(value, spelling)),
+      ),
+    )
+    .filter((parts) => parts.length === key.length)
+    .map((parts) => JSON.stringify(parts));
+  return new Set(keys).size < keys.length;
+}
+
 /**
  * Inserts each document and answers the keys in input order. A column a document leaves out takes
  * its `DEFAULT`, and a clash on another unique index than the key fails, with an upsert too.
@@ -306,7 +359,8 @@ function InsertRow(
  * the keys, those the server generated included. Elsewhere each is a statement of its own, in one
  * transaction: the insert answers the row's `_id` where the engine's inserts answer, and on MySQL
  * it is read back right after the insert, by the key the payload gave or the one the server
- * generated. An upsert then finds the row by its key, locking it, and updates it instead.
+ * generated. An upsert then finds the row by its key, locking it, and updates it instead. So does
+ * one whose insert the server would refuse before it found the row that takes its place.
  */
 export function ExternalInsert(
   target: WriteTarget,
@@ -325,7 +379,12 @@ export function ExternalInsert(
   );
   const { dialect } = context;
   const syntax = dialect.sql.writes.conflict;
-  if (syntax && inserted.length > 0) {
+  const isOneByOne =
+    conflict !== undefined &&
+    syntax?.checksProposed === true &&
+    (RepeatsKey(key, inserted, dialect) ||
+      inserted.some((columns) => LeavesOutRequired(target, columns)));
+  if (syntax && inserted.length > 0 && !isOneByOne) {
     const upsert = conflict && { conflict, syntax };
     const inserts = inserted.map((columns) =>
       SettledInsert(target, key, columns, upsert, dialect),

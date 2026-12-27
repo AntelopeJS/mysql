@@ -56,6 +56,24 @@ describe("match on a value that is not text", function () {
     );
   });
 
+  it("reads every digit of a long number, where the engine matches its text", async () => {
+    const long = 1234567890123456;
+    const matched = await cells()
+      .map((cell) => ({
+        long: cell
+          .key("count")
+          .mul(0)
+          .add(long)
+          .cast<string>()
+          .match(`^${long}$`),
+      }))
+      .run();
+    assert.deepEqual(
+      new Set(matched.map((cell) => cell.long)),
+      new Set([!OnMysql()]),
+    );
+  });
+
   it("answers false on a declared number, boolean or date and on a constant number, whose text rendering PostgreSQL and SQLite match instead", async () => {
     const [row] = await cells()
       .filter((cell) => cell.key("label").eq("string"))

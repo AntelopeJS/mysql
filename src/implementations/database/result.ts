@@ -35,11 +35,28 @@ const JSON_TEXT: { parse(text: string): RowValue } = JSON;
 /** `DATETIME(6)` as the driver spells it, in the session's UTC. */
 const STORED_INSTANT = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(\.\d{1,6})?$/;
 
+/** An instant of a year that `new Date` reads with a sign alone, as PostgreSQL spells it in a document. */
+const DISTANT_INSTANT =
+  /^(\d{4,6})(-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?)\+00:00( BC)?$/;
+
+const YEAR_DIGITS = 6;
+
+function DistantInstant(text: string): Date | undefined {
+  const [, digits, rest, before] = DISTANT_INSTANT.exec(text) ?? [];
+  if (digits === undefined) {
+    return undefined;
+  }
+  const year = before ? 1 - Number(digits) : Number(digits);
+  const signed = String(Math.abs(year)).padStart(YEAR_DIGITS, "0");
+  return new Date(`${year < 0 ? "-" : "+"}${signed}${rest}Z`);
+}
+
 /** The instant a text spells: a stored instant in UTC, or anything `new Date` reads. */
 function InstantOf(text: string): Date {
   const stored = STORED_INSTANT.exec(text);
   if (!stored) {
-    return new Date(text);
+    const read = new Date(text);
+    return Number.isNaN(read.getTime()) ? (DistantInstant(text) ?? read) : read;
   }
   const fraction = (stored[3] ?? ".000").slice(0, 4).padEnd(4, "0");
   return new Date(`${stored[1]}T${stored[2]}${fraction}Z`);

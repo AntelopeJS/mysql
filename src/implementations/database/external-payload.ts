@@ -340,7 +340,8 @@ function TakeKey(walk: ExternalWalk, name: string, value: Member): void {
 
 /**
  * Replace writes every writable declared field: one the payload leaves out is removed, as the
- * contract says, which in a column is its default, or NULL where it has none.
+ * contract says, which in a column is its default, or NULL where it has none. A number the database
+ * gives keeps the one it gave.
  */
 function ClearSilentFields(
   walk: ExternalWalk,
@@ -352,6 +353,7 @@ function ClearSilentFields(
     if (
       !supplied.has(name) &&
       !KeyColumn(walk, descriptor.column) &&
+      descriptor.identity === null &&
       !IsReadOnly(descriptor)
     ) {
       walk.payload.assignments.push({

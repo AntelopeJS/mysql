@@ -94,6 +94,7 @@
 3	mysql/equal-numbers.test.js
 3	nested-sort.test.js
 3	nth-after-slice.test.js
+3	missing-row-default.test.js
 3	outer-row-distinct.test.js
 2	close-definitions-queries.test.js
 2	computed-update.test.js
@@ -106,6 +107,7 @@
 1	lookup-array-key.test.js
 1	lookup-cost.test.js
 1	lookup-page.test.js
+1	mysql/pool-end.test.js
 1	nested-paths.test.js
 1	null-columns.test.js
 1	postgres/index-plan.test.js
@@ -113,3 +115,11 @@
 1	update-document.test.js
 	localized-null-column.test.js
 	lookup-list.test.js
+1	text-end-spaces.test.js
+1	sqlserver/split-insert.test.js
+1	absent-values.test.js
+1	mysql/distant-date.test.js
+3	postgres/query-timeout.test.js
+1	far-dates.test.js
+1	sqlserver/edge-dates.test.js
+1	text-apart.test.js

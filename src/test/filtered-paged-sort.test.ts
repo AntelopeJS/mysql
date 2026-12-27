@@ -95,6 +95,21 @@ describe("a list sorted on one index and filtered on another, read page by page"
     });
   }
 
+  it("answers each row once where one index is sorted on twice, the last direction winning", async () => {
+    const kept = TICKETS.filter(({ rank }) => rank < RANKS / 3);
+    const listed: string[] = [];
+    for (let offset = 0; offset < kept.length; offset += PAGE) {
+      const page = await RankedBelow(RANKS / 3)
+        .orderBy("state")
+        .orderBy("state", "desc")
+        .slice(offset, PAGE)
+        .run();
+      listed.push(...Ids(page));
+    }
+
+    expect(listed).to.have.members(Ids(kept));
+  });
+
   it("reads the first page without every row the filter keeps on MySQL", async function () {
     if (GetDialect().id !== "mysql") {
       this.skip();

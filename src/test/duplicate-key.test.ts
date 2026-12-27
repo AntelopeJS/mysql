@@ -175,3 +175,30 @@ describe("duplicate keys", function () {
     expect(await Accounts(schema, BETA).count().run()).to.equal(1);
   });
 });
+
+describe("a duplicate key whose value reads like an error", function () {
+  this.timeout(30_000);
+  before(() => schema.createInstance(ALPHA).run());
+  beforeEach(() => Accounts(schema).delete().run());
+
+  it("names the index where the refused value spells the server's own words", async () => {
+    const email = "it's for key 'x'";
+    await Accounts(schema)
+      .insert(Row("a", email, 1))
+      .run();
+    await expectDuplicate(
+      Accounts(schema)
+        .insert(Row("b", email, 2))
+        .run(),
+      "email",
+      ["email"],
+    );
+    await expectDuplicate(
+      Accounts(schema)
+        .insert([Row(email, "b@x", 3), Row(email, "c@x", 4)])
+        .run(),
+      "_id",
+      ["_id"],
+    );
+  });
+});
