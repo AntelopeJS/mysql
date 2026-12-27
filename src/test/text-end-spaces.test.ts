@@ -51,4 +51,21 @@ describe("texts that differ only in the spaces they end with", function () {
       expect((await notes.get("a").run())?.text ?? null).to.equal(text);
     }
   });
+
+  it("refuses an atomic mutation whose expected revision differs by them", async () => {
+    await notes.insert({ _id: "a", revision: "r", text: "before" }).run();
+    const mutate = (expectedRevision: string) =>
+      notes
+        .atomicMutation("a", {
+          type: "update",
+          revisionField: "revision",
+          expectedRevision,
+          nextRevision: "next",
+          patch: { text: "after" },
+        })
+        .run();
+    expect(await mutate("r ")).to.equal("not-applied");
+    expect((await notes.get("a").run())?.text).to.equal("before");
+    expect(await mutate("r")).to.equal("applied");
+  });
 });

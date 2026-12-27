@@ -69,7 +69,13 @@ function RevisionPredicate(
       declared.type.kind === "text",
       "A declared revision field must be text",
     );
-    return sql`${QualifiedColumn(WRITE_ALIAS, declared.column)} = ${TextParam(dialect, expectedRevision).sql}`;
+    const stored = QualifiedColumn(WRITE_ALIAS, declared.column);
+    return Compared(
+      dialect,
+      { sql: stored, type: declared.type },
+      TextParam(dialect, expectedRevision),
+      "=",
+    );
   }
   const extra = QualifiedColumn(WRITE_ALIAS, EXTRA_COLUMN);
   const json = dialect.sql.json;
