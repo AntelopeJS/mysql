@@ -258,7 +258,7 @@ These variables change a run. The `MYSQL_TEST_` ones apply to every engine:
 | `MYSQL_TEST_SERVERS`  | How many servers each image gets, `4` by default. The test files go to them slowest first, by the seconds in [`scripts/test-times.tsv`](scripts/test-times.tsv) |
 | `MYSQL_TEST_TIMES`    | A file. Every test file then runs alone, and its slowest time is written there, which is how to refresh that table                                              |
 | `MYSQL_TEST_URL`      | An existing server to test instead of a container                                                                                                               |
-| `ANTELOPEJS_CI_SHARD` | A part of the images, as each CI `Test` leg runs. `2/6` runs every sixth image starting at the second. Only the first shard runs the unit specs on their own    |
+| `ANTELOPEJS_CI_SHARD` | A part of the run, for one CI `Test` leg. `2/6` runs every sixth image from the second. Shards past the image count split an image. Shard 1 adds the unit specs |
 
 `MYSQL_TEST_URL` must point to a disposable server, because the suites create and drop databases and accounts. Its scheme names the engine. `sqlite:file` tests a new file, and `sqlite:memory` a database in memory:
 
