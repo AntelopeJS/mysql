@@ -19,7 +19,7 @@ import { HeldRow } from "./held-row";
 import { MayBeEscaped } from "./spelled-keys";
 import { NumberText } from "./sql-numbers";
 import { IsoText, ParseInstant } from "./sql-time";
-import { BINARY, TEXT_END, WholeText } from "./text";
+import { BINARY, TEXT_END, TextSize, WholeText } from "./text";
 
 const COMMA = sql`, `;
 
@@ -146,7 +146,7 @@ function RowOf({ document, path }: MemberRead): ValueRow {
   }
   const above = holders.length === 0 ? undefined : lit(PathTo(holders));
   const opening = Opened(document, "object", above);
-  const named = sql`[key] = ${lit(key)}`;
+  const named = sql`[key] = ${lit(key)} AND ${TextSize(sql`[key]`)} = ${TextSize(lit(key))}`;
   return {
     from: opening.from,
     where:
@@ -280,7 +280,7 @@ function FallbackOf(value: Sql, other: Sql): Fallback | undefined {
 
 /** The value under a key the statement computes, of an object. */
 export function DynamicMember(document: Sql, key: Sql): Sql {
-  return sql`(SELECT TOP (1) ${JsonText(READ, JSON_NULL)} FROM ${Opened(document, "object").from} WHERE [key] = ${key})`;
+  return sql`(SELECT TOP (1) ${JsonText(READ, JSON_NULL)} FROM ${Opened(document, "object").from} WHERE [key] + ${TEXT_END} = (${key}) + ${TEXT_END})`;
 }
 
 /** The characters the JSON text of each kind may start with. */
