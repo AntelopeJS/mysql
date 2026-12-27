@@ -1,5 +1,8 @@
 import { expect } from "chai";
+import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
+
+import { GetDialect } from "../connection";
 
 interface Note {
   _id: string;
@@ -83,5 +86,27 @@ describe("texts that differ only in the spaces they end with", function () {
       .orderBy("_id")
       .run();
     expect(kept.map((row) => row._id)).to.deep.equal(["spaces", "word"]);
+  });
+
+  it("refuses an upsert of two ids the engine takes for one key as a duplicate", async () => {
+    await notes.insert({ _id: "a", text: "before" }).run();
+    const write = notes.insert(
+      [
+        { _id: "a", text: "one" },
+        { _id: "a ", text: "two" },
+      ],
+      { conflict: "update" },
+    );
+    if (GetDialect().names.ignoresEndSpaces) {
+      const refusal: unknown = await write.run().then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      expect(IsDuplicateKeyError(refusal), String(refusal)).to.equal(true);
+      expect((await notes.get("a").run())?.text).to.equal("before");
+    } else {
+      await write.run();
+      expect(await notes.count().run()).to.equal(2);
+    }
   });
 });
