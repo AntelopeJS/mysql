@@ -428,7 +428,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
     maxOpenCursors: SafeInteger(
       "maxOpenCursors",
       options?.maxOpenCursors,
-      defaults.maxOpenCursors?.(pool),
+      defaults.maxOpenCursors?.(url, pool),
     ),
     statementTimeoutMs: ResolveStatementTimeout(
       family,
