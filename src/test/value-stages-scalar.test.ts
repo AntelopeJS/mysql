@@ -58,6 +58,11 @@ async function Bitwise(left: number, right: number) {
   );
 }
 
+/** An empty separator splits nothing here, where JavaScript cuts the text into its units. */
+function Pieces(text: string, separator = " "): string[] {
+  return separator === "" ? [text] : text.split(separator);
+}
+
 function Expected(left: number, right: number) {
   return {
     and: left & right,
@@ -415,12 +420,13 @@ describe("The string stages", function () {
       ["é-ü-😀", "-"],
       ["a,b,c,d", ",", 2],
       ["a,b,c,d", ",", 0],
+      ["a😀b", ""],
     ];
     for (const [text, separator, maxSplits] of cases) {
       const expected =
         text === "" && OnPostgres()
           ? []
-          : text.split(separator ?? " ").slice(0, maxSplits ?? undefined);
+          : Pieces(text, separator).slice(0, maxSplits ?? undefined);
       assert.deepEqual(
         await First(
           table

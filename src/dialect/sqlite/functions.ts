@@ -63,10 +63,10 @@ function Concatenated(left: string, right: string): string {
   return JSON.stringify(sides.flat());
 }
 
+/** An empty separator occurs nowhere, so the whole text is the one piece. */
 function Split(text: string, separator: string, limit: number): string {
-  return JSON.stringify(
-    limit < 0 ? text.split(separator) : text.split(separator, limit),
-  );
+  const pieces = separator === "" ? [text] : text.split(separator);
+  return JSON.stringify(limit < 0 ? pieces : pieces.slice(0, limit));
 }
 
 /** The last day of a month, whose number runs from 1. */
