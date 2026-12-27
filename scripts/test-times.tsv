@@ -117,4 +117,5 @@
 	lookup-list.test.js
 1	text-end-spaces.test.js
 1	sqlserver/split-insert.test.js
+1	absent-values.test.js
 1	mysql/distant-date.test.js
