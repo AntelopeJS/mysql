@@ -86,7 +86,8 @@ function InstantOf(text: string): number | null {
     return null;
   }
   const isZoned = read.offset !== undefined || !text.includes(":");
-  const ms = Date.parse(isZoned ? text : `${text}Z`);
+  const spelled = text.replace(" ", "T");
+  const ms = Date.parse(isZoned ? spelled : `${spelled}Z`);
   return Number.isNaN(ms) ? null : ms;
 }
 

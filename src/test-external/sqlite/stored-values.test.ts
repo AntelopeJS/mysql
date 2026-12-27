@@ -47,4 +47,20 @@ describe("a value another program stored in a SQLite file", function () {
     const rows = await notes().orderBy("id").run();
     expect(rows.map((row) => row.note)).to.deep.equal(["ok", "hello"]);
   });
+
+  it("is the year it spells, before the year 100 too", async () => {
+    const days = await own.make(
+      "s_days",
+      "id INTEGER PRIMARY KEY, at DATETIME",
+      { id: "number", at: "date" },
+    );
+    await own.run(
+      "INSERT INTO sales.s_days VALUES (1, '0001-01-01 00:00:00'), (2, '0099-05-05 01:00')",
+    );
+    const rows = await days().orderBy("id").run();
+    expect(rows.map((row) => row.at)).to.deep.equal([
+      new Date("0001-01-01T00:00:00.000Z"),
+      new Date("0099-05-05T01:00:00.000Z"),
+    ]);
+  });
 });
