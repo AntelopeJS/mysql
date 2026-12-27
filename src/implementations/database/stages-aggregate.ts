@@ -209,8 +209,9 @@ export function DistinctTally(
   );
 }
 
-/** What a count of a field takes: the contract asserts `count("car")` against `new Set(cars).size`. */
-export const DISTINCT_VALUES: AggregatedRows = { distinct: true };
+/** What a count of a field answers: the contract asserts `count("car")` against `new Set(cars).size`. */
+export const CountedValues: Aggregation = (dialect, operand, rows) =>
+  Tally(dialect, Deduplicable(dialect, operand), { ...rows, distinct: true });
 
 /** The one aggregate that reads the *presence* of its field rather than the field. */
 const CountStage: PipelineStage = (relation, stage, context) => {
@@ -233,8 +234,7 @@ const CountStage: PipelineStage = (relation, stage, context) => {
   const counted =
     field === undefined
       ? AsFloat(context.dialect, sql`COUNT(*)`)
-      : Tally(context.dialect, prepared.source.field(field), {
-          ...DISTINCT_VALUES,
+      : CountedValues(context.dialect, prepared.source.field(field), {
           lift: LiftOf(prepared, context),
         });
   return SetAggregate(prepared, counted);
