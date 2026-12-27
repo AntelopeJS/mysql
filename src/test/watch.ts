@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Changes } from "@antelopejs/interface-database/common";
 import type { Table } from "@antelopejs/interface-database/selection";
 
@@ -32,15 +33,18 @@ export function Pause(ms: number): Promise<void> {
 
 /** Whether `pending` settles within `ms`, without consuming what it settles to. */
 export async function SettlesWithin(pending: Promise<unknown>, ms: number) {
-  const late = Symbol("late");
-  const first = await Promise.race([
-    pending.then(
-      () => true,
-      () => true,
-    ),
-    Pause(ms).then(() => late),
-  ]);
-  return first !== late;
+  const timer = new AbortController();
+  try {
+    return await Promise.race([
+      pending.then(
+        () => true,
+        () => true,
+      ),
+      delay(ms, false, { signal: timer.signal }),
+    ]);
+  } finally {
+    timer.abort();
+  }
 }
 
 export async function Delivered<T>(

@@ -47,9 +47,9 @@ describe("statementTimeoutMs on SQL Server", function () {
 
   before(async () => {
     restore = GetOptions();
-    await Reconnect({ ...restore, statementTimeoutMs: LIMIT_MS });
     await Schemas.register(SCHEMA_ID, DEFINITION);
     await items().insert({ _id: "one", n: 1 }).run();
+    await Reconnect({ ...restore, statementTimeoutMs: LIMIT_MS });
   });
 
   after(async () => {
