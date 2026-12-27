@@ -359,6 +359,31 @@ describe("a deadlocked write of one statement", function () {
   });
 });
 
+describe("an instance destroyed while another transaction holds its rows", function () {
+  this.timeout(60_000);
+
+  it("is destroyed whole once that transaction has deadlocked it", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
+    await Seeded("sorted");
+    await contended.createInstance("doomed").run();
+    const doomed = contended.instance("doomed");
+    await doomed.table("items").insert({ _id: "a" }).run();
+    await doomed.table("sorted").insert({ _id: "a" }).run();
+    const outcome = await Deadlock(
+      "sorted",
+      () => contended.destroyInstance("doomed").run(),
+      sql`UPDATE ${table("sorted")} SET g = 1 WHERE _instance = 'doomed' AND _id = 'a'`,
+      sql`UPDATE ${table("items")} SET g = 1 WHERE _instance = 'doomed' AND _id = 'a'`,
+    );
+    expect(outcome).to.deep.equal({ answer: undefined });
+    expect(await doomed.table("items").count().run()).to.equal(0);
+    expect(await doomed.table("sorted").count().run()).to.equal(0);
+    expect(await contended.listInstances().run()).to.not.include("doomed");
+  });
+});
+
 describe("writes through a nested target over an indexed sort", function () {
   this.timeout(60_000);
 
