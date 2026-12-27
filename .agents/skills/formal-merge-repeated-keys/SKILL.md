@@ -20,7 +20,7 @@ node .agents/skills/formal-merge-repeated-keys/check.mjs          # 150 scenario
 node .agents/skills/formal-merge-repeated-keys/check.mjs --full   # 1000 scenarios
 ```
 
-`--runs <n>` and `--seed <n>` override the bounds and the seed. The check builds the module, then runs `src/test/formal-key-merge.test.ts` with `ajs module test`, against the server in `MYSQL_TEST_URL` or else a container of `MYSQL_TEST_IMAGE` (default `mysql:8.4`). It prints nothing when the property holds. It exits 1 and prints `BROKEN MergeKeepsLastMember`, the seed, the two objects as written and what each side read; it exits 2 when it could not run. `pnpm test` runs the same file on all four images.
+`--runs <n>` and `--seed <n>` override the bounds and the seed. The check builds the module, then runs `src/test/formal-key-merge.test.ts` with `ajs module test`, against the server in `MYSQL_TEST_URL` or else a container of `MYSQL_TEST_IMAGE` (default `mysql:8.4`). It prints nothing when the property holds. It exits 1 and prints `BROKEN MergeKeepsLastMember`, the seed, the two objects as written and what each side read; it exits 2 when it could not run. `pnpm test` runs the same file on every image.
 
 | Bounds | Scenarios | Wall time on one engine |
 | --- | --- | --- |

@@ -320,6 +320,10 @@ describe("a reaper pass", () => {
     expect(ReapInterval(300_000)).to.equal(150_000);
     expect(ReapInterval(1)).to.equal(1);
   });
+
+  it("never waits longer than a timer of Node.js runs, which fires a longer one at once", () => {
+    expect(ReapInterval(5_184_000_000)).to.equal(2_147_483_647);
+  });
 });
 
 describe("the reaper on a SQLite file", () => {

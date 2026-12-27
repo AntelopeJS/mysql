@@ -37,7 +37,7 @@ interface EngineDefaults {
   readonly cursorBatchSize: number;
   readonly changePollIntervalMs: number;
   /** How many cursors may be open at once; absent where one past the pool waits for a connection. */
-  maxOpenCursors?(pool: PoolSettings): number;
+  maxOpenCursors?(url: string, pool: PoolSettings): number;
 }
 
 /** The module of a family that imports its client library, loaded only once the family is used. */

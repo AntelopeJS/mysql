@@ -2,6 +2,7 @@ import { type Pool, type PoolConnection, createPool } from "mysql2/promise";
 
 import type { ResolvedOptions } from "../../../config";
 import type { Driver } from "../../../driver";
+import { Logger } from "../../../logger";
 import { Bind, sql } from "../../../statement";
 import { DIALECTS, DetectDialect } from "../..";
 import type { MysqlDialect } from "..";
@@ -64,6 +65,18 @@ async function Prepared<T>(
 }
 
 /**
+ * Ends a pool. `mysql2` fails the end with the failure of a connection it was still opening, which
+ * leaves nothing open and says nothing of the server whoever ends the pool goes on to.
+ */
+async function End(pool: Pool): Promise<void> {
+  try {
+    await pool.end();
+  } catch (err) {
+    Logger.Warn("a connection failed as its MySQL pool ended", err);
+  }
+}
+
+/**
  * Opens a `mysql2` pool, settles the dialect and verifies the server is reachable.
  *
  * Every connection runs the dialect's session pin before its first statement: UTC, the binary
@@ -98,7 +111,7 @@ export async function Open(
     first.connection.release();
     dialect = first.prepared;
   } catch (err) {
-    await pool.end();
+    await End(pool);
     throw err;
   }
   named = dialect.name;
@@ -112,6 +125,6 @@ export async function Open(
       );
       return new MysqlConnection(connection, dialect, statementTimeoutMs);
     },
-    end: () => pool.end(),
+    end: () => End(pool),
   };
 }

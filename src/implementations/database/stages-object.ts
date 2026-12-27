@@ -92,12 +92,11 @@ const HasStage = LiftRaw((value, stage, context) => {
   const json = dialect.sql.json;
   const document = AsJson(dialect, value).sql;
   const present = FieldNames(stage).map((key) => json.hasKey(document, key));
-  return Truth(
-    dialect,
+  const test =
     present.length === 0
       ? json.is(document, ["object"])
-      : sql`(${join(present, sql` AND `)})`,
-  );
+      : sql`(${join(present, sql` AND `)})`;
+  return Truth(dialect, dialect.sql.scalar.logic.certain(test), test);
 });
 
 /**

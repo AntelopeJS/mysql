@@ -126,6 +126,13 @@ async function InGroupCount(field: Field): Promise<number | undefined> {
   return group?.count;
 }
 
+async function InGroupFieldCount(field: Field): Promise<number | undefined> {
+  const [group] = await Readings()
+    .group("kind", (stream, kind) => ({ kind, count: stream.count(field) }))
+    .run();
+  return group?.count;
+}
+
 /** A field read by a `map`, then deduped whole: the dedup of a value rather than of a named field. */
 async function Mapped(field: Field): Promise<string[][]> {
   const top = await Readings()
@@ -178,11 +185,13 @@ describe("a dedup of 0 and -0", function () {
     });
 
     it(`counts one 0 of a ${field} field at the top and in a group`, async () => {
-      const counts = [await TopLevelCount(field), await InGroupCount(field)];
-      expect(counts).to.deep.equal([
-        EXPECTED[field].length,
-        EXPECTED[field].length,
-      ]);
+      const counts = [
+        await TopLevelCount(field),
+        await InGroupCount(field),
+        await Readings().count(field).run(),
+        await InGroupFieldCount(field),
+      ];
+      expect(new Set(counts)).to.deep.equal(new Set([EXPECTED[field].length]));
     });
 
     it(`keeps one 0 of a ${field} field a map reads, at the top and in a group`, async () => {

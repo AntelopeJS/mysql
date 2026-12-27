@@ -125,6 +125,7 @@ interface FeedState {
   end?: FeedEnd;
   wake?: () => void;
   woken: boolean;
+  /** Whether the log may hold more than the last poll read, so the next one runs without a wait. */
   full: boolean;
   /**
    * Whether the feed polls one event at a time, as it does from the first poll that failed on a
@@ -509,6 +510,7 @@ async function Advance(
         if (err instanceof Error && open.env.dialect().capture.tooDeep(err)) {
           Deepened(reqId, open);
         } else if (!open.end) {
+          open.full = false;
           Logger.Warn(POLL_FAILED, err);
         }
       }),

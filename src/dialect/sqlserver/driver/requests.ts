@@ -7,6 +7,7 @@ import {
   IsNumber,
 } from "../../../implementations/database/guards";
 import type { Bound, SqlValue } from "../../../statement";
+import { LONGEST_TIMER_MS } from "../../timers";
 
 /** The longest text SQL Server holds outside `max`, in UTF-16 units. */
 const SIZED_TEXT = 4000;
@@ -82,7 +83,7 @@ function RequestOf(
   const request = new Request(text, (error) =>
     done(error ? CauseOf(error) : undefined),
   );
-  request.setTimeout(timeoutMs);
+  request.setTimeout(Math.min(timeoutMs, LONGEST_TIMER_MS));
   args.forEach((value, index) => AddArgument(request, `p${index + 1}`, value));
   return request;
 }

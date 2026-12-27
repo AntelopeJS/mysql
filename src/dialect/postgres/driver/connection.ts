@@ -66,8 +66,23 @@ function IsSharedMemoryFull(err: DatabaseError): boolean {
  * the holder's next statement fails.
  */
 export class PostgresConnection implements HeldConnection {
+  #isBusy = false;
+
   public constructor(private readonly native: PoolClient) {
     native.on(CONNECTION_ERROR, ReportHeldFailure);
+  }
+
+  /**
+   * Awaits a statement's answer, noting one the client gave up on, as `query_timeout` has it do. The
+   * server may still run it, and the client sends the next one once it is done, so it leaves the pool.
+   */
+  async #answered<T>(answer: Promise<T>): Promise<T> {
+    try {
+      return await answer;
+    } catch (err) {
+      this.#isBusy ||= !(err instanceof DatabaseError);
+      throw err;
+    }
   }
 
   public get id(): number {
@@ -80,7 +95,7 @@ export class PostgresConnection implements HeldConnection {
    */
   public async read(statement: Sql): Promise<Row[]> {
     try {
-      return await ReadRows(this.native, statement);
+      return await this.#answered(ReadRows(this.native, statement));
     } catch (err) {
       if (
         this.native.getTransactionStatus() !== "I" ||
@@ -100,14 +115,14 @@ export class PostgresConnection implements HeldConnection {
     try {
       await this.begin("session");
       await this.apply(WITHOUT_WORKERS);
-      return await ReadRows(this.native, statement);
+      return await this.#answered(ReadRows(this.native, statement));
     } finally {
       await this.commit().catch(() => undefined);
     }
   }
 
   public async write(statement: Sql): Promise<number> {
-    const { rowCount } = await Run(this.native, statement);
+    const { rowCount } = await this.#answered(Run(this.native, statement));
     return rowCount ?? 0;
   }
 
@@ -116,7 +131,7 @@ export class PostgresConnection implements HeldConnection {
   }
 
   public prepares(statement: Sql): Promise<boolean> {
-    return PreparesOn(this.native, statement);
+    return this.#answered(PreparesOn(this.native, statement));
   }
 
   public async begin(isolation: Isolation): Promise<void> {
@@ -137,7 +152,7 @@ export class PostgresConnection implements HeldConnection {
 
   public release(): void {
     this.native.off(CONNECTION_ERROR, ReportHeldFailure);
-    this.native.release();
+    this.native.release(this.#isBusy);
   }
 
   public destroy(): void {
@@ -162,7 +177,9 @@ function OnNextClient<T>(
       client.on(CONNECTION_ERROR, ReportHeldFailure);
       client.query<QueryResultRow>(bound.sql, bound.args, (failed, result) => {
         client.off(CONNECTION_ERROR, ReportHeldFailure);
-        client.release();
+        client.release(
+          failed instanceof Error && !(failed instanceof DatabaseError),
+        );
         if (failed) {
           reject(failed);
         } else {

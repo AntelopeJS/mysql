@@ -21,9 +21,11 @@ interface Mapping {
   readonly constraint?: RegExp;
 }
 
-const NAMED_COLUMN = /column '((?:[^']|'')*)'/i;
+/** MySQL quotes the column's name, and MariaDB may name its schema and table before it, in backticks. */
+const NAMED_COLUMN =
+  /column (?:'((?:[^']|'')*)'|(?:`(?:[^`]|``)*`\.)*`((?:[^`]|``)*)`)/i;
 const NAMED_FIELD = /^Field '((?:[^']|'')*)'/;
-const NAMED_KEY = /for key '(.*)'$/s;
+const NAMED_KEY = /^.*for key '(.*)'$/s;
 const NAMED_FOREIGN_KEY = /CONSTRAINT `((?:[^`]|``)*)` FOREIGN KEY/;
 
 const MAPPINGS = new Map<number, Mapping>([
@@ -51,7 +53,10 @@ function ErrnoOf(error: Error): number | undefined {
 }
 
 function Named(pattern: RegExp | undefined, message: string) {
-  const name = pattern?.exec(message)?.[1];
+  const name = pattern
+    ?.exec(message)
+    ?.slice(1)
+    .find((group) => group !== undefined);
   return name?.replaceAll("''", "'").replaceAll("``", "`");
 }
 

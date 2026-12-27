@@ -89,6 +89,22 @@ describe("SetOptions on integer options", () => {
     );
   });
 
+  it("holds changePollIntervalMs to the longest a timer of Node.js runs, which fires a longer one at once", () => {
+    WithOptions({ changePollIntervalMs: 2_592_000_000 }, () => {
+      expect(GetOptions().changePollIntervalMs).to.equal(2_147_483_647);
+    });
+  });
+
+  it("defaults maxOpenCursors to half of the URL's connectionLimit, unless pool sets one", () => {
+    const url = "mysql://app@localhost:3306/project?connectionLimit=4";
+    WithOptions({ url }, () => {
+      expect(GetOptions().maxOpenCursors).to.equal(2);
+    });
+    WithOptions({ url, pool: { connectionLimit: 20 } }, () => {
+      expect(GetOptions().maxOpenCursors).to.equal(10);
+    });
+  });
+
   it("defaults maxOpenCursors to half of pool.connectionLimit, and to one at the least", () => {
     const defaults = [
       [1, 1],

@@ -37,7 +37,7 @@ describe("The string stages", () => {
   it("match a literal pattern after translating it for the engine, and bind it", () => {
     const bound = Compile(Root().map((doc) => doc.key("name").match("^a.b$")));
     expect(Projected(bound)).to.equal(
-      `COALESCE(REGEXP_LIKE(${NAME}, ?, 'c'), FALSE)`,
+      `COALESCE(REGEXP_LIKE(${NAME}, CONCAT('(?-i)', ?), 'c'), FALSE)`,
     );
     expect(bound.args[0]).to.equal("^a[^\\n\\r\\x{2028}\\x{2029}]b\\z");
   });
@@ -47,7 +47,7 @@ describe("The string stages", () => {
       Root().map((doc) => doc.key("name").match(doc.key("nickname"))),
     );
     expect(Projected(bound)).to.equal(
-      `COALESCE(REGEXP_LIKE(${NAME}, ${NICKNAME_TEXT}, 'c'), FALSE)`,
+      `COALESCE(REGEXP_LIKE(${NAME}, CONCAT('(?-i)', ${NICKNAME_TEXT}), 'c'), FALSE)`,
     );
     expect(bound.args).to.deep.equal([""]);
   });

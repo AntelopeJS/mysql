@@ -7,6 +7,10 @@ const MS_PER_DAY = 86_400_000;
 const FIRST_YEAR = 1900;
 const LAST_YEAR = 2100;
 
+/** The first and the last millisecond a `datetime2` holds. */
+const FIRST_MS = Date.parse("0001-01-01T00:00:00.000Z");
+const LAST_MS = Date.parse("9999-12-31T23:59:59.999Z");
+
 /** No zone changed its offset twice in so little time and came back to it. */
 const STEP_MS = 7 * MS_PER_DAY;
 
@@ -104,6 +108,18 @@ function OffsetAmong(moment: Sql, shifts: readonly Shift[]): Sql {
   return sql`CASE ${join(branches, sql` `)} ELSE ${last} END`;
 }
 
+function Instant(ms: number): Sql {
+  return sql`CAST(${lit(new Date(ms).toISOString().slice(0, -1))} AS datetime2(3))`;
+}
+
+/** A moment moved by its offset, SQL NULL where `DATEADD` would leave the years a `datetime2` holds. */
+function Shifted(moment: Sql, shifts: readonly Shift[]): Sql {
+  const earliest = FIRST_MS + Math.max(0, -shifts[0].seconds) * MS_PER_SECOND;
+  const latest =
+    LAST_MS - Math.max(0, shifts[shifts.length - 1].seconds) * MS_PER_SECOND;
+  return sql`CASE WHEN ${moment} BETWEEN ${Instant(earliest)} AND ${Instant(latest)} THEN DATEADD(second, ${OffsetAmong(moment, shifts)}, ${moment}) END`;
+}
+
 /**
  * Reads the wall clock of a zone at an instant. SQL Server knows zones by the names Windows gives
  * them, so the offsets of an IANA zone are the ones JavaScript knows, written into the statement.
@@ -115,11 +131,10 @@ export function Local(
 ): Sql {
   const fixed = SecondsOf(zone);
   if (fixed !== undefined && zone !== "") {
-    return read(sql`DATEADD(second, ${int(fixed)}, ${moment})`);
+    return read(Shifted(moment, [{ from: FIRST_MS, seconds: fixed }]));
   }
   const shifts = known.get(zone) ?? ShiftsOf(zone);
   known.set(zone, shifts);
-  const held = sql`z.[value]`;
-  const local = sql`DATEADD(second, ${OffsetAmong(held, shifts)}, ${held})`;
+  const local = Shifted(sql`z.[value]`, shifts);
   return sql`(SELECT ${read(local)} FROM (SELECT ${moment} AS [value]) AS z)`;
 }

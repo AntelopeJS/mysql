@@ -212,15 +212,18 @@ function ConflictInsert(
 
 /**
  * Refuses a batch naming one key twice under a conflict mode, before any statement runs: which of
- * the two documents the row would end up holding is not something a caller can mean.
+ * the two documents the row would end up holding is not something a caller can mean. Two ids are one
+ * key where the engine takes them for equal.
  */
-function AssertDistinctIds(rows: readonly InsertRow[]): void {
+function AssertDistinctIds(rows: readonly InsertRow[], dialect: Dialect): void {
+  const { ignoresEndSpaces } = dialect.names;
   const seen = new Set<string>();
-  for (const row of rows) {
-    if (seen.has(row.id)) {
+  for (const { id } of rows) {
+    const key = ignoresEndSpaces ? id.replace(/ +$/, "") : id;
+    if (seen.has(key)) {
       throw new DuplicateKeyError(ID_COLUMN, [ID_COLUMN]);
     }
-    seen.add(row.id);
+    seen.add(key);
   }
 }
 
@@ -334,7 +337,7 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
       sets,
     };
   }
-  AssertDistinctIds(rows);
+  AssertDistinctIds(rows, context.dialect);
   const { conflict } = context.dialect.sql.writes;
   if (conflict) {
     const statements = ConflictGroups(

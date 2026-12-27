@@ -205,6 +205,11 @@ export interface ColumnReading {
   readonly conversion?: Conversion;
   readonly numeric: boolean;
   readonly writing?: (value: Sql) => Sql;
+  /**
+   * A written value of a key column as the column holds it: rounded, cut, and compared as the column
+   * is. Only for an engine whose insert does not answer the row, which is then read back by its key.
+   */
+  readonly held?: (value: Sql) => Sql;
   /** The value of the column's default, on an engine whose `UPDATE` has no `DEFAULT` to name it by. */
   readonly initial?: Sql;
   /**

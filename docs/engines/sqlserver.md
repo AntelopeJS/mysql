@@ -107,6 +107,7 @@ Under `destructive`, the module adds a column of the new type, copies the values
 | A declared field with no value                           | The key is absent, as on MySQL and MariaDB                                                                                                                                                                         |
 | NULL in an ascending sort                                | First                                                                                                                                                                                                              |
 | Rows that no `orderBy` sorts                             | In no fixed order. The first page may hold any of them                                                                                                                                                             |
+| Order of a text that starts another                      | A sort, a range, `min` and `max` compare the shorter as if spaces followed it. `"a"` and `"a "` sort as equal, and `"a\tb"` before `"a"`, since a tab stands before a space. `eq` tells them apart                 |
 | Text comparison                                          | By UTF-16 unit, as JavaScript compares strings, and case-sensitive                                                                                                                                                 |
 | Values of mixed kinds in one sort                        | Absent, null, numbers, strings, `false`, `true`, arrays, objects                                                                                                                                                   |
 | `-0` inside a list or an object, or in an undeclared key | Reads back as `0`                                                                                                                                                                                                  |
@@ -130,7 +131,7 @@ A write runs at READ COMMITTED and locks each row before it computes from it. An
 
 An atomic mutation and an `insert` without a conflict mode take no such turns. When SQL Server ends one to break a deadlock, it runs again at once, up to five times in all. It cannot apply twice: SQL Server rolls the whole transaction of the deadlocked one back before it reports the error, and each of these writes is one transaction. The new run tests the condition of an atomic mutation on the row as it then stands.
 
-An `insert` of many documents binds them as one argument, and so does a `getAll` of many keys on a table the module owns, so neither has a limit on their number. A `getAll` on a list field, or in external mode, binds each key. Any other statement binds at most 2,100 values.
+An `insert` of many constant documents binds them as one argument, and so does a `getAll` of many keys on a table the module owns, so neither has a limit on their number. A `getAll` on a list field, or in external mode, binds each key, and an `insert` in which a document holds a computed value binds each value. Any other statement binds at most 2,100 values.
 
 ## Change feeds
 

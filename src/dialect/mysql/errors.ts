@@ -32,8 +32,8 @@ const BARE: ReadonlyMap<number, Failure> = new Map([
   [STATEMENT_BINLOG, { kind: "binlogFormat" }],
 ]);
 
-/** `Duplicate entry '<value>' for key '<table>.<index>'`; the value may itself hold quotes. */
-const DUPLICATE_KEY = /for key '(.*)'$/s;
+/** `Duplicate entry '<value>' for key '<table>.<index>'`; the value may itself hold quotes, and these words. */
+const DUPLICATE_KEY = /^.*for key '(.*)'$/s;
 const PRIMARY_KEY = "primary";
 const TABLE_SEPARATOR = ".";
 
@@ -85,12 +85,14 @@ function Classify(error: Error): Failure {
 
 /**
  * The server reports a key as `<table>.<index>`, and both names may hold the separator, so the
- * table's own name is what is taken off the front.
+ * table's own name is what is taken off the front. A server whose `lower_case_table_names` is not 0,
+ * as on Windows, names the table in small letters.
  */
 function Duplicated(error: Error, table: string): DuplicatedKey {
   const key = DUPLICATE_KEY.exec(error.message)?.[1] ?? "";
   const prefix = `${table}${TABLE_SEPARATOR}`;
-  const index = key.startsWith(prefix) ? key.slice(prefix.length) : key;
+  const isPrefixed = key.toLowerCase().startsWith(prefix.toLowerCase());
+  const index = isPrefixed ? key.slice(prefix.length) : key;
   return { index, isPrimary: index.toLowerCase() === PRIMARY_KEY };
 }
 

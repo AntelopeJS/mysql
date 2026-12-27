@@ -121,7 +121,7 @@ function Comparison(flavour: Flavour): JsonSyntax["compare"] {
     return flavour.heldOnce(
       [left, right],
       (one, other) =>
-        sql`(CASE WHEN ${jsonEquals(one, other)} THEN ${inclusive ? sql`TRUE` : sql`FALSE`} ELSE ${ranked(one)} ${ORDERINGS[operator]} ${ranked(other)} END)`,
+        sql`(CASE WHEN ${one} IS NULL OR ${other} IS NULL THEN NULL WHEN ${jsonEquals(one, other)} THEN ${inclusive ? sql`TRUE` : sql`FALSE`} ELSE ${ranked(one)} ${ORDERINGS[operator]} ${ranked(other)} END)`,
     );
   };
 }

@@ -130,7 +130,10 @@ function Upsert(
   return sql`MERGE INTO ${table} WITH (HOLDLOCK) AS ${target} USING ${SourceOf(parts, INCOMING)} ON ${matched} WHEN MATCHED THEN UPDATE SET ${set} WHEN NOT MATCHED THEN INSERT ${Names(columns)} VALUES ${incoming}${output};`;
 }
 
-/** The inserts of rows that have a value the statement computes, or are one alone. */
+/**
+ * The inserts of rows that have a value the statement computes, or are one alone. A list that fails
+ * undoes the others only under `XACT_ABORT`, which ends with the statement.
+ */
 function Lists({ table, columns, rows }: InsertParts, output: Sql): Sql {
   const lists: Sql[] = [];
   for (let from = 0; from < rows.length; from += ROWS_A_LIST) {
@@ -149,7 +152,7 @@ function Lists({ table, columns, rows }: InsertParts, output: Sql): Sql {
   }
   return lists.length === 1
     ? lists[0]
-    : sql`BEGIN TRANSACTION; ${join(lists, THEN)}; COMMIT TRANSACTION`;
+    : sql`SET XACT_ABORT ON; BEGIN TRANSACTION; ${join(lists, THEN)}; COMMIT TRANSACTION`;
 }
 
 /** A key the row leaves out is the server's to give, so no stored row holds it and nothing is upserted. */

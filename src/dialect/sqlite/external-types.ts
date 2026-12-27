@@ -195,7 +195,7 @@ function Described(
     family,
     value: reading.value,
     unchanged: (before, incoming) =>
-      sql`(${same(reading.value(before))} IS ${same(reading.value(incoming))})`,
+      sql`(${same(before)} IS ${same(incoming)})`,
     lossy: reading.lossy,
     conversion: reading.conversion,
     numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),

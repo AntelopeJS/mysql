@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import { expect } from "chai";
 
+import { GetOptions } from "../../config";
 import { CloseCursor, ReadCursor } from "../../implementations/database/query";
 import {
   CloseAllFeeds,
@@ -147,6 +148,36 @@ describe("waking a change feed", () => {
       expect(second[0]).to.have.nested.property("newValue._id", "b");
       expect(Date.now() - started).to.be.lessThan(WOKEN_WITHIN_MS);
     });
+  });
+});
+
+describe("a change feed whose polls fail", () => {
+  it("waits before it polls again, even when the batch before the failure was full", async () => {
+    let failed = 0;
+    await Feed(async (reqId) => {
+      const { changeBatchSize } = GetOptions();
+      const events = Array.from({ length: changeBatchSize }, (_, index) => ({
+        seq: index + 1,
+        op: "added",
+        new: Matched({ _id: String(index) }),
+      }));
+      const { env, asked } = Reader([{ events }]);
+      const failing: FeedEnvironment = {
+        ...env,
+        read: (statement) => {
+          if (asked.length === 0) {
+            return env.read(statement);
+          }
+          failed += 1;
+          return new Promise((_, reject) => {
+            setImmediate(() => reject(new Error("the server went away")));
+          });
+        },
+      };
+      expect(await Step(reqId, failing)).to.have.length(changeBatchSize);
+      await Settled(Step(reqId, failing));
+    });
+    expect(failed).to.equal(1);
   });
 });
 

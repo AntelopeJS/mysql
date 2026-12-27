@@ -309,6 +309,15 @@ async function SliceByOuterRow(): Promise<void> {
   ]);
 }
 
+async function SliceByAbsentCount(): Promise<void> {
+  const slugs = await Articles()
+    .orderBy("slug")
+    .slice(ARTICLES - 2, Posts().get("missing").key("take"))
+    .map((article) => article.key("slug"))
+    .run();
+  expect(slugs).to.deep.equal(SORTED_SLUGS.slice(-2));
+}
+
 /** The slugs of the articles whose views equal `take`, in descending binary order. */
 function SlugsViewed(take: number): string[] {
   return Array.from({ length: ARTICLES }, (_, n) => n)
@@ -384,6 +393,7 @@ describe("relational stages on a real server", function () {
     "slices each row's subquery by a count its own row holds",
     SliceByOuterRow,
   );
+  it("takes every row left where the count is absent", SliceByAbsentCount);
   it(
     "dedups, orders and slices each row's subquery that its own row filters",
     DedupAndBoundByOuterRow,
