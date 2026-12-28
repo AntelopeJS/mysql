@@ -1,15 +1,16 @@
-import { setTimeout as pause } from "node:timers/promises";
+import { setImmediate } from "node:timers/promises";
 import { expect } from "chai";
 
-import { OnDriver, type Row } from "../../connection";
+import { OnDriver, PoolGeneration, type Row } from "../../connection";
 import {
   NudgeChanges,
   SubscribeToChanges,
 } from "../../implementations/database/change-loop";
+import { LONGEST_TIMER_MS } from "../../dialect/timers";
 import type { Sql } from "../../statement";
 import { Bind } from "../bind";
 import { FakeDriver, ReadingConnection } from "./fake-driver";
-import { WhileConfigured } from "./feeds-fixture";
+import { WithOptions } from "./spec-fixture";
 
 const ITEMS = "app__items";
 
@@ -36,26 +37,49 @@ class Log {
   }
 }
 
-/** Has the clock look at once, and gives the look time to end. */
-async function Look(): Promise<void> {
-  NudgeChanges();
-  await pause(5);
+/** A server that holds `log`, and what has the clock look at it once and waits until that look has ended. */
+function Served(log: Log) {
+  let ended = () => {};
+  const end = () => ended();
+  const connection = {
+    ...ReadingConnection((statement) => log.read(statement)),
+    release: end,
+    destroy: end,
+  };
+  return {
+    driver: FakeDriver(() => Promise.resolve(connection)),
+    look: async () => {
+      const given = new Promise<void>((resolve) => {
+        ended = resolve;
+      });
+      NudgeChanges();
+      await given;
+      await setImmediate();
+    },
+  };
 }
 
 /** How often a feed was woken by each of three looks after a write, the first of which fails. */
-async function WakesAfterFailure(log: Log): Promise<number[]> {
+async function WakesAfterFailure(
+  log: Log,
+  look: () => Promise<void>,
+): Promise<number[]> {
   const counts: number[] = [];
   let wakes = 0;
-  const stop = await SubscribeToChanges(ITEMS, () => {
-    wakes += 1;
-  });
+  const stop = await WithOptions(
+    { changePollIntervalMs: LONGEST_TIMER_MS },
+    () =>
+      SubscribeToChanges(ITEMS, () => {
+        wakes += 1;
+      }),
+  );
   try {
-    await Look();
+    await look();
     log.frontier = 2;
     log.failsNext = true;
-    for (let look = 0; look < 3; look += 1) {
+    for (let count = 0; count < 3; count += 1) {
       wakes = 0;
-      await Look();
+      await look();
       counts.push(wakes);
     }
   } finally {
@@ -64,14 +88,17 @@ async function WakesAfterFailure(log: Log): Promise<number[]> {
   return counts;
 }
 
-describe("the change clock", () => {
+describe("the change clock, where no connected module looks at a log of its own", () => {
+  before(function () {
+    if (PoolGeneration() !== undefined) {
+      this.skip();
+    }
+  });
+
   it("wakes a feed at the look after one that could not read which tables changed", async () => {
     const log = new Log();
-    const connection = ReadingConnection((statement) => log.read(statement));
-    const driver = FakeDriver(() => Promise.resolve(connection));
-    const wakes = await WhileConfigured(() =>
-      OnDriver(driver, () => WakesAfterFailure(log)),
-    );
+    const { driver, look } = Served(log);
+    const wakes = await OnDriver(driver, () => WakesAfterFailure(log, look));
     expect(wakes).to.deep.equal([0, 1, 0]);
   });
 });
