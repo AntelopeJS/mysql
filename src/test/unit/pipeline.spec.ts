@@ -205,6 +205,20 @@ describe("A selection by key", () => {
     );
   });
 
+  it("compiles eight times the keys in about eight times the time, where copying the list for each key takes far longer", () => {
+    const fastest = (count: number) => {
+      const keys = Array.from({ length: count }, (_, index) => `n${index}`);
+      const runs = Array.from({ length: 5 }, () => {
+        const started = performance.now();
+        Compile(Root().getAll(keys, "byName"));
+        return performance.now() - started;
+      });
+      return Math.min(...runs);
+    };
+    fastest(4000);
+    expect(fastest(32_000) / fastest(4000)).to.be.below(20);
+  });
+
   it("matches a list column by membership, one test per key", () => {
     const bound = Compile(ProfilesRoot().getAll(["ts", "go"], "skills"));
     expect(bound.sql).to.include(
