@@ -6,6 +6,7 @@
 
 ### ⚠️ Upgrade notes
 
+- The package is now `@antelopejs/sql`. `@antelopejs/mysql` stops at 0.2.14, and only `@antelopejs/sql` works with `@antelopejs/interface-database` 0.5. Replace the package and keep the configuration: [the migration page](https://github.com/AntelopeJS/mysql/blob/main/docs/migration.md) lists the few keys to check. No data moves.
 - On MySQL, an owned `update`, `replace` or `delete` now runs as one statement that commits as it ends, not in a transaction. A write cut off by a lost connection or a killed process may now have been applied. It used to be rolled back unless its `COMMIT` was sent. Before you retry a write that failed with `PROTOCOL_CONNECTION_LOST`, read the row: a write such as `n + 1` can apply twice. MariaDB keeps the transaction.
 - A `migrations` value other than `"safe"` or `"destructive"`, such as `"Destructive"` or an empty string, now stops the start with `migrations must be one of safe, destructive`. It used to run as `"safe"`. Correct the value.
 - On MySQL, MariaDB and SQL Server, when the server refuses a statement of the phase that builds the indexes, such as once the account has used up its `MAX_QUERIES_PER_HOUR`, the writes that a declared unique index would check are now refused, `because the phase that builds it failed`. They used to be stored unchecked. The phase tries again after 1 s, doubled up to 30 s, with a warning each time. Run the write again once the phase succeeds.
