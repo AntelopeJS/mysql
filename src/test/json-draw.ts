@@ -43,7 +43,7 @@ const EDGE_NUMBERS: readonly Decimal[] = [
 
 /**
  * Spellings of numbers at the edges of the integer and double ranges, whose value MySQL and MariaDB
- * parse alike and which `src/test/equal-numbers.test.ts` checks on every engine.
+ * parse alike and which `src/test/mysql/equal-numbers.test.ts` checks on both.
  */
 const VETTED_NUMBERS = [
   "18446744073709549568e0",

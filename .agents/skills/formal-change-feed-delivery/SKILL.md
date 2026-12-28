@@ -87,7 +87,7 @@ What the check covers, at the sync commit:
 | File | What runs | Functions |
 | --- | --- | --- |
 | `src/implementations/database/feeds.ts` | the real code | `ReadFeedEvents`, `Advance`, `Open`, `Polled`, `Poll`, `Waited`, `Wake`, `Retire`, `CloseOneFeed` |
-| `src/implementations/database/feed-poll.ts` | the real code | `PollStatement`, `ReadPoll` |
+| `src/implementations/database/feed-poll.ts` | the real code | `RequestOf`, `ReadPoll` |
 | `src/implementations/database/feed-pipeline.ts` | its SQL, read by `statements.ts` | `CompileFeed` for a feed with no stage: the case each side stands in, not the document inside it |
 | `src/implementations/database/sequencer.ts` | the real code | `Sequence`, `SequenceOnce`, `Numbered`, `InSessionTransaction`, `ReadFrontier` |
 | `src/implementations/database/reaper.ts` | the real code | `ReapOnce`, `ReapBatch`, `LockName` |

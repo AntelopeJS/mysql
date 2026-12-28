@@ -7,7 +7,6 @@ import {
 import {
   baseline,
   CAP_SETTING,
-  claimed,
   CLOSE,
   Drain,
   GuardTheRegistry,
@@ -28,9 +27,6 @@ function Room(places: number): Options {
 }
 
 describe("the cursor registry's cap", () => {
-  afterEach(async () => {
-    await Promise.all(claimed.map((reqId) => CloseOneCursor(reqId)));
-  });
   GuardTheRegistry();
 
   it("refuses the cursor past maxOpenCursors, naming the setting, and opens nothing for it", async () => {
@@ -46,6 +42,8 @@ describe("the cursor registry's cap", () => {
     expect(err.message).to.contain(`${options.maxOpenCursors}`);
     expect(logs.map((log) => log.opens)).to.deep.equal([1, 1, 0]);
     expect(CountOpenCursors()).to.equal(baseline + 2);
+    await CloseOneCursor(ids[0]);
+    await CloseOneCursor(ids[1]);
   });
 
   it("leaves the cursors under the cap serving their rows", async () => {
@@ -58,6 +56,7 @@ describe("the cursor registry's cap", () => {
       Read(NextReqId(), Requesting(Recorder(), [Rows(9)]), options),
     );
     expect(await Read(keptId, open, options)).to.deep.equal([4, 5, 6]);
+    await CloseOneCursor(keptId);
   });
 
   it("admits a cursor again once one under the cap has ended", async () => {
@@ -71,6 +70,7 @@ describe("the cursor registry's cap", () => {
       await Read(reqId, Requesting(log, [Rows(2)]), options),
     ).to.deep.equal([2]);
     expect(log.opens).to.equal(1);
+    await CloseOneCursor(reqId);
   });
 
   it("admits a cursor again once a closed one has given its connection back", async () => {
@@ -79,17 +79,21 @@ describe("the cursor registry's cap", () => {
     await Read(first, Requesting(Recorder(), [Rows(1, 2, 3)]), options);
     await CloseOneCursor(first);
     const log = Recorder();
-    const second = await Read(NextReqId(), Requesting(log, [Rows(5)]), options);
-    expect(second).to.deep.equal([5]);
+    const second = NextReqId();
+    expect(
+      await Read(second, Requesting(log, [Rows(5)]), options),
+    ).to.deep.equal([5]);
     expect(log.opens).to.equal(1);
+    await CloseOneCursor(second);
   });
 
   it("lets exactly one of two racing first reads take the last place", async () => {
     const options = Room(1);
     const logs = [Recorder(), Recorder()];
+    const ids = logs.map(() => NextReqId());
     const settled = await Promise.allSettled(
-      logs.map((log) =>
-        Read(NextReqId(), Requesting(log, [Rows(1, 2, 3)]), options),
+      logs.map((log, index) =>
+        Read(ids[index], Requesting(log, [Rows(1, 2, 3)]), options),
       ),
     );
     expect(settled.map((outcome) => outcome.status)).to.deep.equal([
@@ -97,13 +101,15 @@ describe("the cursor registry's cap", () => {
       "rejected",
     ]);
     expect(logs.map((log) => log.opens)).to.deep.equal([1, 0]);
+    await CloseOneCursor(ids[0]);
   });
 
   it("counts a cursor that is still opening against the cap", async () => {
     const options = Room(1);
     const opening = Recorder();
     opening.holdsOpen = true;
-    const first = Read(NextReqId(), Requesting(opening, [Rows(1)]), options);
+    const reqId = NextReqId();
+    const first = Read(reqId, Requesting(opening, [Rows(1)]), options);
     await Settle();
     const refused = await Rejection(
       Read(NextReqId(), Requesting(Recorder(), [Rows(2)]), options),
@@ -111,6 +117,7 @@ describe("the cursor registry's cap", () => {
     expect(refused.message).to.contain(CAP_SETTING);
     opening.resumeOpen?.();
     expect(await first).to.deep.equal([1]);
+    await CloseOneCursor(reqId);
   });
 
   it("counts a cursor whose close is still on the wire against the cap", async () => {
@@ -127,9 +134,10 @@ describe("the cursor registry's cap", () => {
     expect(refused.message).to.contain(CAP_SETTING);
     resume();
     await ending;
-    const log = Recorder();
+    const next = NextReqId();
     expect(
-      await Read(NextReqId(), Requesting(log, [Rows(3)]), options),
+      await Read(next, Requesting(Recorder(), [Rows(3)]), options),
     ).to.deep.equal([3]);
+    await CloseOneCursor(next);
   });
 });

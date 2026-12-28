@@ -166,8 +166,7 @@ describe("an external insert that another transaction deadlocks", function () {
         .table("w_accounts")
         .insert([{ code: "txD1" }, { code: "txD2" }])
         .run();
-      void inserted.catch(() => {});
-      await UntilLockWait(admin);
+      await Promise.race([UntilLockWait(admin), inserted]);
       await take("txD1");
       await holder.query("ROLLBACK");
       expect(await inserted).to.have.length(2);

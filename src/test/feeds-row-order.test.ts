@@ -94,6 +94,7 @@ describe("a sequencer pass reading the log while one document is written twice",
   let rewriter: HeldConnection;
   let sequencer: HeldConnection;
   let feed: Feed;
+  const cleanups: (() => void | Promise<void>)[] = [];
   let numbering: NumberingSyntax | undefined;
 
   function Relabel(label: string) {
@@ -105,28 +106,33 @@ describe("a sequencer pass reading the log while one document is written twice",
     if (!numbering) {
       this.skip();
     }
-    writer = await AcquireConnection();
-    backlog = await AcquireConnection();
-    rewriter = await AcquireConnection();
-    sequencer = await AcquireConnection();
+    const held = async () => {
+      const connection = await AcquireConnection();
+      cleanups.push(() => connection.release());
+      return connection;
+    };
+    writer = await held();
+    backlog = await held();
+    rewriter = await held();
+    sequencer = await held();
+    cleanups.push(async () => {
+      await Run(sql`DROP PROCEDURE IF EXISTS ${COMMIT_ON_SCAN}`);
+    });
     await Run(sql`DROP PROCEDURE IF EXISTS ${COMMIT_ON_SCAN}`);
     await Run(CreateCommitOnScan(PhysicalTable(SCHEMA_ID, "rows")));
     const rows = ordered.instance().table("rows");
     feed = await Opened(rows, "probe");
+    cleanups.push(async () => {
+      await feed.return?.();
+    });
     await rows.insert({ _id: "twice", label: "initial" }).run();
     await Delivered(feed.next());
   });
 
   after(async () => {
-    if (!numbering) {
-      return;
+    for (const cleanup of cleanups.reverse()) {
+      await cleanup();
     }
-    await feed.return?.();
-    await Run(sql`DROP PROCEDURE IF EXISTS ${COMMIT_ON_SCAN}`);
-    writer.release();
-    backlog.release();
-    rewriter.release();
-    sequencer.release();
   });
 
   it("numbers the first write before the second, though both commit while the pass reads", async () => {
