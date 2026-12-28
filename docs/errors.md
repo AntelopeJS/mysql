@@ -91,7 +91,7 @@ A tables-phase step fails registration when a lock it needs stays held for 6 att
 | MySQL, MariaDB and SQL Server: a write that stores a value a unique index that is not built would check | `Write refused: unique index '{indexId}' on '{schema}.{table}' is not built, because {cause} ({the server's message}), so a write that adds rows or sets {fields} could store the duplicate it exists to refuse. {remedy}` |
 | A write that waits for its schema's unique indexes while the schema is unregistered                     | `Write refused: schema '{schema}' was unregistered while the write waited for its unique indexes`                                                                                                                          |
 
-`{cause}` and `{remedy}` say whether [the server refused the index](./indexes.md#a-unique-index-the-server-refuses) or [a lock holds off its build](./indexes.md#a-unique-index-a-lock-holds-off).
+`{cause}` and `{remedy}` say if [the server refused the index](./indexes.md#a-unique-index-the-server-refuses), [a lock holds it off](./indexes.md#a-unique-index-a-lock-holds-off) or [the index phase failed](./indexes.md#an-index-phase-that-fails).
 
 ### Duplicate keys
 

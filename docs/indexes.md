@@ -59,7 +59,7 @@ One text part gets 640 characters, two get 320 each, and a text part beside `_id
 
 ## Unique and multi-valued indexes
 
-- **`unique: true`** makes the `_instance`-led index `UNIQUE`. Rows that lack a field of the key hold NULL there. A value key refuses two equal values of any kind, such as the number 7 twice or `true` twice, and never two nulls. The number 7 and the string `"7"` do not conflict. When the server refuses to build the index, or a lock holds its build off past 6 attempts, the writes it would check are refused. See [A unique index the server refuses](#a-unique-index-the-server-refuses) and [A unique index a lock holds off](#a-unique-index-a-lock-holds-off).
+- **`unique: true`** makes the `_instance`-led index `UNIQUE`. Rows that lack a field of the key hold NULL there. A value key refuses two equal values of any kind, such as the number 7 twice or `true` twice, and never two nulls. The number 7 and the string `"7"` do not conflict. When the server refuses to build the index, or a lock holds its build off past 6 attempts, or the index phase fails, the writes it would check are refused. See [A unique index the server refuses](#a-unique-index-the-server-refuses), [A unique index a lock holds off](#a-unique-index-a-lock-holds-off) and [An index phase that fails](#an-index-phase-that-fails).
 - **`multi: true` over one declared `string[]` field is a multi-valued index on MySQL**, `CAST(JSON_EXTRACT(field, '$') AS CHAR(512) ARRAY)`. MySQL serves `value MEMBER OF (JSON_EXTRACT(field, '$'))` from it, and only that spelling: a test on the bare column does not use it. The index keys on the elements first and `_instance` second, because an empty list has no entry in it: MySQL reads an index that starts with `_instance` for every row of the instance, and then leaves out the rows whose list is empty. So `includes` on the field, and a `getAll` on the index, compile to the exact expression the index is built on, and the plan reads the elements part of the key on the `mysql:8.4` and `mysql:9.7` images. The server uses the index for a constant element only. A `lookup` or a join that tests each row's value against a list column compares a column of another row, which MySQL never serves from a multi-valued index, and it scans the instance's rows. An `includes` on a value read from below a field is not on the index either, since the index holds the field's own elements. An element longer than 512 characters, or an element that is an object, fails its write, as MySQL answers for any multi-valued index. Registration refuses `unique` with `multi` over an array field. `multi` over any other field, an array of numbers included, is an ordinary index over the whole value. MariaDB [has no multi-valued index](./engines/mariadb.md), so registration leaves one out with a warning.
 
 ## A unique index a lock holds off
@@ -71,6 +71,16 @@ Write refused: unique index '{indexId}' on '{schema}.{table}' is not built, beca
 ```
 
 The phase then tries the index again, one attempt per pass, after a pause that doubles from 1 s up to 30 s. Each pass takes the schema's indexes lock and gives it back. A later pass waits 1 s for the lock, doubled at each pass up to the 5 s of the first pass, because every statement on the table, a read included, queues behind it while it waits. A table whose transactions keep overlapping thus still gets its index, as it would from the first pass. A read that the pool makes wait for a connection, such as one on another table while many reads queue, waits as long. Once a pass builds the index, it logs that the writes go through again, and they do. Nothing needs cleaning up. Unregistering the schema, or disconnecting, stops the passes. Registering it again ends them after their current statement, and the new registration's phase builds what it declares. When the transaction stored duplicates through another client meanwhile, the server refuses the build once the lock is gone, and the index becomes [a unique index the server refuses](#a-unique-index-the-server-refuses).
+
+## An index phase that fails
+
+On MySQL, MariaDB and SQL Server, the server can refuse a statement of the phase that builds no index, such as a catalog read once the account has used up its `MAX_QUERIES_PER_HOUR`. The phase then cannot tell which unique indexes exist, so the writes that any of them would check are refused:
+
+```text fragment
+Write refused: unique index '{indexId}' on '{schema}.{table}' is not built, because the phase that builds it failed ({the server's message}), so a write that adds rows or sets {fields} could store the duplicate it exists to refuse. The phase tries again until it succeeds, and the write can be run again then
+```
+
+Each failed attempt logs a warning, and the next starts after a pause that doubles from 1 s up to 30 s. A phase that had already found every unique index in the catalog refuses no write.
 
 ## A unique index the server refuses
 

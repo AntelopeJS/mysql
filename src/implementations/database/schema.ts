@@ -431,8 +431,8 @@ export async function WaitForIndexes(schemaId: string): Promise<void> {
  * process's phase on the schema, so they wait for whichever process builds the index.
  *
  * Answers the unique indexes the latest phase left unbuilt, as it finds them now: those the server
- * refused stay unbuilt until a later registration's phase builds them, and those a lock held off
- * until a later pass of the phase does. A write whose schema registers again while it waits waits
+ * refused stay unbuilt until a later registration's phase builds them, and those a lock or a failed
+ * attempt held off until the phase builds them itself. A write whose schema registers again while it waits waits
  * for that registration's gate instead; one whose schema is unregistered meanwhile is refused.
  */
 export async function WaitForUniqueIndexes(

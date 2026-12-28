@@ -117,6 +117,7 @@ function PartSources(part: KeyPart): string[] {
 const BECAUSE: Record<UnbuiltCause, string> = {
   refused: "the server refused it",
   locked: "a transaction holds the table",
+  failed: "the phase that builds it failed",
 };
 
 /** What builds a unique index the phase left unbuilt, as a write refused over it says. */
@@ -124,6 +125,8 @@ const REMEDY: Record<UnbuiltCause, string> = {
   refused: "Remove the rows it refuses, then register the schema again",
   locked:
     "It is built once that transaction ends, and the write can be run again then",
+  failed:
+    "The phase tries again until it succeeds, and the write can be run again then",
 };
 
 /**

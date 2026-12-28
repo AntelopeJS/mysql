@@ -5,7 +5,7 @@ description: Interleaving check, with fast-check over a fake MySQL server on a v
 
 # Formal check: the unique-index gate
 
-A write to a schema that declares a unique index waits at `WaitForUniqueIndexes` until the schema's index phase has built every unique index, or left it unbuilt for a reason it names (`refused` by the server, `locked` by a long transaction), and a write whose fields an unbuilt unique index covers is refused. `Schemas.register` converges the tables, then starts the index phase in the background, and both phases take a named lock per schema, so processes converge it in turn. A reconnect, a restart or a kill can stop the work at any statement, and the next registration finishes it from the catalog.
+A write to a schema that declares a unique index waits at `WaitForUniqueIndexes` until the schema's index phase has built every unique index, or left it unbuilt for a reason it names (`refused` by the server, `locked` by a long transaction, `failed` when the phase itself failed), and a write whose fields an unbuilt unique index covers is refused. `Schemas.register` converges the tables, then starts the index phase in the background, and both phases take a named lock per schema, so processes converge it in turn. A reconnect, a restart or a kill can stop the work at any statement, and the next registration finishes it from the catalog.
 
 **The property.** Across `Schemas.register`, the tables and index phases, the retries of `WithPhaseLock`, `Disconnect` and `Connect`, server restarts and killed connections, lock timeouts and refusals, and another process holding the convergence locks, no write is let through the gate while a declared unique index is neither in the catalog nor named as unbuilt, so no two rows share a declared unique key, and every registration converges on the pool that is open or refuses the writes it covers.
 
@@ -33,8 +33,8 @@ node .agents/skills/formal-unique-index-gate/check.mjs --pinned 3 # one pinned s
 
 | Bounds | Scenarios drawn | Events | Placements of events | Runs | Wall time |
 | --- | --- | --- | --- | --- | --- |
-| CI (default) | 40, and 11 pinned | 0 to 2 | every statement for one event, every fourth for two | 4,829 | 4 s |
-| Full (`--full`) | 120, and 11 pinned | 0 to 2 | every statement for one event, every second for two | 41,164 | 25 s |
+| CI (default) | 40, and 12 pinned | 0 to 2 | every statement for one event, every fourth for two | 6,439 | 4 s |
+| Full (`--full`) | 120, and 12 pinned | 0 to 2 | every statement for one event, every second for two | 48,502 | 25 s |
 
 - Exit 0 means every rule that held still holds and each finding still breaks.
 - Exit 1 means a rule changed: a rule that held now breaks (`BROKEN`), or a finding now holds (`HOLDS`).
@@ -47,7 +47,7 @@ node .agents/skills/formal-unique-index-gate/check.mjs --pinned 3 # one pinned s
 | `NeverOpensWithoutItsIndex` | A write the gate lets through finds, in the catalog, every unique index the schema's latest declaration plans, or finds it named as unbuilt. Judged for the runs in which the schema is registered once |
 | `NeverOpensWithoutItsIndexWhenRegisteredAgain` | The same, for the runs in which the schema is registered again while it converges. |
 | `ConvergesOrRefuses` | A write that arrives once the run is quiet is answered, by letting it through or by refusing it, and does not wait for ever |
-| `BuildsWhatALockHeldOff` | A unique index named as `locked` is built once the lock that held it off is gone |
+| `BuildsWhatItHeldOff` | A unique index named as `locked` or `failed` is built once the lock is gone or the server answers again, on a pool that is open |
 | `ConvergesOnTheOpenPool` | A write refused after the pool changed is refused for a statement that failed on the pool now open, never for the failure of a pool that ended |
 | `Disconnects` | `Disconnect` ends, however many builds and registrations it finds running |
 
@@ -59,7 +59,7 @@ None: every rule holds under both bounds.
 
 `BROKEN <rule>` or `finding <rule>` prints the scenario as JSON, the placement of its events, one line per statement the server ran (the session, the statement and its answer), what each write at the gate was answered and after which statement, then `=>` lines naming what broke. `--verbose` prints the trace of a finding too. The trace of the shortest counterexample is printed. Then decide whether the code or the model is wrong:
 
-1. Find where the run leaves the property: the statement after which a write was let through, or after which nothing woke it. Find the function of `src/`: `WaitForUniqueIndexes` and `Schemas.register` in `schema.ts`, `BuildIndexes`, `RunIndexPhase`, `ConvergeIndexes` and `AgainWhenServerStops` in `migrate-indexes.ts`, `WithPhaseLock` in `locks.ts`.
+1. Find where the run leaves the property: the statement after which a write was let through, or after which nothing woke it. Find the function of `src/`: `WaitForUniqueIndexes` and `Schemas.register` in `schema.ts`, `BuildIndexes`, `RunIndexPhase`, `ConvergeIndexes` and `AgainWhileWritesWait` in `migrate-indexes.ts`, `WithPhaseLock` in `locks.ts`.
 2. Ask whether MySQL 8.4 would answer that statement as the trace says, in that state. "What the model assumes" lists each answer the server gives; the module's own `index-phase.test.ts`, `index-build-killed.test.ts`, the three `locked-unique-index*.test.ts` and `refused-unique-index.test.ts` run the same cases on a real server. If the server would answer otherwise, the model is wrong: fix `server.ts` and rerun every row of "Confirm the check can fail".
 3. Ask whether the events could happen: a registration can be called again at any time, a connection can be lost at any statement, and `Disconnect` and `Connect` come from the host.
 4. Otherwise the code breaks the property. Report it with the trace, and do not weaken a rule or the model to make it pass. To record it as a known finding, add the rule to `FINDINGS` in `check.ts` and describe it under Findings.
@@ -72,7 +72,7 @@ What the check covers, at the sync commit:
 | --- | --- | --- |
 | `src/implementations/database/schema.ts` | the real code | `Schemas.register`, `Schemas.unregister`, `initialize`, `WaitForSchemaReady`, `WaitForUniqueIndexes`, `GetTablePlan` |
 | `src/implementations/database/migrate-tables.ts` | the real code | `ConvergeTables`, `ConvergeTable`, `ApplyRegistry` |
-| `src/implementations/database/migrate-indexes.ts` | the real code | `BuildIndexes`, `RunIndexPhase`, `RunPass`, `ConvergeIndexes`, `AgainWhenServerStops`, `StopIndexBuilds` |
+| `src/implementations/database/migrate-indexes.ts` | the real code | `BuildIndexes`, `RunIndexPhase`, `RunPass`, `ConvergeIndexes`, `AgainWhileWritesWait`, `StopIndexBuilds` |
 | `src/implementations/database/locks.ts` | the real code | `WithTablesLock`, `WithIndexesLock`, `WithPhaseLock`, `Holding`, `OnDedicatedConnection`, `Interrupt` |
 | `src/implementations/database/unbuilt-unique.ts`, `convergence.ts` | the real code | `UnbuiltUnique`, `ReportUnbuilt`, `NextTableStep`, `NextIndexStep`, `HoldsUniqueIndexes` |
 | `src/connection.ts` | the real code | `Connect`, `Disconnect`, `PoolGeneration`, `AcquireConnection` |
@@ -83,6 +83,7 @@ What the model assumes:
 
 - A DDL statement that adds or drops an index is atomic and takes the server some time, here 2 s of virtual time, during which the connection can be killed or lost and the statement then changes nothing. A `KILL QUERY` of a statement that is not running does nothing. A connection lost after the statement ended leaves its change in the catalog and fails on the client (`lostAfter`).
 - `ADD UNIQUE INDEX` fails with 1062 while rows hold the same key, 1071 when the key is too long, 1061 when another process built the index first and 1205 when a long transaction holds the table for longer than the session's `lock_wait_timeout`; a table held for less delays the statement without failing it. 1317 is a killed statement, and 1927 or a fatal error a lost connection.
+- Any catalog read, and any `GET_LOCK`, can fail with 1226, as once the account has used up its `MAX_QUERIES_PER_HOUR`. The model fails one of them, then answers again.
 - `GET_LOCK(name, 0)` answers 0 while another session holds the name, and a session that ends releases its names. A restart ends every session and releases every name, and leaves the tables.
 - A table that exists without its unique index (a database an earlier release or an earlier declaration converged) takes the index from the index phase, and a fresh table takes it in its `CREATE TABLE`.
 - Triggers are never present, so the tables phase never swaps them.
@@ -106,8 +107,9 @@ Each row was run under the CI bounds, in a scratch worktree of the commit named,
 | Before #23 (`d8842a8`) | `BROKEN NeverOpensWithoutItsIndex`, `BROKEN ConvergesOnTheOpenPool` |
 | Before #25 (`b440fb8`) | `BROKEN NeverOpensWithoutItsIndex` |
 | Before #29 (`d45de90`) | `BROKEN NeverOpensWithoutItsIndex` |
+| Before an index phase that fails names its unique indexes (`d38dfc4`) | `BROKEN NeverOpensWithoutItsIndex` |
 | The gate opens before the first pass of the index phase (migrate-indexes.ts, `open([])` before `RunPass`) | `BROKEN NeverOpensWithoutItsIndex` |
-| An index phase the server stopped is not tried again (migrate-indexes.ts, `AgainWhenServerStops` answers false) | `BROKEN NeverOpensWithoutItsIndex` |
+| An index phase the server stopped is not tried again (migrate-indexes.ts, `AgainWhileWritesWait` answers false) | `BROKEN NeverOpensWithoutItsIndex` |
 | A refused unique index is not named as unbuilt (unbuilt-unique.ts, `CAUSES` without `refused`) | `BROKEN NeverOpensWithoutItsIndex` |
 | A locked index that is still locked drops out of the gate (migrate-indexes.ts, `next` without `converged.unbuilt`) | `BROKEN NeverOpensWithoutItsIndex` |
 | A stopped index phase opens the gate (migrate-indexes.ts, no `refuse(INDEX_BUILD_STOPPED)`) | `BROKEN NeverOpensWithoutItsIndex` |

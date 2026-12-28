@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import fc from "fast-check";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { Connect, Disconnect } from "../../../src/connection";
+import { Connect, Disconnect, PoolGeneration } from "../../../src/connection";
 import { GetTablePlan, Schemas, WaitForUniqueIndexes } from "../../../src/implementations/database/schema";
 import { VirtualClock, installClock } from "./clock";
 import { installDriver } from "./driver";
@@ -148,10 +148,12 @@ async function execute(scenario: Scenario, positions: readonly number[]): Promis
     void reconnecting.then(() => (isReconnected = true));
     await drive(clock, () => isReconnected);
     server.beforeStatement = undefined;
-    const isStillRetrying = clock.hasPending();
+    const wasStillRetrying = clock.hasPending();
     const last = startWriter(session, "the last write");
     await drive(clock, () => last.outcome !== "hung");
+    const isStillRetrying = wasStillRetrying || clock.hasPending();
     const isStalled = !clock.hasPending() && last.outcome === "hung";
+    const isConnected = PoolGeneration() !== undefined;
     let isDisconnected = false;
     void Disconnect().then(() => (isDisconnected = true), swallow);
     await drive(clock, () => isDisconnected);
@@ -164,6 +166,7 @@ async function execute(scenario: Scenario, positions: readonly number[]): Promis
       isStalled,
       isStillRetrying,
       hasFailedOnOpenPool: server.failedOn.has(server.pools),
+      isConnected,
       hasObstacle: scenario.conditions.tableHeldUntil * 1000 > clock.now,
       seconds: Math.round(clock.now / 1000),
     };
@@ -237,6 +240,13 @@ const PINNED: readonly Scenario[] = [
     events: ["writer"],
   },
   { name: "a table a long transaction holds (#29)", start: "bare", first: "unique", conditions: { ...NO_FAULTS, tableHeldUntil: 90 }, events: ["writer"] },
+  {
+    name: "the server refuses the statement that takes the indexes lock",
+    start: "bare",
+    first: "unique",
+    conditions: { ...NO_FAULTS, faults: [{ on: "lock", nth: 1, kind: "denied" }] },
+    events: ["writer"],
+  },
   { name: "another process holds the indexes lock", start: "bare", first: "unique", conditions: { ...NO_FAULTS, lockHeldUntil: { tables: 0, indexes: 5 } }, events: ["writer", "reregister"] },
 ];
 
