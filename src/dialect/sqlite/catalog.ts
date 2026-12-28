@@ -1,6 +1,7 @@
 import type { Row } from "../../driver";
-import { type Sql, param, sql } from "../../statement";
+import { type Sql, int, join, param, sql } from "../../statement";
 import type { CatalogSyntax, ObservedTable } from "../ddl";
+import type { TableName } from "../names";
 import { MarkOf } from "./marks";
 
 function Text(row: Row, column: string): string {
@@ -60,9 +61,17 @@ function ParseTable(
   };
 }
 
-/** The entries of one kind that hang off a table, whose name compares without case. */
-function EntriesOf(kind: Sql, table: string): Sql {
-  return sql`FROM sqlite_schema AS s WHERE s.type = ${kind} AND s.tbl_name = ${param(table)} COLLATE NOCASE`;
+/** The tables' names, each beside its place in the list. */
+function Named(tables: readonly TableName[]): Sql {
+  const names = tables.map(
+    ({ table }, index) => sql`(${int(index)}, ${param(table)})`,
+  );
+  return sql`(SELECT column1 AS place, column2 AS name FROM (VALUES ${join(names, sql`, `)})) AS w`;
+}
+
+/** The entries of one kind that hang off the tables, whose names compare without case. */
+function EntriesOf(kind: Sql, tables: readonly TableName[]): Sql {
+  return sql`FROM ${Named(tables)} JOIN sqlite_schema AS s ON s.tbl_name = w.name COLLATE NOCASE WHERE s.type = ${kind}`;
 }
 
 /**
@@ -71,13 +80,13 @@ function EntriesOf(kind: Sql, table: string): Sql {
  * as a primary key's, has no `sql`.
  */
 export const CATALOG: CatalogSyntax = {
-  readTable: ({ table }) =>
-    sql`SELECT s.type AS kind FROM sqlite_schema AS s WHERE s.type IN ('table', 'view') AND s.name = ${param(table)} COLLATE NOCASE`,
-  readColumns: ({ table }) =>
-    sql`SELECT c.name AS name, c.type AS type, c.hidden > 0 AS generated, ${MarkOf(param(table), sql`c.name`)} AS comment, ${MarkOf(param(table))} AS table_comment FROM pragma_table_xinfo(${param(table)}) AS c ORDER BY c.cid`,
-  readIndexes: ({ table }) =>
-    sql`SELECT s.name AS name, s.sql AS statement, (SELECT l."unique" FROM pragma_index_list(s.tbl_name) AS l WHERE l.name = s.name) AS is_unique ${EntriesOf(sql`'index'`, table)} AND s.sql IS NOT NULL ORDER BY s.name`,
-  readTriggers: ({ table }) =>
-    sql`SELECT s.name AS name ${EntriesOf(sql`'trigger'`, table)} ORDER BY s.name`,
+  readTables: (tables) =>
+    sql`SELECT w.place AS place, s.type AS kind FROM ${Named(tables)} JOIN sqlite_schema AS s ON s.name = w.name COLLATE NOCASE WHERE s.type IN ('table', 'view')`,
+  readColumns: (tables) =>
+    sql`SELECT w.place AS place, c.name AS name, c.type AS type, c.hidden > 0 AS generated, ${MarkOf(sql`w.name`, sql`c.name`)} AS comment, ${MarkOf(sql`w.name`)} AS table_comment FROM ${Named(tables)} JOIN pragma_table_xinfo(w.name) AS c ORDER BY w.place, c.cid`,
+  readIndexes: (tables) =>
+    sql`SELECT w.place AS place, s.name AS name, s.sql AS statement, (SELECT l."unique" FROM pragma_index_list(s.tbl_name) AS l WHERE l.name = s.name) AS is_unique ${EntriesOf(sql`'index'`, tables)} AND s.sql IS NOT NULL ORDER BY w.place, s.name`,
+  readTriggers: (tables) =>
+    sql`SELECT w.place AS place, s.name AS name ${EntriesOf(sql`'trigger'`, tables)} ORDER BY w.place, s.name`,
   parseTable: ParseTable,
 };

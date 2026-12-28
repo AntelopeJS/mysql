@@ -198,6 +198,16 @@ export function EndSession(id: number): Sql {
     : sql`KILL ${int(id)}`;
 }
 
+/** The port a server listens on where a URL names none, by the URL's scheme. */
+export const DEFAULT_PORTS: ReadonlyMap<string, number> = new Map([
+  ["postgres:", 5432],
+  ["postgresql:", 5432],
+  ["mysql:", 3306],
+  ["mariadb:", 3306],
+  ["sqlserver:", 1433],
+  ["mssql:", 1433],
+]);
+
 /** The `pool` settings that bound the pool to `count` connections. */
 export function PoolOf(count: number): Options["pool"] {
   return OnPostgres() ? { max: count } : { connectionLimit: count };

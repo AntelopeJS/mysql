@@ -116,7 +116,7 @@ export async function ReapOnce(
   retentionMs: number,
 ): Promise<boolean> {
   const { capture, catalog } = dialect;
-  const present = await session.read(catalog.readTable(capture.log));
+  const present = await session.read(catalog.readTables([capture.log]));
   if (present.length === 0) {
     return false;
   }
