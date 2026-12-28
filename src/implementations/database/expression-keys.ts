@@ -43,10 +43,11 @@ function AssertPathHasMembers(
   }
 }
 
-/** What an index keys an undeclared name on, and whether that is a JSON value. */
+/** What an index keys an undeclared name on, whether that is a JSON value, and whether a read compiles to it. */
 interface KeyExpression {
   readonly sql: Sql;
   readonly isJson: boolean;
+  readonly isRead: boolean;
 }
 
 /**
@@ -74,7 +75,7 @@ function Expression(
   const read = NamedField(dialect, row, field);
   const cut = field.lastIndexOf(PATH_SEPARATOR);
   if (read.type.kind !== TIMESTAMP.kind || cut < 0) {
-    return { sql: read.sql, isJson: IsJsonBacked(read.type) };
+    return { sql: read.sql, isJson: IsJsonBacked(read.type), isRead: true };
   }
   const { json } = dialect.sql;
   const parent = NamedField(dialect, row, field.slice(0, cut));
@@ -82,7 +83,7 @@ function Expression(
     ? parent.sql
     : json.of(parent.sql, parent.type.kind);
   const member = json.member(document, field.slice(cut + 1));
-  return { sql: json.present(member), isJson: true };
+  return { sql: json.present(member), isJson: true, isRead: false };
 }
 
 /** The stored column a read of an undeclared name starts from. */
