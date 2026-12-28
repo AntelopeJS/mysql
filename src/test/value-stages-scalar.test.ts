@@ -347,6 +347,28 @@ const LINE_CASES: readonly PatternCase[] = [
   ["Ab", "^ab$"],
 ];
 
+/** Escapes by number, empty classes and braces that count nothing, which engines read otherwise or refuse. */
+const ESCAPE_CASES: readonly PatternCase[] = [
+  ["A", "^\\u0041$"],
+  [".", "^\\u002e$"],
+  ["A", "^\\u002e$"],
+  ["é", "^[\\u00c0-\\u00ff]$"],
+  ["a", "^[\\u00c0-\\u00ff]$"],
+  ["😀", "^\\ud83d\\ude00$"],
+  ["Ab", "^\\x41b$"],
+  ["one\ntwo", "^one[^]*two$"],
+  ["a", "[]"],
+  ["a", "^a[]*$"],
+  ["a]", "[]a]"],
+  ["ab", "a{,3}b"],
+  ["a{,3}b", "a{,3}b"],
+  ["a{", "a{"],
+  ["a}", "a}"],
+  ["aab", "^a{1,2}b$"],
+  ["aab", "^a{2}b$"],
+  ["aab", "^a{3,}b$"],
+];
+
 describe("The string stages", function () {
   this.timeout(30_000);
   before(() => table.setup());
@@ -389,6 +411,10 @@ describe("The string stages", function () {
       ([, pattern]) => isRead || !pattern.includes(WORD_BOUNDARY),
     );
     assert.deepEqual(await Mismatches(table, cases), []);
+  });
+
+  it("match a character by its number, an empty class and a brace that counts nothing the way JavaScript does", async () => {
+    assert.deepEqual(await Mismatches(table, ESCAPE_CASES), []);
   });
 
   it("match against a pattern the statement computes, bound as it is, or refuse it where the database has no regular expressions", async () => {
