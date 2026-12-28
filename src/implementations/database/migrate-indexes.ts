@@ -30,6 +30,7 @@ import {
   type UnbuiltUniqueIndex,
   UnbuiltUnique,
   type UniqueGate,
+  UniqueOfFailedPhase,
 } from "./unbuilt-unique";
 
 /** What one table's index phase did: the statements it ran, and the unique indexes it left unbuilt. */
@@ -140,25 +141,32 @@ function RestartDelayMs(attempt: number): number {
  * with its statement or its connection, or the pool cannot hand one out at all, after a pause of
  * {@link RESTART_FIRST_MS} doubled at each attempt up to {@link RESTART_MAX_MS}, with no limit on
  * attempts. A server restart, a network drop, a `KILL` or a server turning connections away thus
- * only delays an index build, and the writes the unique gate holds wait for it. Gives up on any
- * other failure, and once `stop` aborts.
+ * only delays an index build, and the writes the unique gate holds wait for it. Any other failure is
+ * tried again the same way where `refusesWrites` answers that the gate now refuses writes over it,
+ * since nothing else would let them through again, and ends the phase where it does not. Gives up
+ * once `stop` aborts.
  */
-function AgainWhenServerStops(
+function AgainWhileWritesWait(
   schemaId: string,
   stop: AbortSignal,
+  refusesWrites: (cause: unknown) => boolean,
 ): (failed: FailedAttempt) => Promise<boolean> {
   let attempt = 0;
   return async ({ cause, connected }) => {
-    if (
-      stop.aborted ||
-      (connected && !STOPPED_BY_SERVER.has(FailureOf(cause)))
-    ) {
+    if (stop.aborted) {
+      return false;
+    }
+    const isStopped = !connected || STOPPED_BY_SERVER.has(FailureOf(cause));
+    if (!isStopped && !refusesWrites(cause)) {
       return false;
     }
     attempt += 1;
     const pause = RestartDelayMs(attempt);
+    const next = `attempt ${attempt + 1} starts on a connection of the pool in ${pause} ms`;
     Logger.Warn(
-      `The server stopped attempt ${attempt} at the index phase of schema '${schemaId}' (${Describe(cause)}); attempt ${attempt + 1} starts on a connection of the pool in ${pause} ms`,
+      isStopped
+        ? `The server stopped attempt ${attempt} at the index phase of schema '${schemaId}' (${Describe(cause)}); ${next}`
+        : `Attempt ${attempt} at the index phase of schema '${schemaId}' failed (${Describe(cause)}); ${next}, and the writes its unbuilt unique indexes would check are refused until one succeeds`,
     );
     await PauseUnlessStopped(pause, stop);
     return true;
@@ -343,6 +351,9 @@ async function RunPass(
  * index, another over the tables of such indexes, after a pause of {@link RESTART_FIRST_MS} doubled
  * at each pass up to {@link RESTART_MAX_MS}. Each pass takes the indexes lock and gives it back, so
  * another process's phase takes its turn between two.
+ *
+ * An attempt that fails before the phase knows which unique indexes are built names them all to the
+ * gate, on an engine that refuses the writes of an unbuilt one, and is tried again.
  */
 async function RunIndexPhase(
   schemaId: string,
@@ -355,11 +366,21 @@ async function RunIndexPhase(
   const build: IndexBuild = { schemaId, stop: new AbortController() };
   builds.add(build);
   const stop = build.stop.signal;
+  let left: readonly UnbuiltUniqueIndex[] | undefined;
+  const openOver: OpenUniqueGate = (unbuilt) => {
+    left = unbuilt;
+    open(unbuilt);
+  };
+  const again = AgainWhileWritesWait(schemaId, stop, (cause) => {
+    if (!left && GetDialect().indexes.guardsWrites) {
+      openOver(UniqueOfFailedPhase(plans, Describe(cause)));
+    }
+    return left?.some((one) => one.cause !== "refused") ?? false;
+  });
   try {
-    const again = AgainWhenServerStops(schemaId, stop);
     const opened = async (session: ConvergenceSession) => {
       if (await HoldsEveryUniqueIndex(session, plans)) {
-        open([]);
+        openOver([]);
       }
     };
     const first = await RunPass(
@@ -370,7 +391,7 @@ async function RunIndexPhase(
     );
     let { steps, unbuilt } = first;
     ReportUnbuilt(schemaId, [], unbuilt);
-    open(unbuilt);
+    openOver(unbuilt);
     for (let pass = 1; unbuilt.some(IsLocked); pass++) {
       await PauseUnlessStopped(RestartDelayMs(pass), stop);
       const tables = plans.filter((plan) =>
@@ -389,7 +410,7 @@ async function RunIndexPhase(
       ];
       ReportUnbuilt(schemaId, unbuilt, next);
       unbuilt = next;
-      open(unbuilt);
+      openOver(unbuilt);
     }
     if (steps) {
       Logger.Info(
@@ -413,9 +434,9 @@ export interface IndexPhase {
   readonly done: Promise<IndexPhaseEnd>;
   /**
    * Settles at once for plans that declare no unique index, as soon as the phase finds the catalog
-   * already holding every one they declare, and otherwise once the phase's first pass has ended or
-   * the phase has settled. Its `unbuilt` then follows the unique indexes left unbuilt, as later
-   * passes build them. Rejects when a disconnect stops the phase before that, so no write it holds
+   * already holding every one they declare, and otherwise once the phase's first pass has ended, an
+   * attempt at it has failed or the phase has settled. Its `unbuilt` then follows the unique indexes
+   * left unbuilt, as later attempts and passes build them. Rejects when a disconnect stops the phase before that, so no write it holds
    * runs on the pool being ended.
    */
   readonly unique: Promise<UniqueGate>;

@@ -7,9 +7,10 @@ import type { IndexStep } from "./convergence";
  * Why a declared unique index is not built. `refused`: the server refused it on a live session, such
  * as over rows that already hold duplicates, and a later registration's phase tries again. `locked`:
  * its build kept timing out on a metadata lock, as while a long transaction holds the table, and the
- * phase tries again until it is built.
+ * phase tries again until it is built. `failed`: the phase itself failed before it could tell whether
+ * the index is built, as when the server refuses to answer the catalog reads, and it tries again too.
  */
-export type UnbuiltCause = "refused" | "locked";
+export type UnbuiltCause = "refused" | "locked" | "failed";
 
 /**
  * A declared unique index the index phase left unbuilt, with the server's message. The writes it
@@ -49,6 +50,18 @@ export function UnbuiltUnique(
     : undefined;
 }
 
+/** Every unique index the plans declare, for a phase that failed before it could tell which are built. */
+export function UniqueOfFailedPhase(
+  plans: readonly TablePlan[],
+  reason: string,
+): UnbuiltUniqueIndex[] {
+  return plans.flatMap(({ tableId, indexes }) =>
+    indexes
+      .filter((index) => index.unique)
+      .map((index) => ({ tableId, index, cause: "failed", reason })),
+  );
+}
+
 export function IsLocked(unbuilt: UnbuiltUniqueIndex): boolean {
   return unbuilt.cause === "locked";
 }
@@ -65,6 +78,7 @@ function CausedKey(unbuilt: UnbuiltUniqueIndex): string {
 const OUTLOOK: Record<UnbuiltCause, string> = {
   refused: "remove the rows it refuses, then register the schema again",
   locked: "it is tried again until the transaction that holds the table ends",
+  failed: "it is tried again until the phase succeeds",
 };
 
 /**

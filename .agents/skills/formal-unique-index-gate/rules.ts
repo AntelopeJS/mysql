@@ -45,6 +45,8 @@ export interface Run {
   readonly hasObstacle: boolean;
   /** Whether a statement failed on the pool that was open when the run ended, which a failed registration may answer with. */
   readonly hasFailedOnOpenPool: boolean;
+  /** Whether a pool was open when the run ended; the last reconnect may have failed, and nothing converges without one. */
+  readonly isConnected: boolean;
   /** Seconds the run's virtual clock reached. */
   readonly seconds: number;
 }
@@ -78,11 +80,11 @@ export const RULES = {
     }
     return [`the last write still waited at the gate when the run ended at ${run.seconds} s of virtual time${run.isStalled ? ", with nothing left that could wake it" : ""}`];
   },
-  BuildsWhatALockHeldOff: (run) => {
+  BuildsWhatItHeldOff: (run) => {
     const gate = final(run);
-    const locked = gate?.unbuilt.filter((one) => one.cause === "locked") ?? [];
-    return gate?.outcome === "open" && locked.length > 0 && !run.hasObstacle && !run.isStillRetrying
-      ? [`${locked.map((one) => one.index).join(", ")} stayed unbuilt as locked after the lock was gone, and nothing tried again`]
+    const heldOff = gate?.unbuilt.filter((one) => one.cause !== "refused") ?? [];
+    return gate?.outcome === "open" && heldOff.length > 0 && run.isConnected && !run.hasObstacle && !run.isStillRetrying
+      ? [`${heldOff.map((one) => `${one.index} (${one.cause})`).join(", ")} stayed unbuilt after what held it off was gone, and nothing tried again`]
       : [];
   },
   ConvergesOnTheOpenPool: (run) =>
@@ -95,7 +97,9 @@ export const RULES = {
 function faultsFor(on: Fault["on"]): fc.Arbitrary<Fault["kind"]> {
   switch (on) {
     case "lock":
-      return fc.constantFrom("lost", "restart");
+      return fc.constantFrom("lost", "restart", "denied");
+    case "catalog":
+      return fc.constantFrom("lost", "restart", "denied");
     case "tableDdl":
       return fc.constantFrom("lockTimeout", "interrupted", "lost", "lostAfter", "restart");
     case "indexDdl":
@@ -103,8 +107,11 @@ function faultsFor(on: Fault["on"]): fc.Arbitrary<Fault["kind"]> {
   }
 }
 
-const fault: fc.Arbitrary<Fault> = fc.constantFrom("tableDdl" as const, "indexDdl" as const, "lock" as const).chain((on) =>
-  fc.record({ on: fc.constant(on), nth: fc.integer({ min: 0, max: 2 }), kind: faultsFor(on) }),
+/** The last statement of each class a fault is drawn on; the phases read the catalog far more often than they do the rest. */
+const LAST_FAULTED: Record<Fault["on"], number> = { tableDdl: 2, indexDdl: 2, lock: 2, catalog: 30 };
+
+const fault: fc.Arbitrary<Fault> = fc.constantFrom("tableDdl" as const, "indexDdl" as const, "lock" as const, "catalog" as const).chain((on) =>
+  fc.record({ on: fc.constant(on), nth: fc.integer({ min: 0, max: LAST_FAULTED[on] }), kind: faultsFor(on) }),
 );
 
 const conditions: fc.Arbitrary<Conditions> = fc.record({

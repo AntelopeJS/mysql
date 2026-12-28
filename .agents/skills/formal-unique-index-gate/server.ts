@@ -19,6 +19,7 @@ const TABLE_EXISTS = 1050;
 const DUPLICATE_COLUMN = 1060;
 const CANT_DROP_KEY = 1091;
 const KEY_TOO_LONG = 1071;
+const USER_LIMIT_REACHED = 1226;
 
 export type Cell = string | number | null;
 export type Out = Readonly<Record<string, Cell>>;
@@ -77,9 +78,9 @@ export interface Session {
 
 /** Where a statement fails, and how. Each fault fires once, on the n-th statement of its class. */
 export interface Fault {
-  readonly on: "tableDdl" | "indexDdl" | "lock";
+  readonly on: "tableDdl" | "indexDdl" | "lock" | "catalog";
   readonly nth: number;
-  readonly kind: "lockTimeout" | "interrupted" | "lost" | "lostAfter" | "present" | "restart" | "tooLong";
+  readonly kind: "lockTimeout" | "interrupted" | "lost" | "lostAfter" | "present" | "restart" | "tooLong" | "denied";
 }
 
 /** What is wrong with the server from the start, and until when, in seconds of virtual time. */
@@ -174,7 +175,7 @@ export class MysqlServer {
   private nextSession = 1;
   private readonly sessions = new Map<number, Session>();
   private readonly held = new Map<string, Session>();
-  private readonly seen: Record<Fault["on"], number> = { tableDdl: 0, indexDdl: 0, lock: 0 };
+  private readonly seen: Record<Fault["on"], number> = { tableDdl: 0, indexDdl: 0, lock: 0, catalog: 0 };
   private readonly fired = new Set<Fault>();
 
   constructor(private readonly clock: VirtualClock) {}
@@ -210,6 +211,7 @@ export class MysqlServer {
     this.seen.tableDdl = 0;
     this.seen.indexDdl = 0;
     this.seen.lock = 0;
+    this.seen.catalog = 0;
     this.fired.clear();
     this.trace.length = 0;
   }
@@ -303,6 +305,7 @@ export class MysqlServer {
       return this.ok();
     }
     if (/FROM information_schema\./i.test(text)) {
+      this.fail(session, this.fault("catalog"));
       return this.catalog(text, args);
     }
     if (text.startsWith("CREATE TABLE `")) {
@@ -359,15 +362,7 @@ export class MysqlServer {
   }
 
   private getLock(session: Session, name: string): Answer {
-    const kind = this.fault("lock");
-    if (kind === "lost") {
-      this.end(session);
-      throw new LostConnection();
-    }
-    if (kind === "restart") {
-      this.restart();
-      throw new LostConnection();
-    }
+    this.fail(session, this.fault("lock"));
     const heldElsewhere = this.held.get(name);
     const external = this.clock.now < this.conditions.lockHeldUntil[this.purposeOf(name)] * MS;
     if ((heldElsewhere && heldElsewhere !== session) || external) {
@@ -443,6 +438,8 @@ export class MysqlServer {
         throw new LostConnection();
       case "tooLong":
         throw new ServerError(KEY_TOO_LONG, "Specified key was too long");
+      case "denied":
+        throw new ServerError(USER_LIMIT_REACHED, "User 'root' has exceeded the 'max_questions' resource");
       case "lostAfter":
       case "present":
       case undefined:
