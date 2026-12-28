@@ -9,11 +9,12 @@ import {
   IsNumber,
   IsString,
 } from "../../implementations/database/guards";
-import { type Sql, ident, param, sql } from "../../statement";
+import { type Sql, ident, int, join, param, sql } from "../../statement";
 import type {
   CatalogColumn,
   CatalogIndex,
   ExternalCatalogSyntax,
+  NamedRelation,
   ReferenceRow,
   RelationAccess,
   RelationRow,
@@ -85,10 +86,15 @@ function Relations(filter: Sql): Sql {
   ORDER BY n.nspname, c.relname`;
 }
 
-/** The `oid` of one relation, by its name in `pg_class`. */
-function OidOf(schema: string, table: string): Sql {
-  return sql`(SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = ${param(schema)} AND c.relname = ${param(table)} AND c.relkind IN ${RELATION_KINDS})`;
+/** The relations that hold the names, as `r`, each beside the place of its name in the list, as `w`. */
+function Named(relations: readonly NamedRelation[]): Sql {
+  const names = relations.map(
+    ({ schema, name }, place) =>
+      sql`(${int(place)}, ${param(schema)}::name, ${param(name)}::name)`,
+  );
+  return sql`(VALUES ${join(names, sql`, `)}) AS w (place, namespace, name)
+  JOIN pg_namespace rn ON rn.nspname = w.namespace
+  JOIN pg_class r ON r.relnamespace = rn.oid AND r.relname = w.name AND r.relkind IN ${RELATION_KINDS}`;
 }
 
 function Text(row: Row, column: string): string {
@@ -221,28 +227,27 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
     sql`SELECT ${ACCESS} FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace ${Visible(InSchemas(schemas))}`,
   parseAccess: ParseAccess,
   columns: (
-    schema,
-    table,
-  ) => sql`SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS native,
+    relations,
+  ) => sql`SELECT w.place AS place, a.attname AS name, format_type(a.atttypid, a.atttypmod) AS native,
     b.typname AS data_type, bn.nspname AS type_schema, format_type(b.oid, NULL) AS base_type,
     e.typname AS element, a.attnotnull AS not_null, a.atthasdef AS has_default,
     pg_get_expr(d.adbin, d.adrelid) AS default_value,
     a.attgenerated <> '' AS generated, a.attidentity::text AS identity,
     col_description(a.attrelid, a.attnum) AS comment,
     CASE WHEN b.typtype = 'e' THEN ${NameList(sql`SELECT l.enumlabel FROM pg_enum l WHERE l.enumtypid = b.oid ORDER BY l.enumsortorder`)} END AS enum_labels
-  FROM pg_attribute a
+  FROM ${Named(relations)}
+  JOIN pg_attribute a ON a.attrelid = r.oid
   JOIN pg_type t ON t.oid = a.atttypid
   JOIN pg_type b ON b.oid = CASE WHEN t.typtype = 'd' THEN t.typbasetype ELSE t.oid END
   JOIN pg_namespace bn ON bn.oid = b.typnamespace
   LEFT JOIN pg_type e ON e.oid = b.typelem AND b.typcategory = 'A'
   LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-  WHERE a.attrelid = ${OidOf(schema, table)} AND a.attnum > 0 AND NOT a.attisdropped
-  ORDER BY a.attnum`,
+  WHERE a.attnum > 0 AND NOT a.attisdropped
+  ORDER BY w.place, a.attnum`,
   parseColumn: ParseColumn,
   indexes: (
-    schema,
-    table,
-  ) => sql`SELECT i.relname AS name, x.indisprimary AS is_primary, x.indisunique AS is_unique,
+    relations,
+  ) => sql`SELECT w.place AS place, i.relname AS name, x.indisprimary AS is_primary, x.indisunique AS is_unique,
     m.amname = 'btree' AS btree, x.indisvalid AND x.indpred IS NULL AND x.indexprs IS NULL AS total,
     NOT EXISTS (
       SELECT 1 FROM unnest(x.indkey::int2[]) k(n)
@@ -251,22 +256,23 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
     ) AS not_null,
     ${NameList(sql`SELECT a.attname FROM unnest((x.indkey::int2[])[0:x.indnkeyatts - 1]) WITH ORDINALITY k(n, o)
       JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.n ORDER BY k.o`)} AS column_names
-  FROM pg_index x
+  FROM ${Named(relations)}
+  JOIN pg_index x ON x.indrelid = r.oid
   JOIN pg_class i ON i.oid = x.indexrelid
   JOIN pg_am m ON m.oid = i.relam
-  WHERE x.indrelid = ${OidOf(schema, table)}
-  ORDER BY i.relname`,
+  ORDER BY w.place, i.relname`,
   parseIndexes: ParseIndexes,
-  references: (schema, table) => sql`SELECT con.conname AS name,
+  references: (relations) => sql`SELECT w.place AS place, con.conname AS name,
     fn.nspname || '.' || fc.relname AS from_relation, ${KeyColumns(ident("conrelid"), ident("conkey"))} AS from_columns,
     tn.nspname || '.' || tc.relname AS to_relation, ${KeyColumns(ident("confrelid"), ident("confkey"))} AS to_columns
-  FROM pg_constraint con
+  FROM ${Named(relations)}
+  JOIN pg_constraint con ON r.oid IN (con.conrelid, con.confrelid)
   JOIN pg_class fc ON fc.oid = con.conrelid
   JOIN pg_namespace fn ON fn.oid = fc.relnamespace
   JOIN pg_class tc ON tc.oid = con.confrelid
   JOIN pg_namespace tn ON tn.oid = tc.relnamespace
-  WHERE con.contype = 'f' AND con.conparentid = 0 AND ${OidOf(schema, table)} IN (con.conrelid, con.confrelid)
-  ORDER BY con.conname`,
+  WHERE con.contype = 'f' AND con.conparentid = 0
+  ORDER BY w.place, con.conname`,
   parseReferences: ParseReferences,
   info: () =>
     sql`SELECT current_setting('server_version') AS version, current_database() AS database, current_user AS role`,

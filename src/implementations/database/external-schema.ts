@@ -8,7 +8,7 @@ import type { Dialect } from "../../dialect";
 import type { CatalogColumn } from "../../dialect/external";
 import { IndexFields } from "./plan";
 import { ID_COLUMN } from "./utils";
-import { type CatalogRelation, ReadRelation } from "./external-catalog";
+import { type CatalogRelation, ReadRelations } from "./external-catalog";
 import {
   type ColumnDescriptor,
   Describe,
@@ -58,8 +58,10 @@ function KeylessAlias(declared: DeclaredTable): Error {
   );
 }
 
-async function ReadDeclared(declared: DeclaredTable): Promise<CatalogRelation> {
-  const relation = await ReadRelation(declared.schemaId, declared.tableId);
+function Readable(
+  declared: DeclaredTable,
+  relation: CatalogRelation | undefined,
+): CatalogRelation {
   if (!relation) {
     throw MissingRelation(declared);
   }
@@ -168,8 +170,11 @@ function WarnUnservedIndexes(
   }
 }
 
-async function DescribeTable(declared: DeclaredTable): Promise<TableModel> {
-  const relation = await ReadDeclared(declared);
+function DescribeTable(
+  declared: DeclaredTable,
+  found: CatalogRelation | undefined,
+): TableModel {
+  const relation = Readable(declared, found);
   const columns = ColumnsByName(relation);
   const fields = DescribeFields(declared, columns);
   const external: ExternalRelation = {
@@ -189,7 +194,7 @@ async function DescribeTable(declared: DeclaredTable): Promise<TableModel> {
  * Builds an external schema's shapes from the catalog, with no DDL: every table is a relation that
  * already exists, under the very names the declaration uses, and every declared field is read as
  * its column through the dialect's type policy. A table, column or type the database cannot honour
- * fails the whole registration with a message naming it.
+ * fails the whole registration with a message naming the first one, in the order of the declaration.
  */
 export async function DescribeExternalSchema(
   dialect: Dialect,
@@ -197,15 +202,16 @@ export async function DescribeExternalSchema(
   schema: SchemaDefinition,
   parsed: SchemaModel,
 ): Promise<SchemaModel> {
+  const tables = Object.entries(schema);
+  const relations = await ReadRelations(
+    tables.map(([tableId]) => ({ schema: schemaId, name: tableId })),
+  );
   const models: SchemaModel = {};
-  for (const [tableId, table] of Object.entries(schema)) {
-    models[tableId] = await DescribeTable({
-      dialect,
-      schemaId,
-      tableId,
-      table,
-      parsed: parsed[tableId],
-    });
+  for (const [index, [tableId, table]] of tables.entries()) {
+    models[tableId] = DescribeTable(
+      { dialect, schemaId, tableId, table, parsed: parsed[tableId] },
+      relations[index],
+    );
   }
   return models;
 }

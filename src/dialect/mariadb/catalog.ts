@@ -61,8 +61,9 @@ export const CATALOG: Pick<
   },
   indexVisible: sql`IF(IGNORED = 'YES', 'NO', 'YES')`,
   jsonColumns: {
-    read: (schema, table) =>
-      sql`SHOW CREATE TABLE ${ident(schema)}.${ident(table)}`,
+    atOnce: 1,
+    read: ([{ schema, name }]) =>
+      sql`SHOW CREATE TABLE ${ident(schema)}.${ident(name)}`,
     parse: JsonChecked,
   },
   catalogType: TypeOf,

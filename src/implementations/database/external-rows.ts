@@ -91,9 +91,9 @@ export async function SampleRelationRows(
 ): Promise<RowSample> {
   const limit = CheckedLimit(request.limit);
   const row = await NamedRow(request.relation);
-  const [catalogColumns, indexes] = await Promise.all([
-    ReadColumns(row),
-    ReadIndexes(row),
+  const [[catalogColumns], [indexes]] = await Promise.all([
+    ReadColumns([row]),
+    ReadIndexes([row]),
   ]);
   const columns = Chosen(catalogColumns, request.relation, request.columns).map(
     SampledColumnOf,

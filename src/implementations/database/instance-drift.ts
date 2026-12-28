@@ -2,7 +2,7 @@ import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { GetDialect, RegisterBeforeDisconnect } from "../../connection";
 import type { InstanceDatabase } from "../../instance-databases";
-import { type CatalogRelation, ReadRelation } from "./external-catalog";
+import { type CatalogRelation, ReadRelations } from "./external-catalog";
 import { KeyAndIndexes } from "./external-schema";
 import { Describe } from "./external-types";
 import type { ExternalRelation, TableModel } from "./fields";
@@ -130,18 +130,25 @@ async function Compare(
   schemaId: string,
   named: (model: TableModel) => TableModel,
 ): Promise<HeldSchema> {
-  const drifts: string[] = [];
-  const models = new Map<string, TableModel>();
-  for (const tableId of GetTableNames(schemaId)) {
+  const registered = GetTableNames(schemaId).flatMap((tableId) => {
     const model = named(GetTableModel(schemaId, tableId));
     const { external } = model;
-    if (external) {
-      const relation = await ReadRelation(external.schema, external.table);
-      const found = RelationDrifts(model, external, relation);
-      drifts.push(...found);
-      if (relation && found.length === 0) {
-        models.set(tableId, ModelThere(model, external, relation));
-      }
+    return external ? [{ tableId, model, external }] : [];
+  });
+  const relations = await ReadRelations(
+    registered.map(({ external }) => ({
+      schema: external.schema,
+      name: external.table,
+    })),
+  );
+  const drifts: string[] = [];
+  const models = new Map<string, TableModel>();
+  for (const [index, { tableId, model, external }] of registered.entries()) {
+    const relation = relations[index];
+    const found = RelationDrifts(model, external, relation);
+    drifts.push(...found);
+    if (relation && found.length === 0) {
+      models.set(tableId, ModelThere(model, external, relation));
     }
   }
   const drift =
