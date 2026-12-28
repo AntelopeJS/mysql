@@ -24,7 +24,7 @@ The properties run the real module, so they need a server. `check.mjs` builds th
 - `model.ts` is the reference: `Evaluate` runs the stages over `Doc`s in memory, and `Delivered` turns a script of writes into the events of a feed. It follows `docs/behaviour.md` (an ascending sort puts an absent value first, and last on PostgreSQL, `ne` keeps a row that lacks the field, successive `orderBy` stages are stable, `group` and `union` keep no order) and `docs/change-feeds.md` (an event is delivered when either image passes the filter, and both images go through the maps).
 - `build.ts` writes the same stages as module calls.
 - PostgreSQL answers a declared field that holds no value as `null` in a row of the table itself, and leaves it out of a document. `AsRow` in `seed.ts` holds that rule, and `ON_POSTGRES` in `engine.ts` turns it on.
-- Each run draws from the fixed seed `CHAINS_SEED` (20261116), so a failure repeats. fast-check shrinks a chain that fails. A feed script that fails is not shrunk, since each case takes seconds.
+- Each run draws from the fixed seed `CHAINS_SEED` (20261116), so a failure repeats. fast-check shrinks a chain that fails. A feed script that fails is not shrunk, since each case waits for its events. The feed scripts run in six lanes side by side, each over its own tables: the first draws from the seed and each other from the next one, so `--seed` with the seed a failure prints repeats it in the first lane.
 
 The seed tables hold ten items, three extra items for `union`, and five owners. `n` takes 0 to 3, `kind` takes `a`, `b`, `c` or is missing, `ownerId` names an owner, a missing owner or nothing, and `refs` lists owners, some missing.
 
@@ -39,10 +39,10 @@ node .agents/skills/formal-pipeline-chains/check.mjs --full   # full bounds
 
 It runs against `MYSQL_TEST_URL` or else a `MYSQL_TEST_IMAGE` container (`mysql:8.4` by default), and prints nothing when both properties hold. `--runs <n>` and `--seed <n>` override the bounds, `--no-build` skips the build of the module.
 
-| Bounds | `ChainsMatchReference` | `FeedsMatchReference` | Wall time on MySQL 8.4 |
+| Bounds | `ChainsMatchReference` | `FeedsMatchReference` | Wall time on a running MySQL 8.4, without the build |
 | --- | --- | --- | --- |
-| CI (default) | 1,000 chains | 30 scripts | about 1 min |
-| Full (`--full`) | 10,000 chains | 150 scripts | 2 min 30 s |
+| CI (default) | 1,000 chains | 30 scripts | 9 s |
+| Full (`--full`) | 10,000 chains | 150 scripts | 42 s |
 
 `CHAINS_RUNS` and `FEEDS_RUNS` set the bounds without the script.
 

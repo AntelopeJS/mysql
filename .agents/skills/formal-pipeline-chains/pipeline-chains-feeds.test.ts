@@ -2,7 +2,7 @@ import { expect } from "chai";
 import fc from "fast-check";
 
 import { Streamed } from "./build";
-import { Bounds } from "./bounds";
+import { Bounds, Lanes } from "./bounds";
 import { FEED_DRAW, ResolveFeed, Script } from "./draw";
 import {
   type Doc,
@@ -14,9 +14,12 @@ import {
   type Write,
 } from "./model";
 import { Reader } from "./reader";
-import { Fixture, TABLES } from "./seed";
+import { Fixture, type Handles, TABLES } from "./seed";
 
-const fixture = Fixture("pipeline_chains_feeds");
+/** The feeds that run side by side, each over tables of its own: a script waits far more than it works. */
+const FIXTURES = Array.from({ length: 6 }, (_, lane) =>
+  Fixture(`pipeline_chains_feeds_${lane}`),
+);
 
 /** Longer than the change clock's tick, so an event that is coming has come. */
 const QUIET_MS = 300;
@@ -54,21 +57,25 @@ function Probe(stages: readonly Stage[]): Doc | undefined {
   );
 }
 
-async function Cleared(): Promise<void> {
-  await fixture.handles.items().delete().run();
+async function Cleared(handles: Handles): Promise<void> {
+  await handles.items().delete().run();
 }
 
 /**
  * Inserts the probe until the feed delivers an event, deleting it between attempts, each attempt
  * waiting twice as long as the one before. Leaves the probe in the table.
  */
-async function Probed(reader: Reader, probe: Doc): Promise<void> {
+async function Probed(
+  handles: Handles,
+  reader: Reader,
+  probe: Doc,
+): Promise<void> {
   for (let attempt = 0; attempt < OPEN_ATTEMPTS; attempt += 1) {
-    await fixture.handles.items().insert(probe).run();
+    await handles.items().insert(probe).run();
     if (await reader.next(QUIET_MS * 2 ** attempt)) {
       return;
     }
-    await Cleared();
+    await Cleared(handles);
   }
   throw new Error(`the feed did not open within ${OPEN_ATTEMPTS} attempts`);
 }
@@ -89,20 +96,24 @@ async function Delivery(reader: Reader): Promise<FeedEvent> {
  * events after it. With no such document no write of the script is delivered either, and a pause
  * is as good.
  */
-async function Opened(reader: Reader, stages: readonly Stage[]): Promise<void> {
+async function Opened(
+  handles: Handles,
+  reader: Reader,
+  stages: readonly Stage[],
+): Promise<void> {
   const probe = Probe(stages);
   if (!probe) {
     await reader.drain(QUIET_MS);
     return;
   }
-  await Probed(reader, probe);
+  await Probed(handles, reader, probe);
   const id = IdOf(probe);
   const fence: Write[] = [
     { kind: "update", id, changes: { slug: "s-fence" } },
     { kind: "delete", id },
   ];
   for (const write of fence) {
-    await Written(write);
+    await Written(handles, write);
   }
   const events = Delivered(stages, [{ kind: "insert", doc: probe }, ...fence], TABLES);
   const marker = events.findIndex((event) => event.changeType === "modified");
@@ -117,8 +128,8 @@ async function Opened(reader: Reader, stages: readonly Stage[]): Promise<void> {
   }
 }
 
-async function Written(write: Write): Promise<void> {
-  const items = fixture.handles.items();
+async function Written(handles: Handles, write: Write): Promise<void> {
+  const items = handles.items();
   if (write.kind === "insert") {
     await items.insert(write.doc).run();
   } else if (write.kind === "update") {
@@ -143,18 +154,19 @@ async function Received(reader: Reader, count: number): Promise<FeedEvent[]> {
 
 /** What a feed over `stages` delivers for the `writes`, beside the events the reference names. */
 async function Observed(
+  handles: Handles,
   stages: readonly Stage[],
   writes: readonly Write[],
 ): Promise<{ events: FeedEvent[]; expected: FeedEvent[]; message: string }> {
   const expected = Delivered(stages, writes, TABLES);
-  await Cleared();
+  await Cleared(handles);
   const reader = new Reader(
-    Streamed(stages, fixture.handles).changes().cursor(),
+    Streamed(stages, handles).changes().cursor(),
   );
   try {
-    await Opened(reader, stages);
+    await Opened(handles, reader, stages);
     for (const write of writes) {
-      await Written(write);
+      await Written(handles, write);
     }
     const events = await Received(reader, expected.length);
     const message = JSON.stringify({ stages, writes, expected, events });
@@ -167,21 +179,36 @@ async function Observed(
 describe("a change feed over a chain of stages on a real server", function () {
   this.timeout(0);
 
-  before(() => fixture.seed([]));
-  after(() => fixture.unseed());
+  before(() => Promise.all(FIXTURES.map((fixture) => fixture.seed([]))));
+  after(() => Promise.all(FIXTURES.map((fixture) => fixture.unseed())));
 
   it("delivers the events the reference evaluator expects", async () => {
-    await fc.assert(
-      fc.asyncProperty(FEED_DRAW, async (draw) => {
-        const seen = await Observed(ResolveFeed(draw), Script(draw));
-        expect(seen.events, seen.message).to.deep.equal(seen.expected);
-      }),
-      Bounds("FEEDS_RUNS", 30, false),
+    const lanes = await Promise.allSettled(
+      Lanes(Bounds("FEEDS_RUNS", 30, false), FIXTURES.length).map(
+        (bounds, lane) =>
+          fc.assert(
+            fc.asyncProperty(FEED_DRAW, async (draw) => {
+              const seen = await Observed(
+                FIXTURES[lane].handles,
+                ResolveFeed(draw),
+                Script(draw),
+              );
+              expect(seen.events, seen.message).to.deep.equal(seen.expected);
+            }),
+            bounds,
+          ),
+      ),
     );
+    for (const lane of lanes) {
+      if (lane.status === "rejected") {
+        throw lane.reason;
+      }
+    }
   });
 
   it("delivers both images of an update that leaves and enters a filter before two merges", async () => {
     const seen = await Observed(
+      FIXTURES[0].handles,
       [
         { kind: "filter", field: "kind", compare: "eq", value: "a" },
         {
