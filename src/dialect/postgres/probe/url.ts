@@ -21,7 +21,11 @@ const NO_HOST =
 const SOCKET_HOST =
   "the URL names a Unix socket of the probing host, where a server can sign the probe in as the probing process's own user";
 
+const PORT_REFUSAL = "the URL names a port that is no number from 0 to 65535";
+
 const UNREADABLE = "the driver cannot read the URL";
+
+const HIGHEST_PORT = 65_535;
 
 /** The first character of a host `pg` connects to as the directory of a Unix socket. */
 const SOCKET_PREFIX = "/";
@@ -67,7 +71,13 @@ function FileRefusal(query: URLSearchParams): string | undefined {
   return query.has("sslrootcert") ? ROOT_CERTIFICATE : undefined;
 }
 
-/** Why the parsed URL would sign in with the probing process's user name, host or local identity. */
+/** Whether `pg` can connect to the port, which its query parameter gives as unchecked text. */
+function IsPort(port: string): boolean {
+  const read = Number.parseInt(port, 10);
+  return read >= 0 && read <= HIGHEST_PORT;
+}
+
+/** Why the parsed URL would sign in with the probing process's user name, host or local identity, or at no port. */
 function ParsedRefusal(url: ConnectionOptions): string | undefined {
   if (!url.user) {
     return NO_USER;
@@ -75,7 +85,10 @@ function ParsedRefusal(url: ConnectionOptions): string | undefined {
   if (!url.host) {
     return NO_HOST;
   }
-  return url.host.startsWith(SOCKET_PREFIX) ? SOCKET_HOST : undefined;
+  if (url.host.startsWith(SOCKET_PREFIX)) {
+    return SOCKET_HOST;
+  }
+  return url.port && !IsPort(url.port) ? PORT_REFUSAL : undefined;
 }
 
 /** The URL as the driver's parser reads it, or why the parser cannot, in words that never hold the URL. */

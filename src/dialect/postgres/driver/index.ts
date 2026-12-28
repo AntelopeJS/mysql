@@ -36,13 +36,13 @@ function Pin(client: ClientBase) {
 /**
  * Opens a `pg` pool and verifies the server is reachable.
  *
- * The pin runs in `onConnect`, so a connection it fails on is ended by the pool and never handed
- * out. The pool gets an `error` listener before its first connection: it emits `error` for an idle
+ * The pin runs in `onConnect`, after the project's own, so what that one sets cannot undo it, and a
+ * connection either fails on is ended by the pool and never handed out. The pool gets an `error` listener before its first connection: it emits `error` for an idle
  * client whose connection died, and an `error` event with no listener ends the process. The pool
  * drops that client itself, so logging is the whole handling.
  *
  * `pg` counts a pool as ended once it asked each connection to end, so the driver waits for their
- * sockets itself: whoever ended the pool may then open another in its place.
+ * sockets itself, the listener's included: whoever ended the pool may then open another in its place.
  */
 export async function Open({
   url,
@@ -55,15 +55,18 @@ export async function Open({
     statement_timeout:
       statementTimeoutMs && Math.min(statementTimeoutMs, LONGEST_TIMER_MS),
     ...settings,
-  };
-  const pool = new Pool({
-    ...config,
-    types: CELLS,
-    onConnect: Pin,
     stream: () => {
       const socket = settings.stream?.() ?? new Socket();
       sockets.add(socket);
       return socket.once("close", () => sockets.delete(socket));
+    },
+  };
+  const pool = new Pool({
+    ...config,
+    types: CELLS,
+    onConnect: async (client) => {
+      await Promise.resolve(settings.onConnect?.(client));
+      await Pin(client);
     },
   });
   const end = async () => {

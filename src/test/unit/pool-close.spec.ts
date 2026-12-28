@@ -15,6 +15,9 @@ import { WithOptions } from "./spec-fixture";
 /** How long the server takes to close its side of a connection the client ended. */
 const SERVER_CLOSES_MS = 30;
 
+/** Past the 5 s a driver gives the server to close its side, with room to spare. */
+const CUT_TIMEOUT_MS = 20_000;
+
 /** `AuthenticationOk`, then `ReadyForQuery` outside a transaction. */
 const SIGNED_IN = Buffer.from("R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I", "latin1");
 /** `CommandComplete`, then `ReadyForQuery`. */
@@ -150,6 +153,40 @@ describe("an instance pool that ends", () => {
       }
     });
   }
+
+  it("cuts the connection that listens for changes when the server never closes its side", async function () {
+    this.timeout(CUT_TIMEOUT_MS);
+    const server = await Serve(
+      (socket) => {
+        socket.on("data", (chunk: Buffer) => {
+          PostgresProtocol(socket, chunk, () => undefined);
+        });
+      },
+      undefined,
+      true,
+    );
+    const sockets: net.Socket[] = [];
+    const stream = () => {
+      const socket = new net.Socket();
+      sockets.push(socket);
+      return socket;
+    };
+    try {
+      const url = `postgres://reader@127.0.0.1:${server.port}/a`;
+      const driver = await WithOptions({ url }, () =>
+        OpenPostgres({ ...GetOptions(), pool: { stream } }),
+      );
+      const stop = await driver.listen?.("changes", () => undefined);
+      await stop?.();
+      await driver.end();
+      expect(sockets.map((socket) => socket.destroyed)).to.deep.equal([
+        true,
+        true,
+      ]);
+    } finally {
+      await server.close();
+    }
+  });
 
   it("cuts a socket whose server never closes its side", async () => {
     const server = await Serve(() => undefined, undefined, true);
