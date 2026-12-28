@@ -433,6 +433,8 @@ describe("The string stages", function () {
       ["a\\b\\c", "\\"],
       ["one, two, three", ", "],
       ["é-ü-😀", "-"],
+      ["a\uFFFFb,c", ","],
+      ["\u{10000},\u{10000}", ","],
       ["a,b,c,d", ",", 2],
       ["a,b,c,d", ",", 0],
       ["a😀b", ""],
