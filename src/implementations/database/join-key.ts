@@ -154,6 +154,8 @@ export interface JoinedSide {
   readonly on: Sql;
   /** Whether an index looks each of its rows up by what the condition names. */
   readonly looksUp: boolean;
+  /** A column that is SQL NULL only where no row matched; absent where `_id` is that column. */
+  readonly present?: Sql;
 }
 
 /** Whether a value is a column of the table read as stored, which costs no more read again. */

@@ -61,6 +61,26 @@ describe("a zero date, or one with a zero month, in an external table", function
     ]);
   });
 
+  it("is looked up as no row, and looks no row up, as an absent value does", async () => {
+    for (const field of ["d", "dt"]) {
+      const looked = await Days()
+        .orderBy("id")
+        .lookup(Days(), field, field)
+        .run();
+      expect(
+        looked.map(({ id, [field]: found }) => [id, found ? found.id : null]),
+        field,
+      ).to.deep.equal([
+        [1, null],
+        [2, 2],
+        [3, null],
+        [4, null],
+        [5, null],
+        [6, 6],
+      ]);
+    }
+  });
+
   it("sorts by its stored value: a zero date first, a zero month or day between the real dates around it", async () => {
     for (const field of ["d", "dt"]) {
       const up = (await Days().orderBy(field).run()).map((row) => row.id);
