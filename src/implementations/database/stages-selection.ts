@@ -287,11 +287,9 @@ function EqualitySets(
   selection: KeySelection,
   bounds: readonly (readonly Equality[])[],
 ): Sql {
-  const byColumns = new Map<string, (readonly Equality[])[]>();
-  for (const bound of bounds) {
-    const columns = Identity(Row(bound.map((equality) => equality.column)));
-    byColumns.set(columns, [...(byColumns.get(columns) ?? []), bound]);
-  }
+  const byColumns = Map.groupBy(bounds, (bound) =>
+    Identity(Row(bound.map((equality) => equality.column))),
+  );
   const sets = [...byColumns.values()].map(
     (group) =>
       OneOf(
