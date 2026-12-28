@@ -4,10 +4,17 @@ import type { Doc, FeedEvent } from "./model";
 
 const LATE = Symbol("late");
 
-function Pause(ms: number): Promise<typeof LATE> {
-  return new Promise((resolve) => {
-    setTimeout(() => resolve(LATE), ms);
+/** What `step` answers, or `LATE` once `ms` pass. The timer ends with the race, so none keeps the process up. */
+async function Within<T>(step: Promise<T>, ms: number): Promise<T | typeof LATE> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<typeof LATE>((resolve) => {
+    timer = setTimeout(() => resolve(LATE), ms);
   });
+  try {
+    return await Promise.race([step, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 type Feed = AsyncGenerator<Changes<Doc>, void, unknown>;
@@ -39,7 +46,7 @@ export class Reader {
   /** The next event, or `undefined` when none comes within `ms`. */
   async next(ms: number): Promise<FeedEvent | undefined> {
     this.waiting ??= this.feed.next();
-    const step = await Promise.race([this.waiting, Pause(ms)]);
+    const step = await Within(this.waiting, ms);
     if (step === LATE) {
       return undefined;
     }
