@@ -234,3 +234,61 @@ describe("external key columns on PostgreSQL", () => {
     }
   });
 });
+
+/** A foreign key violation as `pg` reports one: the table is always the one that holds the key. */
+function KeyFailure(message: string, detail: string) {
+  const error = Object.assign(new Error(message), {
+    code: "23503",
+    severity: "ERROR",
+    table: "items",
+    constraint: "items_owner",
+    detail,
+  });
+  return postgres.external.failure(error, false)?.kind;
+}
+
+/** What a server says of a missing row, then of a row still referenced, in some of its languages. */
+const KEY_MESSAGES = {
+  English: [
+    'insert or update on table "items" violates foreign key constraint "items_owner"',
+    'update or delete on table "owners" violates foreign key constraint "items_owner" on table "items"',
+  ],
+  German: [
+    "Einfügen oder Aktualisieren in Tabelle »items« verletzt Fremdschlüssel-Constraint »items_owner«",
+    "Aktualisieren oder Löschen in Tabelle »owners« verletzt Fremdschlüssel-Constraint »items_owner« von Tabelle »items«",
+  ],
+  French: [
+    "une instruction insert ou update sur la table « items » viole la contrainte de clé étrangère « items_owner »",
+    "UPDATE ou DELETE sur la table « owners » viole la contrainte de clé étrangère « items_owner » de la table « items »",
+  ],
+  Japanese: [
+    'テーブル"items"への挿入、更新は外部キー制約"items_owner"に違反しています',
+    'テーブル"owners"の更新または削除は、テーブル"items"の外部キー制約"items_owner"に違反します',
+  ],
+};
+
+describe("a foreign key violation on PostgreSQL", () => {
+  for (const [language, [missing, referenced]] of Object.entries(
+    KEY_MESSAGES,
+  )) {
+    it(`tells a missing row from one still referenced in ${language}`, () => {
+      expect(KeyFailure(missing, "(id)=(2)")).to.equal("reference");
+      expect(KeyFailure(referenced, "(id)=(2)")).to.equal("referenced");
+    });
+  }
+
+  it("is not misled by a quote in the names of the table and the key", () => {
+    const error = Object.assign(
+      new Error(
+        'insert or update on table "it"ems" violates foreign key constraint "it"ems_owner"',
+      ),
+      {
+        code: "23503",
+        severity: "ERROR",
+        table: 'it"ems',
+        constraint: 'it"ems_owner',
+      },
+    );
+    expect(postgres.external.failure(error, false)?.kind).to.equal("reference");
+  });
+});
