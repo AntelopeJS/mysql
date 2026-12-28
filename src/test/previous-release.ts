@@ -8,7 +8,11 @@ import type {
   SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { SCHEMA_VARIABLE, URL_VARIABLE } from "./contention-schema";
+import {
+  MODULE_VARIABLE,
+  SCHEMA_VARIABLE,
+  URL_VARIABLE,
+} from "./contention-schema";
 
 export interface Book {
   _id: string;
@@ -135,9 +139,7 @@ export async function Answers(schema: Schema<Tables>): Promise<string> {
   return `{${answers.join(",")}}`;
 }
 
-/** The variable naming the package the child process loads. */
-export const MODULE_VARIABLE = "PREVIOUS_RELEASE_MODULE";
-
+const INTERFACES = path.join(__dirname, "previous-release-interfaces.js");
 const WRITING_PROCESS = path.join(__dirname, "previous-release-child.js");
 
 /** Writes a schema through a published module, in a process of its own, and answers its {@link Answers}. */
@@ -148,7 +150,7 @@ export async function WrittenByPublished(
 ): Promise<string> {
   const { stdout } = await promisify(execFile)(
     process.execPath,
-    [WRITING_PROCESS],
+    ["--require", INTERFACES, WRITING_PROCESS],
     {
       env: {
         ...process.env,
