@@ -133,12 +133,14 @@ function SizeOf({ native, dataType }: CatalogColumn): DecimalSize {
     : { precision: Number(precision), scale: Number(scale) };
 }
 
-/** An exact number wide enough for the column's whole digits, with more decimals than it has where they fit. */
-function WiderDecimal(column: CatalogColumn): Sql {
+/** The decimals of a number wide enough for the column's whole digits: more than it has where they fit. */
+function WiderScale(column: CatalogColumn): number {
   const { precision, scale } = SizeOf(column);
-  const most = MOST_DIGITS - (precision - scale);
-  return sql`decimal(${int(MOST_DIGITS)}, ${int(Math.min(most, scale + MORE_DIGITS))})`;
+  return Math.min(MOST_DIGITS - (precision - scale), scale + MORE_DIGITS);
 }
+
+const WiderDecimal: ForColumn<Sql> = (column) =>
+  sql`decimal(${int(MOST_DIGITS)}, ${int(WiderScale(column))})`;
 
 /** The digits that spell a `float`: the fewest of these that read as the same number. */
 const SPELLING_DIGITS = [15, 16, 17];
@@ -171,9 +173,14 @@ function AsDecimal(
   return sql`(SELECT CASE ${join(read, sql` `)} ELSE ${rest(value, cast)} END FROM ${held} AS h)`;
 }
 
-/** A decimal past every one a column holds, on the side a number too large for any decimal is. */
-function PastAll(value: Sql): Sql {
-  const most = stored("9".repeat(MOST_DIGITS));
+/**
+ * The last decimal of the scale, on the side a number too large for any decimal is. A `CASE` takes
+ * one type for all its branches, and a literal of another scale would round the others to it.
+ */
+function PastAll(value: Sql, scale: number): Sql {
+  const most = stored(
+    `${"9".repeat(MOST_DIGITS - scale)}.${"9".repeat(scale)}`,
+  );
   return sql`CASE WHEN ${value} > 0 THEN ${most} WHEN ${value} < 0 THEN -${most} END`;
 }
 
@@ -184,13 +191,14 @@ function PastAll(value: Sql): Sql {
 export const DecimalNumber: ForColumn<Conversion> = (column) => {
   const own = TypeOf(column);
   const wider = WiderDecimal(column);
+  const scale = WiderScale(column);
   return (other, operator) =>
     operator === "="
       ? AsDecimal(other, own, () => sql`NULL`)
       : AsDecimal(
           other,
           wider,
-          (value, cast) => sql`COALESCE(${cast}, ${PastAll(value)})`,
+          (value, cast) => sql`COALESCE(${cast}, ${PastAll(value, scale)})`,
         );
 };
 
