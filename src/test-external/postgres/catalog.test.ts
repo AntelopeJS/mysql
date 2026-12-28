@@ -1,5 +1,6 @@
 import { expect } from "chai";
 import {
+  DescribeRelations,
   ListRelations,
   Profile,
   SampleRows,
@@ -43,6 +44,37 @@ describe("the catalog of an external PostgreSQL instance", function () {
     });
     expect(sample.rows).to.deep.equal([[{ text: "on", truncated: false }]]);
   });
+});
+
+describe("the key of a PostgreSQL table with a unique index alone", function () {
+  this.timeout(60_000);
+
+  const own = OwnTables();
+  before(() => own.setup());
+  after(() => own.teardown());
+
+  for (const [name, columns, key] of [
+    [
+      "covering",
+      "id int NOT NULL, note text, UNIQUE (id) INCLUDE (note)",
+      { columns: ["id"], source: "unique" },
+    ],
+    [
+      "covering_nullable",
+      "id int, note text NOT NULL, UNIQUE (id) INCLUDE (note)",
+      null,
+    ],
+  ] as const) {
+    it(`takes the indexed columns of ${name}, whatever it includes`, async () => {
+      await own.run(`CREATE TABLE sales.${name} (${columns})`);
+      try {
+        const [described] = await DescribeRelations([`sales.${name}`]);
+        expect(described.key).to.deep.equal(key);
+      } finally {
+        await own.run(`DROP TABLE sales.${name}`);
+      }
+    });
+  }
 });
 
 describe("a profile of a PostgreSQL schema whose name holds a dot", function () {

@@ -182,6 +182,11 @@ export interface Flavour {
   readonly columnDefault: { readonly value: Sql; readonly extra: Sql };
   /** Whether an index of `information_schema.STATISTICS` is one the optimizer may use, `YES` or `NO`. */
   readonly indexVisible: Sql;
+  /**
+   * Whether a row of `information_schema.STATISTICS` is a column that tells the rows a table holds
+   * now apart, in a statement on the relations `isListed` holds for.
+   */
+  indexPart(isListed: Sql): Sql;
   /** External mode's catalog member naming a relation's JSON columns, where its columns cannot tell. */
   readonly jsonColumns?: ExternalCatalogSyntax["jsonColumns"];
   /**
@@ -365,6 +370,7 @@ export const MYSQL: Flavour = {
   captured: (group) => `$${group}`,
   columnDefault: { value: sql`COLUMN_DEFAULT`, extra: sql`EXTRA` },
   indexVisible: sql`IS_VISIBLE`,
+  indexPart: () => sql`TRUE`,
   catalogType: (column) => ({
     value: sql`${column}.${ident("COLUMN_TYPE")}`,
     join: sql``,
