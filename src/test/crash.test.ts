@@ -18,10 +18,8 @@ import {
 import type { ConvergenceSession } from "../implementations/database/locks";
 import { ConvergeTable } from "../implementations/database/migrate-tables";
 import { ConvergeIndexes } from "../implementations/database/migrate-indexes";
-import {
-  RegistryStatements,
-  SchemaKey,
-} from "../implementations/database/registry";
+import { SchemaKey } from "../implementations/database/registry";
+import { Schemas } from "../implementations/database/schema";
 import {
   ApplyTriggerSwap,
   CapturedColumns,
@@ -54,6 +52,9 @@ interface Budgeted {
   readonly session: ConvergenceSession;
   spent(): number;
 }
+
+/** A schema of no table, whose registration leaves the module's own objects in the database. */
+const REGISTRY = "crash_registry";
 
 const NEVER = new AbortController().signal;
 const SAFE: MigrationMode = "safe";
@@ -322,9 +323,6 @@ async function Start(
   crash: CrashCase,
 ): Promise<TablePlan> {
   const target = Plan(schemaId, crash.target);
-  for (const statement of RegistryStatements(GetDialect())) {
-    await session.apply(statement);
-  }
   const { createNamespace } = GetDialect().ddl;
   if (createNamespace) {
     await session.apply(createNamespace(SchemaKey(schemaId)));
@@ -350,6 +348,7 @@ describe("convergence stopped after any statement", function () {
   let session: ConvergenceSession;
 
   before(async () => {
+    await Schemas.register(REGISTRY, {});
     connection = await AcquireConnection();
     session = connection;
   });
@@ -361,6 +360,7 @@ describe("convergence stopped after any statement", function () {
       );
     }
     connection.destroy();
+    Schemas.unregister(REGISTRY);
   });
 
   for (const crash of CASES) {
