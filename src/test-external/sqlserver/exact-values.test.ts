@@ -40,6 +40,30 @@ describe("a value of SQL Server that a narrower type would change", function () 
     );
   });
 
+  it("is ordered against a fraction as it is written, not as a whole number", async () => {
+    const costs = await own.make(
+      "x_costs",
+      "id int NOT NULL PRIMARY KEY, exact decimal(10,2), cash money, units numeric(18,0)",
+      { id: "number", exact: "number", cash: "number", units: "number" },
+    );
+    await own.run(
+      "INSERT INTO sales.x_costs VALUES (1, 10, 10, 10), (2, 10.45, 10.45, 11), (3, 10.6, 10.6, 12)",
+    );
+    const past = (field: string) =>
+      costs().filter((row) => row.key(field).gt(10.5));
+    const from = (field: string) =>
+      costs().filter((row) => row.key(field).ge(10.4));
+    const ids = async (rows: ReturnType<typeof past>) =>
+      (await rows.orderBy("id").run()).map((row) => row.id);
+    for (const field of ["exact", "cash"]) {
+      expect(await ids(past(field)), field).to.deep.equal([3]);
+      expect(await ids(from(field)), field).to.deep.equal([2, 3]);
+    }
+    expect(await ids(past("units"))).to.deep.equal([2, 3]);
+    expect(await ids(from("units"))).to.deep.equal([2, 3]);
+    expect(await from("exact").delete().run()).to.equal(2);
+  });
+
   it("is read, compared and written whole where it is a text of over 4,000 characters", async () => {
     const texts = await own.make(
       "x_texts",
