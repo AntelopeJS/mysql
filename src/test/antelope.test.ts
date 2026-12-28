@@ -116,6 +116,17 @@ const MEMORY_URL = "sqlite::memory:";
 /** What the images of SQL Server start with. */
 const SQL_SERVER_IMAGE = "mcr.microsoft.com/mssql/";
 
+/** Whether the container of a run stays up for the next run of its image: `MYSQL_TEST_KEEP=1`. */
+const KEEPS_CONTAINER = process.env.MYSQL_TEST_KEEP === "1";
+
+/** Makes a container start as the one a run that kept its own left behind, when there is one. */
+function Kept<T extends { withReuse(): object }>(definition: T): T {
+  if (KEEPS_CONTAINER) {
+    definition.withReuse();
+  }
+  return definition;
+}
+
 /** Whether a URL names a SQLite database, which the suite opens with no server. */
 function IsSqlite(url: string): boolean {
   return url.startsWith("sqlite:");
@@ -141,18 +152,18 @@ async function ServerUrl(): Promise<string> {
     return url;
   }
   if (image.startsWith("postgres")) {
-    const postgres = await new PostgreSqlContainer(image).start();
+    const postgres = await Kept(new PostgreSqlContainer(image)).start();
     container = postgres;
     return postgres.getConnectionUri();
   }
   if (image.startsWith(SQL_SERVER_IMAGE)) {
-    const sqlserver = await new MSSQLServerContainer(image)
+    const sqlserver = await Kept(new MSSQLServerContainer(image))
       .acceptLicense()
       .start();
     container = sqlserver;
     return `sqlserver://${sqlserver.getUsername()}:${encodeURIComponent(sqlserver.getPassword())}@${sqlserver.getHost()}:${sqlserver.getPort()}/master?trustServerCertificate=true`;
   }
-  const mysql = await new MySqlContainer(image).start();
+  const mysql = await Kept(new MySqlContainer(image)).start();
   container = mysql;
   return mysql.getConnectionUri(true);
 }
@@ -345,7 +356,9 @@ export default defineConfig({
       if (suiteFolder) {
         rmSync(suiteFolder, { recursive: true, force: true });
       }
-      await container?.stop();
+      if (!KEEPS_CONTAINER) {
+        await container?.stop();
+      }
     },
   },
 });
