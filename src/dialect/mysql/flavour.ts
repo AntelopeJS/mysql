@@ -327,7 +327,7 @@ export const MYSQL: Flavour = {
   readTimeoutErrnos: [3024],
   checkViolation: {
     errno: 3819,
-    named: /^Check constraint '((?:[^']|'')*)' is violated/,
+    named: /^Check constraint '(.*)' is violated/s,
   },
   heldOnce: (values, read) => read(...values),
   json: (text) => sql`CAST(${text} AS JSON)`,
