@@ -150,6 +150,18 @@ const SOCKET_URLS = [
 
 const MALFORMED_URLS = [
   { fault: "a port out of range", url: "postgres://app:secret@h:99999/shop" },
+  {
+    fault: "a port out of range in the query",
+    url: "postgres://app:secret@h/shop?port=65536",
+  },
+  {
+    fault: "a port below 0 in the query",
+    url: "postgres://app:secret@h/shop?port=-1",
+  },
+  {
+    fault: "a port that is no number in the query",
+    url: "postgres://app:secret@h/shop?port=abc",
+  },
   { fault: "an open bracket", url: "postgres://app:secret@[::1/shop" },
   { fault: "a bad escape in the host", url: "postgres://app:secret@%ff/shop" },
   { fault: "a bad escape in the user", url: "postgres://%ff:secret@h/shop" },

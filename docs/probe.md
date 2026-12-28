@@ -83,7 +83,7 @@ The probe signs in to the host the URL names with the user name and password the
 
 - A URL with a control character, no user or no host, which `pg` would complete from `PGUSER`, the OS user name or `PGHOST`.
 - A URL whose host is a Unix socket, which is a path that starts with `/`. The host part, the `host` parameter or a `socket://` URL can name one. A server can sign a local socket in as the OS user of the probing process, whatever password the URL gives. The `url` of an instance can still name a socket.
-- A URL that `pg` cannot parse, such as one with a port out of range. The answer is not `unreachable`, because no server was asked.
+- A URL that `pg` cannot parse, or whose port is no number from 0 to 65535. The answer is not `unreachable`, because no server was asked.
 - A URL with `sslcert` or `sslkey`, a client certificate of the probing host, or `sslrootcert`, a CA file whose read no time bound can stop. The probe reads no file of the probing host.
 - A URL whose `ssl` is none of `true`, `1`, `0`, empty or `no-verify`, which `pg` fails on once the server accepts TLS.
 

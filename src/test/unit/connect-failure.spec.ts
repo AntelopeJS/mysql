@@ -93,7 +93,8 @@ describe("a failed first connection to PostgreSQL", () => {
         "28000",
         'no pg_hba.conf entry for host "10.0.0.2", user "reader", database "erp", no encryption',
       ),
-      expected: "the server requires SSL (28000)",
+      expected:
+        'no pg_hba.conf entry for host "10.0.0.2", user "reader", database "erp", no encryption: the server may require SSL (28000)',
     },
     {
       failure: Coded("28000", 'role "reader" is not permitted to log in'),

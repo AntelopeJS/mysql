@@ -17,6 +17,9 @@ const LISTENER_FAILED =
  *
  * It is no pooled client: it is held as long as a feed may open, and a pool waits for every client it
  * lent before it ends. A failure only makes feeds later, since each still reads its log on a timer.
+ *
+ * It says goodbye and never waits for the server to close its side, which a server may leave undone:
+ * whoever owns the sockets of `config.stream` waits for them, and cuts the ones left open.
  */
 class Listener {
   #client?: Client;
@@ -40,12 +43,12 @@ class Listener {
     }
   }
 
-  public async stop(): Promise<void> {
+  public stop(): void {
     this.#isStopped = true;
     clearTimeout(this.#retry);
     const open = this.#client;
     this.#client = undefined;
-    await open?.end().catch(() => undefined);
+    void open?.end();
   }
 
   async #establish(): Promise<void> {
@@ -66,11 +69,11 @@ class Listener {
         Bind(sql`LISTEN ${ident(this.channel)}`, SPELLING).sql,
       );
     } catch (err) {
-      await client.end().catch(() => undefined);
+      void client.end();
       throw err;
     }
     if (this.#isStopped) {
-      await client.end();
+      void client.end();
       return;
     }
     this.#client = client;
@@ -110,5 +113,5 @@ export async function ListenOn(
 ): Promise<() => Promise<void>> {
   const listener = new Listener(config, channel, heard);
   await listener.start();
-  return () => listener.stop();
+  return async () => listener.stop();
 }
