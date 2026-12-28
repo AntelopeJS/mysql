@@ -1,9 +1,11 @@
-import { GetDialect, Read } from "../../connection";
+import { GetDialect, Read, type Row } from "../../connection";
 import { PoolSession } from "../../session";
 import type { Sql } from "../../statement";
 import type {
   CatalogColumn,
   CatalogIndex,
+  NamedRelation,
+  ReadOfRelations,
   ReferenceRow,
   RelationRow,
 } from "../../dialect/external";
@@ -69,64 +71,90 @@ export function ReadRelationRows(
   return ParseRelations(GetDialect().external.catalog.relations(schemas));
 }
 
-export async function ReadColumns(row: RelationRow): Promise<CatalogColumn[]> {
-  const catalog = GetDialect().external.catalog;
-  const rows = await Read(catalog.columns(row.schema, row.name));
-  const columns = rows.map((column) => catalog.parseColumn(column));
-  const json = catalog.jsonColumns;
-  if (!json || row.kind === "view" || !row.readable) {
-    return columns;
+/** How many relations one statement reads, which bounds how long it runs and how much it answers. */
+const RELATIONS_AT_ONCE = 100;
+
+/** What `statement` answers about each relation, in their order. */
+async function ReadEach(
+  relations: readonly NamedRelation[],
+  statement: ReadOfRelations,
+  atOnce = RELATIONS_AT_ONCE,
+): Promise<Row[][]> {
+  const read: Row[][] = [];
+  for (let start = 0; start < relations.length; start += atOnce) {
+    const batch = relations.slice(start, start + atOnce);
+    const byPlace = Map.groupBy(await Read(statement(batch)), (row) =>
+      Number(row.get("place") ?? 0),
+    );
+    read.push(...batch.map((_, place) => byPlace.get(place) ?? []));
   }
-  const named = json.parse(await Read(json.read(row.schema, row.name)));
-  return columns.map((column) =>
-    named.has(column.name)
-      ? {
-          ...column,
-          native: JSON_TYPE,
-          dataType: JSON_TYPE,
-          compared: JSON_TYPE,
-        }
-      : column,
+  return read;
+}
+
+/** The JSON columns of the relations whose own statement or checks tell them. */
+async function ReadJsonColumns(
+  relations: readonly RelationRow[],
+): Promise<ReadonlyMap<RelationRow, ReadonlySet<string>>> {
+  const json = GetDialect().external.catalog.jsonColumns;
+  if (!json) {
+    return new Map();
+  }
+  const checked = relations.filter(
+    (row) => row.kind !== "view" && row.readable,
   );
+  const read = await ReadEach(checked, json.read, json.atOnce);
+  return new Map(checked.map((row, index) => [row, json.parse(read[index])]));
 }
 
 /** The type a JSON column has in the catalog of an engine that keeps one. */
 const JSON_TYPE = "json";
 
-export async function ReadIndexes(row: RelationRow): Promise<CatalogIndex[]> {
+/** The columns of each relation, in their order. */
+export async function ReadColumns(
+  relations: readonly RelationRow[],
+): Promise<CatalogColumn[][]> {
   const catalog = GetDialect().external.catalog;
-  return catalog.parseIndexes(
-    await Read(catalog.indexes(row.schema, row.name)),
-  );
+  const read = await ReadEach(relations, catalog.columns);
+  const json = await ReadJsonColumns(relations);
+  return relations.map((relation, index) => {
+    const named = json.get(relation);
+    const columns = read[index].map((column) => catalog.parseColumn(column));
+    return columns.map((column) =>
+      named?.has(column.name)
+        ? {
+            ...column,
+            native: JSON_TYPE,
+            dataType: JSON_TYPE,
+            compared: JSON_TYPE,
+          }
+        : column,
+    );
+  });
 }
 
+/** The indexes of each relation, in their order. */
+export async function ReadIndexes(
+  relations: readonly NamedRelation[],
+): Promise<CatalogIndex[][]> {
+  const catalog = GetDialect().external.catalog;
+  const read = await ReadEach(relations, catalog.indexes);
+  return read.map((rows) => catalog.parseIndexes(rows));
+}
+
+/** The foreign keys out of and into each relation, in their order. */
 export async function ReadReferences(
-  row: RelationRow,
-): Promise<ReferenceRow[]> {
+  relations: readonly NamedRelation[],
+): Promise<ReferenceRow[][]> {
   const catalog = GetDialect().external.catalog;
-  return catalog.parseReferences(
-    await Read(catalog.references(row.schema, row.name)),
-  );
+  const read = await ReadEach(relations, catalog.references);
+  return read.map((rows) => catalog.parseReferences(rows));
 }
 
-/**
- * Reads a relation's columns, key and indexes out of the catalog, or nothing when the account sees
- * no relation of that name. Only the catalog is read.
- */
-export async function ReadRelation(
-  schema: string,
-  table: string,
-): Promise<CatalogRelation | undefined> {
-  const row = (await ReadNamedRelationRows([`${schema}.${table}`])).find(
-    (found) => found.schema === schema && found.name === table,
-  );
-  if (!row) {
-    return undefined;
-  }
-  const [columns, indexes] = await Promise.all([
-    ReadColumns(row),
-    ReadIndexes(row),
-  ]);
+function RelationOf(
+  row: RelationRow,
+  columns: CatalogColumn[],
+  indexes: CatalogIndex[],
+): CatalogRelation {
   return {
     row,
     columns,
@@ -136,8 +164,39 @@ export async function ReadRelation(
       .map((index) => index.columns),
     uniqueColumns: indexes
       .filter(
-        ({ unique, total, columns }) => unique && total && columns.length === 1,
+        ({ unique, total, columns: over }) =>
+          unique && total && over.length === 1,
       )
       .map(({ columns: [column] }) => column),
   };
+}
+
+/**
+ * Reads the columns, key and indexes of relations out of the catalog, in the order of their names,
+ * each as nothing when the account sees no relation of that name. Only the catalog is read.
+ */
+export async function ReadRelations(
+  names: readonly NamedRelation[],
+): Promise<(CatalogRelation | undefined)[]> {
+  if (names.length === 0) {
+    return [];
+  }
+  const rows = await ReadNamedRelationRows(
+    names.map(({ schema, name }) => `${schema}.${name}`),
+  );
+  const found = names.map(({ schema, name }) =>
+    rows.find((row) => row.schema === schema && row.name === name),
+  );
+  const present = found.filter((row) => row !== undefined);
+  const [columns, indexes] = await Promise.all([
+    ReadColumns(present),
+    ReadIndexes(present),
+  ]);
+  const relations = new Map(
+    present.map((row, index) => [
+      row,
+      RelationOf(row, columns[index], indexes[index]),
+    ]),
+  );
+  return found.map((row) => row && relations.get(row));
 }

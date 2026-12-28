@@ -208,10 +208,10 @@ interface ProfilePlan {
 async function PlanProfile(request: ProfileRequest): Promise<ProfilePlan> {
   const row = await NamedRow(request.relation);
   const relation = RelationName(row);
-  const [columns, indexes, referenceRows] = await Promise.all([
-    ReadColumns(row),
-    ReadIndexes(row),
-    ReadReferences(row),
+  const [[columns], [indexes], [referenceRows]] = await Promise.all([
+    ReadColumns([row]),
+    ReadIndexes([row]),
+    ReadReferences([row]),
   ]);
   const references = referenceRows.map(ReferenceOf);
   const outgoing = references.filter(

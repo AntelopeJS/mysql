@@ -28,7 +28,7 @@ interface Side {
 
 async function Resolve(reference: ColumnReference): Promise<Side> {
   const row = await NamedRow(reference.relation);
-  const columns = await ReadColumns(row);
+  const [columns] = await ReadColumns([row]);
   const column = columns.find(
     (candidate) => candidate.name === reference.column,
   );
@@ -41,7 +41,8 @@ async function Resolve(reference: ColumnReference): Promise<Side> {
 }
 
 async function KeyOfSide(side: Side): Promise<readonly string[]> {
-  return KeyFrom(await ReadIndexes(side.row), side.columns)?.columns ?? [];
+  const [indexes] = await ReadIndexes([side.row]);
+  return KeyFrom(indexes, side.columns)?.columns ?? [];
 }
 
 const NUMBERS: readonly NativeFamily[] = [

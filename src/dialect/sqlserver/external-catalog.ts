@@ -7,6 +7,7 @@ import type {
   CatalogColumn,
   CatalogIndex,
   ExternalCatalogSyntax,
+  NamedRelation,
   ReferenceRow,
   RelationAccess,
   RelationRow,
@@ -76,9 +77,26 @@ function Relations(filter: Sql): Sql {
   ORDER BY s.name, o.name`;
 }
 
-/** One relation by its name in the catalog, which compares as the database's own names do. */
-function IdOf(schema: string, table: string): Sql {
-  return sql`(SELECT o.object_id FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name = ${param(schema)} AND o.name = ${param(table)} AND o.type IN ('U', 'V'))`;
+/**
+ * The relations that hold the names, as `r`, each beside the place of its name in the list, as `w`.
+ * The names compare as the catalog's own do, and are bound as one argument, so the server plans the
+ * same text once for any number of relations. A list of one names its relation outright: the server
+ * reckons a list to hold many rows, and reads the indexes of the whole database for it.
+ */
+function Named(relations: readonly NamedRelation[]): Sql {
+  if (relations.length === 1) {
+    const [{ schema, name }] = relations;
+    return sql`(SELECT 0 AS place) AS w JOIN sys.objects AS r ON r.object_id =
+      (SELECT o.object_id FROM sys.objects AS o JOIN sys.schemas AS s ON s.schema_id = o.schema_id WHERE s.name = ${param(schema)} AND o.name = ${param(name)} AND o.type IN ('U', 'V'))`;
+  }
+  const names = relations.map(({ schema, name }, place) => [
+    place,
+    schema,
+    name,
+  ]);
+  return sql`OPENJSON(${param(JSON.stringify(names))}) WITH (place int '$[0]', namespace nvarchar(128) '$[1]', name nvarchar(128) '$[2]') AS w
+    JOIN sys.schemas AS rs ON rs.name = w.namespace COLLATE CATALOG_DEFAULT
+    JOIN sys.objects AS r ON r.schema_id = rs.schema_id AND r.name = w.name COLLATE CATALOG_DEFAULT AND r.type IN ('U', 'V')`;
 }
 
 function OptionalText(row: Row, column: string): string | null {
@@ -211,21 +229,23 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
   parseRelation: ParseRelation,
   access: (schemas) => sql`SELECT ${ACCESS} ${Visible(InSchemas(schemas))}`,
   parseAccess: ParseAccess,
-  columns: (schema, table) =>
-    sql`SELECT c.name AS name, CASE WHEN t.is_assembly_type = 1 THEN t.name ELSE COALESCE(TYPE_NAME(c.system_type_id), t.name) END AS data_type,
+  columns: (relations) =>
+    sql`SELECT w.place AS place, c.name AS name, CASE WHEN t.is_assembly_type = 1 THEN t.name ELSE COALESCE(TYPE_NAME(c.system_type_id), t.name) END AS data_type,
       c.max_length AS max_length, c.precision AS precision, c.scale AS scale, c.collation_name AS collation,
       c.is_nullable AS nullable, c.is_identity AS is_identity,
       CASE WHEN c.default_object_id <> 0 THEN 1 ELSE 0 END AS has_default, d.definition AS default_value,
       CASE WHEN c.is_computed = 1 OR c.generated_always_type > 0 OR TYPE_NAME(c.system_type_id) = 'timestamp' THEN 1 ELSE 0 END AS generated,
       ${CommentOn(sql`c.object_id`, sql`c.column_id`)} AS comment
-    FROM sys.columns AS c
+    FROM ${Named(relations)}
+    JOIN sys.columns AS c ON c.object_id = r.object_id
     JOIN sys.types AS t ON t.user_type_id = c.user_type_id
     LEFT JOIN sys.default_constraints AS d ON d.object_id = c.default_object_id
-    WHERE c.object_id = ${IdOf(schema, table)} ORDER BY c.column_id`,
+    ORDER BY w.place, c.column_id`,
   parseColumn: ParseColumn,
   jsonColumns: {
-    read: (schema, table) =>
-      sql`SELECT k.definition AS definition FROM sys.check_constraints AS k WHERE k.parent_object_id = ${IdOf(schema, table)} AND k.is_disabled = 0`,
+    read: (relations) =>
+      sql`SELECT w.place AS place, k.definition AS definition FROM ${Named(relations)}
+        JOIN sys.check_constraints AS k ON k.parent_object_id = r.object_id AND k.is_disabled = 0`,
     parse: (rows) =>
       new Set(
         rows.flatMap((row) =>
@@ -235,20 +255,20 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
         ),
       ),
   },
-  indexes: (schema, table) =>
-    sql`SELECT i.name AS name, i.is_primary_key AS is_primary, i.is_unique AS is_unique,
+  indexes: (relations) =>
+    sql`SELECT w.place AS place, i.name AS name, i.is_primary_key AS is_primary, i.is_unique AS is_unique,
       CASE WHEN i.type IN (1, 2) THEN 1 ELSE 0 END AS is_tree,
       CASE WHEN i.has_filter = 0 AND i.is_disabled = 0 AND i.is_hypothetical = 0 THEN 1 ELSE 0 END AS total,
       CASE WHEN EXISTS (SELECT 1 FROM sys.index_columns AS k JOIN sys.columns AS c ON c.object_id = k.object_id AND c.column_id = k.column_id
         WHERE k.object_id = i.object_id AND k.index_id = i.index_id AND k.key_ordinal > 0 AND c.is_nullable = 1) THEN 0 ELSE 1 END AS not_null,
       ${NameList(sql`SELECT COL_NAME(k.object_id, k.column_id) AS n, k.key_ordinal AS o FROM sys.index_columns AS k WHERE k.object_id = i.object_id AND k.index_id = i.index_id AND k.key_ordinal > 0`)} AS column_names
-    FROM sys.indexes AS i WHERE i.object_id = ${IdOf(schema, table)} AND i.type > 0 ORDER BY i.name`,
+    FROM ${Named(relations)} JOIN sys.indexes AS i ON i.object_id = r.object_id AND i.type > 0 ORDER BY w.place, i.name`,
   parseIndexes: ParseIndexes,
-  references: (schema, table) =>
-    sql`SELECT f.name AS name,
+  references: (relations) =>
+    sql`SELECT w.place AS place, f.name AS name,
       ${QualifiedNameOf(sql`f.parent_object_id`)} AS from_relation, ${KeySide(sql`parent_object_id`, sql`parent_column_id`)} AS from_columns,
       ${QualifiedNameOf(sql`f.referenced_object_id`)} AS to_relation, ${KeySide(sql`referenced_object_id`, sql`referenced_column_id`)} AS to_columns
-    FROM sys.foreign_keys AS f WHERE ${IdOf(schema, table)} IN (f.parent_object_id, f.referenced_object_id) ORDER BY f.name`,
+    FROM ${Named(relations)} JOIN sys.foreign_keys AS f ON r.object_id IN (f.parent_object_id, f.referenced_object_id) ORDER BY w.place, f.name`,
   parseReferences: ParseReferences,
   info: () =>
     sql`SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) AS version, DB_NAME() AS name, USER_NAME() AS role`,

@@ -2,11 +2,12 @@ import type { RelationKind } from "@antelopejs/interface-database-catalog";
 
 import type { Row } from "../../driver";
 import { IsString } from "../../implementations/database/guards";
-import { type Sql, ident, param, sql } from "../../statement";
+import { type Sql, ident, int, join, param, sql } from "../../statement";
 import type {
   CatalogColumn,
   CatalogIndex,
   ExternalCatalogSyntax,
+  NamedRelation,
   ReferenceRow,
   RelationAccess,
   RelationRow,
@@ -36,10 +37,17 @@ function Relations(filter: Sql): Sql {
     ORDER BY t.schema, t.name`;
 }
 
-/** A table as the functions of SQLite's catalog take it: its name, then its schema's. */
-function TableArguments(schema: string, table: string): Sql {
-  return sql`${param(table)}, ${param(schema)}`;
+/** The relations' names, each beside its place in the list, as `w`. */
+function Named(relations: readonly NamedRelation[]): Sql {
+  const names = relations.map(
+    ({ schema, name }, place) =>
+      sql`(${int(place)}, ${param(schema)}, ${param(name)})`,
+  );
+  return sql`(SELECT column1 AS place, column2 AS schema, column3 AS name FROM (VALUES ${join(names, sql`, `)})) AS w`;
 }
+
+/** A relation of {@link Named} as the functions of SQLite's catalog take it. */
+const NAMED = sql`w.name, w.schema`;
 
 function InSchemas(schemas: readonly string[] | undefined): Sql {
   return schemas ? sql`t.schema IN ${Names(schemas)}` : sql`TRUE`;
@@ -156,50 +164,47 @@ function ParseReferences(rows: readonly Row[]): ReferenceRow[] {
 }
 
 /** The columns of a primary key as the table declares it, in key order. */
-function PrimaryKey(table: Sql): Sql {
-  return sql`(SELECT json_group_array(k.name ORDER BY k.pk) FROM pragma_table_info(${table}) AS k WHERE k.pk > 0)`;
-}
+const PRIMARY_KEY = sql`(SELECT json_group_array(k.name ORDER BY k.pk) FROM pragma_table_info(${NAMED}) AS k WHERE k.pk > 0)`;
 
 /**
  * A lone `INTEGER PRIMARY KEY` names the row's own number, which SQLite gives where an insert does
  * not. It has no index of its own, since the table is stored by it.
  */
-function IsRowNumber(table: Sql): Sql {
-  return sql`(c.pk = 1 AND upper(c.type) = 'INTEGER' AND (SELECT count(*) FROM pragma_table_info(${table}) AS k WHERE k.pk > 0) = 1)`;
-}
+const IS_ROW_NUMBER = sql`(c.pk = 1 AND upper(c.type) = 'INTEGER' AND (SELECT count(*) FROM pragma_table_info(${NAMED}) AS k WHERE k.pk > 0) = 1)`;
 
 /**
- * The indexes of a table and, first, a primary key SQLite keeps no index for. A part over an
+ * The indexes of each table and, first, a primary key SQLite keeps no index for. A part over an
  * expression has no column, and a partial index holds some rows only.
  */
-function Indexes(schema: string, table: string): Sql {
-  const name = TableArguments(schema, table);
-  const parts = sql`pragma_index_info(l.name, ${param(schema)}) AS i`;
-  const isNotNull = sql`NOT EXISTS (SELECT 1 FROM ${parts} JOIN pragma_table_info(${name}) AS c ON c.name = i.name WHERE c."notnull" = 0 AND NOT ${IsRowNumber(name)})`;
+function Indexes(relations: readonly NamedRelation[]): Sql {
+  const parts = sql`pragma_index_info(l.name, w.schema) AS i`;
+  const isNotNull = sql`NOT EXISTS (SELECT 1 FROM ${parts} JOIN pragma_table_info(${NAMED}) AS c ON c.name = i.name WHERE c."notnull" = 0 AND NOT ${IS_ROW_NUMBER})`;
   const isPlain = sql`NOT EXISTS (SELECT 1 FROM ${parts} WHERE i.name IS NULL)`;
   const columns = sql`(SELECT json_group_array(i.name ORDER BY i.seqno) FROM ${parts})`;
-  return sql`SELECT 'PRIMARY KEY' AS name, 1 AS is_primary, 1 AS is_unique, 1 AS total, 1 AS not_null, ${PrimaryKey(name)} AS column_names
-    WHERE EXISTS (SELECT 1 FROM pragma_table_info(${name}) AS k WHERE k.pk > 0)
-      AND NOT EXISTS (SELECT 1 FROM pragma_index_list(${name}) AS l WHERE l.origin = 'pk')
+  const named = Named(relations);
+  return sql`SELECT w.place AS place, 'PRIMARY KEY' AS name, 1 AS is_primary, 1 AS is_unique, 1 AS total, 1 AS not_null, ${PRIMARY_KEY} AS column_names
+    FROM ${named}
+    WHERE EXISTS (SELECT 1 FROM pragma_table_info(${NAMED}) AS k WHERE k.pk > 0)
+      AND NOT EXISTS (SELECT 1 FROM pragma_index_list(${NAMED}) AS l WHERE l.origin = 'pk')
   UNION ALL
-  SELECT l.name, l.origin = 'pk', l."unique", l.partial = 0 AND ${isPlain}, ${isNotNull}, ${columns}
-    FROM pragma_index_list(${name}) AS l
-  ORDER BY 2 DESC, 1`;
+  SELECT w.place, l.name, l.origin = 'pk', l."unique", l.partial = 0 AND ${isPlain}, ${isNotNull}, ${columns}
+    FROM ${named} JOIN pragma_index_list(${NAMED}) AS l
+  ORDER BY 1, 3 DESC, 2`;
 }
 
-/** The foreign keys of every table, a target that names no column being the target's primary key. */
-function References(schema: string, table: string): Sql {
+/** The foreign keys out of and into each table, a target that names no column being the target's primary key. */
+function References(relations: readonly NamedRelation[]): Sql {
   const target = sql`json_group_array(COALESCE(f."to", (SELECT k.name FROM pragma_table_info(f."table", t.schema) AS k WHERE k.pk = f.seq + 1)) ORDER BY f.seq)`;
-  const name = param(table);
-  return sql`SELECT t.name || '_' || group_concat(f."from", '_' ORDER BY f.seq) || '_fkey' AS name,
+  return sql`SELECT w.place AS place, t.name || '_' || group_concat(f."from", '_' ORDER BY f.seq) || '_fkey' AS name,
       t.schema || '.' || t.name AS from_relation, json_group_array(f."from" ORDER BY f.seq) AS from_columns,
       t.schema || '.' || COALESCE(o.name, f."table") AS to_relation, ${target} AS to_columns
-    FROM pragma_table_list AS t
+    FROM ${Named(relations)}
+    JOIN pragma_table_list AS t ON t.schema = w.schema
     JOIN pragma_foreign_key_list(t.name, t.schema) AS f
     LEFT JOIN pragma_table_list AS o ON o.schema = t.schema AND o.name = f."table" COLLATE NOCASE
-    WHERE t.schema = ${param(schema)} AND t.type = 'table' AND (t.name = ${name} OR f."table" = ${name} COLLATE NOCASE)
-    GROUP BY t.name, f.id
-    ORDER BY t.name, f.id`;
+    WHERE t.type = 'table' AND (t.name = w.name OR f."table" = w.name COLLATE NOCASE)
+    GROUP BY w.place, t.name, f.id
+    ORDER BY w.place, t.name, f.id`;
 }
 
 const VERSION = sql`sqlite_version()`;
@@ -212,12 +217,10 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
   parseRelation: ParseRelation,
   access: (schemas) => Relations(InSchemas(schemas)),
   parseAccess: ParseAccess,
-  columns: (schema, table) => {
-    const name = TableArguments(schema, table);
-    return sql`SELECT c.name AS name, c.type AS native, c."notnull" = 1 OR ${IsRowNumber(name)} AS not_null, c.dflt_value AS default_value,
-      c.hidden IN ${GENERATED} AS generated, ${IsRowNumber(name)} AS is_row_number
-    FROM pragma_table_xinfo(${name}) AS c WHERE c.hidden <> 1 ORDER BY c.cid`;
-  },
+  columns: (relations) =>
+    sql`SELECT w.place AS place, c.name AS name, c.type AS native, c."notnull" = 1 OR ${IS_ROW_NUMBER} AS not_null, c.dflt_value AS default_value,
+      c.hidden IN ${GENERATED} AS generated, ${IS_ROW_NUMBER} AS is_row_number
+    FROM ${Named(relations)} JOIN pragma_table_xinfo(${NAMED}) AS c WHERE c.hidden <> 1 ORDER BY w.place, c.cid`,
   parseColumn: ParseColumn,
   indexes: Indexes,
   parseIndexes: ParseIndexes,
