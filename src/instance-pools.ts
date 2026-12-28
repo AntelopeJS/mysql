@@ -25,7 +25,8 @@ interface Slot {
   users: number;
   usedAt: number;
   idle?: NodeJS.Timeout;
-  isClosing: boolean;
+  /** Settles once its connections are closed; absent until it starts to close. */
+  closing?: Promise<void>;
 }
 
 /**
@@ -73,7 +74,7 @@ export class InstancePools {
       throw new Error("the instance pools are closed: the module disconnected");
     }
     const slot = this.#slots.get(database) ?? this.#opened(database);
-    if (!slot || slot.isClosing) {
+    if (!slot || slot.closing) {
       return undefined;
     }
     clearTimeout(slot.idle);
@@ -91,7 +92,6 @@ export class InstancePools {
       driver: this.open(database),
       users: 0,
       usedAt: Date.now(),
-      isClosing: false,
     };
     this.#slots.set(database, slot);
     return slot;
@@ -100,11 +100,11 @@ export class InstancePools {
   /** Closes the pool idle longest, unless those already closing are enough for everyone who waits. */
   #makeRoom(): void {
     const slots = [...this.#slots.values()];
-    if (slots.filter((slot) => slot.isClosing).length > this.#waiting.length) {
+    if (slots.filter((slot) => slot.closing).length > this.#waiting.length) {
       return;
     }
     const [oldest] = slots
-      .filter((slot) => slot.users === 0 && !slot.isClosing)
+      .filter((slot) => slot.users === 0 && !slot.closing)
       .sort((left, right) => left.usedAt - right.usedAt);
     if (oldest) {
       void this.#close(oldest);
@@ -130,7 +130,7 @@ export class InstancePools {
   #release(slot: Slot): void {
     slot.users -= 1;
     slot.usedAt = Date.now();
-    if (slot.users > 0 || slot.isClosing) {
+    if (slot.users > 0 || slot.closing) {
       return;
     }
     slot.idle = setTimeout(
@@ -141,9 +141,14 @@ export class InstancePools {
     this.#wake();
   }
 
-  async #close(slot: Slot): Promise<void> {
+  /** Closes a pool once, whoever asks and however often. */
+  #close(slot: Slot): Promise<void> {
+    slot.closing ??= this.#ended(slot);
+    return slot.closing;
+  }
+
+  async #ended(slot: Slot): Promise<void> {
     clearTimeout(slot.idle);
-    slot.isClosing = true;
     try {
       await (await slot.driver).end();
     } catch (err) {
