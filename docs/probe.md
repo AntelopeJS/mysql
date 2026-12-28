@@ -15,7 +15,7 @@ const answer = await probe({
 });
 ```
 
-The URL's scheme picks the engine: `mysql://` and `mariadb://` sign in with `mysql2`, `postgres://`, `postgresql://` and `socket://` with `pg`, `sqlserver://` and `mssql://` with `tedious`, and `sqlite://` and `file://` open a file with `node:sqlite`. The probe loads only the client library of that engine. A URL of no known scheme answers `refused` with `other` and `The URL must start with one of postgres://, postgresql://, socket://, mysql://, mariadb://, sqlite://, file://, sqlserver://, mssql://.`, and nothing connects.
+The URL's scheme picks the engine: `mysql://` and `mariadb://` sign in with `mysql2`, `postgres://`, `postgresql://` and `socket://` with `pg`, `sqlserver://` and `mssql://` with `tedious`, and `sqlite://` and `file://` open a file with `node:sqlite`. The probe loads only the client library of that engine. It refuses a `socket://` URL that names a socket path, as [What the probe sends on PostgreSQL](#what-the-probe-sends-on-postgresql) explains. A URL of no known scheme answers `refused` with `other` and `The URL must start with one of postgres://, postgresql://, socket://, mysql://, mariadb://, sqlite://, file://, sqlserver://, mssql://.`, and nothing connects.
 
 The probe signs in on a connection of its own, runs no statement that writes, and never rejects. It answers one of three outcomes.
 
@@ -82,6 +82,8 @@ A `socketPath` in the URL's query is connected to in place of its host and port.
 The probe signs in to the host the URL names with the user name and password the URL carries, and nothing else. It refuses these URLs as `other` before it connects:
 
 - A URL with a control character, no user or no host, which `pg` would complete from `PGUSER`, the OS user name or `PGHOST`.
+- A URL whose host is a Unix socket, which is a path that starts with `/`. The host part, the `host` parameter or a `socket://` URL can name one. A server can sign a local socket in as the OS user of the probing process, whatever password the URL gives. The `url` of an instance can still name a socket.
+- A URL that `pg` cannot parse, such as one with a port out of range. The answer is not `unreachable`, because no server was asked.
 - A URL with `sslcert` or `sslkey`, a client certificate of the probing host, or `sslrootcert`, a CA file whose read no time bound can stop. The probe reads no file of the probing host.
 - A URL whose `ssl` is none of `true`, `1`, `0`, empty or `no-verify`, which `pg` fails on once the server accepts TLS.
 
