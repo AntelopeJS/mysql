@@ -118,7 +118,7 @@ export type SortedPageSyntax =
   | { readonly kind: "value" };
 
 /** How rows are chosen by their own columns ahead of a lookup, on an engine that looks up each row it is given. */
-export interface AheadOfLookupSyntax {
+interface AheadOfLookupSyntax {
   /**
    * A declared scalar column of a row, as the document a lookup makes of the row answers it. `left` is
    * the JSON value the overflow column still holds under the same name, SQL NULL where it holds none.
