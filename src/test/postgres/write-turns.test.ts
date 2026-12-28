@@ -108,6 +108,7 @@ describe("writers that reach the rows of a table in opposite orders", function (
       await Run(sql`COMMIT`, other);
       expect(await deleted).to.equal(ROWS);
     } finally {
+      await Run(sql`ROLLBACK`, other);
       other.release();
     }
   });
@@ -139,6 +140,7 @@ describe("writers that reach the rows of a table in opposite orders", function (
         await Run(sql`COMMIT`, other);
         expect(await updated).to.equal(ROWS - 1);
       } finally {
+        await Run(sql`ROLLBACK`, other);
         other.release();
       }
       const left = await items()

@@ -128,6 +128,7 @@ describe("the change feed of a quiet instance", function () {
       expect(await feed.receives(1)).to.deep.equal(Added("own"));
     } finally {
       await open.rollback();
+      await own.rollback();
       own.release();
       open.release();
     }
@@ -144,6 +145,8 @@ describe("the change feed of a quiet instance", function () {
       await own.commit();
       expect(await feed.receives(1)).to.deep.equal(Added("own"));
     } finally {
+      await other.rollback();
+      await own.rollback();
       other.release();
       own.release();
     }

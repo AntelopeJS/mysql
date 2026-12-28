@@ -132,9 +132,9 @@ function IsSqlite(url: string): boolean {
   return url.startsWith("sqlite:");
 }
 
-/** The URL of a file no other suite opens, in a folder the cleanup removes. */
+/** The URL of a file no other suite opens, in the one folder the cleanup removes. */
 function SuiteFile(name: string): string {
-  suiteFolder = mkdtempSync(path.join(tmpdir(), "ajs-sqlite-"));
+  suiteFolder ??= mkdtempSync(path.join(tmpdir(), "ajs-sqlite-"));
   return `sqlite:${path.join(suiteFolder, name)}`;
 }
 

@@ -236,7 +236,7 @@ CI tests every Node.js major listed under `node-versions` in [`.github/workflows
 
 ## Contributing
 
-The `engines` field of [`package.json`](package.json) sets the Node.js floor. The floor comes from Testcontainers, a dev dependency whose own `engines` field and whose bundled `undici` set the same major.
+The `engines` field of [`package.json`](package.json) sets the Node.js floor. The floor comes from `@antelopejs/interface-core` and `@antelopejs/interface-database`, whose own `engines` fields set it.
 
 ```bash
 pnpm install
