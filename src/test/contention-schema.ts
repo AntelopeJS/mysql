@@ -1,5 +1,8 @@
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
+/** The variable naming the published package the child process of `previous-release.ts` loads. */
+export const MODULE_VARIABLE = "PREVIOUS_RELEASE_MODULE";
+
 /** The environment a registering process reads its database URL and schema id from. */
 export const URL_VARIABLE = "MYSQL_CONTENTION_URL";
 export const SCHEMA_VARIABLE = "MYSQL_CONTENTION_SCHEMA";

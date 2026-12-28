@@ -2,14 +2,12 @@ import assert from "node:assert";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { IsObject } from "../implementations/database/guards";
+import { Answers, DEFINITION, type Tables, Write } from "./previous-release";
 import {
-  Answers,
-  DEFINITION,
   MODULE_VARIABLE,
-  type Tables,
-  Write,
-} from "./previous-release";
-import { SCHEMA_VARIABLE, URL_VARIABLE } from "./contention-schema";
+  SCHEMA_VARIABLE,
+  URL_VARIABLE,
+} from "./contention-schema";
 
 /** What this process calls of a published module. */
 interface Published {
