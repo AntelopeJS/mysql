@@ -138,8 +138,10 @@ const Guarded: ForColumn<Conversion> = (column) => {
     );
 };
 
-/** Inside the bigint range with room to spare, since a `double precision` bound cannot name its edge. */
-const INTEGER_BOUND = sql`9.2e18`;
+const BIGINT_LEAST = sql`(-9223372036854775808)`;
+const BIGINT_MOST = sql`9223372036854775807`;
+/** 2^63, one past the greatest bigint, which a `double precision` holds where it rounds that one up. */
+const BIGINT_END = sql`9223372036854775808`;
 
 /**
  * The rounding that keeps an integer ordered against a fractional number exact: `n > 5.5` is
@@ -155,13 +157,14 @@ const ROUNDINGS: ReadonlyMap<string, Sql> = new Map([
 /**
  * A number compared with an integer column, as the `bigint` every integer type has a cross-type
  * operator with, so the column's index serves it. An ordering rounds toward the operator, and
- * equality keeps only a whole number in range; either way the cast cannot raise.
+ * equality keeps only a whole number in range; either way the cast cannot raise. An ordering against
+ * a number past every bigint takes the last one on that side, which stands for that number itself.
  */
 const IntegerNumber: Conversion = (other, operator) => {
   const rounding = ROUNDINGS.get(operator);
   return rounding
-    ? sql`((LEAST(GREATEST(${rounding}(${other}), -${INTEGER_BOUND}), ${INTEGER_BOUND}))::bigint)`
-    : sql`(CASE WHEN ${other} = trunc(${other}) AND abs(${other}) <= ${INTEGER_BOUND} THEN (${other})::bigint END)`;
+    ? sql`(CASE WHEN ${other} >= ${BIGINT_END} THEN ${BIGINT_MOST}::bigint WHEN ${other} < ${BIGINT_LEAST} THEN ${BIGINT_LEAST}::bigint ELSE (${rounding}(${other}))::bigint END)`
+    : sql`(CASE WHEN ${other} = trunc(${other}) AND ${other} >= ${BIGINT_LEAST} AND ${other} < ${BIGINT_END} THEN (${other})::bigint END)`;
 };
 
 /** `real` equality: the number as the `real` the column stores, since 0.1 is not. */
@@ -182,18 +185,16 @@ const TakesNumber: ForColumn<Value> = (column) => {
   return (value) => takes(AsText(value));
 };
 
-/** The largest whole number each integer type holds. */
-const INTEGER_LIMITS: ReadonlyMap<string, Sql> = new Map([
-  ["int2", sql`32767`],
-  ["int4", sql`2147483647`],
+/** The first whole number past each integer type, whose negative is the least the type holds. */
+const INTEGER_ENDS: ReadonlyMap<string, Sql> = new Map([
+  ["int2", sql`32768`],
+  ["int4", sql`2147483648`],
 ]);
 
-const BIGINT_LIMIT = sql`9223372036854775807`;
-
 const TakesWhole: ForColumn<Value> = ({ dataType }) => {
-  const limit = INTEGER_LIMITS.get(dataType) ?? BIGINT_LIMIT;
+  const end = INTEGER_ENDS.get(dataType) ?? BIGINT_END;
   return (value) =>
-    sql`(${value} = trunc(${value}) AND ${value} BETWEEN -${limit} - 1 AND ${limit})`;
+    sql`(${value} = trunc(${value}) AND ${value} >= -${end} AND ${value} < ${end})`;
 };
 
 /** How a column of one family is read as one declared kind, compared and written. */
