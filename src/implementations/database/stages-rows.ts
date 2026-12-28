@@ -26,7 +26,7 @@ import {
   TableRelation,
   ValueRelation,
 } from "./relation";
-import { ComputedOnce, Numbered, Render } from "./render";
+import { ComputedOnce, KeyBeside, Numbered, Render } from "./render";
 import { type RelationFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { ConstantCount, SINGLE_ROW } from "./row-window";
 import { ConcatenatedInPlace, InPlaceFor, Prepare, Walked } from "./wrap";
@@ -229,7 +229,8 @@ const OrderByStage: PipelineStage = (relation, stage, context, later) => {
   const sorted: OrderTerm[] = value
     ? SortTerms(context.dialect, value).map((sql) => ({ sql, descending }))
     : SortedTerms(ScanColumns(prepared, name), name, descending);
-  prepared.orderBy.push(...TieBreak(prepared, sorted));
+  const keyed = ahead ? { ...prepared, rowKey: KeyBeside(prepared) } : prepared;
+  prepared.orderBy.push(...TieBreak(keyed, sorted));
   prepared.orderBy.unshift(...sorted);
   return prepared;
 };

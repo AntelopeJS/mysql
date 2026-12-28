@@ -36,10 +36,13 @@ export const ROWS: RowSyntax = {
     value: sql`${ident(alias)}.${ident(column)}`,
   }),
   aheadOfLookup: {
-    documented: (column, kind, left) => {
+    documented: (column, kind, { left }) => {
       const value = kind === "float" ? SCALAR.documentFloat(column) : column;
-      return sql`(CASE WHEN ${left} IS NULL THEN ${value} ELSE ${JSON_SYNTAX.as(left, kind)} END)`;
+      return left === undefined
+        ? value
+        : sql`(CASE WHEN ${left} IS NULL THEN ${value} ELSE ${JSON_SYNTAX.as(left, kind)} END)`;
     },
+    keysOnce: true,
     pagesApart: true,
   },
   among: {
@@ -50,6 +53,7 @@ export const ROWS: RowSyntax = {
     ordersById: false,
   },
   sortedPage: { kind: "value" },
+  mergesPageLast: "values",
   tieKey: (id) => sql`${id} COLLATE "C"`,
   joinScope: (column, value) => sql`(${column} = ${value})`,
   nestedLoopJoin: false,

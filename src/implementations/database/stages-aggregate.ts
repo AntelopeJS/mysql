@@ -241,7 +241,13 @@ const CountStage: PipelineStage = (relation, stage, context) => {
       DistinctTally(context.dialect, lift ? lift(deduped.sql) : deduped.sql),
     );
   }
-  const prepared = Prepare(relation, AGGREGATE_BLOCKERS, context);
+  const readsRows =
+    field === undefined &&
+    relation.orderBy.length === 0 &&
+    !HasFlag(relation, VALUE_DISTINCT_BLOCKERS);
+  const prepared = readsRows
+    ? relation
+    : Prepare(relation, AGGREGATE_BLOCKERS, context);
   const counted =
     field === undefined
       ? AsFloat(context.dialect, sql`COUNT(*)`)
