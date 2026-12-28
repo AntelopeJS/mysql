@@ -1,17 +1,26 @@
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { RegisterBeforeDisconnect } from "../../connection";
+import { GetDialect, RegisterBeforeDisconnect } from "../../connection";
 import type { InstanceDatabase } from "../../instance-databases";
 import { type CatalogRelation, ReadRelation } from "./external-catalog";
+import { KeyAndIndexes } from "./external-schema";
+import { Describe } from "./external-types";
 import type { ExternalRelation, TableModel } from "./fields";
 import { GetSchema, GetTableModel, GetTableNames } from "./schema";
+
+/** What an instance database holds of a registered schema. */
+interface HeldSchema {
+  /** What it holds otherwise than it was registered, or nothing. */
+  readonly drift: string | undefined;
+  /** Each table as its own catalog describes it there. */
+  readonly models: ReadonlyMap<string, TableModel>;
+}
 
 /** One comparison of an instance database with a registered schema. */
 interface Comparison {
   /** The definition it compared; a schema registered again is compared again. */
   readonly schema: SchemaDefinition;
-  /** What the database holds differently, or nothing. */
-  readonly drift: Promise<string | undefined>;
+  readonly held: Promise<HeldSchema>;
   usedAt: number;
   driftedAt?: number;
 }
@@ -63,11 +72,11 @@ function KeyDrifts(
 }
 
 /** What one registered relation lacks, or holds differently, in the database statements now reach. */
-async function RelationDrifts(
+function RelationDrifts(
   model: TableModel,
   external: ExternalRelation,
-): Promise<string[]> {
-  const relation = await ReadRelation(external.schema, external.table);
+  relation: CatalogRelation | undefined,
+): string[] {
   if (!relation) {
     return [`${external.label} does not exist`];
   }
@@ -81,25 +90,65 @@ async function RelationDrifts(
 }
 
 /**
- * Why an instance database is refused where it does not hold a schema as it was registered: the
- * statements were built from the catalog of the database of `url`, and answer rightly only where
- * every declared relation, column, native type and key is the same.
+ * A registered relation with what the instance database may hold otherwise and still be read: the
+ * defaults of its columns, whether they take NULL, and its indexes.
+ */
+function ModelThere(
+  model: TableModel,
+  external: ExternalRelation,
+  relation: CatalogRelation,
+): TableModel {
+  const dialect = GetDialect();
+  const columns = new Map(
+    relation.columns.map((column) => [column.name, column]),
+  );
+  const fields = Object.entries(model.fields).map(([name, spec]) => {
+    const column = columns.get(spec.column);
+    return [
+      name,
+      column
+        ? { ...spec, native: Describe(dialect, name, spec.type, column, name) }
+        : spec,
+    ] as const;
+  });
+  return {
+    fields: Object.fromEntries(fields),
+    external: {
+      ...external,
+      ...KeyAndIndexes(dialect, relation, columns),
+    },
+  };
+}
+
+/**
+ * Reads what an instance database holds of a schema. It is refused where a declared relation, a
+ * column, a native type or a key is not as registered: the declaration was checked against the
+ * catalog of the database of `url`.
  */
 async function Compare(
   target: InstanceDatabase,
   schemaId: string,
   named: (model: TableModel) => TableModel,
-): Promise<string | undefined> {
+): Promise<HeldSchema> {
   const drifts: string[] = [];
+  const models = new Map<string, TableModel>();
   for (const tableId of GetTableNames(schemaId)) {
     const model = named(GetTableModel(schemaId, tableId));
-    if (model.external) {
-      drifts.push(...(await RelationDrifts(model, model.external)));
+    const { external } = model;
+    if (external) {
+      const relation = await ReadRelation(external.schema, external.table);
+      const found = RelationDrifts(model, external, relation);
+      drifts.push(...found);
+      if (relation && found.length === 0) {
+        models.set(tableId, ModelThere(model, external, relation));
+      }
     }
   }
-  return drifts.length > 0
-    ? `Instance '${target.instance}' reads database '${target.database}', which does not hold schema '${schemaId}' as it was registered: ${drifts.join("; ")}`
-    : undefined;
+  const drift =
+    drifts.length > 0
+      ? `Instance '${target.instance}' reads database '${target.database}', which does not hold schema '${schemaId}' as it was registered: ${drifts.join("; ")}`
+      : undefined;
+  return { drift, models };
 }
 
 /** Whether a comparison still answers: one that found a drift for a while, any other until nothing used it for `idleMs`. */
@@ -116,7 +165,8 @@ function IsCurrent(
 }
 
 /**
- * Settles once the instance's database is known to hold a schema as it was registered. Every
+ * Settles once the instance's database is known to hold a schema as it was registered, and answers
+ * the schema's tables as that database's own catalog describes them. Every
  * statement that arrives while the catalog is read shares that one reading, and the next one reads
  * it again where it could not be read. `idleMs` is how long a database found right stays trusted
  * with no statement on it.
@@ -126,7 +176,7 @@ export async function HoldsSchema(
   schemaId: string,
   named: (model: TableModel) => TableModel,
   idleMs: number,
-): Promise<void> {
+): Promise<ReadonlyMap<string, TableModel>> {
   const key = JSON.stringify([target.database, schemaId]);
   const known = comparisons.get(key);
   const comparison =
@@ -134,17 +184,18 @@ export async function HoldsSchema(
       ? known
       : {
           schema: GetSchema(schemaId),
-          drift: target.run(() => Compare(target, schemaId, named)),
+          held: target.run(() => Compare(target, schemaId, named)),
           usedAt: Date.now(),
         };
   comparisons.set(key, comparison);
   comparison.usedAt = Date.now();
   try {
-    const drift = await comparison.drift;
+    const { drift, models } = await comparison.held;
     if (drift !== undefined) {
       comparison.driftedAt ??= Date.now();
       throw new Error(drift);
     }
+    return models;
   } catch (err) {
     if (comparison.driftedAt === undefined) {
       comparisons.delete(key);

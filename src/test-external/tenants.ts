@@ -70,6 +70,20 @@ export async function AsOwner(
   }
 }
 
+/** A table that only the database of `url` keeps `code` unique in, and only a tenant's gives `word` a DEFAULT. */
+function Codes(schema: string, text: string, isMain: boolean): string[] {
+  const numbers = "id int PRIMARY KEY, code int, turned int";
+  return isMain
+    ? [
+        `CREATE TABLE ${schema}.codes (${numbers}, word ${text})`,
+        `CREATE UNIQUE INDEX codes_code ON ${schema}.codes (code)`,
+      ]
+    : [
+        `CREATE TABLE ${schema}.codes (${numbers}, word ${text} DEFAULT 'own')`,
+        `CREATE INDEX codes_code ON ${schema}.codes (code, turned)`,
+      ];
+}
+
 /** What one tenant's owner runs, `mark` being what tells its rows from another tenant's. */
 function Tables(schema: string, mark: string, index: number): string[] {
   const text = PerFamily({
@@ -92,6 +106,8 @@ function Tables(schema: string, mark: string, index: number): string[] {
     `CREATE TABLE ${schema}.flags (id int PRIMARY KEY, n int)`,
     `CREATE TABLE ${schema}.notes (id ${identity} PRIMARY KEY, label ${text})`,
     `CREATE TABLE ${schema}.raw_log (msg ${text})`,
+    ...Codes(schema, text, mark === "main"),
+    `INSERT INTO ${schema}.codes (id, code, turned) VALUES ${rows((id) => `(${id}, ${mark === "main" ? id : 7}, ${-id})`)}`,
     `INSERT INTO ${schema}.accounts VALUES ${rows((id) => `(${id}, '${mark} account ${id}')`)}`,
     `INSERT INTO ${schema}.flags VALUES ${rows((id) => `(${id}, ${index * 100 + id})`)}`,
   ];

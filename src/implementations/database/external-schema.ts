@@ -113,20 +113,26 @@ function ReportKeyless(declared: DeclaredTable): void {
   );
 }
 
-function KeyFor(
-  declared: DeclaredTable,
-  relation: CatalogRelation,
-  columns: Map<string, CatalogColumn>,
-): ColumnDescriptor[] | undefined {
-  const key = DescribeKeyColumns(declared.dialect, relation.key, columns);
-  if (key) {
-    return key;
-  }
+/** Refuses `_id` on a relation with no key, and reports one that does not declare it. */
+function AssertNoAlias(declared: DeclaredTable): void {
   if (Object.hasOwn(declared.table.fields ?? {}, ID_COLUMN)) {
     throw KeylessAlias(declared);
   }
   ReportKeyless(declared);
-  return undefined;
+}
+
+/** What the catalog says of a relation's rows as a whole: how they are told apart, found and inserted. */
+export function KeyAndIndexes(
+  dialect: Dialect,
+  relation: CatalogRelation,
+  columns: ReadonlyMap<string, CatalogColumn>,
+): Omit<ExternalRelation, "schema" | "table" | "label"> {
+  return {
+    key: DescribeKeyColumns(dialect, relation.key, columns),
+    lookupColumns: relation.indexes.map(([leading]) => leading),
+    uniqueColumns: relation.uniqueColumns,
+    insertsTogether: relation.row.insertsTogether,
+  };
 }
 
 /** The columns a declared index names, with `_id` standing for the key's own columns. */
@@ -170,11 +176,11 @@ async function DescribeTable(declared: DeclaredTable): Promise<TableModel> {
     schema: declared.schemaId,
     table: declared.tableId,
     label: NativeName(declared),
-    key: KeyFor(declared, relation, columns),
-    lookupColumns: relation.indexes.map(([leading]) => leading),
-    uniqueColumns: relation.uniqueColumns,
-    insertsTogether: relation.row.insertsTogether,
+    ...KeyAndIndexes(declared.dialect, relation, columns),
   };
+  if (!external.key) {
+    AssertNoAlias(declared);
+  }
   WarnUnservedIndexes(declared, relation);
   return { fields, external };
 }
