@@ -275,7 +275,7 @@ describe("a looked-up list filtered by a field that was undeclared when some row
       .orderBy("_id")
       .run();
     expect(found).to.deep.equal(expected);
-    expect(found.map(({ _id }) => _id)).to.include("moved");
+    expect(found.map(({ _id }) => _id)).to.deep.equal(["moved", "null-first"]);
   });
 });
 

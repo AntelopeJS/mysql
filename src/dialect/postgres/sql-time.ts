@@ -43,10 +43,28 @@ function Part(moment: Sql, part: TimePart, zone?: string): Sql {
     : sql`EXTRACT(${FIELDS[part]} FROM ${local})`;
 }
 
+/** The first instants of the years 0, 1 and 10000. `to_char` spells the years from 1 to 9999 as JavaScript does. */
+const YEAR_0 = sql`'0001-01-01 00:00:00+00 BC'::timestamptz`;
+const YEAR_1 = sql`'0001-01-01 00:00:00+00'::timestamptz`;
+const YEAR_10000 = sql`'10000-01-01 00:00:00+00'::timestamptz`;
+
+/** The year JavaScript spells with a sign and six digits. The server counts from 1 BC where it counts from 0. */
+function DistantYear(moment: Sql): Sql {
+  const year = sql`(${Part(moment, "year")} + CASE WHEN ${moment} < ${YEAR_1} THEN 1 ELSE 0 END)`;
+  return sql`CASE WHEN ${moment} >= ${YEAR_0} AND ${moment} < ${YEAR_1} THEN '0000' ELSE to_char(${year}, 'SG000000') END`;
+}
+
+function IsoText(moment: Sql): Sql {
+  const spelled = (format: Sql) =>
+    sql`to_char(${moment} AT TIME ZONE ${UTC}, ${format})`;
+  const near = spelled(sql`'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'`);
+  const rest = spelled(sql`'-MM-DD"T"HH24:MI:SS.MS"Z"'`);
+  return sql`(CASE WHEN ${moment} >= ${YEAR_1} AND ${moment} < ${YEAR_10000} THEN ${near} ELSE (${DistantYear(moment)}) || ${rest} END)`;
+}
+
 export const TIME: TimeSyntax = {
   part: Part,
-  isoText: (value) =>
-    sql`(to_char(${value} AT TIME ZONE ${UTC}, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))`,
+  isoText: IsoText,
   toEpochMs: (value) =>
     sql`((EXTRACT(EPOCH FROM ${value}) * 1000)::double precision)`,
   fromEpochMs: (value) =>

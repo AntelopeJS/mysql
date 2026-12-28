@@ -149,7 +149,7 @@ export const SCALAR: ScalarSyntax = {
   bind: BIND,
   isListed: IsListed,
   parseNumber: (text) =>
-    sql`(CASE WHEN ${text} ~ ${NUMERIC_TEXT} THEN ((${text})::double precision) END)`,
+    sql`((CASE WHEN ${text} ~ ${NUMERIC_TEXT} AND pg_input_is_valid(${text}, 'double precision') THEN ${text} END)::double precision)`,
   modulo: (left, right) => sql`mod(${Exact(left)}, NULLIF(${Exact(right)}, 0))`,
   truncate: (value) => sql`trunc(${value})`,
   ceiling: (value) => sql`CEIL(${value})`,
