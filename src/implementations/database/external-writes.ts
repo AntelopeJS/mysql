@@ -29,6 +29,7 @@ import {
 import {
   AliasedTable,
   Cleared,
+  type ExternalInsertBatch,
   type ExternalInsertRow,
   type ExternalWrite,
   ExternalOf,
@@ -311,6 +312,85 @@ async function InsertOne(
   return String(written.get(ID_COLUMN));
 }
 
+function InsertRows(rows: readonly ExternalInsertRow[]): Promise<string[]> {
+  return InTransaction(async (connection) => {
+    const ids: string[] = [];
+    for (const row of rows) {
+      ids.push(await InsertOne(row, connection));
+    }
+    return ids;
+  });
+}
+
+/**
+ * The most rows of an insert a session keeps prepared. MySQL keeps some 3 KB for each of them, and
+ * batches of any size would each keep a statement of their own.
+ */
+const KEPT_ROWS = 32;
+
+/** A batch whose rows were not all answered, which rolls its transaction back. */
+class UnansweredBatch extends Error {}
+
+/** The documents of one batch inserted; answers the rows' `_id`s. */
+async function InsertBatch(
+  { count, insert, answers }: ExternalInsertBatch,
+  connection: HeldConnection,
+): Promise<string[]> {
+  const ids: string[] = [];
+  try {
+    if (insert) {
+      await connection.write(insert);
+    }
+    for (const answer of answers) {
+      for (const row of await connection.read(answer)) {
+        ids.push(String(row.get(ID_COLUMN)));
+      }
+    }
+  } finally {
+    if (count > KEPT_ROWS) {
+      connection.forget?.(insert ?? answers[0]);
+    }
+  }
+  if (ids.length !== count) {
+    throw new UnansweredBatch();
+  }
+  return ids;
+}
+
+/**
+ * Whether the rows of a failed batch run again one by one: where it did not answer them all, or the
+ * server refused it for nothing a document does, such as too few numbers left for all of them.
+ */
+function RunsAlone(error: Error, { errors, external }: Dialect): boolean {
+  return (
+    error instanceof UnansweredBatch ||
+    (errors.classify(error).kind === "server" &&
+      !external.failure(error, false))
+  );
+}
+
+/** Runs an insert by its batches, else by its rows. */
+async function InsertBatches(
+  batches: readonly ExternalInsertBatch[],
+  rows: () => readonly ExternalInsertRow[],
+  dialect: Dialect,
+): Promise<string[]> {
+  try {
+    return await InTransaction(async (connection) => {
+      const ids: string[] = [];
+      for (const batch of batches) {
+        ids.push(...(await InsertBatch(batch, connection)));
+      }
+      return ids;
+    });
+  } catch (err) {
+    if (err instanceof Error && RunsAlone(err, dialect)) {
+      return InsertRows(rows());
+    }
+    throw err;
+  }
+}
+
 /** Refuses the write, naming every constant the server says its column cannot hold. */
 async function AssertHeld({ statement, refusals }: ServerCheck): Promise<void> {
   const [verdicts] = await Read(statement);
@@ -322,7 +402,10 @@ async function AssertHeld({ statement, refusals }: ServerCheck): Promise<void> {
   }
 }
 
-async function Execute(write: ExternalWrite): Promise<string[] | number> {
+async function Execute(
+  write: ExternalWrite,
+  dialect: Dialect,
+): Promise<string[] | number> {
   if (write.check) {
     await AssertHeld(write.check);
   }
@@ -343,16 +426,10 @@ async function Execute(write: ExternalWrite): Promise<string[] | number> {
       return ids;
     });
   }
-  if (write.rows.length === 0) {
-    return [];
+  if (write.kind === "batches") {
+    return InsertBatches(write.batches, write.rows, dialect);
   }
-  return InTransaction(async (connection) => {
-    const ids: string[] = [];
-    for (const row of write.rows) {
-      ids.push(await InsertOne(row, connection));
-    }
-    return ids;
-  });
+  return write.rows.length === 0 ? [] : InsertRows(write.rows);
 }
 
 /**
@@ -370,7 +447,7 @@ export async function RunExternalWrite(
 ): Promise<string[] | number> {
   const write = CompileExternalWrite(target, stage, context);
   try {
-    return await Execute(write);
+    return await Execute(write, context.dialect);
   } catch (err) {
     throw err instanceof Error
       ? ExternalWriteFailure(

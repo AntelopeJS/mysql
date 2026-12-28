@@ -72,3 +72,13 @@ The first `changes()` on a table creates its three triggers. MariaDB writes a DD
 | An insert reads each generated `_id` back with a `SELECT`                              | The insert answers it with `RETURNING`                                                                                                                                                                                  |
 
 MariaDB 11.8 answers `score = 5.5` on an `INT` column through an index on it with the rows that hold 5, and answers no row without the index. The module compares such a column with the operand's own type and answers no row. A native query that compares with a decimal literal does not.
+
+### An insert of several documents
+
+On MySQL and MariaDB alike, documents that follow each other and name the same columns share one `INSERT`, up to 1,000 documents or about 512 KiB. They also share the time of a `CURRENT_TIMESTAMP` default. A document has an `INSERT` of its own in these cases:
+
+- It is part of an upsert, or names no column.
+- Its table's engine is not InnoDB.
+- On MySQL, it gives its `AUTO_INCREMENT` key as 0, or leaves that key out of a key of several columns.
+
+MySQL has no `RETURNING`, so a `SELECT` reads the keys back. When a trigger changes the keys that MySQL generates, that read misses rows. The module then rolls the insert back and runs it again one document at a time, and the numbers of the first attempt stay unused. It does the same on both engines when the server refuses a shared `INSERT` with an error that has no [`kind`](../errors.md#external-write-errors).

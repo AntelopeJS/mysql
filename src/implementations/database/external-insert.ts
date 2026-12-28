@@ -25,9 +25,7 @@ import {
   ExternalOf,
   IdOfWrittenRow,
   RequireKey,
-  Table,
   Validate,
-  WriteColumn,
   Written,
 } from "./external-write-shared";
 import {
@@ -36,16 +34,22 @@ import {
   type WriteTarget,
 } from "./writes-shared";
 import type { Dialect } from "../../dialect";
-import type { ConflictSyntax, InsertParts } from "../../dialect/write-types";
+import type { ConflictSyntax } from "../../dialect/write-types";
+import { InsertBatches } from "./external-insert-batches";
+import {
+  Answering,
+  GENERATED_KEY,
+  HeldValue,
+  InsertOf,
+  type InsertedColumn,
+  KeyMatch,
+  KeyValues,
+} from "./external-insert-shared";
 import { Assert, IsString } from "./guards";
 import { LockedRows } from "./render";
 
 const CONFLICT_MODES: readonly string[] = ["update", "replace"];
-const AND = sql` AND `;
 const COMMA = sql`, `;
-
-/** The value the server gave the key column the last single-row `INSERT` on the session left out. */
-const GENERATED_KEY = sql`LAST_INSERT_ID()`;
 
 type Conflict = "update" | "replace";
 
@@ -70,20 +74,6 @@ function ReadOnlyKey(external: ExternalRelation, asserted: AssertedKey): Error {
   return new Error(
     `Payload of '${external.schema}.${external.table}' gives key column ${asserted.descriptor.label} a value through '${asserted.claimedBy}', but it is ${ReadOnlyReason(asserted.descriptor)}, which the database fills`,
   );
-}
-
-function UnreportedKey(
-  external: ExternalRelation,
-  part: ColumnDescriptor,
-): Error {
-  return new Error(
-    `Key column ${part.label} of ${external.label} has no value in the payload: give it one, since only an AUTO_INCREMENT key is answered back after an insert`,
-  );
-}
-
-interface InsertedColumn {
-  column: string;
-  value: Sql;
 }
 
 function InsertedColumns(
@@ -111,43 +101,6 @@ function InsertedColumns(
   return [...keyed, ...keyFields, ...fields];
 }
 
-/**
- * Each key column as the inserted row holds it: the value the payload wrote, or the key the server
- * generated. A key column neither gives is refused, since nothing reads it back.
- */
-function KeyValues(
-  external: ExternalRelation,
-  key: ColumnDescriptor[],
-  columns: InsertedColumn[],
-): Map<string, Sql> {
-  const written = new Map(
-    columns.map((column) => [column.column, column.value]),
-  );
-  return new Map(
-    key.map((part) => {
-      const value = written.get(part.column);
-      if (value) {
-        return [part.column, value];
-      }
-      if (part.identity === null) {
-        throw UnreportedKey(external, part);
-      }
-      return [part.column, GENERATED_KEY];
-    }),
-  );
-}
-
-/** The key of a row by the values it was written with, each as its column holds it. */
-function KeyMatch(
-  key: readonly ColumnDescriptor[],
-  held: (part: ColumnDescriptor) => Sql,
-): Sql {
-  return join(
-    key.map((part) => sql`${WriteColumn(part.column)} = ${held(part)}`),
-    AND,
-  );
-}
-
 /** The key of the row just inserted: the server gives a number of its own for a 0 as for none. */
 function WrittenKey(part: ColumnDescriptor, held: Sql): Sql {
   return part.identity === null || held === GENERATED_KEY
@@ -163,7 +116,7 @@ function WrittenKey(part: ColumnDescriptor, held: Sql): Sql {
 function UpsertSets(
   target: WriteTarget,
   key: ColumnDescriptor[],
-  columns: InsertedColumn[],
+  columns: readonly InsertedColumn[],
   conflict: Conflict,
   { sql: { writes } }: Dialect,
 ): Sql[] {
@@ -193,32 +146,6 @@ function UpsertSets(
   return sets;
 }
 
-function InsertOf(
-  external: ExternalRelation,
-  columns: InsertedColumn[],
-): InsertParts {
-  return {
-    table: Table(external),
-    columns: columns.map((column) => column.column),
-    rows: [columns.map((column) => column.value)],
-  };
-}
-
-/** The insert answering the written row's `_id`, on an engine whose inserts answer. */
-function Answering(
-  insert: InsertParts,
-  key: ColumnDescriptor[],
-  dialect: Dialect,
-): Sql {
-  return dialect.sql.writes.insert({
-    ...insert,
-    answers: {
-      value: (column) => IdOfWrittenRow(dialect, key, column),
-      as: ID_COLUMN,
-    },
-  });
-}
-
 /** An upsert's mode, and how its insert settles a taken key. */
 interface Upsert {
   readonly conflict: Conflict;
@@ -232,12 +159,12 @@ interface Upsert {
 function SettledInsert(
   target: WriteTarget,
   key: ColumnDescriptor[],
-  columns: InsertedColumn[],
+  columns: readonly InsertedColumn[],
   upsert: Upsert | undefined,
   dialect: Dialect,
 ): Sql {
   const external = ExternalOf(target);
-  const insert = InsertOf(external, columns);
+  const insert = InsertOf(external, [columns]);
   if (!upsert) {
     return Answering(insert, key, dialect);
   }
@@ -271,23 +198,20 @@ function SettledInsert(
 function InsertRow(
   target: WriteTarget,
   key: ColumnDescriptor[],
-  columns: InsertedColumn[],
+  columns: readonly InsertedColumn[],
   conflict: Conflict | undefined,
   context: DecodingContext,
 ): ExternalInsertRow {
   const external = ExternalOf(target);
   const values = KeyValues(external, key, columns);
-  const held = (part: ColumnDescriptor) => {
-    const value = values.get(part.column) ?? GENERATED_KEY;
-    return value === GENERATED_KEY || !part.held ? value : part.held(value);
-  };
+  const held = (part: ColumnDescriptor) => HeldValue(part, values);
   const match = KeyMatch(key, held);
   const written = KeyMatch(key, (part) => WrittenKey(part, held(part)));
   const from = AliasedTable(external);
   const id = sql`${IdOfWrittenRow(context.dialect, key)} AS ${ident(ID_COLUMN)}`;
   const readId = sql`SELECT ${id} FROM ${from} WHERE ${written}`;
   const { writes } = context.dialect.sql;
-  const parts = InsertOf(external, columns);
+  const parts = InsertOf(external, [columns]);
   const insert = writes.insert(parts);
   const returning = writes.answersInserts
     ? Answering(parts, key, context.dialect)
@@ -356,11 +280,15 @@ function RepeatsKey(
  * its `DEFAULT`, and a clash on another unique index than the key fails, with an upsert too.
  *
  * Where an insert settles a taken key by itself, every document goes in one statement that answers
- * the keys, those the server generated included. Elsewhere each is a statement of its own, in one
- * transaction: the insert answers the row's `_id` where the engine's inserts answer, and on MySQL
- * it is read back right after the insert, by the key the payload gave or the one the server
- * generated. An upsert then finds the row by its key, locking it, and updates it instead. So does
- * one whose insert the server would refuse before it found the row that takes its place.
+ * the keys, those the server generated included. Elsewhere documents that follow each other and name
+ * the same columns share a statement where the relation {@link ExternalRelation.insertsTogether}, and
+ * any other has its own, all in one transaction. The insert answers the rows' `_id`s where the
+ * engine's inserts answer, and on MySQL they are read back right after it, by the keys the payloads
+ * gave or the ones the server generated.
+ *
+ * There, each document of an upsert has its own statement: it finds the row by its key, locking it,
+ * and updates it instead. So does one whose insert the server would refuse before it found the row
+ * that takes its place.
  */
 export function ExternalInsert(
   target: WriteTarget,
@@ -395,8 +323,15 @@ export function ExternalInsert(
       check,
     };
   }
-  const rows = inserted.map((columns) =>
-    InsertRow(target, key, columns, conflict, context),
-  );
-  return { kind: "rows", rows, check };
+  const row = (columns: readonly InsertedColumn[]) =>
+    InsertRow(target, key, columns, conflict, context);
+  if (external.insertsTogether && !conflict && inserted.length > 1) {
+    return {
+      kind: "batches",
+      batches: InsertBatches(external, key, inserted, row, dialect),
+      rows: () => inserted.map(row),
+      check,
+    };
+  }
+  return { kind: "rows", rows: inserted.map(row), check };
 }

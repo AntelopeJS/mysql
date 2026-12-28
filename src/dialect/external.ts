@@ -93,6 +93,11 @@ export interface RelationRow extends RelationAccess {
   /** The rows the server itself says the relation holds, absent for a relation it keeps no count of. */
   readonly counted?: { readonly rows: number; readonly source: EstimateSource };
   readonly comment: string | null;
+  /**
+   * Whether an insert of several rows is undone whole when it fails, and numbers in one run the rows
+   * it leaves to the server. Absent on an engine whose tables are all alike.
+   */
+  readonly insertsTogether?: boolean;
 }
 
 /** A declared foreign key, its columns in key order. */

@@ -121,6 +121,10 @@ export class MysqlConnection implements HeldConnection {
     return PreparesOn(this.native, this.dialect, statement);
   }
 
+  public forget(statement: Sql): void {
+    this.native.unprepare(Bind(this.uncapped(statement), SPELLING).sql);
+  }
+
   public async begin(isolation: Isolation): Promise<void> {
     if (isolation === "read-committed") {
       await this.native.query(Bind(READ_COMMITTED, SPELLING).sql);
