@@ -396,7 +396,7 @@ const MARIADB: Flavour = {
   readTimeoutErrnos: [STATEMENT_TIMEOUT],
   checkViolation: {
     errno: 4025,
-    named: /^CONSTRAINT `((?:[^`]|``)*)` failed for /,
+    named: /^CONSTRAINT `(.*)` failed for /s,
   },
   jsonEquals: (left, right) => HeldOnce([left, right], JsonEquals),
   heldOnce: HeldOnce,

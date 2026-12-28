@@ -47,7 +47,7 @@ describe("The MySQL regular expression translation", () => {
     expect(translate("[.-\\w-a-c]")).to.equal("[\\.\\-A-Za-z0-9_\\-a-c]");
     expect(translate("[--e]")).to.equal("[\\--e]");
     expect(translate("[a-]")).to.equal("[a\\-]");
-    expect(translate("[\\x41-\\x5A-]")).to.equal("[\\x41-\\x5A\\-]");
+    expect(translate("[\\x41-\\x5A-]")).to.equal("[\\x{41}-\\x{5A}\\-]");
   });
 });
 

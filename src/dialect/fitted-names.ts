@@ -7,7 +7,8 @@ const DIGEST_SEPARATOR = "_";
 const TABLE_SEPARATOR = "__";
 const CROSS_INSTANCE_INDEX_SUFFIX = "__g";
 const KEY_COLUMN_PREFIX = "__k_";
-const UNREADABLE = /[^\p{L}\p{N}_]/gu;
+/** What a readable name leaves out, letters past U+FFFF included, which MySQL takes in no name. */
+const UNREADABLE = /[^\p{L}\p{N}_]|[\u{10000}-\u{10FFFF}]/gu;
 
 function Digest(text: string): string {
   return createHash("sha256").update(text).digest("hex").slice(0, DIGEST_CHARS);
