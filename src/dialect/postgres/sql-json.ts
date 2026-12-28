@@ -51,6 +51,12 @@ function Unquoted(value: Sql): Sql {
 }
 
 /**
+ * The numbers a double holds. A JSON number has any magnitude, and the cast of one past the largest
+ * double, or nearer to zero than the smallest, fails the statement.
+ */
+const DOUBLES = sql`'strict $ ? (@ == 0 || (@ > 2.5e-324 && @ <= 1.7976931348623157e308) || (@ < -2.5e-324 && @ >= -1.7976931348623157e308))'`;
+
+/**
  * A value read out of JSON as a scalar. An index over an undeclared field keys on this expression,
  * and PostgreSQL serves a query from it only where the query spells the same one.
  */
@@ -58,7 +64,7 @@ const READS: Record<ScalarKind, (value: Sql) => Sql> = {
   text: (value) =>
     sql`(CASE WHEN ${Is(value, ["string"])} THEN ${Unquoted(value)} END)`,
   float: (value) =>
-    sql`(CASE WHEN ${Is(value, ["number"])} THEN (${Unquoted(value)}::double precision) END)`,
+    sql`(jsonb_path_query_first(${value}, ${DOUBLES})::double precision)`,
   bool: (value) =>
     sql`(CASE WHEN ${Is(value, ["boolean"])} THEN (${Unquoted(value)}::boolean) END)`,
   timestamp: (value) =>
@@ -102,15 +108,16 @@ function ContainerMember({ name, value }: DocumentMember): Sql {
 }
 
 /**
- * A scalar member that is SQL NULL is stripped. A JSON-backed one is added on its own, since
- * `jsonb_strip_nulls` recurses and would delete the nulls stored inside it.
+ * The members come after the overflow, since `||` keeps the last value of a key. A scalar member that
+ * is SQL NULL is stripped. A JSON-backed one is added on its own, since `jsonb_strip_nulls` recurses
+ * and would delete the nulls stored inside it.
  */
 function Document(members: readonly DocumentMember[], overflow?: Sql): Sql {
   const scalars = members.filter((member) => !member.container);
   const parts = [
+    ...(overflow ? [overflow] : []),
     sql`jsonb_strip_nulls(${BuiltObject(scalars.map(({ name, value }) => [name, value]))})`,
     ...members.filter((member) => member.container).map(ContainerMember),
-    ...(overflow ? [overflow] : []),
   ];
   return sql`(${join(parts, sql` || `)})`;
 }

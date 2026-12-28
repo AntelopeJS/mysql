@@ -40,7 +40,7 @@ export const ROWS: RowSyntax = {
       const value = kind === "float" ? SCALAR.documentFloat(column) : column;
       return left === undefined
         ? value
-        : sql`(CASE WHEN ${left} IS NULL THEN ${value} ELSE ${JSON_SYNTAX.as(left, kind)} END)`;
+        : sql`COALESCE(${value}, ${JSON_SYNTAX.as(left, kind)})`;
     },
     keysOnce: true,
     pagesApart: true,
