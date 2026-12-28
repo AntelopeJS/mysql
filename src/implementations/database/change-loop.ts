@@ -1,10 +1,11 @@
 import { Logger } from "../../logger";
 import { GetOptions } from "../../config";
-import type { NumberingSyntax } from "../../dialect/capture";
+import type { StandingSyntax } from "../../dialect/capture";
 import {
   GetDialect,
   Listen,
   OnDedicatedConnection,
+  Read,
   RegisterBeforeDisconnect,
 } from "../../connection";
 import type { ConvergenceSession } from "./locks";
@@ -51,8 +52,8 @@ function WakeTable(table: string): void {
  * log recreated, wakes every feed instead, since it cannot say what moved.
  */
 async function Announce(
-  session: ConvergenceSession,
-  numbering: NumberingSyntax,
+  session: Pick<ConvergenceSession, "read">,
+  standing: StandingSyntax,
   frontier: Frontier,
 ): Promise<void> {
   const previous = seen;
@@ -64,7 +65,7 @@ async function Announce(
   if (frontier.frontier <= previous.frontier) {
     return;
   }
-  const rows = await session.read(numbering.changedTables(previous.frontier));
+  const rows = await session.read(standing.changedTables(previous.frontier));
   for (const row of rows) {
     WakeTable(String(row.get("tbl")));
   }
@@ -84,6 +85,26 @@ async function Look(session: ConvergenceSession): Promise<void> {
   await Announce(session, numbering, frontier);
 }
 
+/**
+ * One look at the log after a commit this process was told of: wake whoever it concerns. A look that
+ * fails has lost what it was told of, so every feed reads the log itself, and the next look starts over.
+ */
+async function LookWhenTold(standing: StandingSyntax): Promise<void> {
+  const session = { read: Read };
+  try {
+    await Announce(session, standing, await ReadFrontier(session, standing));
+  } catch (err) {
+    seen = undefined;
+    WakeAll();
+    throw err;
+  }
+}
+
+function LookOnce(): Promise<void> {
+  const { standing } = GetDialect().capture;
+  return standing ? LookWhenTold(standing) : OnDedicatedConnection(Look);
+}
+
 function ReportRecovered(): void {
   if (isFailing) {
     isFailing = false;
@@ -95,7 +116,7 @@ async function Looks(): Promise<void> {
   try {
     do {
       isAgain = false;
-      await OnDedicatedConnection(Look);
+      await LookOnce();
     } while (isAgain && subscribers.size > 0);
     ReportRecovered();
   } catch (err) {
@@ -135,10 +156,15 @@ function StartClock(): void {
 }
 
 function Heard(table?: string): void {
-  if (table === undefined) {
-    WakeAll();
-  } else {
+  if (subscribers.size === 0) {
+    return;
+  }
+  if (table !== undefined) {
     WakeTable(table);
+  } else if (GetDialect().capture.standing) {
+    void Tick();
+  } else {
+    WakeAll();
   }
 }
 
@@ -176,7 +202,8 @@ async function StopChangeLoop(): Promise<void> {
  * Wakes `wake` whenever rows of `table` may have been logged, and answers the function that stops it.
  *
  * On an engine that announces changes, one connection per process listens from the first feed on, and
- * the answer waits for it, so no change after it goes unheard. Elsewhere one clock per process runs
+ * the answer waits for it, so no change after it goes unheard. Where an announcement names no table,
+ * one look at the log then says which feeds it concerns. Elsewhere one clock per process runs
  * while a feed is subscribed. Each `changePollIntervalMs` it reads where the log stands, numbers the
  * rows that committed if any wait, and wakes the feeds of the tables those rows belong to: a few
  * statements per tick however many feeds are open, and the bound on how late a write from another
@@ -196,9 +223,10 @@ export async function SubscribeToChanges(
     if (current?.size === 0) {
       subscribers.delete(table);
     }
-    if (subscribers.size === 0 && timer) {
+    if (subscribers.size === 0) {
       clearInterval(timer);
       timer = undefined;
+      seen = undefined;
     }
   };
 }

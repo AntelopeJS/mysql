@@ -60,9 +60,9 @@ const CLOSED: FeedEnd = { reason: "closed" };
 const EMPTY = 0;
 
 /**
- * How long a feed waits for a wake before it reads the log anyway, where the change clock wakes it
- * for every row of its table: this only bounds what a lost wake could cost. Where the engine
- * announces changes there is no clock, and `changePollIntervalMs` sets this wait instead.
+ * How long a feed waits for a wake before it reads the log anyway, where a look at the log wakes it
+ * for every row of its table: this only bounds what a lost wake could cost. Where nothing looks at
+ * the log for it, `changePollIntervalMs` sets this wait instead.
  */
 const FALLBACK_WAIT_MS = 5000;
 
@@ -250,8 +250,11 @@ function Wake(state: FeedState) {
 function FallbackWaitMs(
   { capture }: Dialect,
   { changePollIntervalMs }: ResolvedOptions,
+  hasFailed: boolean,
 ): number {
-  return capture.numbering ? FALLBACK_WAIT_MS : changePollIntervalMs;
+  return capture.numbering || (capture.standing && !hasFailed)
+    ? FALLBACK_WAIT_MS
+    : changePollIntervalMs;
 }
 
 /** Resolves on a wake for this feed, after `waitMs` without one, or on the feed ending. */
@@ -504,6 +507,7 @@ async function Advance(
       continue;
     }
     state.woken = false;
+    let hasFailed = false;
     const open = state;
     await Promise.race([
       Polled(reqId, open, stages, options).catch((err: unknown) => {
@@ -511,13 +515,17 @@ async function Advance(
           Deepened(reqId, open);
         } else if (!open.end) {
           open.full = false;
+          hasFailed = true;
           Logger.Warn(POLL_FAILED, err);
         }
       }),
       state.ending,
     ]);
     if (state.buffer.length === EMPTY && !state.end && !state.full) {
-      await Waited(state, FallbackWaitMs(state.env.dialect(), options));
+      await Waited(
+        state,
+        FallbackWaitMs(state.env.dialect(), options, hasFailed),
+      );
     }
   }
 }

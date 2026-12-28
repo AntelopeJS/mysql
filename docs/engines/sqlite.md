@@ -131,7 +131,8 @@ One statement binds at most 32,766 values. Split a larger `insert` in the caller
 The first feed on a table creates three row triggers on it. Each one adds a row to `__antelope_changes`, in the transaction of the write, with an image of the row before and after it. [What every engine guarantees](../change-feeds.md#what-every-engine-guarantees) holds, and SQLite gives one guarantee more: **events arrive in commit order, across rows and tables.** One transaction writes at a time, so the number an event takes follows the order of the commits.
 
 - A write of this process wakes its feeds at once.
-- For a write of another process, the module reads [`PRAGMA data_version`](https://sqlite.org/pragma.html#pragma_data_version) every `changePollIntervalMs` while a feed is open. This counter changes when another connection commits, and reading it reads no table.
+- For a write of another process, the module reads [`PRAGMA data_version`](https://sqlite.org/pragma.html#pragma_data_version) twice every `changePollIntervalMs` while a feed is open. This counter changes when another connection commits, and reading it reads no table.
+- After a commit, the module looks at the log once, and wakes only the feeds of the tables that have new rows. A feed that nothing wakes reads the log every 5 seconds.
 - The log is a table of the file. A restart of the process keeps it, and [retention](../change-feeds.md#retention) empties it.
 - Any program that writes the file fires the triggers, so its changes reach the feeds too.
 - A log that is emptied or created again by hand ends every open feed with a loss.

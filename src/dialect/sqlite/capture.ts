@@ -192,17 +192,30 @@ const TRIGGERS: ColumnTriggers = {
   loggedType: (columnType) => LOGGED_TYPES.get(columnType.toLowerCase()),
 };
 
-/** The state of the log, beside the events after `after`; one statement reads both at one point. */
+/**
+ * The state of the log, beside the events after `after`; one statement reads both at one point.
+ *
+ * SQLite looks at the value an event's column is compared with as it plans, and then compiles the
+ * statement again at each run, which costs about fifty times the run. The `+` keeps it from looking.
+ */
 function Poll(after: bigint, request: PollRequest): Sql {
   const ev = ident(request.alias);
   const table = param(request.table.table);
   const scope =
     request.instance === undefined
       ? sql``
-      : sql` AND ${ev}.${INSTANCE} = ${param(request.instance)}`;
+      : sql` AND ${ev}.${INSTANCE} = +${param(request.instance)}`;
   const state = sql`SELECT ${EPOCH} AS epoch, ${FRONTIER} AS frontier, (SELECT r.${HIGH_WATER} FROM ${REAPED} AS r WHERE r.${TABLE} = ${table}) AS high_water`;
-  const events = sql`SELECT ${ev}.${SEQ} AS seq, ${ev}.${OPERATION} AS op, ${request.old} AS old_side, ${request.new} AS new_side FROM ${LOG} AS ${ev} WHERE ${ev}.${TABLE} = ${table}${scope} AND ${ev}.${SEQ} > ${param(Number(after))} ORDER BY ${ev}.${SEQ} LIMIT ${int(request.limit)}`;
+  const events = sql`SELECT ${ev}.${SEQ} AS seq, ${ev}.${OPERATION} AS op, ${request.old} AS old_side, ${request.new} AS new_side FROM ${LOG} AS ${ev} WHERE ${ev}.${TABLE} = +${table}${scope} AND ${ev}.${SEQ} > ${param(Number(after))} ORDER BY ${ev}.${SEQ} LIMIT ${int(request.limit)}`;
   return sql`SELECT c.epoch AS epoch, c.frontier AS frontier, c.high_water AS high_water, e.seq AS seq, e.op AS op, e.old_side AS old_side, e.new_side AS new_side FROM (${state}) AS c LEFT JOIN (${events}) AS e ON TRUE ORDER BY e.seq`;
+}
+
+/**
+ * The tables with a row after `after`. The rows after a `seq` are few and the index on the table
+ * holds the whole log, so `NOT INDEXED` keeps SQLite on the rows, which `seq` itself orders.
+ */
+function ChangedTables(after: bigint): Sql {
+  return sql`SELECT DISTINCT ${TABLE} AS tbl FROM ${LOG} NOT INDEXED WHERE ${SEQ} > ${param(Number(after))}`;
 }
 
 /** The most rows one reap deletes, so none holds the event loop or the write lock for long. */
@@ -230,8 +243,12 @@ export const CAPTURE: AnnouncedCapture = {
   tooDeep: () => false,
   cutAggregate: () => false,
   unbox: (member) => sql`(${member} -> '$[0]')`,
-  /** A commit is told to every feed of the process, which the file says nothing more of. */
+  /** A commit is told without its tables, which `standing` then finds in the log. */
   channel: "",
+  standing: {
+    frontier: sql`SELECT ${EPOCH} AS epoch, ${FRONTIER} AS frontier, 0 AS pending`,
+    changedTables: ChangedTables,
+  },
   reaper: {
     acquire: sql`SELECT 1 AS acquired`,
     release: sql`SELECT 1 AS released`,

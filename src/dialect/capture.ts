@@ -162,12 +162,24 @@ interface CommonCapture {
   unbox(member: Sql): Sql;
 }
 
+/** Where a log stands and whose rows are new, which one read answers for every feed of a process. */
+export interface StandingSyntax {
+  /**
+   * One row: `epoch`, the `frontier` (the highest `seq` handed out) and `pending`, whether a
+   * committed row still waits for its number. The epoch, here and in a poll, is another one once
+   * the log is created again, altered or emptied.
+   */
+  readonly frontier: Sql;
+  /** The tables, as `tbl`, with a row numbered after `after`. */
+  changedTables(after: bigint): Sql;
+}
+
 /**
  * The sequencer that numbers a log's rows once their transactions committed, so a `seq` below one a
  * feed has read never appears later. Every statement answers its columns under fixed aliases:
  * `next_seq`, `epoch`, `frontier`, `pending`, `id`, `tbl` and `through`.
  */
-export interface NumberingSyntax {
+export interface NumberingSyntax extends StandingSyntax {
   /**
    * Locks the clock row and answers `next_seq` and `epoch`. Without `wait`, answers no row while
    * another session holds it, which is a sequencer pass already running.
@@ -186,14 +198,6 @@ export interface NumberingSyntax {
   /** Moves the clock past `count` numbers. */
   advance(count: number): Sql;
   /**
-   * One row: `epoch`, the `frontier` (the highest `seq` handed out) and `pending`, whether a
-   * committed row still waits for its number. The epoch, here and in a poll, is another one once
-   * the log is created again, altered or emptied.
-   */
-  readonly frontier: Sql;
-  /** The tables, as `tbl`, with a row numbered after `after`. */
-  changedTables(after: bigint): Sql;
-  /**
    * As `through`, the highest `seq` among the oldest `limit` numbered rows stamped more than
    * `retentionMs` ago; SQL NULL when there is none.
    */
@@ -207,6 +211,7 @@ export interface NumberingSyntax {
 /** A log whose rows get their `seq` from a sequencer, which also tells the feeds of new ones. */
 export interface NumberedCapture extends CommonCapture {
   readonly numbering: NumberingSyntax;
+  readonly standing?: undefined;
 }
 
 /** The delete of the rows past their retention, under a lock every reaping process takes in turn. */
@@ -228,6 +233,13 @@ export interface AnnouncedCapture extends CommonCapture {
   readonly numbering?: undefined;
   /** The channel a commit that logged rows is announced on, each table named as `TableLabel` does. */
   readonly channel: string;
+  /**
+   * How a process learns whose rows are new, on an engine whose announcement names no table and
+   * follows every commit, of this process or another, and whose rows commit in `seq` order. Its
+   * feeds then read the log when it says so, and on their own only as rarely as those of a numbered
+   * log. Absent elsewhere: an announcement naming no table wakes every feed.
+   */
+  readonly standing?: StandingSyntax;
   readonly reaper: ReaperSyntax;
 }
 
