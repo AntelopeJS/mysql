@@ -6,7 +6,8 @@ import {
 } from "@antelopejs/interface-database/common";
 
 import { Identity, type Sql, join, sql } from "../../statement";
-import { IsArray, IsJsonBacked } from "./types";
+import { IsArray, IsJsonBacked, TEXT } from "./types";
+import { Cast } from "./coerce";
 import { StoredAs } from "./readings";
 import { DecodeValue } from "./value";
 import type { DecodingContext } from "./context";
@@ -134,6 +135,7 @@ function IndexOption(stage: QueryStage): string | undefined {
  * decides the rows, and as the part's value key holds it, which narrows them.
  */
 interface KeyOperand {
+  readonly decoded: Compiled;
   readonly compared: Compiled;
   readonly ranked?: RankedKey;
 }
@@ -157,7 +159,7 @@ function KeyValue(
     ? { sql: column.native.bind(stored.sql, operator), type: stored.type }
     : stored;
   const ranked = part.ranked && RankedKeyOf(dialect, part.ranked, decoded);
-  return { compared, ranked };
+  return { decoded, compared, ranked };
 }
 
 function Decoded(
@@ -169,6 +171,39 @@ function Decoded(
     DecodeValue(ClassifyMember(key), selection.context),
     selection.stage,
     index,
+  );
+}
+
+/**
+ * A key of a list, compared as text where it is one and the part is a value of no declared type. A
+ * text equals such a value exactly where it equals the text read out of it, which is NULL for any
+ * other kind, and the read is spelled once for the list, where a comparison as JSON is spelled for
+ * each key. An engine that keys an index on the JSON value itself serves only the latter by it.
+ */
+function ListedValue(
+  selection: KeySelection,
+  key: QueryValue,
+  part: SelectedPart,
+): KeyOperand {
+  const operand = KeyValue(selection, key, part, FIRST_OPERAND);
+  const { decoded } = operand;
+  const { keyColumns } = selection.context.dialect.sql.json;
+  return keyColumns &&
+    decoded.type.kind === "text" &&
+    IsJsonBacked(part.value.type)
+    ? { ...operand, compared: decoded }
+    : operand;
+}
+
+/** The parts as the tuple compares them: each value read as text where the tuple's key is one. */
+function PartsFor(
+  { context: { dialect }, parts }: KeySelection,
+  tuple: readonly KeyOperand[],
+): SelectedPart[] {
+  return parts.map((part, position) =>
+    tuple[position].compared.type.kind === "text"
+      ? { ...part, value: Cast(dialect, part.value, TEXT) }
+      : part,
   );
 }
 
@@ -184,7 +219,7 @@ function KeyList(argument: QueryValue): readonly QueryValue[] {
 function KeyTuple(selection: KeySelection, key: QueryValue): KeyOperand[] {
   const parts = selection.parts;
   if (parts.length === SINGLE_FIELD) {
-    return [KeyValue(selection, key, parts[0], FIRST_OPERAND)];
+    return [ListedValue(selection, key, parts[0])];
   }
   Assert(
     IsList(key) && key.length === parts.length,
@@ -197,7 +232,7 @@ function KeyTuple(selection: KeySelection, key: QueryValue): KeyOperand[] {
       () =>
         `The '${selection.indexId}' index takes a value for every field, and has none at position ${position}`,
     );
-    return KeyValue(selection, value, parts[position], FIRST_OPERAND);
+    return ListedValue(selection, value, parts[position]);
   });
 }
 
@@ -392,10 +427,19 @@ function KeySet(selection: KeySelection, keys: readonly QueryValue[]): Sql {
     return Contained(selection, keys);
   }
   RequireAddressable(selection);
-  return InList(
-    selection,
+  const byReading = Map.groupBy(
     keys.map((key) => KeyTuple(selection, key)),
+    (tuple) => tuple.map(({ compared }) => compared.type.kind).join(),
   );
+  const lists = [...byReading.values()].map((tuples) =>
+    InList({ ...selection, parts: PartsFor(selection, tuples[0]) }, tuples),
+  );
+  return lists.length === SINGLE_FIELD
+    ? lists[0]
+    : join(
+        lists.map((list) => sql`(${list})`),
+        sql` OR `,
+      );
 }
 
 /**
