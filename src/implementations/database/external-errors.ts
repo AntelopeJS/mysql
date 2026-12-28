@@ -41,13 +41,18 @@ export class ExternalWriteError extends Error {
   }
 }
 
-/** The index a duplicate names, without the `table.` the server prefixes it with. */
+const COLUMN_SEPARATOR = ", ";
+
+/** The index a duplicate names, or each column SQLite lists for it, without the `table.` before it. */
 function IndexOf(
   key: string | undefined,
   external: ExternalRelation,
 ): string | undefined {
   const prefix = `${external.table}.`;
-  return key?.startsWith(prefix) ? key.slice(prefix.length) : key;
+  return key
+    ?.split(COLUMN_SEPARATOR)
+    .map((part) => (part.startsWith(prefix) ? part.slice(prefix.length) : part))
+    .join(COLUMN_SEPARATOR);
 }
 
 /** A refused write as its message needs it: the constraint it broke is named as the engine quotes one. */

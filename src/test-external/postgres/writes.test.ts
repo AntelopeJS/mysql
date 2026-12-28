@@ -3,6 +3,7 @@ import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { param, sql } from "../../statement";
 import { CompeteFor } from "../../test/compete";
+import { OwnTables } from "../own-table";
 import { Failure, Reset } from "../writes-fixture";
 import {
   Native,
@@ -169,5 +170,37 @@ describe("writes of an external relation that wait for a row another transaction
     const read = await Before().count().run();
     expect(read).to.equal(3);
     expect(await Before().update({ qty: 6 }).run()).to.equal(read);
+  });
+});
+
+describe("an insert into a table whose trigger leaves rows out", function () {
+  this.timeout(30_000);
+
+  const own = OwnTables();
+  before(() => own.setup());
+  after(async () => {
+    await own.teardown();
+    await own.run("DROP FUNCTION sales.w_kept_skip");
+  });
+
+  it("answers the _id of each row stored, and nothing for the others", async () => {
+    const kept = await own.make("w_kept", "id text PRIMARY KEY, label text", {
+      id: "string",
+      label: "string",
+    });
+    await own.run(
+      "CREATE FUNCTION sales.w_kept_skip() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.label = 'skip' THEN RETURN NULL; END IF; RETURN NEW; END $$",
+      "CREATE TRIGGER w_kept_skip BEFORE INSERT ON sales.w_kept FOR EACH ROW EXECUTE FUNCTION sales.w_kept_skip()",
+    );
+    const rows = [
+      { id: "a", label: "keep" },
+      { id: "b", label: "skip" },
+      { id: "c", label: "keep" },
+    ];
+    expect(await kept().insert(rows).run()).to.deep.equal(["a", "c"]);
+    const repeated = [...rows, { id: "c", label: "again" }];
+    expect(
+      await kept().insert(repeated, { conflict: "update" }).run(),
+    ).to.deep.equal(["a", "c", "c"]);
   });
 });

@@ -41,6 +41,20 @@ describe("a replace that leaves out a field with a DEFAULT", function () {
       expect(await Row().run()).to.deep.equal(inserted);
       expect(await Row().replace(rest).run()).to.equal(0);
     });
+
+    it(`writes the default of ${field} where it is given as undefined`, async () => {
+      const inserted = await Row().run();
+      await NativeWrite(
+        sql`UPDATE sales.w_defaults SET ${ident(field)} = ${changed}`,
+      );
+      const { [field]: _, ...rest } = await Row().run();
+      expect(
+        await Row()
+          .replace({ ...rest, [field]: undefined })
+          .run(),
+      ).to.equal(1);
+      expect(await Row().run()).to.deep.equal(inserted);
+    });
   }
 
   it("answers 0 where every field it leaves out holds its default", async () => {
