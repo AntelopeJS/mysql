@@ -2,6 +2,9 @@ import type { Heard } from "../../../driver";
 import { IsBusy } from "../errors";
 import type { Handle } from "./handle";
 
+/** How many times an interval the counter is read: it costs microseconds, and two halve how late a commit is told. */
+const LOOKS_AN_INTERVAL = 2;
+
 /**
  * Tells `heard` that any table may have changed whenever another connection has committed to the
  * file, which a counter of the file says without a read of any table. Answers what stops it. Where the
@@ -26,7 +29,7 @@ export function Watch(
       }
     }
     heard();
-  }, intervalMs);
+  }, intervalMs / LOOKS_AN_INTERVAL);
   timer.unref();
   return () => clearInterval(timer);
 }

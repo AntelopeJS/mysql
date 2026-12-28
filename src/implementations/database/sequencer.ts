@@ -1,5 +1,5 @@
 import { sql } from "../../statement";
-import type { NumberingSyntax } from "../../dialect/capture";
+import type { NumberingSyntax, StandingSyntax } from "../../dialect/capture";
 import { StateOf, TextOf, UnsignedOf } from "../../dialect/log-cells";
 import type { ConvergenceSession } from "./locks";
 
@@ -105,8 +105,8 @@ export async function Sequence(
 
 /** Reads where the log stands, through `session`. */
 export async function ReadFrontier(
-  session: ConvergenceSession,
-  { frontier }: NumberingSyntax,
+  session: Pick<ConvergenceSession, "read">,
+  { frontier }: StandingSyntax,
 ): Promise<Frontier> {
   const row = StateOf(await session.read(frontier));
   return {

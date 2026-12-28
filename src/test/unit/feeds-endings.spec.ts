@@ -2,6 +2,7 @@ import assert from "node:assert";
 import { expect } from "chai";
 
 import { GetOptions } from "../../config";
+import { DIALECTS } from "../../dialect";
 import { CloseCursor, ReadCursor } from "../../implementations/database/query";
 import {
   CloseAllFeeds,
@@ -22,6 +23,7 @@ import {
   TABLE_ID,
   WhileConfigured,
 } from "./feeds-fixture";
+import { WithOptions } from "./spec-fixture";
 
 /** How long a woken feed may take to deliver: far below its fallback wait of seconds. */
 const WOKEN_WITHIN_MS = 500;
@@ -178,6 +180,32 @@ describe("a change feed whose polls fail", () => {
       await Settled(Step(reqId, failing));
     });
     expect(failed).to.equal(1);
+  });
+
+  it("polls again within an interval on SQLite, where no other commit may come to wake it", async () => {
+    const reader = Reader([
+      { events: [{ seq: 1, op: "added", new: Matched({ _id: "a" }) }] },
+    ]);
+    let isFailing = true;
+    const env: FeedEnvironment = {
+      ...reader.env,
+      dialect: () => DIALECTS.sqlite,
+      read: (statement) => {
+        if (isFailing) {
+          isFailing = false;
+          return Promise.reject(new Error("the disk gave an error"));
+        }
+        return reader.env.read(statement);
+      },
+    };
+    await Feed(async (reqId) => {
+      const started = Date.now();
+      const read = WithOptions({ changePollIntervalMs: 10 }, () =>
+        Step(reqId, env),
+      );
+      expect(await read).to.have.length(1);
+      expect(Date.now() - started).to.be.lessThan(WOKEN_WITHIN_MS);
+    });
   });
 });
 
