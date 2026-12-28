@@ -1,4 +1,5 @@
 import type { VirtualClock } from "./clock";
+import { type Column, columnOf, type Index, indexOf, ModelError, splitTop } from "./definitions";
 
 /**
  * The MySQL server the real code converges a schema on, reduced to what the unique-index gate
@@ -18,13 +19,12 @@ const DUPLICATE_KEY_NAME = 1061;
 const TABLE_EXISTS = 1050;
 const DUPLICATE_COLUMN = 1060;
 const CANT_DROP_KEY = 1091;
+const UNKNOWN_COLUMN = 1054;
 const KEY_TOO_LONG = 1071;
 const USER_LIMIT_REACHED = 1226;
 
 export type Cell = string | number | null;
 export type Out = Readonly<Record<string, Cell>>;
-
-export class ModelError extends Error {}
 
 export class ServerError extends Error {
   readonly sqlState = "HY000";
@@ -43,20 +43,6 @@ export class LostConnection extends Error {
   constructor() {
     super("Connection lost: The server closed the connection.");
   }
-}
-
-export interface Column {
-  readonly name: string;
-  readonly type: string;
-  readonly isGenerated: boolean;
-  readonly comment: string;
-}
-
-export interface Index {
-  readonly name: string;
-  readonly isUnique: boolean;
-  readonly comment: string;
-  readonly columns: readonly string[];
 }
 
 interface Table {
@@ -105,61 +91,12 @@ export interface Trace {
 
 const NO_CONDITIONS: Conditions = { faults: [], duplicatesUntil: 0, tableHeldUntil: 0, lockHeldUntil: { tables: 0, indexes: 0 } };
 
-function splitTop(text: string): string[] {
-  const parts: string[] = [];
-  let depth = 0;
-  let quote = false;
-  let current = "";
-  for (let at = 0; at < text.length; at += 1) {
-    const char = text.charAt(at);
-    if (quote) {
-      current += char;
-      quote = char !== "'" || text.charAt(at + 1) === "'" ? quote : false;
-      if (char === "'" && text.charAt(at + 1) === "'") {
-        current += "'";
-        at += 1;
-      }
-      continue;
-    }
-    if (char === "'") {
-      quote = true;
-    } else if (char === "(") {
-      depth += 1;
-    } else if (char === ")") {
-      depth -= 1;
-    } else if (char === "," && depth === 0) {
-      parts.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += char;
+function placeOf(columns: readonly Column[], name: string, missing: ServerError): number {
+  const place = columns.findIndex((column) => column.name === name);
+  if (place === -1) {
+    throw missing;
   }
-  parts.push(current.trim());
-  return parts;
-}
-
-function commentOf(definition: string): string {
-  const found = /COMMENT '((?:[^']|'')*)'\s*$/.exec(definition.trim());
-  return (found?.[1] ?? "").replaceAll("''", "'").replaceAll("\\\\", "\\");
-}
-
-function columnOf(definition: string): Column {
-  const found = /^`((?:[^`]|``)+)` (.+)$/s.exec(definition);
-  if (!found?.[1] || found[2] === undefined) {
-    throw new ModelError(`the server does not know the column definition ${definition}`);
-  }
-  const rest = found[2];
-  const type = /^(.*?)(?: NULL| NOT NULL| GENERATED| COMMENT|$)/s.exec(rest)?.[1] ?? rest;
-  return { name: found[1].replaceAll("``", "`"), type: type.trim().toLowerCase(), isGenerated: /GENERATED ALWAYS AS/.test(rest), comment: commentOf(rest) };
-}
-
-function indexOf(definition: string): Index {
-  const found = /^(UNIQUE )?INDEX `((?:[^`]|``)+)` \((.*)\) COMMENT '/s.exec(definition);
-  if (!found?.[2] || found[3] === undefined) {
-    throw new ModelError(`the server does not know the index definition ${definition}`);
-  }
-  const columns = [...found[3].matchAll(/`((?:[^`]|``)+)`/g)].map((one) => one[1] ?? "");
-  return { name: found[2].replaceAll("``", "`"), isUnique: found[1] !== undefined, comment: commentOf(definition), columns };
+  return place;
 }
 
 export class MysqlServer {
@@ -386,7 +323,7 @@ export class MysqlServer {
       return this.ok();
     }
     if (/information_schema\.COLUMNS/i.test(text)) {
-      return this.ok(table.columns.map((column) => ({ place: 0, name: column.name, type: column.type, extra: column.isGenerated ? "VIRTUAL GENERATED" : "", comment: column.comment })));
+      return this.ok(table.columns.map((column) => ({ place: 0, name: column.name, type: column.type, extra: column.isGenerated ? "VIRTUAL GENERATED" : "", comment: column.comment, constrained: column.isConstrained ? 1 : 0 })));
     }
     if (/information_schema\.STATISTICS/i.test(text)) {
       const sorted = [...table.indexes].sort((left, right) => (left.name < right.name ? -1 : 1));
@@ -525,7 +462,7 @@ export class MysqlServer {
         }
         indexes = indexes.filter((index) => index.name !== dropIndex);
       } else if (dropColumn !== undefined) {
-        columns.splice(columns.findIndex((column) => column.name === dropColumn), 1);
+        columns.splice(placeOf(columns, dropColumn, new ServerError(CANT_DROP_KEY, `Can't DROP '${dropColumn}'; check that column/key exists`)), 1);
       } else if (item.startsWith("ADD COLUMN ")) {
         const column = columnOf(item.replace(/^ADD COLUMN /, ""));
         if (columns.some((one) => one.name === column.name)) {
@@ -534,7 +471,7 @@ export class MysqlServer {
         columns.push(column);
       } else if (item.startsWith("MODIFY COLUMN ")) {
         const column = columnOf(item.replace(/^MODIFY COLUMN /, ""));
-        columns.splice(columns.findIndex((one) => one.name === column.name), 1, column);
+        columns.splice(placeOf(columns, column.name, new ServerError(UNKNOWN_COLUMN, `Unknown column '${column.name}'`)), 1, column);
       } else if (/^ADD (?:UNIQUE )?INDEX /.test(item)) {
         const index = indexOf(item.replace(/^ADD /, ""));
         if (indexes.some((one) => one.name === index.name)) {

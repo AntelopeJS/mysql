@@ -281,6 +281,17 @@ interface Settings {
   readonly isTrace: boolean;
 }
 
+function positiveInteger(flag: string, given: string | undefined, fallback: number): number {
+  if (given === undefined) {
+    return fallback;
+  }
+  const value = Number(given);
+  if (!/^\d+$/.test(given) || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${flag} takes a positive integer, got ${given}`);
+  }
+  return value;
+}
+
 function settings(): Settings {
   const { values } = parseArgs({
     options: {
@@ -293,8 +304,8 @@ function settings(): Settings {
   });
   const bounds = values.full ? BOUNDS.full : BOUNDS.ci;
   return {
-    count: values.scenarios === undefined ? bounds.scenarios : Number(values.scenarios),
-    seed: values.seed === undefined ? DEFAULT_SEED : Number(values.seed),
+    count: positiveInteger("--scenarios", values.scenarios, bounds.scenarios),
+    seed: positiveInteger("--seed", values.seed, DEFAULT_SEED),
     size: bounds.size,
     isVerbose: values.verbose,
     isTrace: values.trace,

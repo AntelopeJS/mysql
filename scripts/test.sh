@@ -12,6 +12,7 @@ prefix=${MYSQL_TEST_CONTAINER_PREFIX:-ajs-sql-test}
 password=antelopejs-test
 weights="$root/scripts/test-times.tsv"
 logs=$(mktemp -d "${TMPDIR:-/tmp}/ajs-sql-test.XXXXXX")
+trap 'rm -rf "$logs"' EXIT
 ajs="$root/node_modules/.bin/ajs"
 shard=${ANTELOPEJS_CI_SHARD:-1/1}
 if [[ ! $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
@@ -86,13 +87,13 @@ plan_family() {
     awk -F'\t' -v slice="$slice" -v slices="$slices" '($1 - 1) % slices == slice { print int(($1 - 1) / slices) + 1 "\t" $2 }' >"$logs/plan.$family"
 }
 for image in $images; do
-  servers=$((servers * slices)) plan_family "$image"
+  servers=$((servers * slices)) plan_family "$image" || exit 1
 done
 
 run_unit() {
   local url=$1 unit=$2 args=() file
   case "$unit" in
-    external) [[ $url == sqlite:memory ]] || MYSQL_TEST_URL=$url pnpm run --silent test:external:run ;;
+    external) MYSQL_TEST_URL=$url pnpm run --silent test:external:run ;;
     decorators) MYSQL_TEST_URL=$url scripts/decorators.sh ;;
     chains) MYSQL_TEST_URL=$url node .agents/skills/formal-pipeline-chains/check.mjs --no-build ;;
     *)
@@ -105,7 +106,7 @@ run_unit() {
 run_bin() {
   local url=$1 label=$2 bin=$3 b unit owned=() suites=() batch started
   while IFS=$'\t' read -r b unit; do
-    [[ $b == "$bin" ]] || continue
+    [[ $b == "$bin" && $unit@$url != external@sqlite:memory ]] || continue
     case "$unit" in
       external | decorators | chains) suites+=("$unit") ;;
       *) owned+=("$unit") ;;
@@ -246,9 +247,14 @@ finish() {
     done <"$logs/failed"
   fi
   if [[ -n $record && -f "$logs/times" ]]; then
-    awk -F'\t' '!($2 in top) || $1 > top[$2] { top[$2] = $1 } END { for (unit in top) print top[unit] "\t" unit }' "$logs/times" | sort -k1,1nr -k2 >"$record"
+    touch "$record"
+    awk -F'\t' '
+  FILENAME == ARGV[1] { if (!($2 in top) || $1 > top[$2]) top[$2] = $1; ran[$2]; next }
+  !($2 in ran) { top[$2] = $1 }
+  END { for (unit in top) print top[unit] "\t" unit }
+' "$logs/times" "$record" | sort -k1,1nr -k2 >"$logs/record"
+    cat "$logs/record" >"$record"
   fi
-  rm -rf "$logs"
   exit "$status"
 }
 trap 'finish 130' INT

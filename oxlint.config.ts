@@ -21,6 +21,9 @@ export default defineConfig({
               "**/dialect/*/**",
               "**/dialect/mysql",
               "**/dialect/mariadb",
+              "**/dialect/postgres",
+              "**/dialect/sqlite",
+              "**/dialect/sqlserver",
             ],
             message: ENGINE_MESSAGE,
           },
@@ -37,7 +40,8 @@ export default defineConfig({
           {
             patterns: [
               {
-                regex: "/dialect/(mysql|mariadb)(/[^/]+)?$",
+                regex:
+                  "/dialect/((mysql|mariadb)(/[^/]+)?|postgres|sqlite|sqlserver)$",
                 message: ENGINE_MESSAGE,
               },
             ],

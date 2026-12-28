@@ -2,7 +2,8 @@ import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 
 import { IsDocument } from "../../../src/implementations/database/guards";
-import { LostConnection, ModelError, type MysqlServer, type Session } from "./server";
+import { ModelError } from "./definitions";
+import { LostConnection, type MysqlServer, type Session } from "./server";
 
 /**
  * The driver the real code connects through: a `mysql2` pool whose connections are sessions of the
