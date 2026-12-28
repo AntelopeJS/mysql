@@ -12,6 +12,9 @@ import { IsString } from "../../implementations/database/guards";
  */
 export const TIMEOUT_MS = 5000;
 
+/** The timeout of a probe that is meant to run out of it, which its test waits for in full. */
+export const EXPIRING_TIMEOUT_MS = 250;
+
 /** How long a test lets sockets settle before it counts the ones still open. */
 export const CLOSE_SETTLE_MS = 1000;
 

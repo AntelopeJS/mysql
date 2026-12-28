@@ -46,7 +46,7 @@
     "test:external": "pnpm run build && pnpm run test:external:run",
     "test:external:run": "MYSQL_TEST_MODE=external ajs module test --timeout 30000 . $(node dist/test/helpers/test-files.js external)",
     "test:decorators": "pnpm run build && scripts/decorators.sh",
-    "test:unit": "pnpm run build && mocha \"dist/test/unit/**/*.spec.js\" --timeout 30000",
+    "test:unit": "pnpm run build && mocha \"dist/test/unit/**/*.spec.js\" --timeout 30000 --parallel --jobs 4",
     "test:bench": "rimraf bench/dist && tsc -p bench/tsconfig.json && mocha \"bench/dist/**/*.spec.js\" --timeout 30000",
     "bench": "pnpm run build && rimraf bench/dist && tsc -p bench/tsconfig.json && node bench/dist/orchestrate.js",
     "typecheck": "tsc --noEmit",

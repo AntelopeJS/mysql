@@ -7,6 +7,7 @@ import { probe } from "../../probe";
 import {
   ClosedPort,
   CLOSE_SETTLE_MS,
+  EXPIRING_TIMEOUT_MS,
   LocalSocketPath,
   RefusingServer,
   SilentServer,
@@ -117,7 +118,7 @@ describe("probe, against servers that never sign in", function () {
       const started = performance.now();
       const answer = await probe({
         url: UrlOf(server.port),
-        timeoutMs: TIMEOUT_MS,
+        timeoutMs: EXPIRING_TIMEOUT_MS,
         signal: Unaborted(),
       });
       expect(performance.now() - started).to.be.lessThan(TIMEOUT_MS * 2);
