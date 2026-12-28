@@ -43,7 +43,7 @@ import {
 import { ComparesIdWithOneValue } from "./join-key";
 
 /** An `ORDER BY` runs before the row bounds, so those and an aggregate are what block it. */
-const ORDER_BLOCKERS: readonly RelationFlag[] = [
+export const ORDER_BLOCKERS: readonly RelationFlag[] = [
   "projection",
   "limit",
   "offset",
@@ -197,13 +197,14 @@ const FilterStage: PipelineStage = (relation, stage, context) => {
   return prepared;
 };
 
-function SortName(stage: QueryStage): string {
+/** The index or field an `orderBy` sorts by, and which way. */
+export function SortOf(stage: QueryStage) {
   const name: unknown = OptionsOf(stage)?.index;
   assert(
     IsString(name),
     "The 'orderBy' stage is missing the index or field to sort on",
   );
-  return name;
+  return { name, descending: OptionsOf(stage)?.direction === DESCENDING };
 }
 
 /**
@@ -211,8 +212,7 @@ function SortName(stage: QueryStage): string {
  * compose. No null ordering is spelled: naming one turns an index scan into a sort.
  */
 const OrderByStage: PipelineStage = (relation, stage, context, later) => {
-  const descending = OptionsOf(stage)?.direction === DESCENDING;
-  const name = SortName(stage);
+  const { name, descending } = SortOf(stage);
   const mapped = SortedRecord(relation, name, descending);
   if (mapped) {
     mapped.orderBy.push(...TieBreak(relation, mapped.orderBy));

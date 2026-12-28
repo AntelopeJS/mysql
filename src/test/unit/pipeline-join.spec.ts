@@ -175,4 +175,20 @@ describe("the lookup stage", () => {
       "The 'lookup' stage takes its form from the local key's declared type, and 'rev' has none",
     );
   });
+
+  for (const engine of ["mysql", "mariadb", "sqlite"] as const) {
+    const dialect = DIALECTS[engine];
+
+    it(`filters and bounds the rows ahead of it on ${engine}, as the query that chooses them first`, () => {
+      const looked = Root().lookup(Other(), "name", "name");
+      const chosen = Root()
+        .filter((person) => person.key("isActive").eq(true))
+        .slice(0, 5)
+        .lookup(Other(), "name", "name");
+      const after = looked
+        .filter((person) => person.key("isActive").eq(true))
+        .slice(0, 5);
+      expect(Compile(after, dialect)).to.deep.equal(Compile(chosen, dialect));
+    });
+  }
 });

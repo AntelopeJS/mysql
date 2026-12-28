@@ -1,6 +1,7 @@
 import type { RowSyntax } from "../sql-row-types";
 import { type Sql, ident, param, sql } from "../../statement";
 import { SortKey } from "./sql-json";
+import { AsWrittenInstant } from "./sql-time";
 
 const HELD = "value";
 
@@ -32,8 +33,8 @@ function InSubselect(aggregate: Sql): Sql {
   return sql`(SELECT ${aggregate})`;
 }
 
-/** The clause that keeps a subquery from being flattened into the query that reads it. */
-const UNFLATTENED = sql`LIMIT -1`;
+/** The clause that keeps a subquery from being flattened into the query that reads it, which a `LIMIT` alone does not. */
+const UNFLATTENED = sql`LIMIT -1 OFFSET 0`;
 
 /**
  * SQLite joins by nested loops alone. It looks a derived table's rows up through an index it builds
@@ -50,6 +51,10 @@ export const ROWS: RowSyntax = {
   limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
   lock: {},
   lookup: (subselect) => ({ value: sql`(${subselect})` }),
+  aheadOfLookup: {
+    documented: (column, kind) =>
+      kind === "timestamp" ? AsWrittenInstant(column) : column,
+  },
   among: {
     test: (value, rows) => sql`(${value} IN ${rows})`,
     needsIndex: false,

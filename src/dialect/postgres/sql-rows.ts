@@ -1,5 +1,7 @@
 import type { RowSyntax } from "../sql-row-types";
 import { type Sql, ident, join, param, sql } from "../../statement";
+import { JSON_SYNTAX } from "./sql-json";
+import { SCALAR } from "./sql-scalar";
 
 const HELD = "value";
 
@@ -33,6 +35,13 @@ export const ROWS: RowSyntax = {
     join: sql`LEFT JOIN LATERAL (${subselect}) AS ${ident(alias)} ON true`,
     value: sql`${ident(alias)}.${ident(column)}`,
   }),
+  aheadOfLookup: {
+    documented: (column, kind, left) => {
+      const value = kind === "float" ? SCALAR.documentFloat(column) : column;
+      return sql`(CASE WHEN ${left} IS NULL THEN ${value} ELSE ${JSON_SYNTAX.as(left, kind)} END)`;
+    },
+    pagesApart: true,
+  },
   among: {
     test: (value, rows) => sql`(${value} = ANY (ARRAY${rows}))`,
     texts: (array) => sql`(SELECT jsonb_array_elements_text(${array}))`,

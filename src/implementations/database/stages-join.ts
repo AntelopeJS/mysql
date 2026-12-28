@@ -269,7 +269,7 @@ interface LookupKeys {
   otherKey: string;
 }
 
-function KeysOf(stage: QueryStage): LookupKeys {
+export function LookupKeysOf(stage: QueryStage): LookupKeys {
   const localKey: unknown = OptionsOf(stage)?.localKey;
   const otherKey: unknown = OptionsOf(stage)?.otherKey;
   assert(
@@ -439,7 +439,7 @@ function BesideLeft(
  * common path.
  */
 const LookupStage: PipelineStage = (relation, stage, context, later) => {
-  const keys = KeysOf(stage);
+  const keys = LookupKeysOf(stage);
   const prepared = Prepare(relation, LOOKUP_BLOCKERS, context, later);
   const local = prepared.source.field(keys.localKey);
   const form = FormOf(local, keys.localKey);
