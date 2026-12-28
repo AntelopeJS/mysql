@@ -232,15 +232,19 @@ export interface DdlSyntax {
   failure(error: Error): DdlFailure;
 }
 
-/** The queries that observe one owned table, and the parser that reads their rows back. */
+/**
+ * The queries that observe owned tables, and the parser that reads one table's rows back. Each query
+ * reads every table it is given in one statement, and `place` is, on each row, the position in that
+ * list of the table the row is about.
+ */
 export interface CatalogSyntax {
   /** The connected database's name, as one row with a `name` column, where named locks are server-wide. */
   readonly readDatabase?: () => Sql;
-  readTable(table: TableName): Sql;
-  readColumns(table: TableName): Sql;
-  readIndexes(table: TableName): Sql;
-  /** The names of the table's triggers, where a trigger depends on the table's columns. */
-  readonly readTriggers?: (table: TableName) => Sql;
+  readonly readTables: (tables: readonly TableName[]) => Sql;
+  readonly readColumns: (tables: readonly TableName[]) => Sql;
+  readonly readIndexes: (tables: readonly TableName[]) => Sql;
+  /** The names of the tables' triggers, where a trigger depends on its table's columns. */
+  readonly readTriggers?: (tables: readonly TableName[]) => Sql;
   /** `undefined` when nothing sits at the name. */
   parseTable(
     table: readonly Row[],

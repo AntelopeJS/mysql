@@ -379,19 +379,23 @@ export class MysqlServer {
   }
 
   private catalog(text: string, args: readonly unknown[]): Answer {
+    const names = new Set(args.map(String));
+    if (names.size !== 1) {
+      throw new ModelError(`the server reads the catalog of one table at a time, not of ${[...names].join(", ")}`);
+    }
     const table = this.tables.get(String(args[0]));
     if (/information_schema\.TABLES/i.test(text)) {
-      return this.ok(table ? [{ kind: "BASE TABLE", comment: table.comment }] : []);
+      return this.ok(table ? [{ place: 0, kind: "BASE TABLE", comment: table.comment }] : []);
     }
     if (!table) {
       return this.ok();
     }
     if (/information_schema\.COLUMNS/i.test(text)) {
-      return this.ok(table.columns.map((column) => ({ name: column.name, type: column.type, extra: column.isGenerated ? "VIRTUAL GENERATED" : "", comment: column.comment })));
+      return this.ok(table.columns.map((column) => ({ place: 0, name: column.name, type: column.type, extra: column.isGenerated ? "VIRTUAL GENERATED" : "", comment: column.comment })));
     }
     if (/information_schema\.STATISTICS/i.test(text)) {
       const sorted = [...table.indexes].sort((left, right) => (left.name < right.name ? -1 : 1));
-      return this.ok(sorted.flatMap((index) => index.columns.map((column) => ({ name: index.name, non_unique: index.isUnique ? 0 : 1, comment: index.comment, column_name: column }))));
+      return this.ok(sorted.flatMap((index) => index.columns.map((column) => ({ place: 0, name: index.name, non_unique: index.isUnique ? 0 : 1, comment: index.comment, column_name: column }))));
     }
     if (/information_schema\.TRIGGERS/i.test(text)) {
       return this.ok();

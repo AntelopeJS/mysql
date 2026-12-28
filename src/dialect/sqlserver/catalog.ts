@@ -30,16 +30,14 @@ const DIRTY = sql`WITH (NOLOCK)`;
 const SETTLED = sql`WITH (READPAST)`;
 
 /**
- * The object of a name, which `OBJECT_ID` waits for while another session alters it. The name is
- * bound, since the server takes far longer to plan a read of its catalog than to answer it, and
- * plans each text once.
+ * The objects that hold the tables' names, each beside the place of its name in the list. They are
+ * found by name, since `OBJECT_ID` waits while another session alters the object. The names are
+ * bound as one argument, since the server takes far longer to plan a read of its catalog than to
+ * answer it, and so plans the same text once for any number of tables.
  */
-function Named({ table }: TableName, alias: Sql): Sql {
-  return sql`${alias}.name = ${param(table)} AND ${alias}.schema_id = SCHEMA_ID()`;
-}
-
-function ObjectOf(table: TableName): Sql {
-  return sql`(SELECT n.object_id FROM sys.objects AS n ${DIRTY} WHERE ${Named(table, sql`n`)})`;
+function Named(tables: readonly TableName[]): Sql {
+  const names = tables.map(({ table }, index) => [index, table]);
+  return sql`OPENJSON(${param(JSON.stringify(names))}) WITH (place int '$[0]', name nvarchar(128) '$[1]') AS w JOIN sys.objects AS o ${DIRTY} ON o.name = w.name COLLATE CATALOG_DEFAULT AND o.schema_id = SCHEMA_ID()`;
 }
 
 /** The signature the module gave a table, or a column or an index of one. */
@@ -91,13 +89,13 @@ function ParseTable(
 
 /** The catalog views of the database, read for the tables of the account's default schema. */
 export const CATALOG: CatalogSyntax = {
-  readTable: (table) =>
-    sql`SELECT CASE o.type WHEN 'U' THEN 'table' ELSE 'other' END AS kind, ${SignatureOf(COLUMN_CLASS, sql`o.object_id`, sql`0`)} AS signature FROM sys.objects AS o ${DIRTY} WHERE ${Named(table, sql`o`)}`,
-  readColumns: (table) =>
-    sql`SELECT c.name AS name, ${TYPE} AS type, c.is_computed AS generated, ${SignatureOf(COLUMN_CLASS, sql`c.object_id`, sql`c.column_id`)} AS signature FROM sys.columns AS c ${DIRTY} WHERE c.object_id = ${ObjectOf(table)} ORDER BY c.column_id`,
-  readIndexes: (table) =>
-    sql`SELECT i.name AS name, i.is_unique AS is_unique, CASE WHEN i.is_disabled = 0 AND i.is_hypothetical = 0 THEN 1 ELSE 0 END AS valid, ${SignatureOf(INDEX_CLASS, sql`i.object_id`, sql`i.index_id`)} AS signature, c.name AS column_name FROM sys.indexes AS i ${SETTLED} JOIN sys.index_columns AS k ${DIRTY} ON k.object_id = i.object_id AND k.index_id = i.index_id AND k.key_ordinal > 0 JOIN sys.columns AS c ${DIRTY} ON c.object_id = k.object_id AND c.column_id = k.column_id WHERE i.object_id = ${ObjectOf(table)} AND i.is_primary_key = 0 AND i.type > 0 ORDER BY i.name, k.key_ordinal`,
-  readTriggers: (table) =>
-    sql`SELECT t.name AS name FROM sys.triggers AS t ${SETTLED} WHERE t.parent_id = ${ObjectOf(table)} ORDER BY t.name`,
+  readTables: (tables) =>
+    sql`SELECT w.place AS place, CASE o.type WHEN 'U' THEN 'table' ELSE 'other' END AS kind, ${SignatureOf(COLUMN_CLASS, sql`o.object_id`, sql`0`)} AS signature FROM ${Named(tables)}`,
+  readColumns: (tables) =>
+    sql`SELECT w.place AS place, c.name AS name, ${TYPE} AS type, c.is_computed AS generated, ${SignatureOf(COLUMN_CLASS, sql`c.object_id`, sql`c.column_id`)} AS signature FROM ${Named(tables)} JOIN sys.columns AS c ${DIRTY} ON c.object_id = o.object_id ORDER BY w.place, c.column_id`,
+  readIndexes: (tables) =>
+    sql`SELECT w.place AS place, i.name AS name, i.is_unique AS is_unique, CASE WHEN i.is_disabled = 0 AND i.is_hypothetical = 0 THEN 1 ELSE 0 END AS valid, ${SignatureOf(INDEX_CLASS, sql`i.object_id`, sql`i.index_id`)} AS signature, c.name AS column_name FROM ${Named(tables)} JOIN sys.indexes AS i ${SETTLED} ON i.object_id = o.object_id JOIN sys.index_columns AS k ${DIRTY} ON k.object_id = i.object_id AND k.index_id = i.index_id AND k.key_ordinal > 0 JOIN sys.columns AS c ${DIRTY} ON c.object_id = k.object_id AND c.column_id = k.column_id WHERE i.is_primary_key = 0 AND i.type > 0 ORDER BY w.place, i.name, k.key_ordinal`,
+  readTriggers: (tables) =>
+    sql`SELECT w.place AS place, t.name AS name FROM ${Named(tables)} JOIN sys.triggers AS t ${SETTLED} ON t.parent_id = o.object_id ORDER BY w.place, t.name`,
   parseTable: ParseTable,
 };

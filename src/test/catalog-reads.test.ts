@@ -1,0 +1,111 @@
+import { expect } from "chai";
+import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
+
+import { GetOptions } from "../config";
+import { OnDedicatedConnection } from "../connection";
+import { ObserveAll } from "../implementations/database/observe";
+import { Schemas, WaitForIndexes } from "../implementations/database/schema";
+import { StartRelayTo } from "../test-external/relays";
+import { ident, sql } from "../statement";
+import { DEFAULT_PORTS, OnMysql, OnSqlite } from "./native-sql";
+import { PhysicalName, Reconnect, Run } from "./tables";
+
+const FEW = "catalog_reads_few";
+const MANY = "catalog_reads_many";
+const NAMED = "catalog_reads_named";
+
+const FEW_TABLES = 2;
+const MANY_TABLES = 9;
+
+/** Fewer round trips than one more for each table that only the larger schema has. */
+const LEEWAY = 4;
+
+function TablesOf(count: number): SchemaDefinition {
+  return Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [
+      `t${index}`,
+      {
+        fields: { a: "number", tag: "string" },
+        indexes: { a: {}, tag: { unique: true } },
+      },
+    ]),
+  );
+}
+
+async function Register(schemaId: string, definition: SchemaDefinition) {
+  await Schemas.register(schemaId, definition);
+  await WaitForIndexes(schemaId);
+}
+
+describe("the catalog reads of a registration", function () {
+  this.timeout(60_000);
+
+  after(() => {
+    for (const id of [FEW, MANY, NAMED]) {
+      Schemas.unregister(id);
+    }
+  });
+
+  it("take as many round trips for a schema of many tables as for one of few", async function () {
+    if (OnSqlite()) {
+      this.skip();
+    }
+    await Register(FEW, TablesOf(FEW_TABLES));
+    await Register(MANY, TablesOf(MANY_TABLES));
+    let sent = 0;
+    const saved = GetOptions();
+    const url = new URL(saved.url);
+    const target = Number(url.port || DEFAULT_PORTS.get(url.protocol));
+    const relay = await StartRelayTo(target, (_, fromClient) => {
+      sent += fromClient ? 1 : 0;
+      return false;
+    });
+    url.hostname = "127.0.0.1";
+    url.port = String(relay.port);
+    const sentBy = async (schemaId: string, tables: number) => {
+      const before = sent;
+      await Register(schemaId, TablesOf(tables));
+      return sent - before;
+    };
+    try {
+      await Reconnect({ ...saved, url: url.toString() });
+      await sentBy(FEW, FEW_TABLES);
+      await sentBy(MANY, MANY_TABLES);
+      const few = await sentBy(FEW, FEW_TABLES);
+      const many = await sentBy(MANY, MANY_TABLES);
+      expect(few).to.be.above(0);
+      expect(many).to.be.below(few + LEEWAY);
+    } finally {
+      await Reconnect(saved);
+      await relay.close();
+    }
+  });
+
+  it("tell each table of a list from the others, one that is not there and one of another case included", async () => {
+    if (OnMysql()) {
+      const { table } = PhysicalName(NAMED, "ITEMS");
+      await Run(sql`CREATE TABLE ${ident(table)} (b int, KEY other (b))`);
+    }
+    await Register(NAMED, {
+      items: { fields: { a: "number" }, indexes: { a: {} } },
+      others: { fields: { b: "object", c: "string" }, indexes: { c: {} } },
+    });
+    const names = ["items", "missing", "others"].map((tableId) =>
+      PhysicalName(NAMED, tableId),
+    );
+    const observed = await OnDedicatedConnection((session) =>
+      ObserveAll(session, names),
+    );
+    const declared = observed.map((table) =>
+      table?.columns
+        .map(({ name }) => name)
+        .filter((name) => ["a", "b", "c"].includes(name)),
+    );
+    expect(declared).to.deep.equal([["a"], undefined, ["b", "c"]]);
+    expect(observed.map((table) => table?.indexes.length)).to.deep.equal([
+      1,
+      undefined,
+      1,
+    ]);
+  });
+});

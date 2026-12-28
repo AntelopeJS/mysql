@@ -1,11 +1,11 @@
 import { Logger } from "../../logger";
-import type { DdlFailure } from "../../dialect";
+import type { DdlFailure, ObservedTable } from "../../dialect";
 import {
   GetDialect,
   IsPoolEnding,
   RegisterBeforeDisconnect,
 } from "../../connection";
-import { Observe } from "./observe";
+import { Observe, ObserveAll } from "./observe";
 import { SchemaKey } from "./registry";
 import type { TablePlan } from "./plan";
 import {
@@ -248,6 +248,19 @@ export async function ConvergeIndexes(
   }
 }
 
+/** Whether a table still has an index step to run, by what the catalog held of it. */
+function HasIndexStep(
+  plan: TablePlan,
+  observed: ObservedTable | undefined,
+  { refused = new Set(), keepsUndeclared }: PassRules,
+): boolean {
+  return (
+    observed !== undefined &&
+    NextIndexStep(GetDialect(), plan, observed, refused, keepsUndeclared) !==
+      undefined
+  );
+}
+
 function DeclaresUnique(plan: TablePlan): boolean {
   return plan.indexes.some((index) => index.unique);
 }
@@ -257,12 +270,11 @@ async function HoldsEveryUniqueIndex(
   session: ConvergenceSession,
   plans: readonly TablePlan[],
 ): Promise<boolean> {
-  for (const plan of plans.filter(DeclaresUnique)) {
-    if (!HoldsUniqueIndexes(GetDialect(), plan, await Observe(session, plan))) {
-      return false;
-    }
-  }
-  return true;
+  const guarded = plans.filter(DeclaresUnique);
+  const observed = await ObserveAll(session, guarded);
+  return guarded.every((plan, index) =>
+    HoldsUniqueIndexes(GetDialect(), plan, observed[index]),
+  );
 }
 
 /** How an index phase ended: it ran to its end, it failed, or a disconnect stopped it first. */
@@ -271,7 +283,11 @@ export type IndexPhaseEnd = "converged" | "failed" | "stopped";
 /** Opens a schema's unique gate, or updates it, answering the unique indexes left unbuilt. */
 type OpenUniqueGate = (unbuilt: readonly UnbuiltUniqueIndex[]) => void;
 
-/** One pass at the indexes of `plans` under the schema's indexes lock. */
+/**
+ * One pass at the indexes of `plans` under the schema's indexes lock. One read of the catalog tells
+ * which tables have a step left, and the others cost no more. Each of those is read again before its
+ * first step, since the indexes of the tables before it may take long to build.
+ */
 async function RunPass(
   build: IndexBuild,
   plans: readonly TablePlan[],
@@ -296,11 +312,19 @@ async function RunPass(
       }
       let steps = 0;
       const unbuilt: UnbuiltUniqueIndex[] = [];
-      for (const plan of plans) {
-        const table = await ConvergeIndexes(session, plan, build.stop.signal, {
-          refused: refused(plan),
-          keepsUndeclared: later !== undefined || !isFirst,
-        });
+      const keepsUndeclared = later !== undefined || !isFirst;
+      const observed = await ObserveAll(session, plans);
+      for (const [index, plan] of plans.entries()) {
+        const rules = { refused: refused(plan), keepsUndeclared };
+        if (!HasIndexStep(plan, observed[index], rules)) {
+          continue;
+        }
+        const table = await ConvergeIndexes(
+          session,
+          plan,
+          build.stop.signal,
+          rules,
+        );
         steps += table.steps;
         unbuilt.push(...table.unbuilt);
       }

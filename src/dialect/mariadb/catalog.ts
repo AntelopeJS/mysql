@@ -1,5 +1,5 @@
-import type { Flavour } from "../mysql";
-import { type Sql, ident, lit, param, sql } from "../../statement";
+import type { CatalogType, Flavour } from "../mysql";
+import { type Sql, ident, lit, sql } from "../../statement";
 import type { Row } from "../../connection";
 
 /**
@@ -12,22 +12,18 @@ const LITERAL_DEFAULT = lit("^([-+]?[0-9.]+(e[-+]?[0-9]+)?|[bx]'.*')$");
 const DEFAULT_IS_EXPRESSION = sql`NOT (${DEFAULT_IS_NULL} OR ${DEFAULT_IS_QUOTED} OR COLUMN_DEFAULT REGEXP ${LITERAL_DEFAULT})`;
 
 /**
- * Whether a catalog column holds JSON. MariaDB reports a JSON column as `longtext` with a
- * `json_valid` check, which is all that tells it from a text column.
+ * A JSON column reads as the JSON type it was created with, collation included. MariaDB reports one
+ * as `longtext` with a `json_valid` check, which is all that tells it from a text column. The checks
+ * are read once for all the tables, where a subquery would read them again for each column. Two
+ * tables may differ by case alone, which the catalog's own comparison would not tell apart.
  */
-function IsJsonColumn(column: Sql, table: string): Sql {
+function TypeOf(column: Sql, tables: Sql): CatalogType {
   const name = sql`${column}.COLUMN_NAME`;
   const check = sql`CONCAT('json_valid(\`', REPLACE(${name}, '\`', '\`\`'), '\`)')`;
-  return sql`EXISTS (SELECT 1 FROM information_schema.CHECK_CONSTRAINTS AS k WHERE k.CONSTRAINT_SCHEMA = DATABASE() AND k.TABLE_NAME = ${param(table)} AND k.CHECK_CLAUSE = ${check})`;
-}
-
-/**
- * A JSON column reads as the JSON type it was created with, collation included. The checks are
- * read for the one table by name, which MariaDB opens alone, where a filter on the outer row's
- * table would read the checks of every table in the database.
- */
-function CatalogType(column: Sql, table: string): Sql {
-  return sql`IF(${IsJsonColumn(column, table)}, CONCAT('json collate ', ${column}.COLLATION_NAME), ${column}.COLUMN_TYPE)`;
+  return {
+    value: sql`IF(k.CHECK_CLAUSE IS NULL, ${column}.COLUMN_TYPE, CONCAT('json collate ', ${column}.COLLATION_NAME))`,
+    join: sql`LEFT JOIN (SELECT DISTINCT CAST(TABLE_NAME AS BINARY) AS table_name, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME IN (${tables})) AS k ON k.table_name = CAST(${column}.TABLE_NAME AS BINARY) AND k.CHECK_CLAUSE = ${check}`,
+  };
 }
 
 const CREATE_TABLE = "Create Table";
@@ -69,5 +65,5 @@ export const CATALOG: Pick<
       sql`SHOW CREATE TABLE ${ident(schema)}.${ident(table)}`,
     parse: JsonChecked,
   },
-  catalogType: CatalogType,
+  catalogType: TypeOf,
 };

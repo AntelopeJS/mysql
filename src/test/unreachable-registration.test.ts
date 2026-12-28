@@ -8,7 +8,7 @@ import { GetOptions, type Options } from "../config";
 import { AcquireConnection } from "../connection";
 import { Schemas } from "../implementations/database/schema";
 import { type Relay, StartRelayTo } from "../test-external/relays";
-import { OnPostgres, OnSqlite, PoolOf } from "./native-sql";
+import { DEFAULT_PORTS, OnPostgres, OnSqlite, PoolOf } from "./native-sql";
 import { Reconnect } from "./tables";
 
 interface Item {
@@ -37,15 +37,6 @@ const IDS = [
 const WAIT_MS = 500;
 
 const AT_ONCE = 20;
-
-const DEFAULT_PORTS: ReadonlyMap<string, number> = new Map([
-  ["postgres:", 5432],
-  ["postgresql:", 5432],
-  ["mysql:", 3306],
-  ["mariadb:", 3306],
-  ["sqlserver:", 1433],
-  ["mssql:", 1433],
-]);
 
 let saved: Options;
 let relay: Relay;

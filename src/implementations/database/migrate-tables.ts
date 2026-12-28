@@ -6,7 +6,7 @@ import { TableLabel } from "../../dialect/names";
 import type { MigrationMode } from "../../config";
 import type { Sql } from "../../statement";
 import type { Dialect, ObservedTable, RowKey } from "../../dialect";
-import { Observe } from "./observe";
+import { Observe, ObserveAll } from "./observe";
 import type { TablePlan } from "./plan";
 import { RegistryStatements, SchemaKey } from "./registry";
 import { NextTableStep, type TableStep } from "./convergence";
@@ -307,10 +307,11 @@ export async function ConvergeTables(
     if (!transactional) {
       await ApplyRegistry(dialect, session, RegistryStatements(dialect));
     }
-    const tables: PlannedAndFound[] = [];
-    for (const plan of plans) {
-      tables.push({ plan, observed: await Observe(session, plan) });
-    }
+    const observed = await ObserveAll(session, plans);
+    const tables = plans.map((plan, index): PlannedAndFound => ({
+      plan,
+      observed: observed[index],
+    }));
     const altered = Altered(dialect, mode, tables);
     await claim(altered);
     if (createNamespace) {

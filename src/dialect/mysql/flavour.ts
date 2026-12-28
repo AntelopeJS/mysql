@@ -186,9 +186,15 @@ export interface Flavour {
   readonly jsonColumns?: ExternalCatalogSyntax["jsonColumns"];
   /**
    * A catalog column's type as the catalog reads it, from `information_schema.COLUMNS` at `column`,
-   * for a column of `table` in the connection's database.
+   * for the columns of `tables`, a list of names in the connection's database.
    */
-  catalogType(column: Sql, table: string): Sql;
+  catalogType(column: Sql, tables: Sql): CatalogType;
+}
+
+/** A type read in SQL: its value, and what is joined to the columns for it to read, which adds no row. */
+export interface CatalogType {
+  readonly value: Sql;
+  readonly join: Sql;
 }
 
 /** The digits of the largest row number, to which an ordinal is padded so its text sorts as it does. */
@@ -358,5 +364,8 @@ export const MYSQL: Flavour = {
   captured: (group) => `$${group}`,
   columnDefault: { value: sql`COLUMN_DEFAULT`, extra: sql`EXTRA` },
   indexVisible: sql`IS_VISIBLE`,
-  catalogType: (column) => sql`${column}.${ident("COLUMN_TYPE")}`,
+  catalogType: (column) => ({
+    value: sql`${column}.${ident("COLUMN_TYPE")}`,
+    join: sql``,
+  }),
 };

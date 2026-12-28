@@ -16,7 +16,13 @@ import { CatalogOf } from "./catalog";
 import { ExternalOf } from "./external";
 import { CaptureOf, type FamilyCapture } from "./capture";
 
-export type { EscapedKeys, Flavour, Held, MemberPath } from "./flavour";
+export type {
+  CatalogType,
+  EscapedKeys,
+  Flavour,
+  Held,
+  MemberPath,
+} from "./flavour";
 export { SPELLING } from "./spelling";
 
 /** A dialect of the MySQL family, with the session its own driver and probe pin, and its numbered log. */
