@@ -6,8 +6,12 @@ import type {
 import type { DocumentMade } from "../../dialect/sql-row-types";
 import { IsString } from "./guards";
 import { ClassifyMember, type DocumentView, StageOperand } from "./member";
-import { FIRST_OPERAND, FieldNames, SECOND_OPERAND } from "./stage";
-import { LookupKeysOf } from "./stages-join";
+import {
+  FIRST_OPERAND,
+  FieldNames,
+  LookupKeysOf,
+  SECOND_OPERAND,
+} from "./stage";
 import { FUNCTION_BODY, IsLambdaStage, ParameterKey } from "./value";
 
 /** What stages that answer one row per row keep of the row they are given. */

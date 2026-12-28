@@ -5,6 +5,7 @@ import {
   IsUnacquired,
 } from "../../connection";
 import type { Isolation } from "../../driver";
+import type { Sql } from "../../statement";
 
 /**
  * How many times a unit runs before its last failure is the answer, by why it failed. A deadlock
@@ -76,22 +77,33 @@ async function Abandon(
   }
 }
 
-async function Attempt<T>(
+/** Runs a unit on a connection of its own, which a failure gives back through {@link Abandon}. */
+async function OnOwnConnection<T>(
   unit: TransactionUnit<T>,
-  isolation: Isolation,
   after: AfterFailure,
 ): Promise<T> {
   const connection = await AcquireConnection();
   try {
-    await connection.begin(isolation);
     const result = await unit(connection);
-    await connection.commit();
     connection.release();
     return result;
   } catch (err) {
     await Abandon(connection, after);
     throw err;
   }
+}
+
+function Attempt<T>(
+  unit: TransactionUnit<T>,
+  isolation: Isolation,
+  after: AfterFailure,
+): Promise<T> {
+  return OnOwnConnection(async (connection) => {
+    await connection.begin(isolation);
+    const result = await unit(connection);
+    await connection.commit();
+    return result;
+  }, after);
 }
 
 const NEVER: RetryPredicate = () => false;
@@ -118,12 +130,31 @@ export async function Rerunning<T>(
   }
 }
 
-/** Runs a write unit in one transaction at READ COMMITTED on a connection of its own, {@link Rerunning} it. */
+/**
+ * Runs a write unit in one transaction at READ COMMITTED on a connection of its own, {@link Rerunning}
+ * it. A connection lost while the unit runs rolls back what it wrote, on a table whose engine rolls
+ * back.
+ */
 export function InTransaction<T>(
   unit: TransactionUnit<T>,
   retries: RetryPredicate = NEVER,
 ): Promise<T> {
   return Rerunning(() => Attempt(unit, "read-committed", "reuse"), retries);
+}
+
+/**
+ * Runs one write alone, which the server commits as it ends, on a connection of its own,
+ * {@link Rerunning} it. `level` goes first and sets the isolation of the next transaction. A write
+ * refused before its transaction begins leaves that level to the next statement, and the rollback of
+ * a failed attempt clears it. A write whose connection is lost while it runs may have been applied.
+ */
+export function InStatement(write: Sql, level: Sql): Promise<number> {
+  return Rerunning(() =>
+    OnOwnConnection(async (connection) => {
+      await connection.apply(level);
+      return connection.write(write);
+    }, "reuse"),
+  );
 }
 
 /**

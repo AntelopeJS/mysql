@@ -326,7 +326,7 @@ export const MYSQL: Flavour = {
   multiValuedIndex: true,
   namesExpressionDefaults: false,
   lastTimestamp: Date.UTC(2038, 0, 19, 3, 14, 7, 999),
-  pinned: [],
+  pinned: [sql`autocommit = 1`],
   readTimeout: (ms) => sql`max_execution_time = ${int(ms)}`,
   uncapped: (statement) => statement,
   readTimeoutErrnos: [3024],

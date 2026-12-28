@@ -46,7 +46,7 @@ A declared index becomes a real index that keys on the columns themselves, or on
 - **An index on a `date` member below a declared field serves no read.** PostgreSQL cannot index the typed read of one, so the index keys on the stored JSON member. It still enforces `unique`.
 - **An index keys on at most 32 columns**, `_instance` included. Registration logs a warning for an index that needs more, and builds the rest.
 
-[What reaches an index](../indexes.md#what-reaches-an-index) lists the operations. A `lookup` also reaches one when the looked-up query only plucked its columns, because the module tests the key below that projection. After a projection that computed its members, a `map`, a `slice` or a `distinct`, each row on the left scans the other table once.
+[What reaches an index](../indexes.md#what-reaches-an-index) lists the operations. A `lookup` or a join also reaches one below a `map`, `pluck` or `without` that keeps the key. Each left row can scan the other table after a computed key, a second `map`, a `slice` or a `distinct`, and by a declared field after a `merge` or a join's `without`.
 
 A `filter` on `ValueProxy.constant(list).includes(row.key("price"))` reaches the index of `price` when every value of the list has the type of the field. It compiles to `price = ANY (…)`. A list that holds a `null`, a value of another type or a number beyond `Number.MAX_SAFE_INTEGER` is compared as JSON instead, and reaches no index.
 

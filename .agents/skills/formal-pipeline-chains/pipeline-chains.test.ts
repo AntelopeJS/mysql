@@ -99,7 +99,7 @@ describe("a chain of stages on a real server", function () {
     });
   });
 
-  it("takes the nth row of a merged chain that filters on the outer owner", async () => {
+  it("takes the nth row of a chain that compares a merged field with the outer owner", async () => {
     if ((await EngineOf()) !== "mariadb") {
       return;
     }
@@ -113,7 +113,7 @@ describe("a chain of stages on a real server", function () {
             name: "m",
             expression: { kind: "number", value: 0 },
           },
-          { kind: "filterOuter", field: "n", compare: "eq" },
+          { kind: "filterOuter", field: "m", compare: "eq" },
         ],
         terminal: { kind: "nth", at: 0 },
       } as const;

@@ -129,8 +129,12 @@ export interface WriteSyntax {
    * it waited for tests only those again.
    */
   readonly checksWritten: boolean;
-  /** Whether a write whose read locks its rows runs in a transaction of its own, rather than alone. */
-  readonly transacts: boolean;
+  /**
+   * How an update, a replace or a delete runs: `true` in a transaction of its own, where the module can
+   * fail one for a warning after the server ran it; `false` alone, at the session's isolation level;
+   * or alone behind this statement, which sets the level of the next transaction.
+   */
+  readonly transacts: boolean | Sql;
   /** Which side holds a row as it was before the statement, for the values a write computes from it. */
   readonly before: "written" | "read";
   /** One column of the written table, at `alias`, given a value. */

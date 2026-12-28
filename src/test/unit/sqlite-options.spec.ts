@@ -44,12 +44,10 @@ describe("SetOptions on SQLite", () => {
   const url = "sqlite::memory:";
 
   it("takes a pool option left undefined for one that is not set", () => {
-    expect(() =>
-      SetOptions({
-        url,
-        pool: { connectionLimit: undefined, lockTimeoutMs: undefined },
-      }),
-    ).to.not.throw();
+    const pool = { connectionLimit: undefined, lockTimeoutMs: undefined };
+    WithOptions({ url, pool }, () => {
+      expect(GetOptions().pool).to.deep.equal(pool);
+    });
   });
 
   it("refuses a pool option of another engine, naming it and the ones it takes", () => {

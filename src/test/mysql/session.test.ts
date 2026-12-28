@@ -1,14 +1,25 @@
 import { expect } from "chai";
+import { Schema } from "@antelopejs/interface-database/schema";
 
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
+import { GetOptions, type Options } from "../../config";
 import { DIALECTS } from "../../dialect";
+import { WaitForIndexes } from "../../implementations/database/schema";
 import {
   AcquireConnection,
   GetDialect,
   Read,
   type Row,
 } from "../../connection";
-import { ReadOn } from "../tables";
+import { ReadOn, Reconnect } from "../tables";
+
+const SCHEMA_ID = "session";
+
+const schema = new Schema<{ items: { _id: string; n?: number } }>(SCHEMA_ID, {
+  items: { fields: { n: "number" }, indexes: {} },
+});
+
+const Items = () => schema.instance().table("items");
 
 const SESSION = sql`SELECT @@collation_connection AS collation, @@character_set_connection AS charset, @@time_zone AS zone, @@sql_mode AS mode, @@lc_messages AS messages`;
 
@@ -84,6 +95,15 @@ function LargeSort(): Sql {
   return sql`SELECT JSON_ARRAYAGG(j) AS value FROM (SELECT 1 AS g, ${array("1.5")} AS j UNION ALL SELECT 1, ${array("2.5")}) AS t GROUP BY g`;
 }
 
+/** How many statements of a kind the session of a pool of one has run, by the server's name for the kind. */
+async function SentStatements(): Promise<(kind: string) => number> {
+  const rows = await Read(sql`SHOW SESSION STATUS LIKE 'Com%'`);
+  const counts = new Map(
+    rows.map((row) => [row.get("Variable_name"), Number(row.get("Value"))]),
+  );
+  return (kind) => counts.get(`Com_${kind}`) ?? Number.NaN;
+}
+
 async function Value(
   statement: Sql,
   held?: Awaited<ReturnType<typeof AcquireConnection>>,
@@ -124,6 +144,46 @@ describe("a pooled MySQL connection", () => {
       sql`SELECT @@session.sort_buffer_size = @@global.sort_buffer_size AS value`,
     );
     expect(Number(same)).to.equal(1);
+  });
+});
+
+describe("an owned update on a pool of one", () => {
+  let options: Options;
+  let one: Options;
+
+  before(async () => {
+    options = GetOptions();
+    one = { ...options, pool: { ...options.pool, connectionLimit: 1 } };
+    await Reconnect(one);
+    await Items().insert({ _id: "a", n: 0 }).run();
+    await WaitForIndexes(SCHEMA_ID);
+  });
+
+  after(() => Reconnect(options));
+
+  it("sends its isolation level beside its statement, and a transaction on MariaDB, whose warnings fail it later", async () => {
+    const before = await SentStatements();
+    expect(await Items().get("a").update({ n: 1 }).run()).to.equal(1);
+    const after = await SentStatements();
+    const sent = ["set_option", "begin", "commit", "rollback"].map(
+      (kind) => after(kind) - before(kind),
+    );
+    expect(sent).to.deep.equal(
+      GetDialect().id === "mariadb" ? [1, 1, 1, 0] : [1, 0, 0, 0],
+    );
+  });
+
+  it("is committed on a session that opened with autocommit off", async () => {
+    const held = await AcquireConnection();
+    try {
+      await held.apply(sql`SET SESSION autocommit = 0`);
+      await held.apply(FamilySession().pin({}));
+    } finally {
+      held.release();
+    }
+    await Items().get("a").update({ n: 2 }).run();
+    await Reconnect(one);
+    expect(await Items().get("a").run()).to.deep.equal({ _id: "a", n: 2 });
   });
 });
 

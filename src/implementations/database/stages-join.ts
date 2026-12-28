@@ -4,25 +4,44 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
-import type { InPlaceSyntax } from "../../dialect/sql-in-place-types";
-import { HoldsSubselect, Identity, int, type Sql, sql } from "../../statement";
+import {
+  HoldsSubselect,
+  Identity,
+  join,
+  ReadsTable,
+  type Sql,
+  sql,
+} from "../../statement";
 import { Compare, SortTerms } from "./json";
 import { UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
-import { IndexedReads, type JoinedSide, KeyedSide } from "./join-key";
+import { IndexedReads, type JoinedItem, KeyedSide } from "./join-key";
+import { ReadingKept } from "./kept-fields";
+import {
+  type JoinedDocument,
+  JoinedDocumentOf,
+  ProjectedRowSource,
+  ProjectedTableOf,
+  StoredMember,
+} from "./projected-table";
+import { MapperSource, NestedSide, WalkedSide } from "./derived-side";
 import { WithFirstIds } from "./first-ids";
 import { AsJson, ConditionOf, Holds } from "./readings";
 import type { DecodingContext } from "./context";
 import { NamedField, type RowSource } from "./row-source";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
-import { FIRST_OPERAND, RequireOperand, SECOND_OPERAND } from "./stage";
+import {
+  FIRST_OPERAND,
+  LookupKeysOf,
+  RequireOperand,
+  SECOND_OPERAND,
+} from "./stage";
 import { type Compiled, QualifiedColumn, ReadsColumn } from "./sql";
 import {
   ArrayOf,
   IsArray,
   IsOpaque,
   JsonOf,
-  type KeyTypes,
   MergeKeyTypes,
   type SqlType,
 } from "./types";
@@ -37,21 +56,19 @@ import {
 } from "./relation";
 import { InstanceLookupColumns } from "./plan";
 import { NarrowToElements } from "./lookup-elements";
-import { BuildRoot, IsTableRead, type RootSelection } from "./selection";
-import { Aggregated } from "./subquery";
 import {
-  FromItem,
-  type JoinKind,
-  JoinOn,
-  Nested,
-  NestedBeside,
-  Render,
-} from "./render";
+  BuildRoot,
+  IsTableRead,
+  type RootSelection,
+  StagesOfTable,
+} from "./selection";
+import { Aggregated } from "./subquery";
+import { FromItem, type JoinKind, JoinOn, Render } from "./render";
 import { HasFlag, type RelationFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { SINGLE_ROW } from "./row-window";
-import { InPlaceFor, Prepare, Walked } from "./wrap";
-import { Assert, IsString } from "./guards";
-import { ID_COLUMN, INSTANCE_COLUMN, OptionsOf } from "./utils";
+import { InPlaceFor, Prepare } from "./wrap";
+import { Assert } from "./guards";
+import { INSTANCE_COLUMN, OptionsOf } from "./utils";
 
 const MAPPER_OPERAND = 2;
 
@@ -141,136 +158,138 @@ function Condition(
   return sql`(${truth})`;
 }
 
-type DerivedSide = Pick<JoinedSide, "relation" | "present">;
-
-/** The rows of `value` as a derived table, each beside a constant where they are of an external relation with no key. */
-function NestedSide(value: Relation, context: DecodingContext): DerivedSide {
-  const external = value.origin?.model.external;
-  if (!external || external.key) {
-    return { relation: Nested(value, context) };
-  }
-  const { relation, columns } = NestedBeside(
-    value,
-    [int(1)],
-    "_present",
-    context,
-  );
-  return { relation, present: columns[0] };
+/** A join being compiled: its stage, its left rows, and the most of them where the compiler knows it. */
+interface Joining {
+  readonly stage: QueryStage;
+  readonly left: RowSource;
+  readonly leftRows: number | undefined;
+  readonly flavour: JoinFlavour;
 }
 
-function WalkedSide(
-  value: Relation,
-  inPlace: InPlaceSyntax,
-  context: DecodingContext,
-): DerivedSide {
-  const { relation, rowNumber } = Walked(value, inPlace, context);
-  return { relation, present: rowNumber };
+/** The query a join brings in, and its row as the mapper reads it. */
+interface JoinedSide extends JoinedItem {
+  readonly row: RowSource;
+  /** The document that row reads, where the mapper decides whether the item holds it. */
+  readonly document?: JoinedDocument;
 }
 
 /**
- * Compiles the query being joined, from its own root, and the condition its rows join on. A read
- * of a whole table the adapter owns joins the table itself, so the condition reads its key columns
- * as a filter does and the instance it reads is part of the condition, unless no index serves an
- * equality the engine would then compute once per pair of rows; anything else joins its subselect,
- * or, where it reads the outer row and the engine reads no outer column inside a derived table, a
- * walk of its rows.
+ * Joins a table the adapter owns as itself, so the condition reads its key columns as a filter does
+ * and the instance it reads is part of the condition, unless no index serves an equality the engine
+ * would then compute once per pair of rows. `joined` is its row as the condition reads it, and
+ * `filters` what the table's own rows are chosen by beside their instance.
  */
-function JoinedSide(
-  stage: QueryStage,
-  left: RowSource,
+function JoinedTable(
+  { stage, left, leftRows }: Joining,
+  root: RootSelection,
+  joined: RowSource,
+  filters: readonly Sql[],
   context: DecodingContext,
-  leftRows: number | undefined,
-): JoinedSide {
-  const right: unknown = stage.args[FIRST_OPERAND];
-  assert(
-    IsQuery(right),
-    "The 'join' stage takes another query to join against",
-  );
-  const stages = right.build();
-  const root = IsTableRead(stages) ? BuildRoot(stages, context) : undefined;
-  if (!root || root.external) {
-    const { value, readsOuterRow } = context.readingOuterRow(
-      () => root?.relation ?? context.relation(stages),
-    );
-    const inPlace = InPlaceFor(context, readsOuterRow);
-    const { relation, present } = inPlace
-      ? WalkedSide(value, inPlace, context)
-      : NestedSide(value, context);
-    return {
-      relation,
-      item: FromItem(relation.from, relation.alias),
-      on: Condition(stage, [left, relation.source], context),
-      looksUp: false,
-      present,
-    };
-  }
-  const condition = Condition(stage, [left, root.relation.source], context);
+): JoinedItem {
+  const { relation } = root;
+  const condition = Condition(stage, [left, joined], context);
   const byColumn = LooksUp(root, condition);
   const keyed = byColumn
     ? undefined
     : KeyedSide(
         RecordedLambda(stage, SECOND_OPERAND),
         root,
-        left,
+        [left, joined],
         context,
         leftRows,
       );
   return (
     keyed ?? {
-      relation: root.relation,
-      item: FromItem(root.relation.from, root.relation.alias),
-      on: InstanceScoped(root, condition, context.dialect),
+      item: FromItem(relation.from, relation.alias),
+      on: join(
+        [...filters, InstanceScoped(root, condition, context.dialect)],
+        sql` AND `,
+      ),
       looksUp:
         context.dialect.sql.rows.lookupJoin !== undefined &&
-        (byColumn || LooksUpExpression(root.relation, condition)),
+        (byColumn || LooksUpExpression(relation, condition)),
     }
   );
 }
 
 /**
- * A row whose *document* is SQL NULL when the row is missing, which is what a missed `LEFT JOIN`
- * row reads as: a field of one is already SQL NULL, where the document over its columns would be
- * `{}`. `present`, never NULL on a row that is there, is the test.
+ * Joins the table itself where `right`, the query of `stages`, only filters it and makes a document
+ * of each row, which the mapper then makes of the rows that match. Nothing where the condition reads
+ * what only the document answers, nor where a query computes a member, since each read of that
+ * member would run it again.
  */
-class NullableRowSource implements RowSource {
-  public constructor(
-    private readonly inner: RowSource,
-    private readonly present: Sql,
-  ) {}
-
-  public field(name: string, def?: Compiled): Compiled {
-    return this.inner.field(name, def);
+function JoinedProjection(
+  joining: Joining,
+  stages: QueryStage[],
+  right: Relation,
+  context: DecodingContext,
+): JoinedSide | undefined {
+  const { alias, joins, where } = right;
+  const table = ProjectedTableOf(right, StagesOfTable(stages));
+  if (
+    !table ||
+    joins.length > 0 ||
+    HasFlag(right, ["ordered"]) ||
+    ReadsTable(table.document.sql)
+  ) {
+    return undefined;
   }
-
-  public dynamicField(key: Compiled, def?: Compiled): Compiled {
-    return this.inner.dynamicField(key, def);
+  const root = BuildRoot(stages, context, alias);
+  const filters = where.slice(root.relation.where.length);
+  const filtered = { ...root, relation: { ...root.relation, where } };
+  const item = ReadingKept(table.rows, table.kept, (joined) =>
+    JoinedTable(joining, filtered, joined, filters, context),
+  );
+  if (!item) {
+    return undefined;
   }
-
-  public toJson(): Compiled {
-    const document = this.inner.toJson();
-    return {
-      sql: sql`(CASE WHEN ${this.present} IS NOT NULL THEN ${document.sql} END)`,
-      type: document.type,
-    };
-  }
-
-  public keyTypes(): KeyTypes | undefined {
-    return this.inner.keyTypes();
-  }
+  const { nullable } = joining.flavour;
+  const document = JoinedDocumentOf(table, nullable, context.nextAlias());
+  const row = new ProjectedRowSource(table, document.value);
+  return { ...item, row, document };
 }
 
 /**
- * The source the mapper reads the right row through, wrapped only where a missed row is possible.
- * A value-mode right needs no wrapper: its projected column is SQL NULL on a miss.
+ * Compiles the query being joined, from its own root, and the condition its rows join on. A read
+ * of a whole table the adapter owns joins the table itself, and so does a projection of one that
+ * {@link JoinedProjection} can read; anything else joins its subselect, or, where it reads the outer
+ * row and the engine reads no outer column inside a derived table, a walk of its rows.
  */
-function MapperSource(
-  { relation: { source, origin }, present }: JoinedSide,
-  flavour: JoinFlavour,
-): RowSource {
-  if (!flavour.nullable || !origin) {
-    return source;
+function Joined(joining: Joining, context: DecodingContext): JoinedSide {
+  const { stage, left, flavour } = joining;
+  const other: unknown = stage.args[FIRST_OPERAND];
+  assert(
+    IsQuery(other),
+    "The 'join' stage takes another query to join against",
+  );
+  const stages = other.build();
+  const root = IsTableRead(stages) ? BuildRoot(stages, context) : undefined;
+  if (root && !root.external) {
+    return {
+      ...JoinedTable(joining, root, root.relation.source, [], context),
+      row: MapperSource(root, flavour.nullable),
+    };
   }
-  return new NullableRowSource(source, present ?? source.field(ID_COLUMN).sql);
+  const { value, readsOuterRow } = context.readingOuterRow(
+    () => root?.relation ?? context.relation(stages),
+  );
+  const projected = context.attempt(() =>
+    JoinedProjection(joining, stages, value, context),
+  );
+  if (projected) {
+    return projected;
+  }
+  const inPlace = InPlaceFor(context, readsOuterRow);
+  const side = inPlace
+    ? WalkedSide(value, inPlace, context)
+    : NestedSide(value, context);
+  const { relation } = side;
+  return {
+    item: FromItem(relation.from, relation.alias),
+    on: Condition(stage, [left, relation.source], context),
+    looksUp: false,
+    row: MapperSource(side, flavour.nullable),
+  };
 }
 
 /** Brings a second query into the pipeline as a `JOIN`, with the mapper's result as the projection. */
@@ -279,18 +298,21 @@ const JoinStage: PipelineStage = (relation, stage, context) => {
   const leftRows =
     relation.single || relation.idBound ? SINGLE_ROW : relation.limit;
   const prepared = Prepare(relation, JOIN_BLOCKERS, context);
-  const side = JoinedSide(stage, prepared.source, context, leftRows);
+  const { source: left } = prepared;
+  const side = Joined({ stage, left, leftRows, flavour }, context);
   const { lookupJoin } = context.dialect.sql.rows;
   const kind = side.looksUp && !flavour.nullable ? lookupJoin : undefined;
-  prepared.joins.push(JoinOn(kind ?? flavour.kind, side.item, side.on));
   prepared.rowKey = undefined;
   prepared.idBound = false;
   const mapped = DecodeFunction(
     RecordedLambda(stage, MAPPER_OPERAND),
     context,
-    [prepared.source, MapperSource(side, flavour)],
+    [left, side.row],
   );
-  return SetProjection(prepared, RequireOperand(mapped, stage, MAPPER_OPERAND));
+  const projection = RequireOperand(mapped, stage, MAPPER_OPERAND);
+  const item = side.document?.itemFor(side.item, projection.sql) ?? side.item;
+  prepared.joins.push(JoinOn(kind ?? flavour.kind, item, side.on));
+  return SetProjection(prepared, projection);
 };
 
 /**
@@ -302,21 +324,6 @@ const LOOKUP_BLOCKERS: readonly RelationFlag[] = [
   "distinct",
   "aggregated",
 ];
-
-interface LookupKeys {
-  localKey: string;
-  otherKey: string;
-}
-
-export function LookupKeysOf(stage: QueryStage): LookupKeys {
-  const localKey: unknown = OptionsOf(stage)?.localKey;
-  const otherKey: unknown = OptionsOf(stage)?.otherKey;
-  assert(
-    IsString(localKey) && IsString(otherKey),
-    "The 'lookup' stage names the local key and the other key with strings",
-  );
-  return { localKey, otherKey };
-}
 
 type Correlation = (dialect: Dialect, other: Compiled, local: Compiled) => Sql;
 type Subselect = (right: Relation, context: DecodingContext) => Sql;
@@ -368,14 +375,14 @@ function FormOf(local: Compiled, key: string): LookupForm {
   return IsArray(local.type) ? COLLECTED_FORM : SINGLE_FORM;
 }
 
-/** Compiles the query the key points at, from its own root, to take one more predicate. */
-function LookedUp(stage: QueryStage, context: DecodingContext): Relation {
+/** The stages of the query the key points at, which compile from its own root to take one more predicate. */
+function LookedUp(stage: QueryStage): QueryStage[] {
   const other: unknown = stage.args[FIRST_OPERAND];
   assert(
     IsQuery(other),
     "The 'lookup' stage takes another query to read the key from",
   );
-  return context.relation(other.build());
+  return other.build();
 }
 
 /**
@@ -431,19 +438,24 @@ function IsTakenAway(
 }
 
 /**
- * The source {@link Correlate} may push onto below a plain projection, so the other key stays a
- * column of the table; nothing where it has to sit above it, or where the projection takes it away.
+ * The other key {@link Correlate} may push onto below the projection of `stages`, so it stays a
+ * column of the table; nothing where it has to sit above, or where the projection takes it away.
+ * A stage past a plain projection reads its documents, and so does the key from there on.
  */
-function Correlatable(
+function KeyBeneath(
   right: Relation,
+  stages: QueryStage[],
   otherKey: string,
-): RowSource | undefined {
-  const { plain } = right;
-  return plain &&
-    !HasFlag(right, PUSHDOWN_BLOCKERS) &&
-    !IsTakenAway(plain, otherKey)
-    ? plain.source
-    : undefined;
+): Compiled | undefined {
+  const { dialect, plain } = right;
+  const last = stages.at(-1)?.stage;
+  if (!plain || (last !== "pluck" && last !== "without")) {
+    const table = ProjectedTableOf(right, StagesOfTable(stages));
+    return table && StoredMember(table, otherKey);
+  }
+  return HasFlag(right, PUSHDOWN_BLOCKERS) || IsTakenAway(plain, otherKey)
+    ? undefined
+    : NamedField(dialect, plain.source, otherKey);
 }
 
 /** The left document with one key set to what the lookup found, SQL NULL setting a JSON null. */
@@ -485,10 +497,11 @@ const LookupStage: PipelineStage = (relation, stage, context, later) => {
   const prepared = Prepare(relation, LOOKUP_BLOCKERS, context, later);
   const local = prepared.source.field(keys.localKey);
   const form = FormOf(local, keys.localKey);
-  const other = LookedUp(stage, context);
-  const under = Correlatable(other, keys.otherKey);
+  const stages = LookedUp(stage);
+  const other = context.relation(stages);
+  const under = KeyBeneath(other, stages, keys.otherKey);
   const right = under ? other : Prepare(other, WHERE_BLOCKERS, context);
-  const key = NamedField(context.dialect, under ?? right.source, keys.otherKey);
+  const key = under ?? NamedField(context.dialect, right.source, keys.otherKey);
   const first =
     form === SINGLE_FORM
       ? WithFirstIds(prepared, right, key, keys.localKey, context)
