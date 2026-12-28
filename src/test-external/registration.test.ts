@@ -9,6 +9,7 @@ import { Logger } from "../logger";
 import { OnPostgres, OnSqlite, PerFamily, Quoted } from "../test/native-sql";
 import {
   GetTableModel,
+  Schemas,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
 
@@ -181,6 +182,46 @@ describe("registering an external schema", () => {
     expect(
       warnings.filter((line) => line.includes("Index 'name'")),
     ).to.deep.equal([]);
+  });
+});
+
+describe("an external schema registered again while its catalog is read", function () {
+  this.timeout(30_000);
+
+  const WIDE = [
+    "accounts",
+    "tags",
+    "order_lines",
+    "events",
+    "raw_log",
+    "big_accounts",
+    "daily_signups",
+    "contacts",
+  ];
+
+  it("keeps the shape of the later registration, though the earlier one reads its catalog for longer", async () => {
+    const earlier = Schemas.register(
+      SCHEMA_ID,
+      Object.fromEntries(WIDE.map((name) => [name, Table({})])),
+    );
+    const later = Schemas.register(SCHEMA_ID, {
+      accounts: Table({ name: "string" }),
+    });
+    await Promise.all([earlier, later]);
+    expect(Object.keys(GetTableModel(SCHEMA_ID, "accounts").fields)).to.include(
+      "name",
+    );
+  });
+
+  it("leaves nothing registered once it is unregistered", async () => {
+    const registered = Schemas.register(SCHEMA_ID, {
+      accounts: Table({ name: "string" }),
+    });
+    Schemas.unregister(SCHEMA_ID);
+    await registered;
+    expect(() => GetTableModel(SCHEMA_ID, "accounts")).to.throw(
+      `Unknown schema '${SCHEMA_ID}'`,
+    );
   });
 });
 
