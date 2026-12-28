@@ -186,9 +186,10 @@ export interface Flavour {
   readonly jsonColumns?: ExternalCatalogSyntax["jsonColumns"];
   /**
    * A catalog column's type as the catalog reads it, from `information_schema.COLUMNS` at `column`,
-   * for the columns of `tables`, a list of names in the connection's database.
+   * for the columns of the tables `isListed` holds for: a test of the `TABLE_NAME` of a catalog row
+   * in the connection's database.
    */
-  catalogType(column: Sql, tables: Sql): CatalogType;
+  catalogType(column: Sql, isListed: Sql): CatalogType;
 }
 
 /** A type read in SQL: its value, and what is joined to the columns for it to read, which adds no row. */

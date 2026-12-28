@@ -56,6 +56,7 @@ function ParseIndexes(rows: readonly Row[]): ObservedIndex[] {
 
 const COLUMN = ident("c");
 const COMMA = sql`, `;
+const OR = sql` OR `;
 
 /** The name of a table as the server tells it from the others: without case where the server folds names. */
 function Folded(name: Sql): Sql {
@@ -72,11 +73,14 @@ function PlaceOf(name: Sql, tables: readonly TableName[]): Sql {
   return sql`FIELD(CAST(${Folded(name)} AS BINARY), ${join(names, COMMA)}) - 1`;
 }
 
-function Names(tables: readonly TableName[]): Sql {
-  return join(
-    tables.map(({ table }) => param(table)),
-    COMMA,
-  );
+/**
+ * Whether a catalog row is about one of `tables`, as the catalog compares names. Each name has a test
+ * of its own: MariaDB answers a list whose names it takes for one, such as `zoé` and `zoe`, with the
+ * table of the first alone.
+ */
+function IsAbout(name: Sql, tables: readonly TableName[]): Sql {
+  const tests = tables.map(({ table }) => sql`${name} = ${param(table)}`);
+  return sql`(${join(tests, OR)})`;
 }
 
 const TABLE_NAME = sql`TABLE_NAME`;
@@ -85,23 +89,16 @@ const TRIGGER_TABLE = sql`EVENT_OBJECT_TABLE`;
 export function CatalogOf(flavour: Flavour): CatalogSyntax {
   return {
     readDatabase: () => sql`SELECT DATABASE() AS name`,
-    readTables: (tables) => {
-      const names = Names(tables);
-      return sql`SELECT ${PlaceOf(TABLE_NAME, tables)} AS place, TABLE_TYPE AS kind, TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${names})`;
-    },
+    readTables: (tables) =>
+      sql`SELECT ${PlaceOf(TABLE_NAME, tables)} AS place, TABLE_TYPE AS kind, TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND ${IsAbout(TABLE_NAME, tables)}`,
     readColumns: (tables) => {
-      const names = Names(tables);
-      const type = flavour.catalogType(COLUMN, names);
-      return sql`SELECT ${PlaceOf(sql`${COLUMN}.TABLE_NAME`, tables)} AS place, ${COLUMN}.COLUMN_NAME AS name, ${type.value} AS type, ${COLUMN}.EXTRA AS extra, ${COLUMN}.COLUMN_COMMENT AS comment, ${COLUMN}.IS_NULLABLE = 'NO' OR COALESCE(${COLUMN}.COLUMN_DEFAULT, 'NULL') <> 'NULL' AS constrained FROM information_schema.COLUMNS AS ${COLUMN} ${type.join} WHERE ${COLUMN}.TABLE_SCHEMA = DATABASE() AND ${COLUMN}.TABLE_NAME IN (${names}) ORDER BY place, ${COLUMN}.ORDINAL_POSITION`;
+      const type = flavour.catalogType(COLUMN, IsAbout(TABLE_NAME, tables));
+      return sql`SELECT ${PlaceOf(sql`${COLUMN}.TABLE_NAME`, tables)} AS place, ${COLUMN}.COLUMN_NAME AS name, ${type.value} AS type, ${COLUMN}.EXTRA AS extra, ${COLUMN}.COLUMN_COMMENT AS comment, ${COLUMN}.IS_NULLABLE = 'NO' OR COALESCE(${COLUMN}.COLUMN_DEFAULT, 'NULL') <> 'NULL' AS constrained FROM information_schema.COLUMNS AS ${COLUMN} ${type.join} WHERE ${COLUMN}.TABLE_SCHEMA = DATABASE() AND ${IsAbout(sql`${COLUMN}.TABLE_NAME`, tables)} ORDER BY place, ${COLUMN}.ORDINAL_POSITION`;
     },
-    readIndexes: (tables) => {
-      const names = Names(tables);
-      return sql`SELECT ${PlaceOf(TABLE_NAME, tables)} AS place, INDEX_NAME AS name, NON_UNIQUE AS non_unique, INDEX_COMMENT AS comment, COLUMN_NAME AS column_name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${names}) AND INDEX_NAME <> 'PRIMARY' ORDER BY place, INDEX_NAME, SEQ_IN_INDEX`;
-    },
-    readTriggers: (tables) => {
-      const names = Names(tables);
-      return sql`SELECT ${PlaceOf(TRIGGER_TABLE, tables)} AS place, TRIGGER_NAME AS name FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND EVENT_OBJECT_TABLE IN (${names}) ORDER BY place, TRIGGER_NAME`;
-    },
+    readIndexes: (tables) =>
+      sql`SELECT ${PlaceOf(TABLE_NAME, tables)} AS place, INDEX_NAME AS name, NON_UNIQUE AS non_unique, INDEX_COMMENT AS comment, COLUMN_NAME AS column_name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND ${IsAbout(TABLE_NAME, tables)} AND INDEX_NAME <> 'PRIMARY' ORDER BY place, INDEX_NAME, SEQ_IN_INDEX`,
+    readTriggers: (tables) =>
+      sql`SELECT ${PlaceOf(TRIGGER_TABLE, tables)} AS place, TRIGGER_NAME AS name FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() AND ${IsAbout(TRIGGER_TABLE, tables)} ORDER BY place, TRIGGER_NAME`,
     parseTable: ([table], columns, indexes, triggers) => {
       if (!table) {
         return undefined;
