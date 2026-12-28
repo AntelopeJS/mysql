@@ -43,6 +43,15 @@ describe("A SQLite URL", () => {
 describe("SetOptions on SQLite", () => {
   const url = "sqlite::memory:";
 
+  it("takes a pool option left undefined for one that is not set", () => {
+    expect(() =>
+      SetOptions({
+        url,
+        pool: { connectionLimit: undefined, lockTimeoutMs: undefined },
+      }),
+    ).to.not.throw();
+  });
+
   it("refuses a pool option of another engine, naming it and the ones it takes", () => {
     expect(() => SetOptions({ url, pool: { max: 5 } })).to.throw(
       "pool.max cannot be set on SQLite, which takes lockTimeoutMs and connectionLimit",

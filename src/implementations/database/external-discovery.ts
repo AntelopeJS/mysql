@@ -17,6 +17,7 @@ import type {
   ReferenceRow,
   RelationRow,
 } from "../../dialect/external";
+import { Sequentially } from "./external-measures";
 import {
   KeyOf,
   ReadColumns,
@@ -132,12 +133,17 @@ async function SummaryOf(
   return unmappable ? { ...summary, unmappable } : summary;
 }
 
-export async function Summarize(row: RelationRow): Promise<RelationSummary> {
+/** The relations in short, in their order. */
+export async function SummarizeRows(
+  rows: readonly RelationRow[],
+): Promise<RelationSummary[]> {
   const [columns, indexes] = await Promise.all([
-    ReadColumns(row),
-    ReadIndexes(row),
+    ReadColumns(rows),
+    ReadIndexes(rows),
   ]);
-  return SummaryOf(row, KeyFrom(indexes, columns));
+  return Sequentially([...rows.entries()], ([index, row]) =>
+    SummaryOf(row, KeyFrom(indexes[index], columns[index])),
+  );
 }
 
 function ReadOnlyOf(column: CatalogColumn, path: string): string | undefined {
@@ -202,15 +208,18 @@ export function ReferenceOf(row: ReferenceRow): Reference {
   };
 }
 
-export async function DescribeRow(
+/** What the catalog holds of one relation. */
+interface RelationParts {
+  readonly columns: CatalogColumn[];
+  readonly indexes: CatalogIndex[];
+  readonly references: ReferenceRow[];
+}
+
+async function DescriptionOf(
   row: RelationRow,
+  { columns, indexes, references }: RelationParts,
 ): Promise<RelationDescription> {
   const relation = RelationName(row);
-  const [columns, indexes, references] = await Promise.all([
-    ReadColumns(row),
-    ReadIndexes(row),
-    ReadReferences(row),
-  ]);
   return {
     ...(await SummaryOf(row, KeyFrom(indexes, columns))),
     columns: columns.map((column) => DescribeColumn(column, relation)),
@@ -222,4 +231,22 @@ export async function DescribeRow(
       .filter((reference) => reference.toRelation === relation)
       .map(ReferenceOf),
   };
+}
+
+/** The relations in full, in their order. */
+export async function DescribeRows(
+  rows: readonly RelationRow[],
+): Promise<RelationDescription[]> {
+  const [columns, indexes, references] = await Promise.all([
+    ReadColumns(rows),
+    ReadIndexes(rows),
+    ReadReferences(rows),
+  ]);
+  return Sequentially([...rows.entries()], ([index, row]) =>
+    DescriptionOf(row, {
+      columns: columns[index],
+      indexes: indexes[index],
+      references: references[index],
+    }),
+  );
 }

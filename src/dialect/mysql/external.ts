@@ -21,15 +21,20 @@ interface Mapping {
   readonly constraint?: RegExp;
 }
 
-/** MySQL quotes the column's name, and MariaDB may name its schema and table before it, in backticks. */
+/**
+ * The servers write a name and a refused text as they are, quotes included, so each pattern is held
+ * to what stands around the name. MariaDB may name the schema and the table before the column. A
+ * foreign key alone is quoted as in a statement, a backtick in its name doubled.
+ */
 const NAMED_COLUMN =
-  /column (?:'((?:[^']|'')*)'|(?:`(?:[^`]|``)*`\.)*`((?:[^`]|``)*)`)/i;
-const NAMED_FIELD = /^Field '((?:[^']|'')*)'/;
+  /^.* for column (?:'(.*)'|`.*`\.`.*`\.`(.*)`) at row \d+$/s;
+const NAMED_MISSING = /^Column '(.*)' cannot be null$/s;
+const NAMED_FIELD = /^Field '(.*)' doesn't have a default value$/s;
 const NAMED_KEY = /^.*for key '(.*)'$/s;
 const NAMED_FOREIGN_KEY = /CONSTRAINT `((?:[^`]|``)*)` FOREIGN KEY/;
 
 const MAPPINGS = new Map<number, Mapping>([
-  [1048, { kind: "missing", column: NAMED_COLUMN }],
+  [1048, { kind: "missing", column: NAMED_MISSING }],
   [1364, { kind: "missing", column: NAMED_FIELD }],
   [1062, { kind: "duplicate", constraint: NAMED_KEY }],
   [1452, { kind: "reference", constraint: NAMED_FOREIGN_KEY }],
@@ -53,11 +58,11 @@ function ErrnoOf(error: Error): number | undefined {
 }
 
 function Named(pattern: RegExp | undefined, message: string) {
-  const name = pattern
+  return pattern
     ?.exec(message)
     ?.slice(1)
-    .find((group) => group !== undefined);
-  return name?.replaceAll("''", "'").replaceAll("``", "`");
+    .find((group) => group !== undefined)
+    ?.replaceAll("``", "`");
 }
 
 /** The errno a failed write carries, as what it means; messages are English under the session pin. */

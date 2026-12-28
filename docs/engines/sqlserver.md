@@ -131,7 +131,7 @@ A write runs at READ COMMITTED and locks each row before it computes from it. An
 
 An atomic mutation and an `insert` without a conflict mode take no such turns. When SQL Server ends one to break a deadlock, it runs again at once, up to five times in all. It cannot apply twice: SQL Server rolls the whole transaction of the deadlocked one back before it reports the error, and each of these writes is one transaction. The new run tests the condition of an atomic mutation on the row as it then stands.
 
-An `insert` of many constant documents binds them as one argument, and so does a `getAll` of many keys on a table the module owns, so neither has a limit on their number. A `getAll` on a list field, or in external mode, binds each key, and an `insert` in which a document holds a computed value binds each value. Any other statement binds at most 2,100 values.
+An `insert` of many constant documents binds them as one argument, and so does a `getAll` of many keys on a table the module owns, so neither has a limit on their number. A `getAll` on a list field, or in external mode, binds each key, and an `insert` in which a document holds a computed value binds each value. The server refuses a statement that binds over 2,100.
 
 ## Change feeds
 

@@ -58,7 +58,6 @@ function CompositeOperand(
       );
       return RowOf(converted);
     },
-    numeric: false,
     type: `row(${key.map((part) => part.compared).join(", ")})`,
   };
 }
@@ -139,7 +138,7 @@ export class ExternalRowSource implements RowSource {
       sql: column,
       order: [column],
       bind: descriptor.conversion,
-      numeric: descriptor.numeric,
+      exact: descriptor.exact?.(column),
       type: descriptor.compared,
       present: descriptor.present?.(column),
       lookup: this.lookup(descriptor.column),

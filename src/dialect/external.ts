@@ -72,10 +72,14 @@ export interface CatalogIndex {
   readonly columns: readonly string[];
 }
 
-/** What the account may do with a relation, however the privileges reached it. */
-export interface RelationAccess {
+/** A relation by its schema and its name, spelled as the listing of the relations answers them. */
+export interface NamedRelation {
   readonly schema: string;
   readonly name: string;
+}
+
+/** What the account may do with a relation, however the privileges reached it. */
+export interface RelationAccess extends NamedRelation {
   /** The account may SELECT every column, however the privilege reached it. */
   readonly readable: boolean;
   /** The account may SELECT some of its columns, which does not make it readable. */
@@ -132,6 +136,9 @@ interface PreparedAccess {
   creation(schema: string): Sql;
 }
 
+/** A statement about every relation it is given, whose rows each name their relation by its `place` in that list. */
+export type ReadOfRelations = (relations: readonly NamedRelation[]) => Sql;
+
 /** Reads the engine's catalog and parses what it answers into the shapes above. */
 export interface ExternalCatalogSyntax {
   /** Every relation in `schemas`, or in every schema but the engine's own when absent. */
@@ -145,7 +152,7 @@ export interface ExternalCatalogSyntax {
    */
   access(schemas: readonly string[] | undefined): Sql;
   readonly parseAccess: (row: Row) => RelationAccess;
-  columns(schema: string, table: string): Sql;
+  readonly columns: ReadOfRelations;
   readonly parseColumn: (row: Row) => CatalogColumn;
   /**
    * Where the catalog's columns cannot tell a JSON column, the statement whose answer names the
@@ -153,13 +160,17 @@ export interface ExternalCatalogSyntax {
    * `json_valid`, which its catalog shows only an account granted the whole schema.
    */
   readonly jsonColumns?: {
-    read(schema: string, table: string): Sql;
+    /** Set to 1 where a statement reads one relation, whose rows then need no `place`. */
+    readonly atOnce?: 1;
+    readonly read: ReadOfRelations;
     parse(rows: readonly Row[]): ReadonlySet<string>;
   };
-  indexes(schema: string, table: string): Sql;
+  readonly indexes: ReadOfRelations;
+  /** The indexes of one relation. */
   parseIndexes(rows: readonly Row[]): CatalogIndex[];
-  /** Foreign keys out of and into a relation. */
-  references(schema: string, table: string): Sql;
+  /** Foreign keys out of and into each relation: one between two of the relations is answered for both. */
+  readonly references: ReadOfRelations;
+  /** The foreign keys of one relation. */
   parseReferences(rows: readonly Row[]): ReferenceRow[];
   /** Absent where the catalog itself tells everything an account may do. */
   readonly prepared?: PreparedAccess;
@@ -208,7 +219,8 @@ export interface ColumnReading {
   readonly present?: (column: Sql) => Sql;
   readonly lossy?: string;
   readonly conversion?: Conversion;
-  readonly numeric: boolean;
+  /** The column as an aggregate reduces it without drifting; absent where it reads a double. */
+  readonly exact?: (column: Sql) => Sql;
   readonly writing?: (value: Sql) => Sql;
   /**
    * A written value of a key column as the column holds it: rounded, cut, and compared as the column

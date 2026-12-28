@@ -61,11 +61,14 @@ function Outside(ranges: CodeRanges): CodeRanges {
 
 /** What JavaScript reads otherwise than an engine, as the engine reads it the JavaScript way. */
 interface Rewrites {
+  readonly flavour: PatternFlavour;
   /** The characters that are syntax outside a class. */
   readonly syntax: ReadonlyMap<string, string>;
   /** The letters after a backslash outside a class, and those inside one, as members of it. */
   readonly escapes: ReadonlyMap<string, string>;
   readonly classEscapes: ReadonlyMap<string, string>;
+  /** Every character there is, as members of a class. */
+  readonly all: string;
 }
 
 /**
@@ -79,9 +82,13 @@ function RewritesOf(flavour: PatternFlavour): Rewrites {
   const space = Members(SPACE_RANGES, flavour);
   const verticalTab = codePoint(VERTICAL_TAB);
   return {
+    flavour,
+    all: Members([[0, LAST_CODE_POINT]], flavour),
     syntax: new Map([
       [".", `[^\\n\\r${codePoint(0x2028)}${codePoint(0x2029)}]`],
       ["$", endOfInput],
+      ["{", "\\{"],
+      ["}", "\\}"],
     ]),
     escapes: new Map([
       ["d", `[${DIGIT}]`],
@@ -123,21 +130,34 @@ const CLASS_SYNTAX = new Set(["[", "&", "-", ".", "=", ":"]);
 const HYPHEN = "-";
 const NEGATION = "^";
 
-/** The escapes of one character that run past the character after the backslash, by their length. */
-const LONG_ESCAPES = [
-  { letter: "x", pattern: /^[0-9A-Fa-f]{2}/u, length: 2 },
-  { letter: "u", pattern: /^[0-9A-Fa-f]{4}/u, length: 4 },
-  { letter: "c", pattern: /^[A-Za-z]/u, length: 1 },
-];
+/**
+ * A character by its number, which engines spell each their own way: `\xHH`, or `\uHHHH`, where two
+ * that make a surrogate pair are one character.
+ */
+const NUMBERED =
+  /^\\(?:x[0-9A-Fa-f]{2}|u[Dd][89ABab][0-9A-Fa-f]{2}\\u[Dd][C-Fc-f][0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4})/;
+const NUMBER = /[0-9A-Fa-f]{2,4}/g;
+/** Every other escape: a control letter, one that names something in braces, or one character. */
+const ESCAPED = /^\\(?:c[A-Za-z]|[NPpkux]\{[^{}]*[^{}\d,][^{}]*\}|[^])/;
 
-/** How many characters the escape at `at` spans, the backslash included. */
-function EscapeLength(pattern: string, at: number): number {
-  const letter = pattern[at + 1];
-  const rest = pattern.slice(at + 2);
-  const long = LONG_ESCAPES.find(
-    (escape) => escape.letter === letter && escape.pattern.test(rest),
-  );
-  return 2 + (long?.length ?? 0);
+/** The escape at `at` as the pattern writes it, and as the engine reads it. */
+function EscapeAt(
+  pattern: string,
+  at: number,
+  rewrites: ReadonlyMap<string, string>,
+  { codePoint }: PatternFlavour,
+) {
+  const rest = pattern.slice(at);
+  const [numbered] = NUMBERED.exec(rest) ?? [];
+  if (numbered !== undefined) {
+    const units = (numbered.match(NUMBER) ?? []).map((digits) =>
+      Number.parseInt(digits, 16),
+    );
+    const code = String.fromCharCode(...units).codePointAt(0) ?? 0;
+    return { written: numbered, spelled: codePoint(code) };
+  }
+  const [written] = ESCAPED.exec(rest) ?? [ESCAPE];
+  return { written, spelled: rewrites.get(written.slice(1)) ?? written };
 }
 
 /**
@@ -151,19 +171,21 @@ interface ClassAtom {
   readonly isRangeHyphen: boolean;
 }
 
-function ClassAtoms(body: string, { classEscapes }: Rewrites): ClassAtom[] {
+function ClassAtoms(
+  body: string,
+  { classEscapes, flavour }: Rewrites,
+): ClassAtom[] {
   const atoms: ClassAtom[] = [];
   for (let at = 0; at < body.length; at++) {
     const char = body[at];
     if (char === ESCAPE && at + 1 < body.length) {
-      const length = EscapeLength(body, at);
-      const escaped = body[at + 1];
+      const { written, spelled } = EscapeAt(body, at, classEscapes, flavour);
       atoms.push({
-        spelled: classEscapes.get(escaped) ?? body.slice(at, at + length),
-        isSet: SET_ESCAPES.has(escaped),
+        spelled,
+        isSet: SET_ESCAPES.has(body[at + 1]),
         isRangeHyphen: false,
       });
-      at += length - 1;
+      at += written.length - 1;
       continue;
     }
     atoms.push({
@@ -178,11 +200,15 @@ function ClassAtoms(body: string, { classEscapes }: Rewrites): ClassAtom[] {
 /**
  * A class body as the engine reads it the JavaScript way. JavaScript reads the members left to right,
  * and a member, a hyphen and a member are one range, or three members where either end is a set
- * escape. Every other hyphen stands for itself, and so does every member after a range.
+ * escape. Every other hyphen stands for itself, and so does every member after a range. A class of no
+ * member matches nothing, and its negation any character, which an engine takes for a class not closed.
  */
 function TranslateClass(body: string, rewrites: Rewrites): string {
   const negated = body.startsWith(NEGATION);
   const atoms = ClassAtoms(negated ? body.slice(1) : body, rewrites);
+  if (atoms.length === 0) {
+    return negated ? rewrites.all : NEGATION + rewrites.all;
+  }
   let out = negated ? NEGATION : "";
   for (let at = 0; at < atoms.length; at++) {
     const low = atoms[at];
@@ -213,14 +239,28 @@ function ClassEnd(pattern: string, open: number): number {
   return pattern.length;
 }
 
+/** A repeat count. JavaScript reads any other brace as itself, where engines read more counts or none. */
+const COUNT = /^\{\d+(?:,\d*)?\}/;
+
 function Translate(pattern: string, rewrites: Rewrites): string {
   let out = "";
   for (let at = 0; at < pattern.length; at++) {
     const char = pattern[at];
     if (char === ESCAPE && at + 1 < pattern.length) {
-      const escaped = pattern[at + 1];
-      out += rewrites.escapes.get(escaped) ?? char + escaped;
-      at++;
+      const { written, spelled } = EscapeAt(
+        pattern,
+        at,
+        rewrites.escapes,
+        rewrites.flavour,
+      );
+      out += spelled;
+      at += written.length - 1;
+      continue;
+    }
+    const [count] = COUNT.exec(pattern.slice(at)) ?? [];
+    if (count !== undefined) {
+      out += count;
+      at += count.length - 1;
       continue;
     }
     if (char === CLASS_OPEN) {

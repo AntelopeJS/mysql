@@ -199,7 +199,7 @@ interface StoredColumn {
  * `sql` is the bare column, or a row of them for a composite key, and `order` the columns a sort
  * names one by one. `bind` converts the other operand, already read as the column's declared kind,
  * into the column's own type for `operator`, so that a value the type cannot hold matches nothing
- * rather than failing the statement. `numeric` says an aggregate may read the column directly,
+ * rather than failing the statement. `exact` is what an aggregate reads in place of a double,
  * which an exact type such as `DECIMAL` or `BIGINT` needs to sum without drifting. `type` is the
  * column's native type: two operands of one type compare bare. `present` is where the column holds
  * a value a read answers, for a column that may hold one a read answers as absent, such as a zero
@@ -210,7 +210,7 @@ export interface NativeOperand {
   readonly sql: Sql;
   readonly order: readonly Sql[];
   readonly bind: Conversion;
-  readonly numeric: boolean;
+  readonly exact?: Sql;
   readonly type: string;
   readonly present?: Sql;
   readonly lookup?: readonly Sql[];

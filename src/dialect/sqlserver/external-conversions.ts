@@ -44,10 +44,15 @@ export function LengthOf({ native }: CatalogColumn): number | undefined {
 const FIXED = /^n?char$/;
 const NARROW = /^(?:var)?char$|^text$/;
 
+/** The most characters a sized `nvarchar` holds. A sized `varchar` holds twice as many. */
+const SIZED_CHARS = 4000;
+
 /** The text of a column in the module's collation, whatever its own takes for equal, and with no padding. */
 export const TextOf: ForColumn<Value> = (column) => {
-  const isSized = LengthOf(column) !== undefined;
-  const type = isSized ? sql`nvarchar(4000)` : sql`nvarchar(max)`;
+  const isSized = (LengthOf(column) ?? Infinity) <= SIZED_CHARS;
+  const type = isSized
+    ? sql`nvarchar(${int(SIZED_CHARS)})`
+    : sql`nvarchar(max)`;
   return (value) => {
     const whole = FIXED.test(column.dataType) ? sql`RTRIM(${value})` : value;
     return sql`(CAST(${whole} AS ${type}) ${BINARY})`;
@@ -251,6 +256,10 @@ export const NumberAsText: Value = (value) =>
   sql`(CONVERT(nvarchar(60), ${value}) ${BINARY})`;
 /** The server spells one in capitals, and JavaScript in small letters. */
 export const GuidAsText: Value = (value) => sql`LOWER(${NumberAsText(value)})`;
+
+/** Every `money` and `smallmoney` as the decimal it is. */
+export const MoneyAsDecimal: Value = (value) =>
+  sql`CAST(${value} AS decimal(19, ${int(MONEY_SCALE)}))`;
 
 /** `money` answers two of its four decimals as a text. */
 export const DecimalAsText: ForColumn<Value> = ({ dataType }) =>

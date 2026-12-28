@@ -56,6 +56,53 @@ describe("a value a column of MySQL or MariaDB holds or refuses", function () {
     expect(failure.fields).to.deep.equal(["name"]);
   });
 
+  it("is measured in the bytes of its column's character set", async () => {
+    const texts = await own.make(
+      "m_texts",
+      "id int NOT NULL PRIMARY KEY, latin tinytext CHARACTER SET latin1, cyrillic tinytext CHARACTER SET cp1251, wide tinytext CHARACTER SET utf8mb4",
+      { id: "number", latin: "string", cyrillic: "string", wide: "string" },
+    );
+    const held = {
+      id: 1,
+      latin: "é".repeat(255),
+      cyrillic: "ж".repeat(255),
+      wide: "é".repeat(127),
+    };
+    await texts().insert(held).run();
+    expect(await texts().get("1").run()).to.include(held);
+    for (const [field, text] of [
+      ["latin", "é".repeat(256)],
+      ["cyrillic", "ж".repeat(256)],
+      ["wide", "é".repeat(128)],
+    ]) {
+      const failure = await WriteFailure(async () => {
+        await texts()
+          .insert({ id: 2, [field]: text })
+          .run();
+      });
+      expect(failure.kind, field).to.equal("invalid");
+      expect(failure.fields, field).to.deep.equal([field]);
+    }
+  });
+
+  it("is refused under the name of its own column, whatever the text and the name hold", async () => {
+    const odd = "it's";
+    const named = await own.make(
+      "m_named",
+      `id int NOT NULL PRIMARY KEY, tm time, \`${odd}\` varchar(5) NOT NULL DEFAULT '', CONSTRAINT \`m's\` CHECK (id < 100)`,
+      { id: "number", tm: "string", [odd]: "string" },
+    );
+    const Refused = (document: Record<string, string | number | null>) =>
+      WriteFailure(async () => {
+        await named().insert(document).run();
+      });
+    expect(
+      (await Refused({ id: 1, tm: "x' for column 'other' at row 1" })).fields,
+    ).to.deep.equal(["tm"]);
+    expect((await Refused({ id: 1, [odd]: null })).fields).to.deep.equal([odd]);
+    expect((await Refused({ id: 100 })).constraint).to.equal("m's");
+  });
+
   it("is sampled by its length where it is a vector", async function () {
     if (GetDialect().id !== "mariadb") {
       this.skip();

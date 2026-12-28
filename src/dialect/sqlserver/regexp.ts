@@ -21,18 +21,24 @@ const NOT_SPACE = `${Spelled(Complement(SPACES))}${ASTRAL}`;
 
 const ANY = "\\x{0}-\\x{10ffff}";
 
-/** What JavaScript and the server read apart: an escape, a class, `.`, and a named group. */
+/** What JavaScript and the server read apart: an escape, a class, `.`, and a named group. Two escapes that make a surrogate pair are one character. */
 const TOKENS =
-  /\\u[0-9a-fA-F]{4}|\\[^]|\[(\^?)((?:\\[^]|[^\]\\])*)\]|\.|\(\?<(?![=!])/g;
+  /\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[^]|\[(\^?)((?:\\[^]|[^\]\\])*)\]|\.|\(\?<(?![=!])/g;
 
 /** A character, an escape or a hyphen between the brackets of a class. */
-const MEMBER = /\\u[0-9a-fA-F]{4}|\\[^]|[^]/g;
+const MEMBER =
+  /\\u[dD][89abAB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|\\u[0-9a-fA-F]{4}|\\[^]|[^]/g;
 
 /** An escape that stands for many characters, which no range starts or ends with. */
 const MANY = /^\\[dDwWsS]$/;
 
-function Unit(escape: string): string {
-  return `\\x{${escape.slice(2)}}`;
+/** The one character `\uHHHH` escapes name, by its code point. */
+function Unit(escapes: string): string {
+  const units = (escapes.match(/[0-9a-fA-F]{4}/g) ?? []).map((digits) =>
+    Number.parseInt(digits, HEX),
+  );
+  const code = String.fromCharCode(...units).codePointAt(0) ?? 0;
+  return `\\x{${code.toString(HEX)}}`;
 }
 
 /** A member of a class as the server reads it, whose brackets and hyphens stand for themselves. */

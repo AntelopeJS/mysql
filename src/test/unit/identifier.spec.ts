@@ -67,6 +67,7 @@ describe("generated names", () => {
     expect(KeyColumnName(["title", "fr"], "definition-2")).to.not.equal(name);
     expect(KeyColumnName([LONG, "x.y"], "d")).to.have.length(64);
     expect(KeyColumnName(["a b", "c`d"], "d")).to.match(/^__k_a_b_c_d_/);
+    expect(KeyColumnName(["é", "a𠮷b"], "d")).to.match(/^__k_é_a_b_/);
   });
 });
 

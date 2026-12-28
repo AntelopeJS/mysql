@@ -60,7 +60,10 @@ export function AssertPoolSettings(
         `pool.${name} cannot be set on SQLite, which takes ${COUNTS.join(" and ")}`,
       );
     }
-    if (!Number.isSafeInteger(value) || Number(value) < 1) {
+    if (
+      value !== undefined &&
+      (!Number.isSafeInteger(value) || Number(value) < 1)
+    ) {
       throw new Error(
         `pool.${name} must be a positive safe integer, received ${String(value)}`,
       );

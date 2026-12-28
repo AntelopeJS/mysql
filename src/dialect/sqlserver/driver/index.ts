@@ -27,6 +27,9 @@ const SETTING_MS = 10_000;
 const SNAPSHOTS_REFUSED =
   "reads wait for the writes that are open, since the database keeps no versions of its rows: have its owner run ALTER DATABASE CURRENT SET ALLOW_SNAPSHOT_ISOLATION ON";
 
+/** The state of a database whose reads may ask for a snapshot. Before it, while the setting waits for open transactions, such a read fails. */
+const SNAPSHOTS_ON = 1;
+
 /** What the server and its database are, which the statements the module sends depend on. */
 interface Facts {
   readonly edition: number;
@@ -38,7 +41,7 @@ interface Facts {
 }
 
 const FACTS =
-  "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition, d.compatibility_level AS level, d.is_read_committed_snapshot_on AS reads_committed, CASE WHEN d.snapshot_isolation_state IN (1, 3) THEN 1 ELSE 0 END AS snapshots FROM sys.databases AS d WHERE d.database_id = DB_ID()";
+  "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int) AS edition, d.compatibility_level AS level, d.is_read_committed_snapshot_on AS reads_committed, d.snapshot_isolation_state AS snapshot_state FROM sys.databases AS d WHERE d.database_id = DB_ID()";
 
 function Ask(client: Client, text: string, timeoutMs = 0): Promise<Answer> {
   return Run(
@@ -57,7 +60,7 @@ async function FactsOf(client: Client): Promise<Facts> {
     edition: read("edition"),
     level: read("level"),
     readsCommitted: read("reads_committed") === 1,
-    allowsSnapshots: read("snapshots") === 1,
+    allowsSnapshots: read("snapshot_state") === SNAPSHOTS_ON,
   };
 }
 

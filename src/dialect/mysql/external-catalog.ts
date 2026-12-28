@@ -6,6 +6,7 @@ import type {
   CatalogColumn,
   CatalogIndex,
   ExternalCatalogSyntax,
+  NamedRelation,
   ReferenceRow,
   RelationAccess,
   RelationRow,
@@ -79,6 +80,47 @@ function List(values: readonly string[]): Sql {
   return values.length === 0
     ? sql`(NULL)`
     : sql`(${join(values.map(param), sql`, `)})`;
+}
+
+/**
+ * The relations as a filter on the schema and the table a catalog row names, and the place in the
+ * list of the one it names. The catalog's own comparison, which picks the rows, may take two names
+ * for one that differ by case or by an accent, and it crosses the schemas with the tables: a row of
+ * a relation that is not in the list, told by the bytes of its name, is at place -1. No name holds
+ * the NUL between its two parts.
+ */
+function Named(relations: readonly NamedRelation[]) {
+  const schemas = List([...new Set(relations.map(({ schema }) => schema))]);
+  const tables = List([...new Set(relations.map(({ name }) => name))]);
+  const names = join(
+    relations.map(({ schema, name }) => param(`${schema}\0${name}`)),
+    sql`, `,
+  );
+  return {
+    holds: (schema: Sql, table: Sql) =>
+      sql`${schema} IN ${schemas} AND ${table} IN ${tables}`,
+    place: (schema: Sql, table: Sql) =>
+      sql`FIELD(CAST(CONCAT(${schema}, CHAR(0), ${table}) AS BINARY), ${names}) - 1`,
+  };
+}
+
+const TABLE = [sql`TABLE_SCHEMA`, sql`TABLE_NAME`] as const;
+const REFERENCED = [
+  sql`REFERENCED_TABLE_SCHEMA`,
+  sql`REFERENCED_TABLE_NAME`,
+] as const;
+
+/** The foreign keys out of each relation, then those into it from another, a row per column of a key. */
+function References(relations: readonly NamedRelation[]): Sql {
+  const { holds, place } = Named(relations);
+  const from = place(...TABLE);
+  const to = place(...REFERENCED);
+  const row = sql`CONSTRAINT_NAME AS name, TABLE_SCHEMA AS from_schema, TABLE_NAME AS from_table, COLUMN_NAME AS from_column,
+      REFERENCED_TABLE_SCHEMA AS to_schema, REFERENCED_TABLE_NAME AS to_table, REFERENCED_COLUMN_NAME AS to_column, ORDINAL_POSITION AS position
+      FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_NAME IS NOT NULL`;
+  return sql`SELECT ${from} AS place, ${row} AND ${holds(...TABLE)}
+      UNION ALL SELECT ${to} AS place, ${row} AND ${holds(...REFERENCED)} AND ${to} <> ${from}
+      ORDER BY place, name, from_schema, from_table, position`;
 }
 
 /** A catalog cell as text: the server answers some `information_schema` columns as binary strings. */
@@ -283,27 +325,25 @@ export function ExternalCatalogOf(flavour: Flavour): ExternalCatalogSyntax {
     parseRelation: ParseRelation,
     access: (schemas) => Listing(ACCESS, InSchemas(schemas)),
     parseAccess: ParseAccess,
-    columns: (schema, table) =>
-      sql`SELECT COLUMN_NAME AS name, COLUMN_TYPE AS native, DATA_TYPE AS data_type, IS_NULLABLE AS nullable,
+    columns: (relations) => {
+      const { holds, place } = Named(relations);
+      return sql`SELECT ${place(...TABLE)} AS place, COLUMN_NAME AS name, COLUMN_TYPE AS native, DATA_TYPE AS data_type, IS_NULLABLE AS nullable,
       ${flavour.columnDefault.value} AS default_value, ${flavour.columnDefault.extra} AS extra, COLUMN_COMMENT AS comment,
       CHARACTER_SET_NAME AS charset, COLLATION_NAME AS collation_name
-      FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ${param(schema)} AND TABLE_NAME = ${param(table)}
-      ORDER BY ORDINAL_POSITION`,
+      FROM information_schema.COLUMNS WHERE ${holds(...TABLE)}
+      ORDER BY place, ORDINAL_POSITION`;
+    },
     parseColumn: ParseColumn,
     jsonColumns: flavour.jsonColumns,
-    indexes: (schema, table) =>
-      sql`SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS column_name, SUB_PART AS sub_part,
+    indexes: (relations) => {
+      const { holds, place } = Named(relations);
+      return sql`SELECT ${place(...TABLE)} AS place, INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS column_name, SUB_PART AS sub_part,
       ${flavour.indexVisible} AS visible, NULLABLE AS nullable, INDEX_TYPE AS type
-      FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ${param(schema)} AND TABLE_NAME = ${param(table)}
-      ORDER BY INDEX_NAME, SEQ_IN_INDEX`,
+      FROM information_schema.STATISTICS WHERE ${holds(...TABLE)}
+      ORDER BY place, INDEX_NAME, SEQ_IN_INDEX`;
+    },
     parseIndexes: ParseIndexes,
-    references: (schema, table) =>
-      sql`SELECT CONSTRAINT_NAME AS name, TABLE_SCHEMA AS from_schema, TABLE_NAME AS from_table, COLUMN_NAME AS from_column,
-      REFERENCED_TABLE_SCHEMA AS to_schema, REFERENCED_TABLE_NAME AS to_table, REFERENCED_COLUMN_NAME AS to_column
-      FROM information_schema.KEY_COLUMN_USAGE
-      WHERE REFERENCED_TABLE_NAME IS NOT NULL AND ((TABLE_SCHEMA = ${param(schema)} AND TABLE_NAME = ${param(table)})
-        OR (REFERENCED_TABLE_SCHEMA = ${param(schema)} AND REFERENCED_TABLE_NAME = ${param(table)}))
-      ORDER BY CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION`,
+    references: References,
     parseReferences: ParseReferences,
     info: () =>
       sql`SELECT VERSION() AS version, DATABASE() AS current_database, CURRENT_USER() AS account`,

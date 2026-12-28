@@ -40,8 +40,11 @@ const COMMA = sql`, `;
 const EMPTY_OBJECT = TextConstant(sql`N'{}'`, "{}");
 const EMPTY_ARRAY = TextConstant(sql`N'[]'`, "[]");
 
-/** A character no text of JavaScript that is well formed holds, which stands for a separator while the text is escaped. */
-const CUT = sql`NCHAR(65535)`;
+/**
+ * Two high surrogates in a row, which no well-formed text holds, stand for a separator while the text
+ * is escaped. One would not do: a comparison by UTF-16 units finds it inside a character.
+ */
+const CUT = sql`NCHAR(55296) + NCHAR(55296)`;
 
 const KEY = ident("key");
 const TYPE = ident("type");

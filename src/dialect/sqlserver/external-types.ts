@@ -39,6 +39,7 @@ import {
   IntegerNumber,
   IntegerText,
   LengthOf,
+  MoneyAsDecimal,
   Made,
   NumberAsText,
   READ_FRACTION_DIGITS,
@@ -278,8 +279,16 @@ function FamilyOf({ dataType }: CatalogColumn): SqlServerFamily | undefined {
   return FAMILY_BY_TYPE.get(dataType);
 }
 
-/** The server adds decimals up exactly; whole numbers add up in their own type, which soon overflows. */
-const EXACT_TYPES: ReadonlySet<string> = new Set(["decimal", "numeric"]);
+/**
+ * The server adds decimals up exactly. Whole numbers add up in their own type, which soon overflows,
+ * and `money` in its own too, whose average has four decimals only, so it is read as a decimal.
+ */
+const EXACT_READINGS: ReadonlyMap<string, Value> = new Map([
+  ["decimal", Bare],
+  ["numeric", Bare],
+  ["money", MoneyAsDecimal],
+  ["smallmoney", MoneyAsDecimal],
+]);
 
 function ReadOnlyReason({
   generated,
@@ -358,7 +367,8 @@ function Described(
     defaultRead: DefaultRead(column, reading.value(column)),
     lossy: reading.lossy?.(column),
     conversion: Held(reading.conversion?.(column), kind),
-    numeric: kind.kind === "float" && EXACT_TYPES.has(column.dataType),
+    exact:
+      kind.kind === "float" ? EXACT_READINGS.get(column.dataType) : undefined,
     writing: readOnly ? undefined : reading.writing(column),
     readOnly,
     valid: reading.valid?.(column),

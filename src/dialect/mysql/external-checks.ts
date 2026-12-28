@@ -77,6 +77,18 @@ function WholeDigits(text: string): number {
 
 const NOT_A_FIT = (column: CatalogColumn) => `the column is ${column.native}`;
 
+const UTF8 = /^utf8/;
+
+/**
+ * How many bytes a text takes in a column. A character set other than UTF-8 stores a character in one
+ * byte at least, and the server itself refuses a text that takes more of them than fit.
+ */
+function BytesIn({ charset }: CatalogColumn): (text: string) => number {
+  return charset === null || UTF8.test(charset)
+    ? (text) => Buffer.byteLength(text, "utf8")
+    : (text) => Array.from(text).length;
+}
+
 function TextLength(column: CatalogColumn): ValueCheck | undefined {
   const sized = SIZED_TEXT.exec(column.native);
   if (sized) {
@@ -90,8 +102,9 @@ function TextLength(column: CatalogColumn): ValueCheck | undefined {
   if (bytes === undefined) {
     return undefined;
   }
+  const measure = BytesIn(column);
   return (value) =>
-    value.kind === "text" && Buffer.byteLength(value.value, "utf8") > bytes
+    value.kind === "text" && measure(value.value) > bytes
       ? NOT_A_FIT(column)
       : undefined;
 }
