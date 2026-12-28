@@ -5,7 +5,12 @@ import os from "node:os";
 import path from "node:path";
 
 import { probe } from "../../probe";
-import { type FakeServer, TIMEOUT_MS, Unaborted } from "./probe-fixture";
+import {
+  EXPIRING_TIMEOUT_MS,
+  type FakeServer,
+  TIMEOUT_MS,
+  Unaborted,
+} from "./probe-fixture";
 import {
   type ClientLine,
   HandshakeServer,
@@ -34,7 +39,7 @@ function TlsServer(lines: ClientLine[]): Promise<FakeServer> {
 function Probe(port: number, query: string) {
   return probe({
     url: `mysql://probe:pw@127.0.0.1:${port}/shop?${query}`,
-    timeoutMs: TIMEOUT_MS,
+    timeoutMs: EXPIRING_TIMEOUT_MS,
     signal: Unaborted(),
   });
 }
