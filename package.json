@@ -1,6 +1,6 @@
 {
   "name": "@antelopejs/sql",
-  "version": "0.2.14",
+  "version": "0.3.0",
   "description": "SQL backend for AntelopeJS on PostgreSQL, MySQL, MariaDB, SQLite and SQL Server, implementing the Database interface on relational tables, with an external mode for existing databases.",
   "keywords": [
     "antelopejs",

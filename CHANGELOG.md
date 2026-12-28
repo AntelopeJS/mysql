@@ -1,5 +1,92 @@
 # Changelog
 
+## v0.3.0
+
+[compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.14...v0.3.0)
+
+### 🚀 Enhancements
+
+- SQL and cloud providers ([#229](https://github.com/AntelopeJS/mysql/pull/229))
+
+### 🔥 Performance
+
+- **test:** Deal the test files by their current times ([#268](https://github.com/AntelopeJS/mysql/pull/268))
+- **ci:** Split each image's tests over two or three Test legs ([#269](https://github.com/AntelopeJS/mysql/pull/269))
+- **database:** Read many keys of an index without copying the list for each key ([#273](https://github.com/AntelopeJS/mysql/pull/273))
+- **test:** Run the unit specs in 4 s instead of 25 s ([#278](https://github.com/AntelopeJS/mysql/pull/278))
+- **test:** Keep a test container for the next run with MYSQL_TEST_KEEP=1 ([#281](https://github.com/AntelopeJS/mysql/pull/281))
+- **test:** Keep the test servers within the memory of an 8 GB machine ([#283](https://github.com/AntelopeJS/mysql/pull/283))
+- **postgres:** Sort a nested date once where its index serves no read ([#286](https://github.com/AntelopeJS/mysql/pull/286))
+- **test:** Run the feed scripts of the pipeline chains check side by side ([#282](https://github.com/AntelopeJS/mysql/pull/282))
+- **mysql:** Update the taken keys of an upsert together ([#284](https://github.com/AntelopeJS/mysql/pull/284))
+- **mysql:** Insert the documents of an external insert together ([#287](https://github.com/AntelopeJS/mysql/pull/287))
+- **schema:** Start faster by reading all the tables of a schema at once ([#275](https://github.com/AntelopeJS/mysql/pull/275))
+- **sqlite:** Let idle change feeds wait to be woken, and compile a poll once ([#280](https://github.com/AntelopeJS/mysql/pull/280))
+- **lookup:** Choose the rows of a page or a filter before looking them up ([#276](https://github.com/AntelopeJS/mysql/pull/276))
+- **database:** Compare a list of strings with an undeclared field once, not once per key ([#277](https://github.com/AntelopeJS/mysql/pull/277))
+- **database:** Choose the rows of a page or a filter before projecting them ([#288](https://github.com/AntelopeJS/mysql/pull/288))
+- **external:** Read the catalog of many existing tables at once ([#305](https://github.com/AntelopeJS/mysql/pull/305))
+- **mariadb:** Read in one round trip where the statement can raise no warning ([#311](https://github.com/AntelopeJS/mysql/pull/311))
+- **postgres:** Open a cursor and read its first batch in one round trip ([#313](https://github.com/AntelopeJS/mysql/pull/313))
+- **database:** Match the rows of a projected query before projecting them ([#307](https://github.com/AntelopeJS/mysql/pull/307))
+- **mysql:** Send an owned update, replace or delete in two round trips instead of four ([#312](https://github.com/AntelopeJS/mysql/pull/312))
+
+### 🩹 Fixes
+
+- **postgres:** Open the change listener like the pool, and give the log functions their own search_path ([#264](https://github.com/AntelopeJS/mysql/pull/264))
+- Wrong answers, lost writes, and feed and external mode defects found in review ([#266](https://github.com/AntelopeJS/mysql/pull/266))
+- **indexes:** Keep every row of a multi index's table, and converge a changed index or field ([#267](https://github.com/AntelopeJS/mysql/pull/267))
+- Give a table one schema, and a field declared again the value written last ([#270](https://github.com/AntelopeJS/mysql/pull/270))
+- **probe:** Refuse a Unix socket and answer a malformed URL as refused ([#290](https://github.com/AntelopeJS/mysql/pull/290))
+- **mariadb:** Build a unique index on a table named as another but for an accent ([#291](https://github.com/AntelopeJS/mysql/pull/291))
+- **indexes:** Refuse the writes of a unique index whose build phase failed ([#292](https://github.com/AntelopeJS/mysql/pull/292))
+- **external:** Answer keyless joins, zero-date lookups, enum profiles and samples rightly ([#293](https://github.com/AntelopeJS/mysql/pull/293))
+- **postgres:** Answer a query over a number no double holds, and read a declared field before its leftover ([#296](https://github.com/AntelopeJS/mysql/pull/296))
+- **external:** Write the right defaults, and page an instance's database by its own indexes ([#295](https://github.com/AntelopeJS/mysql/pull/295))
+- **lifecycle:** Open unread cursors, end late feeds, and close each instance pool once ([#297](https://github.com/AntelopeJS/mysql/pull/297))
+- **postgres:** Bound the close of the change listener, run pool.onConnect and tell connection refusals apart ([#299](https://github.com/AntelopeJS/mysql/pull/299))
+- **convergence:** Report what failed first, name what holds an index, refuse unknown migrations ([#298](https://github.com/AntelopeJS/mysql/pull/298))
+- **external:** Compare numbers near the ends of a bigint by value, and tell both sides of a foreign key apart in any language ([#301](https://github.com/AntelopeJS/mysql/pull/301))
+- **scripts:** Fail a test run that plans no file, and refuse bad arguments of the formal checks ([#300](https://github.com/AntelopeJS/mysql/pull/300))
+- **mysql:** Read literal patterns as JavaScript, name the refused field, and take every driver option in the probe ([#303](https://github.com/AntelopeJS/mysql/pull/303))
+- **sqlserver:** Read long texts whole, add money up exactly, and ask for a snapshot only once the database keeps them ([#306](https://github.com/AntelopeJS/mysql/pull/306))
+- **postgres:** Refuse the queries that wait for a connection when the pool ends ([#308](https://github.com/AntelopeJS/mysql/pull/308))
+- **external:** Close each access check's statement, and describe views, keys, labels and versioned tables as the server holds them ([#309](https://github.com/AntelopeJS/mysql/pull/309))
+- **sqlserver:** Order a decimal column against a fraction, not a whole number ([#314](https://github.com/AntelopeJS/mysql/pull/314))
+- **deps:** Move to interface-database 0.5 ([#315](https://github.com/AntelopeJS/mysql/pull/315))
+
+### 📖 Documentation
+
+- **changelog:** List the changes that reached main with #262 ([#263](https://github.com/AntelopeJS/mysql/pull/263))
+- **agents:** Remove the kept test containers before another image ([#285](https://github.com/AntelopeJS/mysql/pull/285))
+
+### 🏡 Chore
+
+- **deps:** Update antelopejs packages ([#200](https://github.com/AntelopeJS/mysql/pull/200))
+- **deps:** Update dependency @antelopejs/tooling-configs to ~0.12.0 ([#214](https://github.com/AntelopeJS/mysql/pull/214))
+- **deps:** Update antelopejs packages ([#248](https://github.com/AntelopeJS/mysql/pull/248))
+- **deps:** Update antelopejs packages ([#265](https://github.com/AntelopeJS/mysql/pull/265))
+- **deps:** Update pnpm to v10.34.10 ([#272](https://github.com/AntelopeJS/mysql/pull/272))
+- **deps:** Update dependency @antelopejs/interface-api to v0.4.2 ([#271](https://github.com/AntelopeJS/mysql/pull/271))
+- **deps:** Update non-major dependencies ([#274](https://github.com/AntelopeJS/mysql/pull/274))
+
+### ✅ Tests
+
+- Start the two writing processes once the feed is open ([#262](https://github.com/AntelopeJS/mysql/pull/262))
+- **probe:** Wait out a silent server for 1 s in probe-steps ([#279](https://github.com/AntelopeJS/mysql/pull/279))
+- **crash:** Create the module's own objects through a registration ([#294](https://github.com/AntelopeJS/mysql/pull/294))
+- Fail with the cause and leave nothing behind, and correct seven statements of the docs ([#302](https://github.com/AntelopeJS/mysql/pull/302))
+- **feeds:** Keep the connected module and the time out of the change clock's spec ([#304](https://github.com/AntelopeJS/mysql/pull/304))
+- Run each test where it can fail, once, and without fixed waits ([#310](https://github.com/AntelopeJS/mysql/pull/310))
+
+#### ⚠️ Breaking Changes
+
+- SQL and cloud providers ([#229](https://github.com/AntelopeJS/mysql/pull/229))
+
+### ❤️ Contributors
+
+- Antony Rizzitelli
+
 ## Unreleased
 
 These changes reached `main` together, in the commit of [#262](https://github.com/AntelopeJS/mysql/pull/262).
