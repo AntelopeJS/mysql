@@ -262,6 +262,44 @@ describe("an index over a value of no declared type", function () {
   );
 });
 
+describe("a list of strings looked up in a value of no declared type", function () {
+  this.timeout(60_000);
+
+  const LISTED = "listed";
+  const LONG = 500;
+  const TEXTS = ["Zoé", "zoé", "Zoe", "Zoé "];
+  const long = Array.from({ length: LONG }, (_, n) => `listed ${n}`);
+
+  before(async () => {
+    await schema.createInstance(LISTED).run();
+    await WaitForIndexes(SCHEMA_ID);
+    const rows = [...TEXTS, ...long].map((sku, n) => ({ _id: `r${n}`, sku }));
+    for (const table of ["bare", "keyed"] as const) {
+      await schema.instance(LISTED).table(table).insert(rows).run();
+    }
+  });
+
+  after(() => schema.destroyInstance(LISTED).run());
+
+  for (const table of ["bare", "keyed"] as const) {
+    const found = async (keys: string[]) => {
+      const rows = schema.instance(LISTED).table(table);
+      return (await rows.getAll(keys, "sku").run()).map(({ sku }) => sku);
+    };
+
+    it(`finds each of a long list on the ${table} table`, async function () {
+      if (OnSqlServer() && table === "keyed") {
+        this.skip();
+      }
+      expect(await found(long)).to.have.members(long);
+    });
+
+    it(`tells them apart by case, by accent and by the spaces they end with on the ${table} table`, async () => {
+      expect(await found(["Zoé", "none"])).to.deep.equal(["Zoé"]);
+    });
+  }
+});
+
 describe("a unique index over a value of no declared type", function () {
   this.timeout(60_000);
 
