@@ -17,6 +17,7 @@ interface Person {
   name: string;
   city: string;
   friends: string[];
+  seen: { at: Date };
 }
 
 interface Tables {
@@ -32,8 +33,13 @@ const SEED_TIMEOUT_MS = 60_000;
 
 const DEFINITION: SchemaDefinition = {
   people: {
-    fields: { name: "string", city: "string", friends: "string[]" },
-    indexes: { name: { crossInstance: true } },
+    fields: {
+      name: "string",
+      city: "string",
+      friends: "string[]",
+      seen: { at: "date" },
+    },
+    indexes: { name: { crossInstance: true }, seenAt: { fields: ["seen.at"] } },
   },
 };
 
@@ -60,6 +66,7 @@ async function SeedPeople(): Promise<void> {
     name: `name-${String(n % DISTINCT_NAMES).padStart(3, "0")}`,
     city: `city-${n % DISTINCT_NAMES}`,
     friends: [`name-${n}`],
+    seen: { at: new Date(n) },
   }));
   for (let at = 0; at < ROW_COUNT; at += ROWS_PER_INSERT) {
     await People()
@@ -100,6 +107,16 @@ describe("a query over an indexed column", () => {
         .group("key", (rows, key) => ({ key, count: rows.count() })),
     );
     expect(nodes).to.not.include("Subquery Scan");
+  });
+
+  it("reads the table once for a page sorted by a nested date, whose index serves no read", async () => {
+    const scans = async (index: string) => {
+      const page = People().orderBy(index).slice(0, 5);
+      const nodes = await PlanNodes(Compiled(page));
+      return nodes.filter((node) => node["Relation Name"] === "people").length;
+    };
+    expect(await scans("seenAt")).to.equal(1);
+    expect(await scans("name")).to.be.above(1);
   });
 
   it("reads the minimum through the index, not by scanning every row", async () => {

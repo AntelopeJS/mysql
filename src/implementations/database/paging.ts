@@ -213,9 +213,17 @@ function OnlySortedName(relation: Relation): string | undefined {
   return names.size === 1 ? sorted[0].sortedBy?.name : undefined;
 }
 
+/** Whether an index reads its rows in the order of the first field it was declared over. */
+function LeadsWithItsRead({ parts: [scope, first] }: IndexPlan): boolean {
+  return (
+    scope?.kind === "instance" && (first?.kind !== "expression" || first.isRead)
+  );
+}
+
 /**
  * The index that holds the rows in the order of every term, read one way. None where a second sort by
- * the same name turned the order around and left the ties as they were.
+ * the same name turned the order around and left the ties as they were, or where the index leads with
+ * a key no read compiles to.
  */
 function ServingIndex(relation: Relation): IndexPlan | undefined {
   const { table, crossInstance, orderBy } = relation;
@@ -226,10 +234,10 @@ function ServingIndex(relation: Relation): IndexPlan | undefined {
   return crossInstance || turns
     ? undefined
     : table?.plan.indexes.find(
-        ({ id, parts }) =>
-          id === name &&
-          parts[0]?.kind === "instance" &&
-          parts.every(({ kind }) => kind !== "elements"),
+        (index) =>
+          index.id === name &&
+          LeadsWithItsRead(index) &&
+          index.parts.every(({ kind }) => kind !== "elements"),
       );
 }
 

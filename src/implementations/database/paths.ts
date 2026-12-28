@@ -111,8 +111,10 @@ export type KeyPart =
   | { readonly kind: "key"; readonly field: string; readonly key: KeyColumn }
   | { readonly kind: "value"; readonly field: string; readonly key: ValueKey }
   | {
-      /** The expression a read of the field compiles to, on an engine whose index is built over it. */
+      /** The expression the index is built over, on an engine that keys an index on one. */
       readonly kind: "expression";
+      /** Whether a read of the field compiles to the expression, so that the index serves the read. */
+      readonly isRead: boolean;
       /** Whether the expression reads as JSON, which an engine with no JSON type keys by what it sorts by. */
       readonly isJson: boolean;
       readonly field: string;
