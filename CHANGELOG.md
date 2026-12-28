@@ -4,6 +4,19 @@
 
 [compare changes](https://github.com/AntelopeJS/mysql/compare/v0.2.14...v0.3.0)
 
+### ⚠️ Upgrade notes
+
+- On MySQL, an owned `update`, `replace` or `delete` now runs as one statement that commits as it ends, not in a transaction. A write cut off by a lost connection or a killed process may now have been applied. It used to be rolled back unless its `COMMIT` was sent. Before you retry a write that failed with `PROTOCOL_CONNECTION_LOST`, read the row: a write such as `n + 1` can apply twice. MariaDB keeps the transaction.
+- A `migrations` value other than `"safe"` or `"destructive"`, such as `"Destructive"` or an empty string, now stops the start with `migrations must be one of safe, destructive`. It used to run as `"safe"`. Correct the value.
+- On MySQL, MariaDB and SQL Server, when the server refuses a statement of the phase that builds the indexes, such as once the account has used up its `MAX_QUERIES_PER_HOUR`, the writes that a declared unique index would check are now refused, `because the phase that builds it failed`. They used to be stored unchecked. The phase tries again after 1 s, doubled up to 30 s, with a warning each time. Run the write again once the phase succeeds.
+- On SQL Server, `gt`, `ge`, `lt` and `le` on an external `decimal`, `numeric` or `money` column now compare with a fraction as written: `price > 10.5` used to run as `price > 11`. A read, an `update` or a `delete` behind such a filter now selects other rows.
+- On PostgreSQL, a query that waits for a pooled connection when the adapter disconnects or reconnects now rejects at once with `the PostgreSQL pool ended before it had a connection to give, so nothing ran`. It used to wait forever, or until `pool.connectionTimeoutMillis`. Nothing of it ran, so you can send it again.
+- On PostgreSQL, an index over a nested number is built again once, at the first start with this version. The old index serves until the new one is built.
+- On PostgreSQL, a number that no double holds, such as the text `"1e400"` read as a number, now reads as `null` for its row instead of failing the query.
+- In external mode, `replace({ field: undefined })` now writes the column's `DEFAULT`, as leaving the field out does. Send `null` to set NULL.
+- On SQLite, `ExternalWriteError.constraint` of a composite constraint now reads `a, b`, not `a, users.b`.
+- `probe()` now refuses a PostgreSQL URL whose host is a Unix socket, a path that starts with `/`, as `refused` with `other`, before it connects. Probe over a TCP host instead. A URL that `pg` cannot parse is now `refused` with `other`, not `unreachable`. The `url` of an instance can still name a socket, and the `socketPath` of a MySQL or MariaDB URL is unchanged.
+
 ### 🚀 Enhancements
 
 - SQL and cloud providers ([#229](https://github.com/AntelopeJS/mysql/pull/229))
