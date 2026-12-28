@@ -1,4 +1,9 @@
-import type { RowChange, TargetedRows, WriteSyntax } from "../write-types";
+import type {
+  OrderedUpdate,
+  RowChange,
+  TargetedRows,
+  WriteSyntax,
+} from "../write-types";
 import { PLAIN_KEYED_WRITES, PlainInsert } from "../plain-writes";
 import { type Sql, ident, join, sql } from "../../statement";
 import type { Flavour } from "./flavour";
@@ -100,6 +105,18 @@ const Assignments: WriteSyntax["assignments"] = (
 };
 
 /**
+ * A row looks its values up among those of every row of its statement, which 100 rows keep cheaper
+ * than the statements they save. The bytes leave room under a `max_allowed_packet` of 1 MiB, though
+ * MySQL starts with 64 and MariaDB with 16, and are too few to name the 65,535 values a statement
+ * binds at most.
+ */
+const ORDERED: OrderedUpdate = {
+  most: { rows: 100, bytes: 2 ** 19 },
+  update: (rows, set, order) =>
+    sql`${PLAIN_KEYED_WRITES.updateRows(rows, set)} ORDER BY ${order}`,
+};
+
+/**
  * The family's writes. No insert settles a taken key by itself: `ON DUPLICATE KEY UPDATE` fires on
  * any unique key and would rewrite the other row a secondary index collided with.
  *
@@ -120,4 +137,5 @@ export const WritesOf = (flavour: Flavour): WriteSyntax => ({
   insert: (parts) => PlainInsert(parts, sql`() VALUES ()`),
   answersInserts: false,
   ...PLAIN_KEYED_WRITES,
+  ordered: ORDERED,
 });

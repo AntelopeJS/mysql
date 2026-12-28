@@ -106,6 +106,63 @@ describe("An insert with a conflict mode", () => {
     );
   });
 
+  it("merges into every row that exists in one update, whichever fields each document writes", () => {
+    const statements = WrittenStatements(
+      Written(
+        Root().insert(
+          [
+            { _id: "b", age: 3, nickname: "B" },
+            { _id: "a", name: "A", rev: 1, nickname: "A" },
+            { _id: "c", name: null, age: 4 },
+          ],
+          { conflict: "update" },
+        ),
+      ),
+      ["a", "b", "c"],
+    );
+    expect(statements.slice(1)).to.deep.equal([
+      {
+        sql: "UPDATE `directory__people` AS `w0` SET `w0`.`name` = CASE `w0`.`_id` WHEN ? THEN ? WHEN ? THEN (CASE WHEN (JSON_TYPE(CAST('null' AS JSON)) IN ('STRING' COLLATE utf8mb4_bin)) THEN CAST(JSON_UNQUOTE(CAST('null' AS JSON)) AS CHAR) END) ELSE `w0`.`name` END, `w0`.`age` = CASE `w0`.`_id` WHEN ? THEN CAST(? AS DOUBLE) WHEN ? THEN CAST(? AS DOUBLE) ELSE `w0`.`age` END, `w0`.`_extra` = CASE `w0`.`_id` WHEN ? THEN JSON_SET(COALESCE(`w0`.`_extra`, JSON_OBJECT()), '$.\"nickname\"', CAST(JSON_QUOTE(?) AS JSON)) WHEN ? THEN JSON_SET(COALESCE(`w0`.`_extra`, JSON_OBJECT()), '$.\"rev\"', CAST(CAST(? AS DOUBLE) AS JSON), '$.\"nickname\"', CAST(JSON_QUOTE(?) AS JSON)) WHEN ? THEN COALESCE(`w0`.`_extra`, JSON_OBJECT()) ELSE `w0`.`_extra` END WHERE `w0`.`_instance` = ? AND `w0`.`_id` IN (?, ?, ?) ORDER BY CASE `w0`.`_id` WHEN ? THEN 0 WHEN ? THEN 1 WHEN ? THEN 2 END",
+        args: [
+          "a",
+          "A",
+          "c",
+          "b",
+          3,
+          "c",
+          4,
+          "b",
+          "B",
+          "a",
+          1,
+          "A",
+          "c",
+          "",
+          "b",
+          "a",
+          "c",
+          "b",
+          "a",
+          "c",
+        ],
+      },
+    ]);
+  });
+
+  it("splits an update of many rows at the limits of one statement", () => {
+    const updates = (count: number, document: (at: number) => object) => {
+      const ids = Array.from({ length: count }, (_, at) => `k${at}`);
+      const documents = ids.map((_id, at) => ({ _id, ...document(at) }));
+      return WrittenStatements(
+        Written(Root().insert(documents, { conflict: "update" })),
+        ids,
+      ).slice(1);
+    };
+    expect(updates(250, () => ({ age: 1 }))).to.have.length(3);
+    const large = "x".repeat(200_000);
+    expect(updates(6, () => ({ name: large }))).to.have.length(3);
+  });
+
   it("refuses a batch naming one key twice before anything runs", () => {
     expect(() =>
       Written(
