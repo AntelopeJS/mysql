@@ -13,18 +13,26 @@ import type {
 } from "../external";
 import type { Flavour } from "./flavour";
 
-const BASE_TABLE = "BASE TABLE";
+const VIEW = "VIEW";
 const INNODB = "InnoDB";
 const PARTITIONED = "partitioned";
 const PRIMARY = "PRIMARY";
 const VISIBLE = "YES";
 const FULLTEXT = "FULLTEXT";
 const NULLABLE = "YES";
-const VIEW_COMMENT = "VIEW";
 const DEFAULT_GENERATED = "DEFAULT_GENERATED";
 const GENERATED = /\b(VIRTUAL|STORED) GENERATED\b/i;
 const AUTO_INCREMENT = /\bauto_increment\b/i;
 const ENUM_LABEL = /'((?:[^']|'')*)'/g;
+const ENUM_ESCAPE = /''|\\[\\nr0]/g;
+/** What each escape of an enum's label in `COLUMN_TYPE` stands for. */
+const ENUM_ESCAPED: ReadonlyMap<string, string> = new Map([
+  ["''", "'"],
+  ["\\\\", "\\"],
+  ["\\n", "\n"],
+  ["\\r", "\r"],
+  ["\\0", "\0"],
+]);
 const USER_SEPARATOR = "@";
 const PROBED_TABLE = "antelopejs_probe";
 
@@ -58,7 +66,7 @@ function Listing(columns: Sql, filter: (table: Sql) => Sql): Sql {
   return sql`SELECT ${columns}
     FROM information_schema.TABLES t
     LEFT JOIN (${ColumnPrivileges(filter(sql`c`))}) p ON p.col_schema = CAST(t.TABLE_SCHEMA AS BINARY) AND p.col_table = CAST(t.TABLE_NAME AS BINARY)
-    WHERE t.TABLE_TYPE IN ('BASE TABLE', 'VIEW') AND t.TABLE_SCHEMA NOT IN ${SYSTEM_SCHEMAS} AND ${filter(sql`t`)}
+    WHERE t.TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED', 'VIEW') AND t.TABLE_SCHEMA NOT IN ${SYSTEM_SCHEMAS} AND ${filter(sql`t`)}
     ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME`;
 }
 
@@ -142,7 +150,7 @@ function Flag(row: Row, column: string): boolean {
 }
 
 function KindOf(row: Row): RelationKind {
-  if (Text(row, "rel_type") !== BASE_TABLE) {
+  if (Text(row, "rel_type") === VIEW) {
     return "view";
   }
   return Text(row, "rel_options").includes(PARTITIONED)
@@ -152,7 +160,7 @@ function KindOf(row: Row): RelationKind {
 
 function CommentOf(row: Row, kind: RelationKind): string | null {
   const comment = Text(row, "rel_comment");
-  return comment === "" || (kind === "view" && comment === VIEW_COMMENT)
+  return comment === "" || (kind === "view" && comment === VIEW)
     ? null
     : comment;
 }
@@ -189,7 +197,10 @@ function EnumLabels(native: string, dataType: string): string[] | null {
     return null;
   }
   return [...native.matchAll(ENUM_LABEL)].map((match) =>
-    match[1].replaceAll("''", "'"),
+    match[1].replaceAll(
+      ENUM_ESCAPE,
+      (escape) => ENUM_ESCAPED.get(escape) ?? escape,
+    ),
   );
 }
 
@@ -301,13 +312,19 @@ function UserOf(account: string): string {
 }
 
 const PERCENT = 100;
+/** The `id` a traditional plan gives the steps of the outermost `SELECT`. */
+const OUTERMOST = 1;
 
-/** Rows each step of a traditional plan reads times the share it keeps, multiplied over a join. */
+/**
+ * Rows each step of the outermost `SELECT` reads times the share it keeps, multiplied over its join.
+ * The steps of a derived table, a union or a subquery fill what one of those reads, so they add none.
+ */
 function ParsePlannedRows(rows: readonly Row[]): number | null {
   if (rows.length === 0) {
     return null;
   }
-  return rows.reduce((product, row) => {
+  const joined = rows.filter((row) => Number(row.get("id")) === OUTERMOST);
+  return joined.reduce((product, row) => {
     const read = Number(row.get("rows") ?? 0);
     const kept = Number(row.get("filtered") ?? PERCENT) / PERCENT;
     return product * read * kept;
@@ -337,9 +354,10 @@ export function ExternalCatalogOf(flavour: Flavour): ExternalCatalogSyntax {
     jsonColumns: flavour.jsonColumns,
     indexes: (relations) => {
       const { holds, place } = Named(relations);
+      const isListed = holds(...TABLE);
       return sql`SELECT ${place(...TABLE)} AS place, INDEX_NAME AS name, NON_UNIQUE AS non_unique, COLUMN_NAME AS column_name, SUB_PART AS sub_part,
       ${flavour.indexVisible} AS visible, NULLABLE AS nullable, INDEX_TYPE AS type
-      FROM information_schema.STATISTICS WHERE ${holds(...TABLE)}
+      FROM information_schema.STATISTICS WHERE ${isListed} AND ${flavour.indexPart(isListed)}
       ORDER BY place, INDEX_NAME, SEQ_IN_INDEX`;
     },
     parseIndexes: ParseIndexes,

@@ -50,16 +50,28 @@ function JsonChecked(rows: readonly Row[]): ReadonlySet<string> {
   );
 }
 
+const PLACED_COLUMN = sql`CAST(TABLE_SCHEMA AS BINARY), CAST(TABLE_NAME AS BINARY), COLUMN_NAME`;
+
+/**
+ * A system-versioned table that names its period's columns has the one that ends the period as the
+ * last part of each unique key, which MariaDB adds itself. Every current row holds the same end, so
+ * the columns before it are the key.
+ */
+function IndexPart(isListed: Sql): Sql {
+  return sql`(NON_UNIQUE = 1 OR (${PLACED_COLUMN}) NOT IN (SELECT ${PLACED_COLUMN} FROM information_schema.COLUMNS WHERE ${isListed} AND GENERATION_EXPRESSION = 'ROW END'))`;
+}
+
 /** How MariaDB's catalog answers what a column holds, defaults to and how its indexes show. */
 export const CATALOG: Pick<
   Flavour,
-  "columnDefault" | "indexVisible" | "jsonColumns" | "catalogType"
+  "columnDefault" | "indexVisible" | "indexPart" | "jsonColumns" | "catalogType"
 > = {
   columnDefault: {
     value: sql`(CASE WHEN ${DEFAULT_IS_NULL} THEN NULL WHEN ${DEFAULT_IS_QUOTED} THEN REPLACE(SUBSTRING(COLUMN_DEFAULT, 2, CHAR_LENGTH(COLUMN_DEFAULT) - 2), ${lit("''")}, ${lit("'")}) ELSE COLUMN_DEFAULT END)`,
     extra: sql`CONCAT(EXTRA, IF(${DEFAULT_IS_EXPRESSION}, ' DEFAULT_GENERATED', ''))`,
   },
   indexVisible: sql`IF(IGNORED = 'YES', 'NO', 'YES')`,
+  indexPart: IndexPart,
   jsonColumns: {
     atOnce: 1,
     read: ([{ schema, name }]) =>

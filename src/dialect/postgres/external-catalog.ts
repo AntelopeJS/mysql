@@ -218,6 +218,9 @@ function KeyColumns(relation: Sql, key: Sql): Sql {
       JOIN pg_attribute a ON a.attrelid = con.${relation} AND a.attnum = k.n ORDER BY k.o`);
 }
 
+/** The numbers of the columns the index `x` keys on, without those it only includes. */
+const KEY_COLUMNS = sql`(x.indkey::int2[])[0:x.indnkeyatts - 1]`;
+
 export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
   relations: (schemas) => Relations(InSchemas(schemas)),
   namedRelations: (names) =>
@@ -250,11 +253,11 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
   ) => sql`SELECT w.place AS place, i.relname AS name, x.indisprimary AS is_primary, x.indisunique AS is_unique,
     m.amname = 'btree' AS btree, x.indisvalid AND x.indpred IS NULL AND x.indexprs IS NULL AS total,
     NOT EXISTS (
-      SELECT 1 FROM unnest(x.indkey::int2[]) k(n)
+      SELECT 1 FROM unnest(${KEY_COLUMNS}) k(n)
       JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.n
       WHERE NOT a.attnotnull
     ) AS not_null,
-    ${NameList(sql`SELECT a.attname FROM unnest((x.indkey::int2[])[0:x.indnkeyatts - 1]) WITH ORDINALITY k(n, o)
+    ${NameList(sql`SELECT a.attname FROM unnest(${KEY_COLUMNS}) WITH ORDINALITY k(n, o)
       JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.n ORDER BY k.o`)} AS column_names
   FROM ${Named(relations)}
   JOIN pg_index x ON x.indrelid = r.oid
