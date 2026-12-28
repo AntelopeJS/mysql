@@ -23,7 +23,7 @@ export interface DocRow {
   readonly warns: number;
 }
 
-export type PayloadKind = "rows" | "aggregate" | "plain" | "update" | "stamp";
+export type PayloadKind = "rows" | "aggregate" | "plain" | "view" | "update" | "stamp";
 
 /** What a statement of the scenario asks the engine to compute. */
 export interface Payload {
@@ -88,8 +88,8 @@ export interface Answer {
   readonly error: ServerError | undefined;
 }
 
-const KINDS: readonly PayloadKind[] = ["rows", "aggregate", "plain", "update", "stamp"];
-const TAG = /'(rows|aggregate|plain|update|stamp);wrap=(\d)'/;
+const KINDS: readonly PayloadKind[] = ["rows", "aggregate", "plain", "view", "update", "stamp"];
+const TAG = /'(rows|aggregate|plain|view|update|stamp);wrap=(\d)'/;
 const CHECK = /@@warning_count \+ RAND\(\) >= (\d+)/;
 const READS_A_TABLE = /\b(?:FROM|UPDATE)\b/i;
 
@@ -262,7 +262,7 @@ export class MariaDb {
   }
 
   private tableless(text: string, done: (rows?: readonly Out[]) => Answer): Answer {
-    if (/^SELECT 1 AS `one`$/i.test(text.trim())) {
+    if (/^SELECT JSON_VALID\('1'\) AS `one`$/i.test(text.trim())) {
       return done([{ one: 1 }]);
     }
     throw new ModelError(`the engine does not know the statement ${text}`);

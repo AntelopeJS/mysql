@@ -1,6 +1,7 @@
 import type { EventEmitter } from "node:events";
 import type { PoolConnection, ResultSetHeader } from "mysql2/promise";
 
+import type { Mode } from "../../../config";
 import { Logger } from "../../../logger";
 import {
   type HeldConnection,
@@ -10,6 +11,7 @@ import {
 } from "../../../driver";
 import { Bind, type Sql, sql } from "../../../statement";
 import type { MysqlDialect } from "..";
+import { OwnedReadMayWarn } from "../checked-rows";
 import { SPELLING } from "../spelling";
 import { SendWithoutMissingIndex } from "./missing-index";
 import { OpenRowStream } from "./row-stream";
@@ -60,6 +62,7 @@ export class MysqlConnection implements HeldConnection {
     public readonly native: PoolConnection,
     private readonly dialect: MysqlDialect,
     private readonly statementTimeoutMs: number | undefined,
+    private readonly mode: Mode,
   ) {}
 
   public get id(): number {
@@ -71,8 +74,10 @@ export class MysqlConnection implements HeldConnection {
    * builds, the read fails with that warning as its error, as MySQL fails the statement. MariaDB
    * keeps a warning listed until a statement that reads a table, so a read that fails too deep
    * clears the list before it fails, and the next read on this connection does not inherit the
-   * warning. A read whose sort runs out of sort memory runs again under a larger buffer, as
-   * {@link ReadGrowingSortBuffer} tells.
+   * warning. Asking for the list is a round trip, so an owned read asks only where
+   * {@link OwnedReadMayWarn} holds. An external read always asks: a client's view or virtual column
+   * can call a function the statement does not show. A read whose sort runs out of sort memory runs
+   * again under a larger buffer, as {@link ReadGrowingSortBuffer} tells.
    */
   public read(statement: Sql): Promise<Row[]> {
     return ReadGrowingSortBuffer(this.native, () =>
@@ -206,7 +211,12 @@ export class MysqlConnection implements HeldConnection {
         ? await CutBehind(this.native, this.dialect, err)
         : err;
     }
-    const warned = await WarnedFailure(this.native, this.dialect);
+    const mayHaveWarned =
+      this.dialect.capture.warnings !== undefined &&
+      (this.mode === "external" || OwnedReadMayWarn(statement));
+    const warned = mayHaveWarned
+      ? await WarnedFailure(this.native, this.dialect)
+      : undefined;
     if (warned) {
       throw warned;
     }

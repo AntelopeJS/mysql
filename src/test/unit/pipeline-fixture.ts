@@ -84,7 +84,13 @@ interface Entry {
   _row: number;
 }
 
+interface Badge {
+  holder: { name: string };
+  byHolder: string;
+}
+
 interface Directory {
+  badges: Badge;
   people: Person;
   products: Product;
   logs: Record<string, number>;
@@ -123,6 +129,10 @@ const DIRECTORY: SchemaDefinition = {
   },
   tagged: { fields: { labels: "string[]" }, indexes: {} },
   entries: { fields: { _row: "number" }, indexes: {} },
+  badges: {
+    fields: { holder: { name: "string" } },
+    indexes: { byHolder: { fields: ["holder.name"] } },
+  },
 };
 
 const MODEL = ParseSchema(SCHEMA_ID, DIRECTORY, () => DIALECTS.mysql.names);
@@ -208,6 +218,11 @@ export function TaggedRoot() {
 /** The table declaring a field named `_row`. */
 export function EntriesRoot() {
   return Table("entries", undefined);
+}
+
+/** The table declaring a typed field inside an object, with an index over it. */
+export function BadgesRoot() {
+  return Table("badges", undefined);
 }
 
 /** A read compiled as `RunQuery` compiles one: root, fold, render. */
