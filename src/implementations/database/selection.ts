@@ -185,6 +185,11 @@ export function IsTableRead(stages: readonly QueryStage[]): boolean {
   return stages.length === ROOT_STAGES.length;
 }
 
+/** The stages of a table query past its root prefix. */
+export function StagesOfTable(stages: readonly QueryStage[]) {
+  return stages.slice(ROOT_STAGES.length);
+}
+
 /**
  * Consumes the `schema` / `instance` / `table` prefix every table query opens with, and returns
  * the base relation, at `alias`, alongside the pipeline stages that follow it.
@@ -199,7 +204,7 @@ export function BuildRoot(
   );
   const resolve = context.resolveOrigin ?? RegisteredOrigin;
   const origin = resolve(RootId(schema), RootId(table));
-  const rest = stages.slice(ROOT_STAGES.length);
+  const rest = StagesOfTable(stages);
   const external = origin.model.external;
   if (external) {
     const relation = ExternalRoot(origin, external, instance, context, alias);

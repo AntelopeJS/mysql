@@ -21,6 +21,8 @@ interface Field {
   readonly kind: FieldKind;
   readonly optional: boolean;
   readonly nullable?: boolean;
+  /** A `merge` made it. */
+  readonly merged?: boolean;
 }
 
 /**
@@ -34,8 +36,8 @@ interface Held {
   readonly ordered: boolean;
   /** A `merge` has run. */
   readonly merged: boolean;
-  /** A `filterOuter` has run. */
-  readonly outerFiltered: boolean;
+  /** A `filterOuter` has read a field a `merge` made. */
+  readonly mergedOuterFiltered: boolean;
   /** A `lookup` or a `lookupList` has run. */
   readonly looked: boolean;
 }
@@ -52,7 +54,7 @@ const START: Held = {
   unique: new Set(["_id", "slug"]),
   ordered: false,
   merged: false,
-  outerFiltered: false,
+  mergedOuterFiltered: false,
   looked: false,
 };
 
@@ -202,6 +204,7 @@ const merge: Resolver = (held, pick, context) => {
     kind: textual ? "text" : "number",
     optional: false,
     nullable: expression.kind === "label",
+    merged: true,
   });
   const unique = [...held.unique].filter((field) => field !== name);
   return {
@@ -265,17 +268,20 @@ const filter: Resolver = (held, pick) => {
   };
 };
 
-const filterOuter: Resolver = (held, pick) => ({
-  stage: {
-    kind: "filterOuter",
-    field: At(
-      Named(held, (field) => field.kind === "number"),
-      pick.a,
-    ),
-    compare: At(COMPARES, pick.b),
-  },
-  held: { ...held, outerFiltered: true },
-});
+const filterOuter: Resolver = (held, pick) => {
+  const field = At(
+    Named(held, ({ kind }) => kind === "number"),
+    pick.a,
+  );
+  return {
+    stage: { kind: "filterOuter", field, compare: At(COMPARES, pick.b) },
+    held: {
+      ...held,
+      mergedOuterFiltered:
+        held.mergedOuterFiltered || held.fields.get(field)?.merged === true,
+    },
+  };
+};
 
 const orderBy: Resolver = (held, pick) => {
   const comparable = Named(held, (field) => Comparable(field));
@@ -439,8 +445,7 @@ function Resolved(held: Held, pick: Pick, context: Context): Step | undefined {
 
 function TerminalOf(held: Held, pick: Pick, nested: boolean): Terminal {
   const kinds: Terminal["kind"][] = ["rows", "rows", "count"];
-  const answersWrong = nested && held.merged && held.outerFiltered;
-  if (held.ordered && !answersWrong) {
+  if (held.ordered && !held.mergedOuterFiltered) {
     kinds.push("nth", "nth");
     if (nested) {
       kinds.push("nthOuter", "nthOuter");

@@ -145,17 +145,14 @@ function KeyedEqualityOf(
 }
 
 /**
- * The query being joined, the FROM item that brings it in, and the condition its rows join on. The
- * item names the relation at its alias, or more where a join needs it.
+ * The FROM item that brings the query being joined in, and the condition its rows join on. The item
+ * names the query's relation at its alias, or more where a join needs it.
  */
-export interface JoinedSide {
-  readonly relation: Relation;
+export interface JoinedItem {
   readonly item: Sql;
   readonly on: Sql;
   /** Whether an index looks each of its rows up by what the condition names. */
   readonly looksUp: boolean;
-  /** A column that is SQL NULL only where no row matched; absent where `_id` is that column. */
-  readonly present?: Sql;
 }
 
 /** Whether a value is a column of the table read as stored, which costs no more read again. */
@@ -199,10 +196,10 @@ const HASH_COLUMN = "_hash";
 export function KeyedSide(
   condition: RecordedFunction,
   root: RootSelection,
-  left: RowSource,
+  rows: readonly [left: RowSource, joined: RowSource],
   context: DecodingContext,
   leftRows: number | undefined,
-): JoinedSide | undefined {
+): JoinedItem | undefined {
   const { dialect } = context;
   const keyedJoin = dialect.sql.rows.keyedJoin;
   const equality = keyedJoin ? KeyedEqualityOf(condition) : undefined;
@@ -210,15 +207,10 @@ export function KeyedSide(
     return undefined;
   }
   const table = root.relation;
-  const [own, other] = WithBoundArguments(
-    condition,
-    context,
-    [left, table.source],
-    () => [
-      CompileExpression(equality.joined, context),
-      CompileExpression(equality.left, context),
-    ],
-  );
+  const [own, other] = WithBoundArguments(condition, context, [...rows], () => [
+    CompileExpression(equality.joined, context),
+    CompileExpression(equality.left, context),
+  ]);
   const type = Unify(own.type, other.type);
   const key = Cast(dialect, own, type).sql;
   if (IsStoredColumn(table, key) || IsIndexed(table, key)) {
@@ -247,7 +239,6 @@ export function KeyedSide(
   const hash = QualifiedColumn(keys, HASH_COLUMN);
   const lookup = sql`${keyedJoin.unindexed(hash)} = ${keyedJoin.jsonHash(Cast(dialect, other, type).sql)}`;
   return {
-    relation: table,
     item: sql`(${FromItem(sql`(${keyedJoin.unmerged(select)})`, keys)} JOIN ${FromItem(table.from, table.alias)} ON ${join(identity, sql` AND `)})`,
     on: hashed ? sql`(${lookup} AND ${on})` : sql`(${on})`,
     looksUp: false,
