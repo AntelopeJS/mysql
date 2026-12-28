@@ -23,10 +23,9 @@ import {
 } from "./selection";
 import { DEFAULT_INSTANCE_ID, OptionsOf } from "./utils";
 
-/** Where one statement runs: the database of its instance, and how the statement names a table there. */
+/** Where one statement runs: the database of its instance, and how the statement reads a table there. */
 interface InstanceRoute extends Pick<InstanceDatabase, "run" | "release"> {
-  /** Absent where the instance's database is the connection's own, and a table keeps its registered name. */
-  readonly resolveOrigin?: OriginResolver;
+  readonly resolveOrigin: OriginResolver;
 }
 
 /** The instance a stage names, with the default one under its own id. */
@@ -111,13 +110,15 @@ async function RouteOf(
   const schemaIds = CollectSchemaIds(stages);
   await Promise.all(schemaIds.map(WaitForSchemaReady));
   const target = await DatabaseOfInstance(instance);
-  const together = ReadsTogether();
-  const named = together ? NamedIn(target.database, settings) : AsRegistered;
+  const named = ReadsTogether()
+    ? NamedIn(target.database, settings)
+    : AsRegistered;
+  const held = new Map<string, ReadonlyMap<string, TableModel>>();
   try {
     await Promise.all(
-      schemaIds.map((id) =>
-        HoldsSchema(target, id, named, settings.poolIdleMs),
-      ),
+      schemaIds.map(async (id) => {
+        held.set(id, await HoldsSchema(target, id, named, settings.poolIdleMs));
+      }),
     );
   } catch (err) {
     target.release();
@@ -126,12 +127,11 @@ async function RouteOf(
   return {
     run: (work) => target.run(work),
     release: () => target.release(),
-    resolveOrigin: together
-      ? (schemaId, tableId) => {
-          const origin = RegisteredOrigin(schemaId, tableId);
-          return { ...origin, model: named(origin.model) };
-        }
-      : undefined,
+    resolveOrigin: (schemaId, tableId) => {
+      const origin = RegisteredOrigin(schemaId, tableId);
+      const model = held.get(schemaId)?.get(tableId) ?? named(origin.model);
+      return { ...origin, model };
+    },
   };
 }
 

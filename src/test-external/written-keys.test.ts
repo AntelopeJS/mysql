@@ -1,7 +1,9 @@
 import { expect } from "chai";
+import { Schema } from "@antelopejs/interface-database/schema";
 
 import { OnSqlServer, PerFamily } from "../test/native-sql";
 import { OwnTables } from "./own-table";
+import { Failure } from "./writes-fixture";
 
 const own = OwnTables();
 
@@ -122,5 +124,31 @@ describe("the key an external insert answers", function () {
     expect(await items().get("a").run()).to.deep.equal({ ...before, v: 2 });
     await items().insert({ code: "a", v: 3 }, { conflict: "replace" }).run();
     expect(await items().get("a").run()).to.deep.equal({ ...before, v: 3 });
+  });
+});
+
+describe("a bigint given as the key of an external write", function () {
+  this.timeout(60_000);
+  before(() => own.setup());
+  after(() => own.teardown());
+
+  it("is refused as a query refuses one, from an untyped caller", async () => {
+    await own.make("k_bigints", "id int NOT NULL PRIMARY KEY, v int", {
+      id: "number",
+      v: "number",
+    });
+    const untyped = new Schema("sales", {
+      k_bigints: { fields: { _id: "string", v: "number" }, indexes: {} },
+    });
+    const rows = () => untyped.instance().table("k_bigints");
+    for (const write of [
+      () => rows().insert({ _id: 8n, v: 1 }).run(),
+      () => rows().get("8").replace({ _id: 8n, v: 1 }).run(),
+    ]) {
+      const refusal = await Failure(async () => {
+        await write();
+      });
+      expect(refusal.message).to.contain("Unsupported value of kind 'opaque'");
+    }
   });
 });

@@ -172,6 +172,9 @@ function Claim(walk: ExternalWalk, claimed: AssertedKey): void {
 
 /** A key value as the text a key column is matched by: a number or a string as it is spelled. */
 function KeyText(value: Member): string {
+  if (value.kind === "opaque") {
+    return value.refuseInQuery();
+  }
   return value.kind === "text" ? value.value : value.json();
 }
 
@@ -189,6 +192,9 @@ function JsonList(text: string): unknown[] {
 function TakeId(walk: ExternalWalk, value: Member): void {
   if (value.kind === "absent" || value.kind === "null") {
     return;
+  }
+  if (value.kind === "opaque") {
+    value.refuseInQuery();
   }
   const key = walk.external.key ?? [];
   if (key.length === 1) {
@@ -300,7 +306,7 @@ function TakeField(walk: ExternalWalk, name: string, value: Member): void {
     TakeReadOnly(walk, name, descriptor, supplied);
     return;
   }
-  if (value.kind === "absent" && walk.mode === "insert") {
+  if (value.kind === "absent" && walk.mode !== "update") {
     return;
   }
   const written: Compiled = !supplied
@@ -339,9 +345,9 @@ function TakeKey(walk: ExternalWalk, name: string, value: Member): void {
 }
 
 /**
- * Replace writes every writable declared field: one the payload leaves out is removed, as the
- * contract says, which in a column is its default, or NULL where it has none. A number the database
- * gives keeps the one it gave.
+ * Replace writes every writable declared field: one the payload leaves out, or gives as undefined, is
+ * removed, as the contract says, which in a column is its default, or NULL where it has none. A
+ * number the database gives keeps the one it gave.
  */
 function ClearSilentFields(
   walk: ExternalWalk,
@@ -394,7 +400,10 @@ export function SplitExternalPayload(
     SettleInsertKeys(walk);
   }
   if (mode === "replace") {
-    ClearSilentFields(walk, new Set(document.ownNames()));
+    const supplied = document
+      .entries()
+      .filter(([, value]) => value.kind !== "absent");
+    ClearSilentFields(walk, new Set(supplied.map(([name]) => name)));
   }
   return walk.payload;
 }

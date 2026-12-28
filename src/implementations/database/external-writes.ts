@@ -289,11 +289,14 @@ export function CompileExternalWrite(
   return compile(target, stage, context);
 }
 
-/** One document of an insert, or of an upsert that found its row; answers the row's `_id`. */
+/**
+ * One document of an insert, or of an upsert that found its row; answers the row's `_id`, or nothing
+ * for a document a trigger left out.
+ */
 async function InsertOne(
   row: ExternalInsertRow,
   connection: HeldConnection,
-): Promise<string> {
+): Promise<string | undefined> {
   const upsert = row.upsert;
   const [found] = upsert ? await connection.read(upsert.lock) : [];
   if (found) {
@@ -304,7 +307,7 @@ async function InsertOne(
   }
   if (row.returning) {
     const [inserted] = await connection.read(row.returning);
-    return String(inserted?.get(ID_COLUMN));
+    return inserted && String(inserted.get(ID_COLUMN));
   }
   await connection.write(row.insert);
   const [written] = await connection.read(row.readId);
@@ -316,7 +319,10 @@ function InsertRows(rows: readonly ExternalInsertRow[]): Promise<string[]> {
   return InTransaction(async (connection) => {
     const ids: string[] = [];
     for (const row of rows) {
-      ids.push(await InsertOne(row, connection));
+      const id = await InsertOne(row, connection);
+      if (id !== undefined) {
+        ids.push(id);
+      }
     }
     return ids;
   });

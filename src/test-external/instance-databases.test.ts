@@ -42,13 +42,22 @@ interface ShopRow {
   label?: string;
   n?: number;
   msg?: string;
+  code?: number;
+  word?: string | null;
 }
 
-type ShopTables = Record<"accounts" | "flags" | "notes" | "raw_log", ShopRow>;
+type ShopTables = Record<
+  "accounts" | "codes" | "flags" | "notes" | "raw_log",
+  ShopRow
+>;
 
 const DEFINITION: SchemaDefinition = {
   accounts: {
     fields: { _id: "string", id: "number", name: "string" },
+    indexes: {},
+  },
+  codes: {
+    fields: { _id: "string", id: "number", code: "number", word: "string" },
     indexes: {},
   },
   flags: { fields: { _id: "string", id: "number", n: "number" }, indexes: {} },
@@ -206,6 +215,29 @@ describe("schema instances as databases", function () {
     expect([await labels("beta"), await labels()]).to.deep.equal([[], []]);
     expect(await notes("beta").get(id).delete().run()).to.equal(0);
     expect(await notes("alpha").get(id).delete().run()).to.equal(1);
+  });
+
+  it("pages a sort by a column that only the database of url keeps unique, each row once", async () => {
+    const codes = shop.instance("alpha").table("codes");
+    for (const direction of ["asc", "desc"] as const) {
+      const ids: (number | undefined)[] = [];
+      for (let offset = 0; offset < ROW_COUNT; offset += 5) {
+        const page = await codes
+          .orderBy("code", direction)
+          .slice(offset, 5)
+          .run();
+        ids.push(...page.map((row) => row.id));
+      }
+      expect(new Set(ids).size, direction).to.equal(ROW_COUNT);
+    }
+  });
+
+  it("resets a column to the DEFAULT it has in the database of its instance", async () => {
+    const row = shop.instance("alpha").table("codes").get("1");
+    await row.update({ word: "other" }).run();
+    expect(await row.replace({ id: 1, code: 7 }).run()).to.equal(1);
+    expect((await row.run())?.word).to.equal("own");
+    expect(await row.replace({ id: 1, code: 7 }).run()).to.equal(0);
   });
 
   it("refuses a query over two instances, and one over every instance", async () => {

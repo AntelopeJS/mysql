@@ -131,7 +131,7 @@ The setting is refused in owned mode, where every instance is in the database of
 
 ### Every database holds the same tables
 
-Registration reads the catalog of the database of `url`, once, and the module writes every statement from it. Before the first statement in an instance's database, the module looks up each table of the schema there. It refuses the instance when a table or a column is missing, when a column has another type, or when a table has another key. The message names the database and every difference. Extra columns and tables do not count, and the other instances keep answering.
+Registration checks the schema against the catalog of the database of `url`. Before the first statement in an instance's database, the module looks up each table of the schema there. It refuses the instance when a table or a column is missing, when a column has another type, or when a table has another key. The message names the database and every difference. A column's `DEFAULT` and a table's indexes may differ, and the module uses those of the instance's database. Extra columns and tables do not count, and the other instances keep answering.
 
 A refused database is looked at again after 30 seconds. One that passed is looked at again once no statement used it for `poolIdleMs`.
 
