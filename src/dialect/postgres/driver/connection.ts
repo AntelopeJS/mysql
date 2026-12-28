@@ -1,4 +1,5 @@
 import {
+  Connection,
   DatabaseError,
   type PoolClient,
   type QueryResult,
@@ -18,10 +19,14 @@ import { Bind, type Sql, sql } from "../../../statement";
 import { SPELLING } from "../spelling";
 import type { Clients } from "./clients";
 import { OpenRowStream } from "./row-stream";
-import { PreparesOn, ReadRows, Run } from "./statements";
+import { BEGIN, PreparesOn, ReadRows, ReadSeries, Run } from "./statements";
 
 declare module "pg" {
   interface ClientBase {
+    /** The protocol of a client written in JavaScript, a {@link Connection}. */
+    readonly connection?: unknown;
+    /** The client's settings, those of the URL included. */
+    readonly connectionParameters: { readonly query_timeout?: unknown };
     /** The server's process for the session, which it names as the connection opens. */
     readonly processID: number | null;
   }
@@ -35,11 +40,6 @@ const SHARED_MEMORY_SOURCE = "dsm_impl.c";
 
 /** A plan the session cached, as a function's is, keeps the workers it was made with until discarded. */
 const WITHOUT_WORKERS = sql`SET LOCAL max_parallel_workers_per_gather = 0; DISCARD PLANS`;
-
-const BEGIN: Record<Isolation, Sql> = {
-  "read-committed": sql`BEGIN ISOLATION LEVEL READ COMMITTED`,
-  session: sql`BEGIN`,
-};
 
 function ReportHeldFailure(err: Error): void {
   Logger.Warn(
@@ -121,6 +121,27 @@ export class PostgresConnection implements HeldConnection {
     }
   }
 
+  /**
+   * Reads a statement once `before` ran in order, all in one round trip. They go one by one over a
+   * client that is not `pg`'s JavaScript one, and under a `query_timeout`, which bounds each alone.
+   */
+  public async readAfter(
+    before: readonly Sql[],
+    statement: Sql,
+  ): Promise<Row[]> {
+    const { connection, connectionParameters } = this.native;
+    if (
+      connection instanceof Connection &&
+      !connectionParameters.query_timeout
+    ) {
+      return this.#answered(ReadSeries(this.native, [...before, statement]));
+    }
+    for (const each of before) {
+      await this.apply(each);
+    }
+    return this.read(statement);
+  }
+
   public async write(statement: Sql): Promise<number> {
     const { rowCount } = await this.#answered(Run(this.native, statement));
     return rowCount ?? 0;
@@ -146,8 +167,8 @@ export class PostgresConnection implements HeldConnection {
     await this.apply(sql`ROLLBACK`);
   }
 
-  public stream(statement: Sql): Promise<RowStream> {
-    return OpenRowStream(this, statement);
+  public stream(statement: Sql, batchSize: number): Promise<RowStream> {
+    return OpenRowStream(this, statement, batchSize);
   }
 
   public release(): void {
