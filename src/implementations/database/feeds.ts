@@ -15,6 +15,7 @@ import { TableLabel } from "../../dialect/names";
 import { GetOptions, IsExternal, type ResolvedOptions } from "../../config";
 import {
   GetDialect,
+  IsDisconnecting,
   OnDedicatedConnection,
   Read,
   RegisterBeforeDisconnect,
@@ -492,7 +493,7 @@ async function Advance(
   stages: QueryStage[],
   options: ResolvedOptions,
 ): Promise<RowObject[]> {
-  if (isSweeping) {
+  if (isSweeping || IsDisconnecting()) {
     Retire(reqId, state, CLOSED);
   }
   for (;;) {
@@ -570,8 +571,9 @@ export function CloseOneFeed(reqId: number): Promise<void> {
  *
  * A feed holds no connection between polls, so this exists so an abandoned feed's pending read
  * resolves an empty batch instead of being left suspended forever, and so a read starting during
- * the sweep ends rather than opening a connection the teardown will not wait for. Teardown is an
- * ending, not a loss, which is why it resolves rather than rejects.
+ * the sweep, or after it while the disconnect still waits for something else, ends rather than
+ * opening a connection the teardown will not wait for. Teardown is an ending, not a loss, which is
+ * why it resolves rather than rejects.
  */
 export async function CloseAllFeeds(): Promise<void> {
   isSweeping = true;

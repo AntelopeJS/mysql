@@ -17,7 +17,7 @@ const UNARMED = 0;
 
 /**
  * How many finished cursors keep the reason they finished before the oldest is forgotten.
- * Reaching the bound is ordinary, so {@link ForgottenRange} decides what a read past it is told.
+ * Reaching the bound is ordinary, so {@link ForgottenIds} decides what a read past it is told.
  */
 const REMEMBERED_ENDINGS = 1024;
 
@@ -92,12 +92,33 @@ interface CursorState {
 }
 
 /**
- * The lowest and highest `reqId` whose ending `REMEMBERED_ENDINGS` has actually dropped.
- * It spans the evicted ids at both ends, so an id inside it is refused rather than re-opened.
+ * The `reqId`s whose ending `REMEMBERED_ENDINGS` has dropped, as runs of consecutive ids. An id of a
+ * run is refused rather than re-opened, and one between two runs belongs to a cursor not read yet.
+ * A process numbers its cursors one after the other, so the runs are as few as the cursors it left
+ * unread.
  */
-interface ForgottenRange {
-  readonly lowest: number;
-  readonly highest: number;
+class ForgottenIds {
+  /** The highest id of each run, by its lowest, and the other way round. */
+  readonly #highest = new Map<number, number>();
+  readonly #lowest = new Map<number, number>();
+
+  public add(reqId: number): void {
+    const lowest = this.#lowest.get(reqId - 1) ?? reqId;
+    const highest = this.#highest.get(reqId + 1) ?? reqId;
+    this.#lowest.delete(reqId - 1);
+    this.#highest.delete(reqId + 1);
+    this.#highest.set(lowest, highest);
+    this.#lowest.set(highest, lowest);
+  }
+
+  public has(reqId: number): boolean {
+    for (const [lowest, highest] of this.#highest) {
+      if (reqId >= lowest && reqId <= highest) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 type EndedAnswer = (reqId: number, state: CursorState) => RowValue[];
@@ -105,7 +126,7 @@ type EndedAnswer = (reqId: number, state: CursorState) => RowValue[];
 const cursors = new Map<number, CursorState>();
 const retired: number[] = [];
 
-let forgotten: ForgottenRange | undefined;
+const forgotten = new ForgottenIds();
 let isSweeping = false;
 
 function Ignore() {}
@@ -159,25 +180,6 @@ function PendingReqIds(): number[] {
     .map(([reqId]) => reqId);
 }
 
-/** Widens the range of `reqId`s whose ending has been dropped. */
-function Evicted(reqId: number) {
-  forgotten = forgotten
-    ? {
-        lowest: Math.min(forgotten.lowest, reqId),
-        highest: Math.max(forgotten.highest, reqId),
-      }
-    : { lowest: reqId, highest: reqId };
-}
-
-/** A `reqId` the registry no longer holds because its ending was evicted, not because it is new. */
-function WasForgotten(reqId: number): boolean {
-  return (
-    forgotten !== undefined &&
-    reqId >= forgotten.lowest &&
-    reqId <= forgotten.highest
-  );
-}
-
 /** Records an ending and drops the oldest; only a state that holds nothing is ever queued. */
 function Forget(reqId: number) {
   retired.push(reqId);
@@ -187,7 +189,7 @@ function Forget(reqId: number) {
       break;
     }
     cursors.delete(dropped);
-    Evicted(dropped);
+    forgotten.add(dropped);
   }
 }
 
@@ -206,7 +208,10 @@ function Retire(reqId: number, state: CursorState, reason: EndReason): boolean {
   return true;
 }
 
-/** One state per `reqId` for its whole life, so no read can ever hold a state the registry replaced. */
+/**
+ * One state per `reqId` for its whole life, so no read can ever hold a state the registry replaced.
+ * A forgotten `reqId` gets an ended one the registry does not keep, which would forget another.
+ */
 function Registered(reqId: number): CursorState {
   const known = cursors.get(reqId);
   if (known) {
@@ -218,9 +223,10 @@ function Registered(reqId: number): CursorState {
     isSpent: false,
     idleTimeoutMs: UNARMED,
   };
-  cursors.set(reqId, state);
-  if (WasForgotten(reqId)) {
-    Retire(reqId, state, FORGOTTEN);
+  if (forgotten.has(reqId)) {
+    state.reason = FORGOTTEN;
+  } else {
+    cursors.set(reqId, state);
   }
   return state;
 }

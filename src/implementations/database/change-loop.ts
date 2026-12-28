@@ -87,14 +87,13 @@ async function Look(session: ConvergenceSession): Promise<void> {
 
 /**
  * One look at the log after a commit this process was told of: wake whoever it concerns. A look that
- * fails has lost what it was told of, so every feed reads the log itself, and the next look starts over.
+ * fails has lost what it was told of, so every feed reads the log itself.
  */
 async function LookWhenTold(standing: StandingSyntax): Promise<void> {
   const session = { read: Read };
   try {
     await Announce(session, standing, await ReadFrontier(session, standing));
   } catch (err) {
-    seen = undefined;
     WakeAll();
     throw err;
   }
@@ -112,6 +111,7 @@ function ReportRecovered(): void {
   }
 }
 
+/** Looks until nothing asks for another. After a look that failed, the next one starts over and wakes every feed. */
 async function Looks(): Promise<void> {
   try {
     do {
@@ -120,6 +120,7 @@ async function Looks(): Promise<void> {
     } while (isAgain && subscribers.size > 0);
     ReportRecovered();
   } catch (err) {
+    seen = undefined;
     if (!isFailing) {
       isFailing = true;
       Logger.Warn(TICK_FAILED, err);

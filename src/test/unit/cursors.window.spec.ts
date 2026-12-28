@@ -17,6 +17,7 @@ import {
   Read,
   REAP_WINDOW_MS,
   REAPING,
+  REMEMBERED_ENDINGS,
   Recorder,
   Rejection,
   Reopening,
@@ -84,6 +85,37 @@ describe("the cursor registry", () => {
     await CloseOneCursor(liveId);
     expect(live.closes).to.equal(1);
     expect(CountOpenCursors()).to.equal(baseline);
+  });
+
+  it("opens a cursor never read, though cursors on both sides of it were forgotten", async () => {
+    const [before, unread, after] = [NextReqId(), NextReqId(), NextReqId()];
+    for (const reqId of [before, after]) {
+      await Drain(reqId, Requesting(Recorder(), [Rows(1)]));
+    }
+    await OverflowEndings();
+    expect(
+      await Drain(unread, Requesting(Recorder(), [Rows(7, 8)])),
+    ).to.deep.equal([7, 8]);
+    for (const reqId of [before, after]) {
+      const err = await Rejection(Read(reqId, Reopening(Recorder(), 1)));
+      expect(err.message).to.contain(FORGOTTEN_HINT);
+    }
+  });
+
+  it("remembers as many endings after a forgotten cursor was read or closed again", async () => {
+    const forgottenId = NextReqId();
+    const oldest = NextReqId();
+    const open = Requesting(Recorder(), [Rows()]);
+    await Drain(forgottenId, open);
+    await Drain(oldest, open);
+    for (let index = 0; index < REMEMBERED_ENDINGS - 1; index += 1) {
+      await Drain(NextReqId(), open);
+    }
+    expect((await Rejection(Read(forgottenId, open))).message).to.contain(
+      FORGOTTEN_HINT,
+    );
+    await CloseOneCursor(forgottenId);
+    expect(await Read(oldest, open)).to.deep.equal([]);
   });
 
   it("refuses a reqId whose failed open it has forgotten, rather than answering done", async () => {

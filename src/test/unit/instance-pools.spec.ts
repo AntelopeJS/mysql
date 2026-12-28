@@ -10,6 +10,7 @@ class Server {
   public readonly opened: string[] = [];
   public open = 0;
   public most = 0;
+  public readonly ended: string[] = [];
 
   public pools(bounds: PoolBounds): InstancePools {
     return new InstancePools(bounds, (database) => this.connect(database));
@@ -29,6 +30,7 @@ class Server {
       poolAdvice: "",
       acquire: () => Promise.reject(new Error("no spec takes a connection")),
       end: async () => {
+        this.ended.push(database);
         await pause(1);
         this.open -= 1;
       },
@@ -127,6 +129,17 @@ describe("instance pools", () => {
     (await waiting).release();
     expect(await Refusal(pools.lease("missing"))).to.contain("does not exist");
     await pools.end();
+  });
+
+  it("ends a pool once where the pools end while it closes to make room", async () => {
+    const server = new Server();
+    const pools = server.pools({ maxOpenPools: 1, poolIdleMs: LONG_IDLE_MS });
+    (await pools.lease("a")).release();
+    const waiting = Refusal(pools.lease("b"));
+    await pools.end();
+    expect(server.open).to.equal(0);
+    expect(server.ended).to.deep.equal(["a"]);
+    expect(await waiting).to.contain("disconnected");
   });
 
   it("refuses whoever waits once the pools end", async () => {

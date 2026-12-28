@@ -2,14 +2,22 @@ import { EventEmitter } from "node:events";
 import { expect } from "chai";
 
 import {
+  AcquireConnection,
   type BeforeDisconnect,
+  OnDriver,
   type PoolTeardown,
   RegisterBeforeDisconnect,
   SettleBeforeDisconnect,
 } from "../../connection";
 import { GuardConnection } from "../../dialect/mysql/driver/connection";
+import type { HeldConnection } from "../../driver";
+import { Logger } from "../../logger";
+import { CapturingTimers, TimerRecorder } from "./cursors-fixture";
+import { FakeDriver, ReadingConnection } from "./fake-driver";
 
 const POOL_END = "pool.end";
+
+const SLOW_ACQUIRE_MS = 10_000;
 
 const CONNECTION_ERROR = "error";
 const DROPPED = "Connection lost: The server closed the connection.";
@@ -154,5 +162,59 @@ describe("a pooled connection", () => {
   it("answers the connection it guarded, so it composes as the pool's listener", () => {
     const connection = new EventEmitter();
     expect(GuardConnection(connection, () => "MySQL")).to.equal(connection);
+  });
+});
+
+/** Counts the warnings `body` logs. */
+async function Warnings(body: () => Promise<void>): Promise<number> {
+  const original = Logger.Warn.bind(Logger);
+  let warnings = 0;
+  Logger.Warn = () => {
+    warnings += 1;
+  };
+  try {
+    await body();
+  } finally {
+    Logger.Warn = original;
+  }
+  return warnings;
+}
+
+describe("callers that wait for a connection past the slow-acquire delay", () => {
+  it("are warned of once for as long as any of them waits, and again the next time", async () => {
+    const waiting: ((connection: HeldConnection) => void)[] = [];
+    const serve = () =>
+      waiting.shift()?.(ReadingConnection(() => Promise.resolve([])));
+    const driver = FakeDriver(
+      () =>
+        new Promise((resolve) => {
+          waiting.push(resolve);
+        }),
+    );
+    const timers = TimerRecorder();
+    const passDelayOf = (caller: number) => timers.handlers[caller]?.();
+    const counts: number[] = [];
+    await CapturingTimers(timers, SLOW_ACQUIRE_MS, () =>
+      OnDriver(driver, async () => {
+        counts.push(
+          await Warnings(async () => {
+            const [first, second] = [AcquireConnection(), AcquireConnection()];
+            passDelayOf(0);
+            serve();
+            await first;
+            passDelayOf(1);
+            serve();
+            await second;
+          }),
+          await Warnings(async () => {
+            const third = AcquireConnection();
+            passDelayOf(2);
+            serve();
+            await third;
+          }),
+        );
+      }),
+    );
+    expect(counts).to.deep.equal([1, 1]);
   });
 });

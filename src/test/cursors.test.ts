@@ -412,7 +412,8 @@ describe("a cursor whose statement the server still streams", function () {
   });
 });
 
-describe("a cursor first read while the module disconnects", () => {
+describe("a cursor first read while the module disconnects", function () {
+  this.timeout(30_000);
   const schemaId = "cursors_disconnect";
 
   it("ends rather than hold a connection the disconnect would wait for", async () => {
@@ -431,6 +432,28 @@ describe("a cursor first read while the module disconnects", () => {
       Schemas.unregister(schemaId);
     }
     expect(first).to.have.property("done", true);
+  });
+
+  it("ends as a change feed too, rather than poll a pool that has ended", async () => {
+    const feedSchemaId = "feeds_disconnect";
+    const items = (await Seeded(feedSchemaId, 3, 1)).instance().table("items");
+    const feed = items.changes()[Symbol.asyncIterator]();
+    let first: Promise<IteratorResult<unknown>> | undefined;
+    const withdraw = RegisterBeforeDisconnect(async () => {
+      await delay(POLL_MS);
+      first = feed.next();
+      await delay(POLL_MS);
+    });
+    try {
+      await Reconnect(GetOptions());
+      expect(
+        await Promise.race([first, delay(COMPLETES_WITHIN_MS)]),
+      ).to.have.property("done", true);
+    } finally {
+      withdraw();
+      await feed.return?.();
+      Schemas.unregister(feedSchemaId);
+    }
   });
 });
 

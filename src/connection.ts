@@ -40,7 +40,9 @@ let driver: Driver | undefined;
 let generation = 0;
 let isEnding = false;
 let connectFailure: string | undefined;
-let isWaiting = false;
+/** How many callers wait for a connection, and whether a warning said so since one began to. */
+let waiting = 0;
+let isWarned = false;
 
 /**
  * The engine the connection's messages name: the one the open pool serves, the configured one while
@@ -265,12 +267,12 @@ export function GetDialect(): Dialect {
   return GetDriver().dialect;
 }
 
-/** Warns once per episode of waiting, however many callers are queued behind the same one. */
+/** Warns once per episode of waiting, which lasts for as long as any caller waits. */
 function WarnSlowAcquire(waited: Driver) {
-  if (isWaiting) {
+  if (isWarned) {
     return;
   }
-  isWaiting = true;
+  isWarned = true;
   Logger.Warn(SlowAcquire(waited));
 }
 
@@ -294,6 +296,7 @@ export async function AcquireConnection(): Promise<HeldConnection> {
   const current = GetDriver();
   const slow = setTimeout(WarnSlowAcquire, SLOW_ACQUIRE_MS, current);
   slow.unref();
+  waiting += 1;
   try {
     return await current.acquire();
   } catch (err) {
@@ -303,7 +306,10 @@ export async function AcquireConnection(): Promise<HeldConnection> {
     throw err;
   } finally {
     clearTimeout(slow);
-    isWaiting = false;
+    waiting -= 1;
+    if (waiting === 0) {
+      isWarned = false;
+    }
   }
 }
 
