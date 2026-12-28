@@ -117,16 +117,30 @@ export type SortedPageSyntax =
     }
   | { readonly kind: "value" };
 
-/** How rows are chosen by their own columns ahead of a lookup, on an engine that looks up each row it is given. */
-interface AheadOfLookupSyntax {
+/** What a document made of a row holds for one of its columns, beside the column's own value. */
+export interface DocumentMade {
   /**
-   * A declared scalar column of a row, as the document a lookup makes of the row answers it. `left` is
-   * the JSON value the overflow column still holds under the same name, SQL NULL where it holds none.
+   * The JSON value the overflow column still holds under the column's name, SQL NULL where it holds
+   * none. Absent for a document made of the column alone.
    */
-  documented(column: Sql, kind: ScalarKind, left: Sql): Sql;
+  readonly left?: Sql;
   /**
-   * Set where the engine looks up every row before it sorts them for a page, unless the page is a
-   * derived table. PostgreSQL sorts no side of a nested loop.
+   * What a merge read as it made the document: the whole row's document, or one made of fields a stage
+   * before it named. Absent where no merge did.
+   */
+  readonly merged?: "row" | "fields";
+}
+
+/** How rows are chosen by their own columns ahead of a lookup or a projection. */
+interface AheadOfLookupSyntax {
+  /** A declared scalar column of a row, as the document made of the row answers it. */
+  documented(column: Sql, kind: ScalarKind, made: DocumentMade): Sql;
+  /** Set where the JSON the engine stores holds each key of an object once, whoever wrote it. */
+  readonly keysOnce?: true;
+  /**
+   * Set where the engine makes the document of every row before it sorts them for a page, unless the
+   * page is a derived table. PostgreSQL sorts no side of a nested loop, and computes a cheap document
+   * ahead of the sort. MySQL joins every row's lookup ahead of a sort no index serves.
    */
   readonly pagesApart?: true;
 }
@@ -184,8 +198,8 @@ export interface RowSyntax {
    */
   lookup(subselect: Sql, alias: string, column: string): CorrelatedRead;
   /**
-   * How the stages after a lookup choose rows ahead of it. Absent where the engine reads the
-   * looked-up table once for every row, and present where it reads it once for each.
+   * How the stages after a lookup or a projection choose rows ahead of it. Absent where the engine
+   * reads the looked-up table once for every row, and present where it reads it once for each.
    */
   readonly aheadOfLookup?: AheadOfLookupSyntax;
   /**
@@ -202,11 +216,12 @@ export interface RowSyntax {
   readonly sortedPage?: SortedPageSyntax;
   /**
    * Set where a `merge` costs far more per row than the sort of a page, so that a page sorted by a
-   * member the merge lays over each row is cut first and only its own rows are merged, and a mapper
-   * that reads such a member back reads its value rather than the merged row. MariaDB parses the text
-   * of the whole row several times for each of its keys.
+   * member the merge lays over each row is cut first and only its own rows are merged. `"values"` is
+   * for a member no nested query computes, since the sort would run that query once per time it spells
+   * the member. `"queries"` is for any member, and a mapper that reads one back reads its value rather
+   * than the merged row. MariaDB parses the text of the whole row several times for each of its keys.
    */
-  readonly mergesPageLast?: true;
+  readonly mergesPageLast?: "values" | "queries";
   /** An `_id` as a derived table hands it to a sort, in the collation that sort compares it by. */
   tieKey(id: Sql): Sql;
   /**

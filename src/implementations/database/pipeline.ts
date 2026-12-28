@@ -10,7 +10,7 @@ import { GROUP_STAGES } from "./stages-group";
 import { JOIN_STAGES } from "./stages-join";
 import { SELECTION_STAGES } from "./stages-selection";
 import { PROJECTION_STAGES } from "./stages-projection";
-import { AheadOfLookups } from "./lookup-last";
+import { RowsChosenFirst } from "./rows-first";
 import { KeyedForPages } from "./paging";
 import { WRITE_ALIAS } from "./writes-shared";
 
@@ -129,7 +129,7 @@ export function ApplyStages(
     const from = current;
     const remaining = rest;
     const ahead = context.attempt(() =>
-      AheadOfLookups(from, remaining, context),
+      RowsChosenFirst(from, remaining, context),
     );
     current = ahead?.relation ?? current;
     const [stage, ...later] = ahead?.stages ?? rest;

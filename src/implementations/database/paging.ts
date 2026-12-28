@@ -97,14 +97,16 @@ export function MemberSortedAhead(
   later: readonly QueryStage[],
 ): Compiled | undefined {
   const { dialect, projection } = relation;
+  const { mergesPageLast } = dialect.sql.rows;
   const member = projection?.laid?.members.get(name);
   if (
     !member ||
     projection?.laid?.readByQuery ||
-    !dialect.sql.rows.mergesPageLast ||
+    !mergesPageLast ||
     context.depth > 0 ||
     HasFlag(relation, SORT_BLOCKERS) ||
-    (relation.overUnmerged && HoldsSubselect(member.sql)) ||
+    ((relation.overUnmerged || mergesPageLast === "values") &&
+      HoldsSubselect(member.sql)) ||
     RowsReadBy(later)?.limit === undefined
   ) {
     return undefined;
@@ -132,7 +134,7 @@ export function MergedAhead<T>(
   if (
     !laid ||
     laid.readByQuery ||
-    !dialect.sql.rows.mergesPageLast ||
+    dialect.sql.rows.mergesPageLast !== "queries" ||
     context.depth > 0 ||
     sort?.stage !== "orderBy" ||
     HasFlag(relation, SORT_BLOCKERS) ||
@@ -333,7 +335,7 @@ function StartsAnIndex(
  */
 function MergesToSort({ dialect, projection, orderBy }: Relation): boolean {
   return (
-    dialect.sql.rows.mergesPageLast === true &&
+    dialect.sql.rows.mergesPageLast === "queries" &&
     projection?.laid !== undefined &&
     orderBy.some((term) => HoldsSubselect(term.sql))
   );

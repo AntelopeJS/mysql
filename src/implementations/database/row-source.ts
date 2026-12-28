@@ -90,7 +90,7 @@ export function BuildDocument(
   };
 }
 
-const PATH_SEPARATOR = ".";
+export const PATH_SEPARATOR = ".";
 
 /**
  * Reads a field by the name an index, a sort or a lookup takes: a member by its exact name where the
@@ -472,7 +472,8 @@ export class JsonRowSource implements RowSource {
  */
 export function MergedMember(dialect: Dialect, member: Compiled): Compiled {
   if (member.type.kind === "float") {
-    return { sql: member.sql, type: member.type };
+    const { scalar } = dialect.sql;
+    return { sql: scalar.documentFloat(member.sql), type: member.type };
   }
   const { laidInstant } = dialect.sql.json;
   if (member.type.kind === "timestamp" && laidInstant) {

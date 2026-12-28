@@ -2,6 +2,12 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import { Identity } from "../../statement";
 import type { DecodingContext } from "./context";
+import { SortTerms } from "./json";
+import {
+  KeptThrough,
+  type KeptMembers,
+  LeadingRowStages,
+} from "./kept-members";
 import { TieBreak } from "./paging";
 import {
   IndexColumns,
@@ -12,35 +18,35 @@ import {
 } from "./relation";
 import { HasFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { IsBounded, NestedInOrder, TieKeyOf } from "./render";
-import type { RowSource } from "./row-source";
+import { PATH_SEPARATOR, type RowSource } from "./row-source";
 import { type Compiled, QualifiedColumn } from "./sql";
-import { LookupKeysOf } from "./stages-join";
 import { ORDER_BLOCKERS, ROW_STAGES, SortOf } from "./stages-rows";
 import { IsJsonBacked } from "./types";
-import { EXTRA_COLUMN, ID_COLUMN } from "./utils";
+import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
 import { Prepare } from "./wrap";
 
-/** The names each lookup of a run replaces in the rows it is given. */
-type ReplacedNames = ReadonlySet<string>;
-
 /**
- * A field of a table's row as the document lookups make of the row answers it, or nothing for one
- * that only the document answers: a key a lookup replaces, or one stored as JSON. A JSON column does
+ * A member of the document that stages make of a table's row, as that document answers it, or nothing
+ * where only the document does: a member a stage computes, or one stored as JSON. A JSON column does
  * not tell an absent value from a null left in the overflow document, and a repeated key of either
- * reads apart once they are merged.
+ * reads apart once they are merged. An undeclared field is a member of the overflow document alone,
+ * and stays the same member of the row's document where no key can repeat.
  */
 function KeptField(
   relation: Relation,
-  name: string,
-  replaced: ReplacedNames,
+  member: string,
+  kept: KeptMembers,
 ): Compiled | undefined {
   const { fields } = RequireOrigin(relation).model;
   const { aheadOfLookup } = relation.dialect.sql.rows;
-  const isColumn = name === ID_COLUMN || Object.hasOwn(fields, name);
-  if (!aheadOfLookup || !isColumn || replaced.has(name)) {
+  const name = kept.fieldOf(member);
+  if (!aheadOfLookup || name === undefined || name === INSTANCE_COLUMN) {
     return undefined;
   }
   const value = relation.source.field(name);
+  if (name !== ID_COLUMN && !Object.hasOwn(fields, name)) {
+    return aheadOfLookup.keysOnce && kept.ofRow ? value : undefined;
+  }
   if (IsJsonBacked(value.type)) {
     return undefined;
   }
@@ -48,77 +54,89 @@ function KeptField(
     return value;
   }
   const extra = QualifiedColumn(relation.alias, EXTRA_COLUMN);
-  const left = relation.dialect.sql.json.member(extra, name);
-  const sql = aheadOfLookup.documented(value.sql, value.type.kind, left);
+  const left = kept.byField
+    ? undefined
+    : relation.dialect.sql.json.member(extra, name);
+  const { merged } = kept;
+  const sql = aheadOfLookup.documented(value.sql, value.type.kind, {
+    left,
+    merged,
+  });
   return sql === value.sql ? value : { sql, type: value.type };
 }
 
-/** Ends the compilation of a filter that reads what a lookup answers. */
-class ReadsLookedUp extends Error {}
+/** Ends the compilation of a filter that reads what only the document answers. */
+class ReadsDocument extends Error {}
 
-/** A table's row where it reads as the document lookups make of it, and {@link ReadsLookedUp} elsewhere. */
+/** A table's row where it reads as the document made of it, and {@link ReadsDocument} elsewhere. */
 class KeptFields implements RowSource {
   public constructor(
     private readonly relation: Relation,
-    private readonly replaced: ReplacedNames,
+    private readonly kept: KeptMembers,
   ) {}
 
   public field(name: string, def?: Compiled): Compiled {
-    const kept = def
-      ? undefined
-      : KeptField(this.relation, name, this.replaced);
+    const kept = def ? undefined : KeptField(this.relation, name, this.kept);
     if (!kept) {
-      throw new ReadsLookedUp();
+      throw new ReadsDocument();
     }
     return kept;
   }
 
   public dynamicField(): never {
-    throw new ReadsLookedUp();
+    throw new ReadsDocument();
   }
 
   public toJson(): never {
-    throw new ReadsLookedUp();
+    throw new ReadsDocument();
   }
 
   public keyTypes(): never {
-    throw new ReadsLookedUp();
+    throw new ReadsDocument();
   }
 }
 
-/** Applies a stage to the rows ahead of the lookups, or nothing where it reads what they answer. */
+/** Applies a stage to the rows before the documents are made, or nothing where it reads what only they answer. */
 type StageAhead = (
   relation: Relation,
   stage: QueryStage,
   context: DecodingContext,
-  replaced: ReplacedNames,
+  kept: KeptMembers,
 ) => Relation | undefined;
 
-const FilterAhead: StageAhead = (relation, stage, context, replaced) => {
+const FilterAhead: StageAhead = (relation, stage, context, kept) => {
   const prepared = Prepare(relation, WHERE_BLOCKERS, context);
-  const source = new KeptFields(prepared, replaced);
+  const source = new KeptFields(prepared, kept);
   const where = [...prepared.where];
   try {
-    const kept = { ...prepared, where, source };
-    const filtered = ROW_STAGES.filter(kept, stage, context, []);
-    return { ...filtered, source: prepared.source };
+    const rows = { ...prepared, where, source };
+    const filtered = ROW_STAGES.filter(rows, stage, context, []);
+    const readsId = kept.fieldOf(ID_COLUMN) === ID_COLUMN;
+    const idBound = readsId ? filtered.idBound : prepared.idBound;
+    return { ...filtered, idBound, source: prepared.source };
   } catch (error) {
-    if (error instanceof ReadsLookedUp) {
+    if (error instanceof ReadsDocument) {
       return undefined;
     }
     throw error;
   }
 };
 
+/** Whether a sort reads the name of an undeclared field as a path below its first segment. */
+function ReadsBelow({ type }: Compiled, name: string): boolean {
+  return IsJsonBacked(type) && name.includes(PATH_SEPARATOR);
+}
+
 /**
  * Sorts by the column, or by its index where that sorts by the whole column. The ties are settled as
- * those of the looked-up documents are.
+ * those of the documents are.
  */
-const SortAhead: StageAhead = (relation, stage, context, replaced) => {
-  const { name, descending } = SortOf(stage);
+const SortAhead: StageAhead = (relation, stage, context, kept) => {
+  const { name: member, descending } = SortOf(stage);
   const prepared = Prepare(relation, ORDER_BLOCKERS, context);
-  const value = KeptField(prepared, name, replaced);
-  if (!value) {
+  const name = kept.fieldOf(member);
+  const value = KeptField(prepared, member, kept);
+  if (name === undefined || !value || ReadsBelow(value, name)) {
     return undefined;
   }
   const { dialect, orderBy, rowKey } = prepared;
@@ -128,7 +146,7 @@ const SortAhead: StageAhead = (relation, stage, context, replaced) => {
     terms.length === 1 && Identity(terms[0].sql) === Identity(value.sql);
   const sorted: OrderTerm[] = isWhole
     ? terms
-    : [{ sql: value.sql, descending }];
+    : SortTerms(dialect, value).map((sql) => ({ sql, descending }));
   const tied = { ...prepared, rowKey: rowKey && TieKeyOf(dialect, rowKey) };
   return {
     ...prepared,
@@ -136,8 +154,8 @@ const SortAhead: StageAhead = (relation, stage, context, replaced) => {
   };
 };
 
-/** The rows to look up, with a sorted page as a derived table where the engine would look up the rows it leaves out. */
-function ToLookUp(relation: Relation, context: DecodingContext): Relation {
+/** The rows to make documents of, with a sorted page as a derived table where the engine would make those of the rows it leaves out. */
+function PageApart(relation: Relation, context: DecodingContext): Relation {
   const { dialect, orderBy } = relation;
   const isPage = orderBy.length > 0 && IsBounded(relation);
   if (!isPage || !dialect.sql.rows.aheadOfLookup?.pagesApart) {
@@ -164,8 +182,8 @@ interface Folding {
   readonly stages: readonly QueryStage[];
 }
 
-/** Whether the lookups that follow are given the rows of a table, and are read once for each. */
-function LooksUpTableRows(
+/** Whether the stages that follow are given the rows of a table, and are read once for each. */
+function ReadsTableRows(
   relation: Relation,
   { depth }: DecodingContext,
 ): boolean {
@@ -178,31 +196,33 @@ function LooksUpTableRows(
 }
 
 /**
- * Applies the filters, and the sorts a bound follows, that come after lookups and read nothing the
- * lookups answer, so that only the rows they leave are looked up: a lookup answers one row for each
- * it is given, in their order. A sort no bound or filter follows stays, since it leaves every row.
- * Nothing where no stage can go first.
+ * Applies the filters, and the sorts a bound follows, that come after projections and lookups and read
+ * nothing those compute, so that a document is made of the rows they leave alone: a projection and a
+ * lookup answer one row for each they are given, in their order. A sort no bound or filter follows
+ * stays, since it leaves every row. Nothing where no stage can go first.
  */
-export function AheadOfLookups(
+export function RowsChosenFirst(
   relation: Relation,
   stages: readonly QueryStage[],
   context: DecodingContext,
 ): Folding | undefined {
-  const count = stages.findIndex(({ stage }) => stage !== "lookup");
-  if (count <= 0 || !LooksUpTableRows(relation, context)) {
+  const count = LeadingRowStages(stages);
+  const isChosen = STAGES_AHEAD.has(stages[count]?.stage);
+  if (count === 0 || !isChosen || !ReadsTableRows(relation, context)) {
     return undefined;
   }
-  const lookups = stages.slice(0, count);
-  const replaced = new Set(
-    lookups.map((stage) => LookupKeysOf(stage).localKey),
-  );
+  const made = stages.slice(0, count);
+  const kept = KeptThrough(made);
+  if (!kept) {
+    return undefined;
+  }
   let ahead: Folding | undefined;
   let current: Relation | undefined = relation;
   let choosesRows = false;
   for (const [index, stage] of stages.slice(count).entries()) {
     const apply = STAGES_AHEAD.get(stage.stage);
     const from: Relation = { ...current };
-    current = context.attempt(() => apply?.(from, stage, context, replaced));
+    current = context.attempt(() => apply?.(from, stage, context, kept));
     if (!current) {
       break;
     }
@@ -210,9 +230,9 @@ export function AheadOfLookups(
     if (choosesRows && stage.stage !== "orderBy") {
       ahead = {
         relation: current,
-        stages: [...lookups, ...stages.slice(count + index + 1)],
+        stages: [...made, ...stages.slice(count + index + 1)],
       };
     }
   }
-  return ahead && { ...ahead, relation: ToLookUp(ahead.relation, context) };
+  return ahead && { ...ahead, relation: PageApart(ahead.relation, context) };
 }

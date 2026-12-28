@@ -89,7 +89,10 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
     lock: { clause: sql`FOR UPDATE` },
     lookup: Lookup(flavour),
-    aheadOfLookup: { documented: (column) => column },
+    aheadOfLookup: {
+      documented: (column) => column,
+      ...(flavour.lateral && { keysOnce: true, pagesApart: true }),
+    },
     among: {
       test: (value, rows) => sql`(${value} IN ${rows})`,
       needsIndex: true,
@@ -98,6 +101,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
       ...(flavour.lateral && { inKeyOrder: InKeyOrder }),
     },
     sortedPage: flavour.lateral ? THROUGH_INDEX : { kind: "apart" },
+    mergesPageLast: "values",
     tieKey: (id) => id,
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
@@ -127,7 +131,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
   return nestedLoop
     ? {
         ...rows,
-        mergesPageLast: true,
+        mergesPageLast: "queries",
         nullSafeKey: NullSafeKey,
         fence: { clause: EVERY_ROW, streams: false },
         keyedJoin: {

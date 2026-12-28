@@ -1,6 +1,8 @@
-import type { RowSyntax } from "../sql-row-types";
+import type { DocumentMade, RowSyntax } from "../sql-row-types";
+import type { ScalarKind } from "../sql-types";
 import { type Sql, ident, param, sql } from "../../statement";
-import { SortKey } from "./sql-json";
+import { JSON_SYNTAX, SortKey } from "./sql-json";
+import { SCALAR } from "./sql-scalar";
 import { AsWrittenInstant } from "./sql-time";
 
 const HELD = "value";
@@ -37,6 +39,23 @@ function InSubselect(aggregate: Sql): Sql {
 const UNFLATTENED = sql`LIMIT -1 OFFSET 0`;
 
 /**
+ * The document of a row holds the overflow column's members after the declared ones. SQLite reads the
+ * first member of a name, and a merge, which JavaScript makes, keeps the last one and no infinity.
+ */
+function Documented(
+  column: Sql,
+  kind: ScalarKind,
+  { left, merged }: DocumentMade,
+): Sql {
+  const own = kind === "timestamp" ? AsWrittenInstant(column) : column;
+  const held =
+    left && merged === "row"
+      ? sql`(CASE WHEN ${left} IS NULL THEN ${own} ELSE ${JSON_SYNTAX.as(left, kind)} END)`
+      : own;
+  return kind === "float" && merged ? SCALAR.documentFloat(held) : held;
+}
+
+/**
  * SQLite joins by nested loops alone. It looks a derived table's rows up through an index it builds
  * for the statement, where the condition names a column of that table. It never moves the left side
  * of a `CROSS JOIN` inside: with no statistics it takes a page of rows for a large table, and would
@@ -51,10 +70,8 @@ export const ROWS: RowSyntax = {
   limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
   lock: {},
   lookup: (subselect) => ({ value: sql`(${subselect})` }),
-  aheadOfLookup: {
-    documented: (column, kind) =>
-      kind === "timestamp" ? AsWrittenInstant(column) : column,
-  },
+  aheadOfLookup: { documented: Documented },
+  mergesPageLast: "values",
   among: {
     test: (value, rows) => sql`(${value} IN ${rows})`,
     needsIndex: false,

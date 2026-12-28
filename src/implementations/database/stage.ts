@@ -64,7 +64,7 @@ export function AsSource(state: ExpressionState, dialect: Dialect): RowSource {
   if (!IsCompiled(current)) {
     return current;
   }
-  return current.laid && dialect.sql.rows.mergesPageLast
+  return current.laid && dialect.sql.rows.mergesPageLast === "queries"
     ? new LaidRowSource(dialect, current, current.laid)
     : new JsonRowSource(dialect, current);
 }
