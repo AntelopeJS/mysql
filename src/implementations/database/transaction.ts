@@ -2,6 +2,7 @@ import {
   AcquireConnection,
   GetDialect,
   type HeldConnection,
+  IsUnacquired,
 } from "../../connection";
 import type { Isolation } from "../../driver";
 
@@ -25,8 +26,14 @@ export type TransactionUnit<T> = (connection: HeldConnection) => Promise<T>;
 /** Decides whether a failed attempt is run again, beyond the deadlocks and lock waits always are. */
 export type RetryPredicate = (error: Error) => boolean;
 
-/** How many attempts in all a failure allows the unit, or 0 when it is not run again. */
+/**
+ * How many attempts in all a failure allows the unit, or 0 when it is not run again. The server never
+ * saw a unit that got no connection, so its failure is no answer of the engine to read.
+ */
 function Allowed(error: Error, retries: RetryPredicate): number {
+  if (IsUnacquired(error)) {
+    return 0;
+  }
   const { kind } = GetDialect().errors.classify(error);
   if (kind === "deadlock" || kind === "lockWait") {
     return ATTEMPTS[kind];
