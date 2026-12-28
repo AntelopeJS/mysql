@@ -16,6 +16,7 @@ import {
 import {
   type ConvergenceSession,
   DDL_LOCK_WAIT_SECONDS,
+  Describe,
   type FailedAttempt,
   FailureOf,
   Interrupt,
@@ -98,12 +99,11 @@ interface LaterPass {
   readonly unbuilt: readonly UnbuiltUniqueIndex[];
 }
 
+/** Why a step is given up when the catalog still asks for it and the server refused nothing. */
+const CATALOG_UNCHANGED = "the catalog did not change after it ran";
+
 const builds = new Set<IndexBuild>();
 const phases = new Set<Promise<IndexPhaseEnd>>();
-
-function Describe(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
 
 function WarnSkipped(plan: TablePlan, step: IndexStep, cause: unknown): void {
   Logger.Warn(
@@ -198,6 +198,7 @@ export async function ConvergeIndexes(
   let steps = 0;
   let attempts = 0;
   let previous: string | undefined;
+  let unchanged = CATALOG_UNCHANGED;
   for (;;) {
     if (stop.aborted) {
       throw INDEX_BUILD_STOPPED;
@@ -219,16 +220,18 @@ export async function ConvergeIndexes(
     }
     const key = `${step.kind} '${step.target}'`;
     if (key === previous) {
-      WarnSkipped(plan, step, "the catalog did not change after it ran");
+      WarnSkipped(plan, step, unchanged);
       skipped.add(step.target);
       continue;
     }
+    unchanged = CATALOG_UNCHANGED;
     try {
       for (const statement of step.statements) {
         await session.apply(statement);
         steps += 1;
       }
     } catch (err) {
+      unchanged = Describe(err);
       attempts += 1;
       const failure = FailureOf(err);
       const recovery = Recover(failure, attempts, lockAttempts);

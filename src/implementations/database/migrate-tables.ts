@@ -13,9 +13,11 @@ import { NextTableStep, type TableStep } from "./convergence";
 import { ApplyTriggerSwap } from "./change-log";
 import {
   type ConvergenceSession,
+  Describe,
   FailureOf,
   LOCK_ATTEMPTS,
   RetryDelayMs,
+  ThenEnd,
   WithTablesLock,
 } from "./locks";
 
@@ -40,10 +42,6 @@ export interface PlannedAndFound {
 }
 
 const warned = new Set<string>();
-
-function Describe(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
 
 function StepError(plan: TablePlan, step: TableStep, cause: unknown): Error {
   return new Error(
@@ -71,11 +69,10 @@ async function Backfill(
   step: BackfillStep,
 ): Promise<void> {
   await session.apply(step.moves.begin);
-  try {
-    await BackfillChunks(session, plan, step);
-  } finally {
-    await session.apply(step.moves.end);
-  }
+  await ThenEnd(
+    () => BackfillChunks(session, plan, step),
+    () => session.apply(step.moves.end),
+  );
 }
 
 async function BackfillChunks(

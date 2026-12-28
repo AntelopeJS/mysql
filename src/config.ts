@@ -172,6 +172,8 @@ export interface ResolvedOptions<Pool = PoolSettings> {
 
 const DEFAULT_MODE: Mode = "owned";
 const MODES: readonly Mode[] = ["owned", "external"];
+
+const MIGRATION_MODES: readonly MigrationMode[] = ["safe", "destructive"];
 const AUTO_DIALECT = "auto";
 
 /**
@@ -254,6 +256,16 @@ function ResolveMode(options?: Options): Mode {
     }
   }
   return mode;
+}
+
+function ResolveMigrations(options?: Options): MigrationMode {
+  const migrations = options?.migrations ?? DEFAULT_MIGRATIONS;
+  if (!MIGRATION_MODES.includes(migrations)) {
+    throw new Error(
+      `migrations must be one of ${MIGRATION_MODES.join(", ")}, received ${String(migrations)}`,
+    );
+  }
+  return migrations;
 }
 
 /** The configured URL, or nothing where the engine's default stands in for it. */
@@ -411,7 +423,7 @@ export function SetOptions(options?: Options): ResolvedOptions {
     pool,
     dialect,
     schemaPrefix: options?.schemaPrefix ?? DEFAULT_SCHEMA_PREFIX,
-    migrations: options?.migrations ?? DEFAULT_MIGRATIONS,
+    migrations: ResolveMigrations(options),
     cursorBatchSize: SafeInteger(
       "cursorBatchSize",
       options?.cursorBatchSize,

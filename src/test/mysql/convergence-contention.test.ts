@@ -17,7 +17,10 @@ import { Bind } from "../bind";
 import { GetOptions, type ResolvedOptions } from "../../config";
 import { SchemaKey } from "../../implementations/database/registry";
 import { ParseTable } from "../../implementations/database/fields";
-import { BuildTablePlan } from "../../implementations/database/plan";
+import {
+  BuildTablePlan,
+  type TablePlan,
+} from "../../implementations/database/plan";
 import { PENDING } from "../../implementations/database/left-columns";
 import { ConvergeTable } from "../../implementations/database/migrate-tables";
 import { ConvergeIndexes } from "../../implementations/database/migrate-indexes";
@@ -27,10 +30,52 @@ import {
 } from "../../implementations/database/locks";
 import { Observe } from "../../implementations/database/observe";
 import { Schemas, WaitForIndexes } from "../../implementations/database/schema";
+import { EndSession } from "../native-sql";
 import { Prepare, RegisterHere } from "../contention";
 import { BEFORE, CONTENDED } from "../contention-schema";
 import { PhysicalName, Reconnect, Run, Snapshot, StoredTable } from "../tables";
 import { SettlesWithin } from "../watch";
+
+function ContendedPlan(schemaId: string): TablePlan {
+  return BuildTablePlan(
+    schemaId,
+    "items",
+    CONTENDED.items,
+    ParseTable(CONTENDED.items, `${schemaId}.items`, GetDialect().names),
+    { prefix: GetSchemaPrefix(), dialect: GetDialect() },
+  ).plan;
+}
+
+describe("a backfill whose connection the server ends", function () {
+  this.timeout(60_000);
+
+  it("fails with what ended it, not with the statement that then found the connection closed", async () => {
+    const schemaId = "ended_backfill";
+    await Prepare(schemaId);
+    Schemas.unregister(schemaId);
+    const plan = ContendedPlan(schemaId);
+    const session = await AcquireConnection();
+    const ended: ConvergenceSession = {
+      id: session.id,
+      read: (statement) => session.read(statement),
+      apply: (statement) => session.apply(statement),
+      write: () => session.write(EndSession(session.id)),
+    };
+    try {
+      const observed = await Observe(ended, plan);
+      const failure = await ConvergeTable(
+        ended,
+        { plan, observed },
+        "safe",
+      ).then(() => "converged", String);
+      expect(failure).to.match(
+        /failed at backfill 'b': (Query execution was interrupted|Connection was killed)/,
+      );
+    } finally {
+      session.destroy();
+    }
+  });
+});
 
 describe("a convergence step another session ran first", function () {
   this.timeout(60_000);
@@ -44,13 +89,7 @@ describe("a convergence step another session ran first", function () {
     await Prepare(schemaId);
     Schemas.unregister(schemaId);
     const table = StoredTable(schemaId);
-    const plan = BuildTablePlan(
-      schemaId,
-      "items",
-      CONTENDED.items,
-      ParseTable(CONTENDED.items, `${schemaId}.items`, GetDialect().names),
-      { prefix: GetSchemaPrefix(), dialect: GetDialect() },
-    ).plan;
+    const plan = ContendedPlan(schemaId);
     const session = await AcquireConnection();
     let isRaced = false;
     const raced: ConvergenceSession = {

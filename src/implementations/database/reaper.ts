@@ -10,7 +10,7 @@ import {
   OnDedicatedConnection,
   RegisterBeforeDisconnect,
 } from "../../connection";
-import { type ConvergenceSession, LockName } from "./locks";
+import { type ConvergenceSession, LockName, ThenEnd } from "./locks";
 import { InSessionTransaction, Sequence } from "./sequencer";
 
 /** How many passes a retention window gets, so the log holds at most about one and a half of them. */
@@ -125,15 +125,13 @@ export async function ReapOnce(
   if (Number(taken?.get("acquired")) !== 1) {
     return false;
   }
-  try {
-    if (capture.numbering) {
-      await ReapNumbered(session, capture.numbering, retentionMs);
-    } else {
-      await ReapAnnounced(session, capture, retentionMs);
-    }
-  } finally {
-    await session.read(lock.release);
-  }
+  await ThenEnd(
+    () =>
+      capture.numbering
+        ? ReapNumbered(session, capture.numbering, retentionMs)
+        : ReapAnnounced(session, capture, retentionMs),
+    () => session.read(lock.release),
+  );
   return true;
 }
 

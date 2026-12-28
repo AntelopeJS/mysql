@@ -7,6 +7,7 @@ import {
   GetDialect,
   type HeldConnection,
   OnDedicatedConnection,
+  type Row,
 } from "../../connection";
 import { Atomically } from "./transaction";
 
@@ -40,6 +41,34 @@ export type ConvergenceSession = Pick<
 /** What a failed statement means; anything thrown that is not an `Error` broke the session. */
 export function FailureOf(cause: unknown): DdlFailure {
   return cause instanceof Error ? GetDialect().ddl.failure(cause) : "broken";
+}
+
+/** What a failure says. */
+export function Describe(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * Runs `work`, then `end`, however `work` ends. Where both fail, the answer says what `work` failed
+ * with and has the failure of `end` as its cause. A caller finds a lost connection there, and takes
+ * the answer for neither a step already done nor one to try again: what `end` takes back may still
+ * be set on the session, so nothing more may run on it.
+ */
+export async function ThenEnd<T>(
+  work: () => Promise<T>,
+  end: () => Promise<Row[] | number>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await work();
+  } catch (err) {
+    await end().catch((cause: unknown) => {
+      throw new Error(Describe(err), { cause });
+    });
+    throw err;
+  }
+  await end();
+  return result;
 }
 
 /** The pause before attempt `attempt + 1` of a step that timed out on a lock. */
