@@ -145,18 +145,8 @@ function ExternalPlan(schemaId: string, tableId: string): TablePlan {
   };
 }
 
-/** Reads each declared relation from the client's catalog once, and records what it read. */
-async function InitializeExternal(
-  schemaId: string,
-  schema: SchemaDefinition,
-  model: SchemaModel,
-) {
-  const described = await DescribeExternalSchema(
-    GetDialect(),
-    schemaId,
-    schema,
-    model,
-  );
+/** Records what registration read of each declared relation in the client's catalog. */
+function RecordExternal(schemaId: string, described: SchemaModel) {
   const tableIds = Object.keys(described);
   schemaModels.set(schemaId, described);
   schemaPlans.set(
@@ -194,8 +184,18 @@ async function initialize(
   registration: Unconverged,
 ) {
   const model = ParseSchema(schemaId, schema, () => GetDialect().names);
+  const isCurrent = () => unconverged.get(schemaId) === registration;
   if (IsExternal()) {
-    await InitializeExternal(schemaId, schema, model);
+    const described = await DescribeExternalSchema(
+      GetDialect(),
+      schemaId,
+      schema,
+      model,
+    );
+    if (!isCurrent()) {
+      return WaitForSchemaReady(schemaId);
+    }
+    RecordExternal(schemaId, described);
     Converged(schemaId, registration);
     return;
   }
@@ -212,7 +212,6 @@ async function initialize(
     new Map(planned.tables.map((plan) => [plan.tableId, plan])),
   );
   scanNotices.set(schemaId, SchemaScanNotices(schemaId, schema, model));
-  const isCurrent = () => unconverged.get(schemaId) === registration;
   const { migrations } = GetOptions();
   await ConvergeTables(schemaId, planned.tables, migrations, isCurrent);
   if (!isCurrent()) {

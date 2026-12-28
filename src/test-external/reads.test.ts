@@ -6,7 +6,13 @@ import {
 
 import { type Sql, ident, sql } from "../statement";
 import { NativeSql, OnMysql, PerFamily, Quoted } from "../test/native-sql";
-import { Native, NativeCount, RegisterSales, type SalesTables } from "./sales";
+import {
+  Native,
+  NativeCount,
+  RegisterSales,
+  type SalesRow,
+  type SalesTables,
+} from "./sales";
 
 const PARIS = "Europe/Paris";
 
@@ -336,6 +342,81 @@ describe("the _id of relations without a single-column primary key", function ()
       expect(row).to.not.have.property("_id");
     });
   }
+});
+
+describe("a left join onto a relation with no key", function () {
+  this.timeout(30_000);
+  before(async () => {
+    sales = await RegisterSales();
+  });
+
+  const relation = () => sales.instance().table("big_accounts");
+  const wholeRow = (row: SalesRow | null | undefined) =>
+    row && { id: row.id, account_name: row.account_name };
+
+  async function AccountsBesideTheirBigOne() {
+    const rows = await Native(
+      sql`SELECT ${NativeSql().text(sql`a.id`)} AS id, b.account_name FROM sales.accounts a
+       LEFT JOIN sales.big_accounts b ON b.id = a.id WHERE a.id <= 200 ORDER BY a.id`,
+    );
+    expect(new Set(rows.map((row) => row.account_name === null)).size).to.equal(
+      2,
+    );
+    return rows.map(({ id, account_name }) => ({
+      id,
+      big: account_name === null ? null : { id, account_name },
+      isMissing: account_name === null,
+    }));
+  }
+
+  it("answers the matched row, and null where no row matched", async () => {
+    const rows = await Accounts()
+      .orderBy("_id")
+      .slice(0, 200)
+      .join(
+        relation(),
+        (account, big) => account.key("id").eq(big.key("id")),
+        (account, big) => ({
+          id: account.key("id"),
+          big,
+          name: big.default({ account_name: "none" }).key("account_name"),
+        }),
+      )
+      .run();
+    expect(
+      rows
+        .map(({ id, big, name }) => ({
+          id,
+          big: wholeRow(big) ?? null,
+          isMissing: name === "none",
+        }))
+        .sort((left, right) => Number(left.id) - Number(right.id)),
+    ).to.deep.equal(await AccountsBesideTheirBigOne());
+  });
+
+  it("answers them where the relation reads the row of a query around the join", async () => {
+    const rows = await Accounts()
+      .orderBy("_id")
+      .slice(0, 200)
+      .map((account) => ({
+        id: account.key("id"),
+        joined: Accounts()
+          .filter((own) => own.key("_id").eq(account.key("_id")))
+          .join(
+            relation().filter((big) => big.key("id").eq(account.key("id"))),
+            (own, big) => own.key("id").eq(big.key("id")),
+            (_own, big) => ({ big }),
+          ),
+      }))
+      .run();
+    expect(
+      rows.map(({ id, joined: [{ big }] }) => ({
+        id,
+        big: wholeRow(big) ?? null,
+        isMissing: !big,
+      })),
+    ).to.deep.equal(await AccountsBesideTheirBigOne());
+  });
 });
 
 describe("instances over an external relation", function () {

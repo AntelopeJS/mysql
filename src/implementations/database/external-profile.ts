@@ -48,6 +48,8 @@ import { QualifiedColumn } from "./sql";
 const AND = sql` AND `;
 const COMMA = sql`, `;
 
+type RowsByName = ReadonlyMap<string, RelationRow>;
+
 async function CountRows(
   session: MeasureSession,
   row: RelationRow,
@@ -82,14 +84,19 @@ async function MeasuredRows(
   return rows;
 }
 
-function TableOf(relation: string): Sql {
-  const dot = relation.indexOf(".");
-  return sql`${ident(relation.slice(0, dot))}.${ident(relation.slice(dot + 1))}`;
+/** A relation by its name: as the catalog splits it, or at its first dot where the account cannot see it. */
+function TableOf(name: string, rows: RowsByName): Sql {
+  const row = rows.get(name);
+  if (row) {
+    return RelationTable(row);
+  }
+  const dot = name.indexOf(".");
+  return sql`${ident(name.slice(0, dot))}.${ident(name.slice(dot + 1))}`;
 }
 
-function FanOutSql(reference: Reference): Sql {
-  const child = TableOf(reference.from.relation);
-  const parent = TableOf(reference.to.relation);
+function FanOutSql(reference: Reference, rows: RowsByName): Sql {
+  const child = TableOf(reference.from.relation, rows);
+  const parent = TableOf(reference.to.relation, rows);
   const childKey = reference.from.columns.map((column) =>
     QualifiedColumn("c", column),
   );
@@ -115,8 +122,9 @@ function FanOutSql(reference: Reference): Sql {
 async function ProfileReference(
   session: MeasureSession,
   reference: Reference,
+  rows: RowsByName,
 ): Promise<ReferenceProfile> {
-  const measured = await session.measure(FanOutSql(reference));
+  const measured = await session.measure(FanOutSql(reference, rows));
   const fanOut = FirstRow<FanOut>(measured, (row) => ({
     average: NumberOf(row, "average") ?? 0,
     max: NumberOf(row, "most") ?? 0,
@@ -125,14 +133,23 @@ async function ProfileReference(
   return { reference, fanOut };
 }
 
-async function Inbound(references: Reference[]): Promise<InboundProfile[]> {
-  const rows = await ReadNamedRelationRows(
-    references.map((reference) => reference.from.relation),
-  );
-  const byName = new Map(rows.map((row) => [RelationName(row), row]));
+/** The relations of both ends of the references. */
+async function RelationsOf(references: Reference[]): Promise<RowsByName> {
+  const names = references.flatMap(({ from, to }) => [
+    from.relation,
+    to.relation,
+  ]);
+  const rows = await ReadNamedRelationRows([...new Set(names)]);
+  return new Map(rows.map((row) => [RelationName(row), row]));
+}
+
+function Inbound(
+  references: Reference[],
+  rows: RowsByName,
+): Promise<InboundProfile[]> {
   return Promise.all(
     references.map(async (reference) => {
-      const row = byName.get(reference.from.relation);
+      const row = rows.get(reference.from.relation);
       const estimate = row ? (await EstimateOf(row)).estimatedRows : null;
       return { reference, estimatedRows: estimate };
     }),
@@ -182,6 +199,8 @@ interface ProfilePlan {
   source: Source;
   columns: ProfiledColumn[];
   outgoing: Reference[];
+  /** The relations its references name that the account can see. */
+  referenced: RowsByName;
   inbound: InboundProfile[];
   roles: ColumnRoles;
 }
@@ -198,6 +217,7 @@ async function PlanProfile(request: ProfileRequest): Promise<ProfilePlan> {
   const outgoing = references.filter(
     (reference) => reference.from.relation === relation,
   );
+  const referenced = await RelationsOf(references);
   const key = KeyFrom(indexes, columns)?.columns ?? [];
   const { estimatedRows } = await EstimateOf(row);
   return {
@@ -209,8 +229,10 @@ async function PlanProfile(request: ProfileRequest): Promise<ProfilePlan> {
       .map(Profiled)
       .filter((column) => column !== undefined),
     outgoing,
+    referenced,
     inbound: await Inbound(
       references.filter((reference) => reference.to.relation === relation),
+      referenced,
     ),
     roles: {
       keys: new Set(key),
@@ -236,7 +258,7 @@ export async function ProfileRelation(
       ProfileColumn(session, column, plan.source, measured, plan.roles),
     );
     const references = await Sequentially(plan.outgoing, (reference) =>
-      ProfileReference(session, reference),
+      ProfileReference(session, reference, plan.referenced),
     );
     return {
       relation: plan.relation,

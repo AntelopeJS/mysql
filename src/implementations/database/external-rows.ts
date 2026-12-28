@@ -44,6 +44,12 @@ function Alias(index: number): string {
   return `c${index}`;
 }
 
+/**
+ * More characters than a sample answers, by one, on an engine that counts characters and on one that
+ * counts UTF-16 units, where a character takes up to two.
+ */
+const READ_TEXT_LENGTH = SAMPLE_TEXT_LENGTH * 2 + 1;
+
 function Expression(column: SampledColumn, index: number): Sql {
   const dialect = GetDialect();
   const value = QualifiedColumn(SOURCE_ALIAS, column.name);
@@ -51,7 +57,7 @@ function Expression(column: SampledColumn, index: number): Sql {
     ? dialect.external.measures.bytes(value)
     : dialect.sql.scalar.left(
         dialect.sql.scalar.cast(value, "text"),
-        SAMPLE_TEXT_LENGTH + 1,
+        READ_TEXT_LENGTH,
       );
   return sql`${read} AS ${ident(Alias(index))}`;
 }
@@ -65,9 +71,10 @@ function Value(column: SampledColumn, row: Row, index: number): SampledValue {
     return { bytes: Number(read) };
   }
   const text = Buffer.isBuffer(read) ? read.toString("utf8") : String(read);
+  const characters = Array.from(text);
   return {
-    text: text.slice(0, SAMPLE_TEXT_LENGTH),
-    truncated: text.length > SAMPLE_TEXT_LENGTH,
+    text: characters.slice(0, SAMPLE_TEXT_LENGTH).join(""),
+    truncated: characters.length > SAMPLE_TEXT_LENGTH,
   };
 }
 

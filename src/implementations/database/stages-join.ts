@@ -4,7 +4,8 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
 
 import type { Dialect } from "../../dialect";
-import { HoldsSubselect, Identity, type Sql, sql } from "../../statement";
+import type { InPlaceSyntax } from "../../dialect/sql-in-place-types";
+import { HoldsSubselect, Identity, int, type Sql, sql } from "../../statement";
 import { Compare, SortTerms } from "./json";
 import { UnifyOperands } from "./coerce";
 import { DecodeFunction, RecordedLambda } from "./value";
@@ -38,7 +39,14 @@ import { InstanceLookupColumns } from "./plan";
 import { NarrowToElements } from "./lookup-elements";
 import { BuildRoot, IsTableRead, type RootSelection } from "./selection";
 import { Aggregated } from "./subquery";
-import { FromItem, type JoinKind, JoinOn, Nested, Render } from "./render";
+import {
+  FromItem,
+  type JoinKind,
+  JoinOn,
+  Nested,
+  NestedBeside,
+  Render,
+} from "./render";
 import { HasFlag, type RelationFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { SINGLE_ROW } from "./row-window";
 import { InPlaceFor, Prepare, Walked } from "./wrap";
@@ -133,6 +141,32 @@ function Condition(
   return sql`(${truth})`;
 }
 
+type DerivedSide = Pick<JoinedSide, "relation" | "present">;
+
+/** The rows of `value` as a derived table, each beside a constant where they are of an external relation with no key. */
+function NestedSide(value: Relation, context: DecodingContext): DerivedSide {
+  const external = value.origin?.model.external;
+  if (!external || external.key) {
+    return { relation: Nested(value, context) };
+  }
+  const { relation, columns } = NestedBeside(
+    value,
+    [int(1)],
+    "_present",
+    context,
+  );
+  return { relation, present: columns[0] };
+}
+
+function WalkedSide(
+  value: Relation,
+  inPlace: InPlaceSyntax,
+  context: DecodingContext,
+): DerivedSide {
+  const { relation, rowNumber } = Walked(value, inPlace, context);
+  return { relation, present: rowNumber };
+}
+
 /**
  * Compiles the query being joined, from its own root, and the condition its rows join on. A read
  * of a whole table the adapter owns joins the table itself, so the condition reads its key columns
@@ -159,14 +193,15 @@ function JoinedSide(
       () => root?.relation ?? context.relation(stages),
     );
     const inPlace = InPlaceFor(context, readsOuterRow);
-    const relation = inPlace
-      ? Walked(value, inPlace, context).relation
-      : Nested(value, context);
+    const { relation, present } = inPlace
+      ? WalkedSide(value, inPlace, context)
+      : NestedSide(value, context);
     return {
       relation,
       item: FromItem(relation.from, relation.alias),
       on: Condition(stage, [left, relation.source], context),
       looksUp: false,
+      present,
     };
   }
   const condition = Condition(stage, [left, root.relation.source], context);
@@ -195,10 +230,13 @@ function JoinedSide(
 /**
  * A row whose *document* is SQL NULL when the row is missing, which is what a missed `LEFT JOIN`
  * row reads as: a field of one is already SQL NULL, where the document over its columns would be
- * `{}`. `_id`, never NULL on a row that is there, is the test.
+ * `{}`. `present`, never NULL on a row that is there, is the test.
  */
 class NullableRowSource implements RowSource {
-  public constructor(private readonly inner: RowSource) {}
+  public constructor(
+    private readonly inner: RowSource,
+    private readonly present: Sql,
+  ) {}
 
   public field(name: string, def?: Compiled): Compiled {
     return this.inner.field(name, def);
@@ -210,9 +248,8 @@ class NullableRowSource implements RowSource {
 
   public toJson(): Compiled {
     const document = this.inner.toJson();
-    const present = this.inner.field(ID_COLUMN).sql;
     return {
-      sql: sql`(CASE WHEN ${present} IS NOT NULL THEN ${document.sql} END)`,
+      sql: sql`(CASE WHEN ${this.present} IS NOT NULL THEN ${document.sql} END)`,
       type: document.type,
     };
   }
@@ -226,11 +263,14 @@ class NullableRowSource implements RowSource {
  * The source the mapper reads the right row through, wrapped only where a missed row is possible.
  * A value-mode right needs no wrapper: its projected column is SQL NULL on a miss.
  */
-function MapperSource(right: Relation, flavour: JoinFlavour): RowSource {
-  if (!flavour.nullable || !right.origin) {
-    return right.source;
+function MapperSource(
+  { relation: { source, origin }, present }: JoinedSide,
+  flavour: JoinFlavour,
+): RowSource {
+  if (!flavour.nullable || !origin) {
+    return source;
   }
-  return new NullableRowSource(right.source);
+  return new NullableRowSource(source, present ?? source.field(ID_COLUMN).sql);
 }
 
 /** Brings a second query into the pipeline as a `JOIN`, with the mapper's result as the projection. */
@@ -240,7 +280,6 @@ const JoinStage: PipelineStage = (relation, stage, context) => {
     relation.single || relation.idBound ? SINGLE_ROW : relation.limit;
   const prepared = Prepare(relation, JOIN_BLOCKERS, context);
   const side = JoinedSide(stage, prepared.source, context, leftRows);
-  const right = side.relation;
   const { lookupJoin } = context.dialect.sql.rows;
   const kind = side.looksUp && !flavour.nullable ? lookupJoin : undefined;
   prepared.joins.push(JoinOn(kind ?? flavour.kind, side.item, side.on));
@@ -249,7 +288,7 @@ const JoinStage: PipelineStage = (relation, stage, context) => {
   const mapped = DecodeFunction(
     RecordedLambda(stage, MAPPER_OPERAND),
     context,
-    [prepared.source, MapperSource(right, flavour)],
+    [prepared.source, MapperSource(side, flavour)],
   );
   return SetProjection(prepared, RequireOperand(mapped, stage, MAPPER_OPERAND));
 };
@@ -369,6 +408,9 @@ function Correlate(
     NarrowToElements(right, other, local, context);
   }
   const unified = UnifyOperands(dialect, other, local);
+  if (unified.present) {
+    right.where.push(unified.present);
+  }
   right.where.push(form.correlate(dialect, unified.left, unified.right));
 }
 
