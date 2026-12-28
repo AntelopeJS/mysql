@@ -25,8 +25,8 @@ describe("the line scripts/test.sh deals a test file by", () => {
     });
 
     it(`puts a file below dist/test in rest and writes it with slashes, from ${platform === path.win32 ? "Windows" : "POSIX"} paths`, () => {
-      expect(UnitLine(file("unit", "config.spec.js"), platform)).to.equal(
-        "rest\tdist/test/unit/config.spec.js",
+      expect(UnitLine(file("deeper", "one.test.js"), platform)).to.equal(
+        "rest\tdist/test/deeper/one.test.js",
       );
     });
   }

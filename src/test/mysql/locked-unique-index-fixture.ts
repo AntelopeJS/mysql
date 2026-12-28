@@ -22,10 +22,10 @@ export const UNIQUE_PRICE: SchemaDefinition = {
 };
 
 /** Longer than the phase's second pass takes to start and to time out on the lock once. */
-export const LATER_PASS_MS = 10_000;
+export const LATER_PASS_MS = 5000;
 
-/** Longer than one `ALTER` waits for its metadata lock and the pause before the next attempt. */
-export const NEXT_ATTEMPT_MS = 8000;
+/** Longer than one shortened `ALTER` waits for its lock and the pause before the next attempt. */
+export const NEXT_ATTEMPT_MS = 4000;
 
 /** How long an `ALTER` the phase runs takes to show in the process list, or to leave it once killed. */
 export const SETTLE_MS = 1000;

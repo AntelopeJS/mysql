@@ -85,6 +85,9 @@ export function UnitLine(file: string, platform: PlatformPath): string {
   return `${unit}\t${spelled(file)}`;
 }
 
+/** The specs that need no server, which `scripts/test.sh` runs once by itself and not on each image. */
+const UNIT_SPECS = path.join("dist", "test", "unit") + path.sep;
+
 /** The files under `dir` that a family runs. */
 function FilesOf(family: Family, dir: string): string[] {
   return Walk(dir).filter((file) => RunsOn(family, file, path));
@@ -92,14 +95,14 @@ function FilesOf(family: Family, dir: string): string[] {
 
 /**
  * The lines of every test file `family` runs of the package in the current directory: those of
- * `dist/test`, then the conformance files under `dist/tests` of each interface in
+ * `dist/test` but its unit specs, then the conformance files under `dist/tests` of each interface in
  * `antelopeJs.implements`.
  */
 function TestFileLines(family: Family): string[] {
   return [
-    ...FilesOf(family, path.join("dist", "test")).map((file) =>
-      UnitLine(file, path),
-    ),
+    ...FilesOf(family, path.join("dist", "test"))
+      .filter((file) => !file.startsWith(UNIT_SPECS))
+      .map((file) => UnitLine(file, path)),
     ...ImplementedInterfaces().flatMap((name) =>
       Walk(path.join(PackageRoot(name), "dist", "tests")).map(
         (file) => `rest\t${file}`,

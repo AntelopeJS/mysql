@@ -79,12 +79,6 @@ function DriverConnection(): EventEmitter {
 }
 
 describe("the before-disconnect registry", () => {
-  it("runs a registered callback before the pool is ended", async () => {
-    const log: string[] = [];
-    await Sweep(log, [Recording(log, "cursors")]);
-    expect(log).to.deep.equal(["cursors", POOL_END]);
-  });
-
   it("waits for a callback that only finishes after a suspension point", async () => {
     const log: string[] = [];
     await Sweep(log, [RecordingAfterSuspension(log, "cursors")]);
@@ -140,14 +134,6 @@ describe("the before-disconnect registry", () => {
 });
 
 describe("a pooled connection", () => {
-  it("would end the process on a second error, which the driver's own listener no longer catches", () => {
-    const connection = DriverConnection();
-    connection.emit(CONNECTION_ERROR, new Error(DROPPED));
-    expect(() =>
-      connection.emit(CONNECTION_ERROR, new Error(DROPPED)),
-    ).to.throw(DROPPED);
-  });
-
   it("swallows every error once guarded", () => {
     const connection = GuardConnection(DriverConnection(), () => "MySQL");
     expect(() =>

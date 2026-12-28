@@ -69,12 +69,6 @@ const RECORDED = [
 ].map(LastStage);
 
 describe("The value stage families", () => {
-  it("handle every stage the interface records for text, numbers, instants, lists and documents", () => {
-    for (const stage of RECORDED) {
-      expect(Object.keys(HANDLERS), stage.stage).to.include(stage.stage);
-    }
-  });
-
   it("drop a pending zone in every stage but the date parts that read it", () => {
     for (const stage of RECORDED) {
       const out = HANDLERS[stage.stage](

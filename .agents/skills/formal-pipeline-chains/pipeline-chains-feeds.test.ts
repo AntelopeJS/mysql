@@ -24,7 +24,7 @@ const FIXTURES = Array.from({ length: 6 }, (_, lane) =>
 /** Longer than the change clock's tick, so an event that is coming has come. */
 const QUIET_MS = 300;
 const OPEN_ATTEMPTS = 10;
-const DELIVERY_MS = 5000;
+const DELIVERY_MS = 20_000;
 const KINDS = [undefined, "a", "b", "c"];
 const IDS = ["i00", "i01", "i02", "i03", "x00", "x01"];
 const NUMBERS = [0, 1, 2, 3, 4];

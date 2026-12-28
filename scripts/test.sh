@@ -29,13 +29,33 @@ if [[ -n ${MYSQL_TEST_URL:-} ]]; then
 fi
 read -ra all_images <<<"$images"
 image_count=${#all_images[@]}
-image_index=$((shard_index % image_count))
-slice=$((shard_index / image_count))
-slices=$(((shard_count - 1 - image_index) / image_count + 1))
-images=""
-for i in "${!all_images[@]}"; do
-  ((i % shard_count == image_index)) && images+="${all_images[i]} "
+spare=()
+for image in "${all_images[@]}"; do
+  case "$image" in
+    sqlite:*) ;;
+    */server:2025-*) spare=("$image" "${spare[@]}" "$image") ;;
+    *) spare+=("$image") ;;
+  esac
 done
+((${#spare[@]})) || spare=("${all_images[@]}")
+shard_images=("${all_images[@]}")
+for ((i = image_count; i < shard_count; i++)); do
+  shard_images+=("${spare[(i - image_count) % ${#spare[@]}]}")
+done
+images="" slice=0 slices=0
+if ((shard_count <= image_count)); then
+  slices=1
+  for ((i = shard_index; i < image_count; i += shard_count)); do
+    images+="${all_images[i]} "
+  done
+else
+  images=${shard_images[shard_index]}
+  for i in "${!shard_images[@]}"; do
+    [[ ${shard_images[i]} == "$images" ]] || continue
+    ((i < shard_index)) && slice=$((slice + 1))
+    slices=$((slices + 1))
+  done
+fi
 if [[ ${1:-} == --build ]]; then
   if [[ -z ${MYSQL_TEST_URL:-} ]]; then
     for image in $images; do
@@ -70,8 +90,11 @@ plan_family() {
     cut -f1 "$logs/files.$family" | sort -u
     printf '%s\n' external decorators chains
   } >"$logs/units.$family"
-  awk -F'\t' -v servers="$servers" '
-  FILENAME == ARGV[1] { weight[$2] = $1; total += $1; known++; next }
+  awk -F'\t' -v servers="$servers" -v family="$family/" '
+  FILENAME == ARGV[1] {
+    if (index($2, family) == 1) { weight[substr($2, length(family) + 1)] = $1; total += $1; known++ }
+    next
+  }
   { units[++n] = $1; w[n] = ($1 in weight) ? weight[$1] : total / known }
   END {
     for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)
@@ -104,14 +127,15 @@ run_unit() {
 }
 
 run_bin() {
-  local url=$1 label=$2 bin=$3 b unit owned=() suites=() batch started
+  local url=$1 label=$2 bin=$3 b unit owned=() suites=() batch started family
+  family=$(family_of "$url")
   while IFS=$'\t' read -r b unit; do
     [[ $b == "$bin" && $unit@$url != external@sqlite:memory ]] || continue
     case "$unit" in
       external | decorators | chains) suites+=("$unit") ;;
       *) owned+=("$unit") ;;
     esac
-  done <"$logs/plan.$(family_of "$url")"
+  done <"$logs/plan.$family"
   if [[ -n $record ]]; then
     batch=("${owned[@]}" "${suites[@]}")
   else
@@ -124,7 +148,7 @@ run_bin() {
     log="$label.$bin.$name"
     started=$SECONDS
     run_unit "$url" "$unit" >>"$logs/$log.log" 2>&1 || { grep -qx "$log" "$logs/failed" 2>/dev/null || echo "$log" >>"$logs/failed"; }
-    [[ -n $record ]] && printf '%s\t%s\n' "$((SECONDS - started))" "$unit" >>"$logs/times"
+    [[ -n $record ]] && printf '%s\t%s\n' "$((SECONDS - started))" "$family/$unit" >>"$logs/times"
   done
 }
 

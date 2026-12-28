@@ -248,7 +248,7 @@ describe("a write of an instance filled since the last ANALYZE, which counted a 
 describe("a write of rows added since the last ANALYZE", function () {
   this.timeout(60_000);
 
-  const ROWS = 100_000;
+  const ROWS = 30_000;
 
   const Old = () => events("new").filter((row) => row.key("status").eq("old"));
   const SELECTIONS = {

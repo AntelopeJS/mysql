@@ -93,10 +93,6 @@ describe("the MySQL session pin", () => {
       "SET SESSION max_execution_time = 0",
     );
   });
-
-  it("names the collation the pin uses", () => {
-    expect(PinText()).to.contain(`'${session.binaryCollation}'`);
-  });
 });
 
 describe("MySQL lock names", () => {

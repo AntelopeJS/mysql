@@ -15,6 +15,7 @@ import {
   Stored,
   UNIQUE_PRICE,
 } from "./locked-unique-index-fixture";
+import { ShortenLockWaits } from "../lock-waits";
 
 const GONE_ID = "locked_unique_gone";
 const EARLY_ID = "locked_unique_early";
@@ -22,6 +23,8 @@ const WAITING_ID = "locked_unique_waiting";
 
 describe("a unique index a long transaction holds off, as its schema's registration changes", function () {
   this.timeout(180_000);
+
+  ShortenLockWaits();
 
   after(() => {
     Schemas.unregister(GONE_ID);

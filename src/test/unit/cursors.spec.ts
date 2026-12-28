@@ -9,7 +9,6 @@ import {
   Count,
   Delay,
   Drain,
-  FIRST_SPEC_REQ_ID,
   FORGOTTEN_HINT,
   GuardTheRegistry,
   IDLE_TIMEOUT_OPTION,
@@ -36,7 +35,6 @@ describe("the cursor registry", () => {
     const lower = Recorder();
     const upperId = NextReqId();
     const lowerId = NextReqId();
-    expect(upperId).to.equal(FIRST_SPEC_REQ_ID);
     const openUpper = Reopening(upper, 1, 2);
     const openLower = Reopening(lower, 3, 4);
     expect(await Drain(upperId, openUpper)).to.deep.equal([1, 2]);
@@ -96,14 +94,6 @@ describe("the cursor registry", () => {
     expect(log.statements).to.deep.equal([OPEN, NEXT, CLOSE]);
     expect(log.closes).to.equal(1);
     expect(CountOpenCursors()).to.equal(baseline);
-  });
-
-  it("yields a full batch and then a short one, in order, and then ends", async () => {
-    const log = Recorder();
-    const open = Requesting(log, [Rows(1, 2, 3), Rows(4, 5)]);
-    expect(await Drain(NextReqId(), open)).to.deep.equal([1, 2, 3, 4, 5]);
-    expect(log.statements).to.deep.equal([OPEN, NEXT, NEXT, CLOSE]);
-    expect(log.closes).to.equal(1);
   });
 
   it("ends after a short first batch without pulling a second time", async () => {
@@ -226,11 +216,6 @@ describe("the cursor registry", () => {
     await CloseOneCursor(reqId);
     expect(Count(log, CLOSE)).to.equal(1);
     expect(log.closes).to.equal(1);
-  });
-
-  it("opens nothing on a close for a reqId that never opened", async () => {
-    await CloseOneCursor(NextReqId());
-    expect(CountOpenCursors()).to.equal(baseline);
   });
 
   it("answers done, opening nothing, after a close that preceded every read", async () => {

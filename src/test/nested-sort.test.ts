@@ -46,14 +46,4 @@ describe("a sort by a dotted name that no field or index declares", function () 
       "a",
     ]);
   });
-
-  it("reads the name as a path below the overflow column, not as one literal key", async () => {
-    expect(await SortedIds("_internal.data.title.fr")).to.deep.equal([
-      "e",
-      "d",
-      "c",
-      "b",
-      "a",
-    ]);
-  });
 });

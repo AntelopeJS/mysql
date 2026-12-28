@@ -12,10 +12,10 @@ import { sql } from "../../statement";
 import { Reconnect, StoredTable } from "../tables";
 
 const SCHEMA_ID = "sqlserver_statement_limit";
-const LIMIT_MS = 500;
+const LIMIT_MS = 1500;
 
 /** Longer than the limit, and shorter than convergence waits for a lock. */
-const HELD_MS = 1500;
+const HELD_MS = 3000;
 
 interface Item {
   _id: string;

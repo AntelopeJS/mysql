@@ -15,6 +15,7 @@ import {
   Stored,
   UNIQUE_PRICE,
 } from "./locked-unique-index-fixture";
+import { ShortenLockWaits } from "../lock-waits";
 
 type TableId = "items" | "others";
 
@@ -22,14 +23,14 @@ const SCHEMA_ID = "locked_unique";
 
 /**
  * Longer than the index phase's first pass takes to leave an index a lock holds off: 6 attempts that
- * each wait 5 s for the metadata lock, and 6.2 s of pauses between them.
+ * each wait 1 s for the metadata lock, and 6.2 s of pauses between them.
  */
 const PAST_GIVING_UP_MS = 45_000;
 
 /** Longer than a later pass of the phase takes to start, and to build the index once nothing holds it. */
 const BUILT_MS = 40_000;
 
-/** How long a read may queue behind one `ALTER` waiting 5 s for its metadata lock. */
+/** How long a read may queue behind one `ALTER` waiting 1 s for its metadata lock. */
 const READ_MS = 10_000;
 
 const schema = new Schema<{ items: Item; others: Item }>(
@@ -52,6 +53,8 @@ function Inserting(tableId: TableId, item: Item): Promise<"stored" | Error> {
 
 describe("a unique index whose build a long transaction holds off", function () {
   this.timeout(180_000);
+
+  ShortenLockWaits();
 
   after(() => {
     Schemas.unregister(SCHEMA_ID);

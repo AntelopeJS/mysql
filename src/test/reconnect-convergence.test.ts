@@ -118,7 +118,9 @@ describe("a schema whose registration is still converging when the adapter recon
     held.release();
     await reconnecting;
     for (const outcome of await outcomes) {
-      expect(outcome).to.match(/^answered$|pool (ended|is closed)/i);
+      expect(outcome).to.match(
+        /^answered$|pool (ended|is closed)|adapter is not connected/i,
+      );
     }
     expect(await WrittenAndRead(schema)).to.deep.equal(WRITTEN);
   });

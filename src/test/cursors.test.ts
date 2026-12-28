@@ -34,6 +34,7 @@ import {
   StoredTable,
 } from "./tables";
 import { TcpBufferBytes } from "./helpers/tcp-buffers";
+import { SettlesWithin } from "./watch";
 
 interface Item {
   _id: string;
@@ -150,17 +151,15 @@ async function KillStreaming(table: TableName): Promise<void> {
 
 /** Reads on until a read answers no row, and says how that read ended, or `pending` after `ms`. */
 async function Ending(cursor: AsyncIterator<Item>, ms: number) {
-  const late = delay(ms).then(() => "pending");
-  for (;;) {
-    const step = cursor.next().then(
-      (result) => (result.done ? "done" : "row"),
-      (err: unknown) => `rejected: ${String(err)}`,
-    );
-    const outcome = await Promise.race([step, late]);
-    if (outcome !== "row") {
-      return outcome;
+  const read = async () => {
+    for (;;) {
+      if ((await cursor.next()).done) {
+        return "done";
+      }
     }
-  }
+  };
+  const ending = read().catch((err: unknown) => `rejected: ${String(err)}`);
+  return (await SettlesWithin(ending, ms)) ? ending : "pending";
 }
 
 describe("a cursor over a large result", function () {
@@ -446,9 +445,9 @@ describe("a cursor first read while the module disconnects", function () {
     });
     try {
       await Reconnect(GetOptions());
-      expect(
-        await Promise.race([first, delay(COMPLETES_WITHIN_MS)]),
-      ).to.have.property("done", true);
+      const read = first ?? expect.fail("the disconnect reads the feed");
+      expect(await SettlesWithin(read, COMPLETES_WITHIN_MS)).to.equal(true);
+      expect(await read).to.have.property("done", true);
     } finally {
       withdraw();
       await feed.return?.();

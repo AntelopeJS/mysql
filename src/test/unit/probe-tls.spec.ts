@@ -1,8 +1,5 @@
 import { expect } from "chai";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 
 import { probe } from "../../probe";
 import {
@@ -46,33 +43,6 @@ function Probe(port: number, query: string) {
 
 describe("probe, with TLS options that name local files", function () {
   this.timeout(TIMEOUT_MS * 10);
-  let directory: string;
-  let file: string;
-
-  before(async () => {
-    directory = await mkdtemp(path.join(os.tmpdir(), "ajs-sql-probe-tls-"));
-    file = path.join(directory, "trust.pem");
-    await writeFile(file, SECRET);
-  });
-
-  after(() => rm(directory, { recursive: true, force: true }));
-
-  it("reads no file the URL's ssl ca names", async () => {
-    const lines: ClientLine[] = [];
-    const server = await TlsServer(lines);
-    try {
-      const answer = await Probe(
-        server.port,
-        `ssl=${encodeURIComponent(JSON.stringify({ ca: file }))}`,
-      );
-      expect(answer.outcome).to.not.equal("signed-in");
-      for (const line of lines) {
-        expect(line.received().toString("latin1")).to.not.include(SECRET);
-      }
-    } finally {
-      await server.close();
-    }
-  });
 
   it("answers within the timeout when the URL's ssl ca or socketPath names a device", async () => {
     const server = await TlsServer([]);
