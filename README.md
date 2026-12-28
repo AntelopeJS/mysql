@@ -226,9 +226,9 @@ This repository documents what is specific to the SQL backend. A page that names
 
 | Package                                  | Supported | Tested with |
 | ---------------------------------------- | --------- | ----------- |
-| `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.6`     |
-| `@antelopejs/interface-database`         | `~0.4.6`  | `0.4.8`     |
-| `@antelopejs/interface-database-catalog` | `~0.1.1`  | `0.1.2`     |
+| `@antelopejs/interface-core`             | `~0.5.1`  | `0.5.7`     |
+| `@antelopejs/interface-database`         | `~0.5.0`  | `0.5.0`     |
+| `@antelopejs/interface-database-catalog` | `~0.2.0`  | `0.2.0`     |
 
 <!-- antelopejs-docs-compat:end -->
 

@@ -220,7 +220,12 @@ export function RowDecoder(
         name !== INSTANCE_COLUMN &&
         !Object.hasOwn(table.fields, name)
       ) {
-        document[name] = overflow[name];
+        Object.defineProperty(document, name, {
+          value: overflow[name],
+          configurable: true,
+          enumerable: true,
+          writable: true,
+        });
       }
     }
     return document;

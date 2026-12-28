@@ -62,6 +62,22 @@ describe("A stored row", () => {
     expect(decoded).to.deep.equal({ _id: "a", meta: { n: null } });
   });
 
+  it("keeps a stored key named __proto__ as a key of the row, not as its prototype", () => {
+    const decoded = DecodePerson(
+      RowOf({
+        _id: "a",
+        _instance: "",
+        _extra: '{"__proto__": {"isAdmin": true}, "note": "n"}',
+      }),
+    );
+    expect(Object.getPrototypeOf(decoded)).to.equal(Object.prototype);
+    expect(decoded.isAdmin).to.equal(undefined);
+    expect(Object.keys(decoded)).to.have.members(["_id", "__proto__", "note"]);
+    expect(
+      Object.getOwnPropertyDescriptor(decoded, "__proto__")?.value,
+    ).to.deep.equal({ isAdmin: true });
+  });
+
   it("carries a named instance and drops the default one", () => {
     expect(
       DecodePerson(RowOf({ _id: "a", _instance: "x", _extra: "{}" })),
