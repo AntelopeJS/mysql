@@ -417,14 +417,21 @@ export function Nested(relation: Relation, context: DecodingContext): Relation {
   return NestedBeside(relation, [], "", context).relation;
 }
 
+/** The columns of a table's row key as a sort of a derived table over its rows compares them. */
+export function TieKeyOf(
+  { sql: { rows } }: Dialect,
+  [id, ...rest]: readonly Sql[],
+): readonly Sql[] {
+  return [rows.tieKey(id), ...rest];
+}
+
 /** The row key a value of the relation's rows would lose, empty where it yields rows or they have none. */
 export function KeyBeside(relation: Relation): readonly Sql[] {
   const { projection, distinct, aggregated, table, rowKey } = relation;
   if (!projection || !rowKey || distinct || aggregated) {
     return [];
   }
-  const [id, ...rest] = rowKey;
-  return table ? [relation.dialect.sql.rows.tieKey(id), ...rest] : rowKey;
+  return table ? TieKeyOf(relation.dialect, rowKey) : rowKey;
 }
 
 /** A fresh relation over a subselect of `relation`, addressing its output as {@link Nested} does. */

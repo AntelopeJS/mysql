@@ -10,6 +10,7 @@ import { GROUP_STAGES } from "./stages-group";
 import { JOIN_STAGES } from "./stages-join";
 import { SELECTION_STAGES } from "./stages-selection";
 import { PROJECTION_STAGES } from "./stages-projection";
+import { AheadOfLookups } from "./lookup-last";
 import { KeyedForPages } from "./paging";
 import { WRITE_ALIAS } from "./writes-shared";
 
@@ -122,11 +123,20 @@ export function ApplyStages(
   stages: QueryStage[],
   context: DecodingContext,
 ): Relation {
-  return stages.reduce(
-    (current, stage, index) =>
-      ApplyStage(current, stage, context, stages.slice(index + 1)),
-    KeyedForPages(relation, stages),
-  );
+  let current = KeyedForPages(relation, stages);
+  let rest: readonly QueryStage[] = stages;
+  while (rest.length > 0) {
+    const from = current;
+    const remaining = rest;
+    const ahead = context.attempt(() =>
+      AheadOfLookups(from, remaining, context),
+    );
+    current = ahead?.relation ?? current;
+    const [stage, ...later] = ahead?.stages ?? rest;
+    current = ApplyStage(current, stage, context, later);
+    rest = later;
+  }
+  return current;
 }
 
 /** Refuses a nested query that ends in a write, naming the stage rather than the value. */

@@ -117,6 +117,20 @@ export type SortedPageSyntax =
     }
   | { readonly kind: "value" };
 
+/** How rows are chosen by their own columns ahead of a lookup, on an engine that looks up each row it is given. */
+export interface AheadOfLookupSyntax {
+  /**
+   * A declared scalar column of a row, as the document a lookup makes of the row answers it. `left` is
+   * the JSON value the overflow column still holds under the same name, SQL NULL where it holds none.
+   */
+  documented(column: Sql, kind: ScalarKind, left: Sql): Sql;
+  /**
+   * Set where the engine looks up every row before it sorts them for a page, unless the page is a
+   * derived table. PostgreSQL sorts no side of a nested loop.
+   */
+  readonly pagesApart?: true;
+}
+
 /** Row-level constructs that differ between engines in algorithm, not only in spelling. */
 export interface RowSyntax {
   /** Equality that holds between two SQL NULLs. */
@@ -169,6 +183,11 @@ export interface RowSyntax {
    * `alias`; `column` is the one column it selects. A row it answers nothing for reads SQL NULL.
    */
   lookup(subselect: Sql, alias: string, column: string): CorrelatedRead;
+  /**
+   * How the stages after a lookup choose rows ahead of it. Absent where the engine reads the
+   * looked-up table once for every row, and present where it reads it once for each.
+   */
+  readonly aheadOfLookup?: AheadOfLookupSyntax;
   /**
    * The least id of the rows a key stands in, SQL NULL where it stands in none, as a join at `alias`
    * that reads the table once for every row of the statement. Absent where a subselect of

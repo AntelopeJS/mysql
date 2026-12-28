@@ -74,6 +74,14 @@ export function IsoText(moment: Sql): Sql {
   return sql`COALESCE(${Formatted(sql`'%Y-%m-%dT%H:%M:%fZ'`, moment)}, ${DistantIsoText(moment)})`;
 }
 
+/** The first instant of the year 0, the earliest whose text always reads back as the instant. */
+const YEAR_0_MS = sql`-62167219200000`;
+
+/** A stored instant as a document answers it, which holds it as its {@link IsoText}. */
+export function AsWrittenInstant(moment: Sql): Sql {
+  return sql`(CASE WHEN ${moment} < ${YEAR_0_MS} THEN ${TIME.parseText(IsoText(moment))} ELSE ${moment} END)`;
+}
+
 /** An instant is stored as its epoch milliseconds, which sort and compare as numbers whatever the year. */
 export const TIME: TimeSyntax = {
   part: Part,

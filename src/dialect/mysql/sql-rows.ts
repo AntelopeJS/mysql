@@ -89,6 +89,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
     lock: { clause: sql`FOR UPDATE` },
     lookup: Lookup(flavour),
+    aheadOfLookup: { documented: (column) => column },
     among: {
       test: (value, rows) => sql`(${value} IN ${rows})`,
       needsIndex: true,
