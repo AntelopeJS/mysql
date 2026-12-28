@@ -50,6 +50,8 @@ export interface ExternalRelation {
   lookupColumns: readonly string[];
   /** The columns whose values a unique index of the relation keeps apart, SQL NULL aside. */
   uniqueColumns: readonly string[];
+  /** Whether one statement may insert several documents, as the catalog's relation tells. */
+  insertsTogether?: boolean;
 }
 
 export interface TableModel {

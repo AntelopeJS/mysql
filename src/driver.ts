@@ -44,6 +44,11 @@ export interface HeldConnection {
    * all, fails.
    */
   prepares(statement: Sql): Promise<boolean>;
+  /**
+   * Drops what the session keeps of a statement it ran, for a long one that seldom runs again.
+   * Absent where the session may keep it.
+   */
+  readonly forget?: (statement: Sql) => void;
   begin(isolation: Isolation): Promise<void>;
   commit(): Promise<void>;
   rollback(): Promise<void>;

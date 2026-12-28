@@ -173,6 +173,7 @@ async function DescribeTable(declared: DeclaredTable): Promise<TableModel> {
     key: KeyFor(declared, relation, columns),
     lookupColumns: relation.indexes.map(([leading]) => leading),
     uniqueColumns: relation.uniqueColumns,
+    insertsTogether: relation.row.insertsTogether,
   };
   WarnUnservedIndexes(declared, relation);
   return { fields, external };

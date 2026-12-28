@@ -30,15 +30,33 @@ export interface ExternalInsertRow {
 }
 
 /**
+ * Consecutive documents one statement inserts, and the statements that answer the `_id`s of their
+ * rows in input order. They miss a row whose key is not the one its document gave or the server's
+ * numbering tells.
+ */
+export interface ExternalInsertBatch {
+  readonly count: number;
+  /** Absent where the engine's inserts answer, so that `answers` inserts the rows. */
+  readonly insert?: Sql;
+  readonly answers: readonly Sql[];
+}
+
+/**
  * What a write to an external relation runs, and so how it is answered: `count` by the rows one
  * statement matched, with no statement for a write that names nothing to change; `ids` by one
  * statement that answers each written row's `_id` in input order; `rows` by the rows of an insert,
- * run one by one in one transaction.
+ * run one by one in one transaction; `batches` by several rows at a time in one transaction, or by
+ * its `rows` where the batches do not answer them all.
  */
 type ExternalStatement =
   | { readonly kind: "count"; readonly statement?: Sql }
   | { readonly kind: "ids"; readonly statements: readonly Sql[] }
-  | { readonly kind: "rows"; readonly rows: readonly ExternalInsertRow[] };
+  | { readonly kind: "rows"; readonly rows: readonly ExternalInsertRow[] }
+  | {
+      readonly kind: "batches";
+      readonly batches: readonly ExternalInsertBatch[];
+      readonly rows: () => readonly ExternalInsertRow[];
+    };
 
 /**
  * The constants of a write only the server can check: one row of a column per constant, 0 for one

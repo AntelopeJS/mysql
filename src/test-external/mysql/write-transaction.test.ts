@@ -11,7 +11,9 @@ import { GetOptions } from "../../config";
 import { Connect, GetDialect } from "../../connection";
 import { sql } from "../../statement";
 import { Pause } from "../../test/watch";
+import { Received } from "../received";
 import {
+  Native,
   NativeCount,
   NativeWrite,
   RegisterSales,
@@ -177,6 +179,28 @@ describe("an external insert that another transaction deadlocks", function () {
     } finally {
       await holder.end();
     }
+  });
+});
+
+describe("an external insert where the server steps the keys it generates", function () {
+  this.timeout(60_000);
+  WithGlobal("auto_increment_increment", 7);
+
+  it("answers the key of each document of a batch, in the statements of an insert of one", async () => {
+    const table = () => sales.instance().table("w_accounts");
+    const one = await Received(() => table().insert({ code: "tx0" }).run());
+    const several = await Received(() =>
+      table()
+        .insert(["tx3", "tx1", "tx2"].map((code) => ({ code })))
+        .run(),
+    );
+    expect(several.sets).to.have.length(one.sets.length);
+    const held = await Native(
+      sql`SELECT id FROM sales.w_accounts WHERE code IN ('tx1', 'tx2', 'tx3') ORDER BY FIELD(code, 'tx3', 'tx1', 'tx2')`,
+    );
+    expect(several.answer).to.deep.equal(held.map(({ id }) => String(id)));
+    const [first, second] = several.answer.map(Number);
+    expect(second - first).to.equal(7);
   });
 });
 

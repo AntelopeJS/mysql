@@ -13,6 +13,7 @@ import type {
 import type { Flavour } from "./flavour";
 
 const BASE_TABLE = "BASE TABLE";
+const INNODB = "InnoDB";
 const PARTITIONED = "partitioned";
 const PRIMARY = "PRIMARY";
 const VISIBLE = "YES";
@@ -60,11 +61,11 @@ function Listing(columns: Sql, filter: (table: Sql) => Sql): Sql {
     ORDER BY t.TABLE_SCHEMA, t.TABLE_NAME`;
 }
 
-/** The relations `filter` keeps, with their kind, row estimate and comment. */
+/** The relations `filter` keeps, with their kind, row estimate, comment and storage engine. */
 function Relations(filter: (table: Sql) => Sql): Sql {
   return Listing(
     sql`${ACCESS}, t.TABLE_TYPE AS rel_type, t.CREATE_OPTIONS AS rel_options, t.TABLE_ROWS AS rel_rows,
-    t.TABLE_COMMENT AS rel_comment`,
+    t.TABLE_COMMENT AS rel_comment, t.ENGINE AS rel_engine`,
     filter,
   );
 }
@@ -136,6 +137,7 @@ function ParseRelation(row: Row): RelationRow {
         ? undefined
         : { rows: Number(rows), source: "statistics" },
     comment: CommentOf(row, kind),
+    insertsTogether: Text(row, "rel_engine") === INNODB,
   };
 }
 

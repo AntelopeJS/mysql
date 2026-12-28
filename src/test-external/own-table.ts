@@ -46,8 +46,8 @@ export function OwnTables() {
       await Connect(restore);
     },
     /** Creates a table and answers it registered alone, with `fields` and its `_id`. */
-    async make(name: string, columns: string, fields: Fields) {
-      await run(`CREATE TABLE ${SALES}.${name} (${columns})`);
+    async make(name: string, columns: string, fields: Fields, options = "") {
+      await run(`CREATE TABLE ${SALES}.${name} (${columns}) ${options}`);
       made.add(name);
       const schema = new Schema<SalesTables>(SALES, {
         [name]: { fields: { _id: "string", ...fields }, indexes: {} },
