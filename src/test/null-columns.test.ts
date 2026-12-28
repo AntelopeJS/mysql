@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../statement";
-import { OnPostgres } from "./native-sql";
+import { OnPostgres, OnSqlite, OnSqlServer } from "./native-sql";
 import { AsRead, Run, StoredTable } from "./tables";
 
 interface Document {
@@ -50,5 +50,20 @@ describe("a declared column stored as NULL", function () {
     expect(await table.get("c").run()).to.deep.equal(
       OnPostgres() ? { ...row, userId: 7 } : row,
     );
+  });
+
+  it("wins over a value _extra holds under its name once it has one, in a row and in a document alike", async function () {
+    if (OnSqlite() || OnSqlServer()) {
+      this.skip();
+    }
+    await table.insert({ _id: "d", userId: "own", score: 1 }).run();
+    await Run(
+      sql`UPDATE ${StoredTable(SCHEMA_ID, "rows")} SET _extra = '{"userId": "other"}' WHERE _id = 'd'`,
+    );
+    const row = { _id: "d", _instance: "tenant", userId: "own", score: 1 };
+    expect(await table.get("d").run()).to.deep.equal(row);
+    expect(await table.map((held) => ({ held })).run()).to.deep.equal([
+      { held: row },
+    ]);
   });
 });

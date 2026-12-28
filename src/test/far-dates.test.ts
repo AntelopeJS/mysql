@@ -3,9 +3,20 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 import { OnPostgres, OnSqlite } from "./native-sql";
 
-const schema = new Schema<{ items: { _id: string; at: Date } }>("far_dates", {
+const SCHEMA_ID = "far_dates";
+const DEFINITION = {
   items: { fields: { at: "date" }, indexes: {} },
-});
+} as const;
+
+const schema = new Schema<{ items: { _id: string; at: Date } }>(
+  SCHEMA_ID,
+  DEFINITION,
+);
+/** The same table, for a caller that reads its date as the text it takes it for. */
+const spelled = new Schema<{ items: { _id: string; at: string } }>(
+  SCHEMA_ID,
+  DEFINITION,
+);
 
 /** Years a text of four digits does not spell, the leap day of the year 0, and the last instant of `Date`. */
 const DATES = [
@@ -44,6 +55,20 @@ describe("a date far from today", function () {
       .map((row) => ({ at: row.key("at") }))
       .run();
     expect(mapped.map(({ at }) => at)).to.deep.equal(kept.map(({ at }) => at));
+  });
+
+  it("is spelled as toISOString spells it, in a text the query builds", async () => {
+    const kept = OnSqlite() ? DATES.slice(1) : DATES;
+    const texts = await spelled
+      .instance("one")
+      .table("items")
+      .orderBy("_id")
+      .slice(DATES.length - kept.length)
+      .map((row) => ({ text: row.key("at").concat("") }))
+      .run();
+    expect(texts.map(({ text }) => text)).to.deep.equal(
+      kept.map(({ at }) => at.toISOString()),
+    );
   });
 
   it("answers each part of itself", async () => {
