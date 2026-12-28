@@ -141,6 +141,21 @@ async function Populated(schemaId: string): Promise<Schema<Tables>> {
 }
 
 describe("instance-aware secondary indexes", () => {
+  it("says what holds the name of an index it could not build", async () => {
+    const schemaId = "indexes_taken_name";
+    await Reset(schemaId);
+    await Sync(schemaId, UNINDEXED);
+    const table = StoredTable(schemaId);
+    await Run(sql`ALTER TABLE ${table} RENAME TO items_old`);
+    await Run(
+      sql`CREATE INDEX items_price ON ${StoredTable(schemaId, "items_old")} (price)`,
+    );
+    const warnings = await CaptureWarnings(() => Sync(schemaId));
+    expect(warnings.join("\n")).to.match(
+      /could not addIndex 'items_price': relation "items_price" already exists/,
+    );
+  });
+
   it("builds the prefixed index and, for crossInstance, its unprefixed __g twin", async () => {
     const schemaId = "indexes_cross_instance";
     await Reset(schemaId);

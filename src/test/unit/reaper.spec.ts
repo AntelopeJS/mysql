@@ -59,7 +59,7 @@ interface Asked {
 interface Answers {
   readonly rows?: Partial<Record<string, readonly Record<string, Cell>[][]>>;
   readonly counts?: Partial<Record<string, readonly number[]>>;
-  readonly fails?: string;
+  readonly fails?: readonly string[];
 }
 
 function Own<T>(
@@ -89,7 +89,7 @@ function Recording(answers: Answers) {
     const bound = Bind(statement);
     const kind = KindOf(bound.sql);
     asked.push({ kind, text: bound.sql, args: bound.args });
-    if (answers.fails === kind) {
+    if (answers.fails?.includes(kind)) {
       throw new Error(`the ${kind} statement failed`);
     }
     return kind;
@@ -168,7 +168,7 @@ describe("a sequencer pass", () => {
         clock: [[{ next_seq: "1", epoch: "e" }]],
         unsequenced: [[{ id: "1" }]],
       },
-      fails: "advance",
+      fails: ["advance"],
     });
     await SequenceOnce(session, NUMBERING, "skip").then(
       () => expect.fail("the pass should have failed"),
@@ -274,7 +274,7 @@ describe("a reaper pass", () => {
     expect(kinds().filter((kind) => kind === "reap")).to.have.length(2);
   });
 
-  it("gives the lock back when the pass itself throws, which is the path that matters", async () => {
+  it("gives the lock back when the pass itself throws, and says why it did even where the lock's release fails", async () => {
     const { session, kinds } = Recording({
       rows: {
         present: PRESENT,
@@ -282,12 +282,13 @@ describe("a reaper pass", () => {
         lock: TAKEN,
         through: [[{ through: "7" }]],
       },
-      fails: "reap",
+      fails: ["reap", "unlock"],
     });
-    await ReapOnce(session, MYSQL, RETENTION_MS).then(
+    const failure = await ReapOnce(session, MYSQL, RETENTION_MS).then(
       () => expect.fail("the pass should have raised"),
-      () => undefined,
+      String,
     );
+    expect(failure).to.equal("Error: the reap statement failed");
     expect(kinds().slice(-3)).to.deep.equal(["reap", "rollback", "unlock"]);
   });
 

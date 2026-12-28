@@ -48,4 +48,10 @@ describe("SetOptions from an untyped configuration", () => {
   it("refuses a mode it does not know", () => {
     expect(() => SetOptions({ mode: "readonly" })).to.throw("readonly");
   });
+
+  it("refuses a migrations value it does not know, rather than converge as safe", () => {
+    expect(() => SetOptions({ migrations: "Destructive" })).to.throw(
+      "migrations must be one of safe, destructive, received Destructive",
+    );
+  });
 });

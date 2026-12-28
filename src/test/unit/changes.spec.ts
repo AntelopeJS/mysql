@@ -280,7 +280,11 @@ describe("applying a table's trigger swap", () => {
     });
   }
 
-  function Refusing(failure: Error, ran: string[]): ConvergenceSession {
+  function Refusing(
+    failure: Error,
+    ran: string[],
+    lost?: Error,
+  ): ConvergenceSession {
     return {
       id: 1,
       read: () => Promise.resolve([]),
@@ -288,6 +292,9 @@ describe("applying a table's trigger swap", () => {
       apply: (statement) => {
         const text = Bind(statement).sql;
         ran.push(text);
+        if (lost && text === Bind(swap.unlock).sql) {
+          return Promise.reject(lost);
+        }
         return text.startsWith("CREATE TRIGGER")
           ? Promise.reject(failure)
           : Promise.resolve(0);
@@ -295,9 +302,13 @@ describe("applying a table's trigger swap", () => {
     };
   }
 
-  async function Failure(failure: Error, ran: string[]): Promise<Error> {
+  async function Failure(
+    failure: Error,
+    ran: string[],
+    lost?: Error,
+  ): Promise<Error> {
     try {
-      await ApplyTriggerSwap(Refusing(failure, ran), swap);
+      await ApplyTriggerSwap(Refusing(failure, ran, lost), swap);
     } catch (err) {
       if (err instanceof Error) {
         return err;
@@ -319,5 +330,12 @@ describe("applying a table's trigger swap", () => {
   it("passes every other failure through as it came", async () => {
     const denied = ServerRefusal(1142);
     expect(await Failure(denied, [])).to.equal(denied);
+  });
+
+  it("says why it failed where the connection ended too, and that it did in the cause", async () => {
+    const lost = Object.assign(new Error("Connection lost"), { fatal: true });
+    const err = await Failure(ServerRefusal(1317), [], lost);
+    expect(err.message).to.equal("server error 1317");
+    expect(err.cause).to.equal(lost);
   });
 });

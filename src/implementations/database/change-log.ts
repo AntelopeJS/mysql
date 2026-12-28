@@ -13,7 +13,7 @@ import { GetDialect, RegisterBeforeDisconnect } from "../../connection";
 import { Observe } from "./observe";
 import type { TablePlan } from "./plan";
 import { SchemaKey } from "./registry";
-import { type ConvergenceSession, WithTablesLock } from "./locks";
+import { type ConvergenceSession, ThenEnd, WithTablesLock } from "./locks";
 
 /** Every trigger this module makes for capture starts with it, and no other trigger may. */
 const TRIGGER_PREFIX = "ajs_chg_";
@@ -171,17 +171,18 @@ export async function ApplyTriggerSwap(
   swap: TriggerSwap,
 ): Promise<void> {
   await session.apply(swap.lock);
-  try {
-    for (const statement of swap.statements) {
-      try {
-        await session.apply(statement);
-      } catch (error) {
-        throw error instanceof Error ? Explained(swap, error) : error;
+  await ThenEnd(
+    async () => {
+      for (const statement of swap.statements) {
+        try {
+          await session.apply(statement);
+        } catch (error) {
+          throw error instanceof Error ? Explained(swap, error) : error;
+        }
       }
-    }
-  } finally {
-    await session.apply(swap.unlock);
-  }
+    },
+    () => session.apply(swap.unlock),
+  );
 }
 
 const installs = new Map<string, Promise<void>>();
