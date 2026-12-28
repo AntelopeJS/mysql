@@ -1,4 +1,5 @@
 import { expect } from "chai";
+import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import {
   Schema,
   type SchemaDefinition,
@@ -6,7 +7,7 @@ import {
 
 import { GetOptions } from "../config";
 import { OnDedicatedConnection } from "../connection";
-import { ObserveAll } from "../implementations/database/observe";
+import { Observe, ObserveAll } from "../implementations/database/observe";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import { StartRelayTo } from "../test-external/relays";
 import { ident, sql } from "../statement";
@@ -17,6 +18,8 @@ import { Opened, type Row } from "./watch";
 const FEW = "catalog_reads_few";
 const MANY = "catalog_reads_many";
 const NAMED = "catalog_reads_named";
+const ACCENTED = "catalog_reads_accented";
+const REINDEXED = "catalog_reads_reindexed";
 
 const FEW_TABLES = 2;
 const MANY_TABLES = 9;
@@ -25,6 +28,14 @@ const LISTED = {
   items: { fields: { a: "number" }, indexes: { a: {} } },
   others: { fields: { b: "object", c: "string" }, indexes: { c: {} } },
 } as const;
+
+/** Two tables whose names an accent-insensitive comparison takes for one. */
+const ALIKE = {
+  zoé: { fields: { a: "object" }, indexes: { a: {} } },
+  zoe: { fields: { b: "object" }, indexes: { b: { unique: true } } },
+} as const;
+
+const SKU = { fields: { sku: "string" }, indexes: {} } as const;
 
 /** Fewer round trips than one more for each table that only the larger schema has. */
 const LEEWAY = 4;
@@ -58,7 +69,7 @@ describe("the catalog reads of a registration", function () {
   this.timeout(60_000);
 
   after(() => {
-    for (const id of [FEW, MANY, NAMED]) {
+    for (const id of [FEW, MANY, NAMED, ACCENTED, REINDEXED]) {
       Schemas.unregister(id);
     }
   });
@@ -128,5 +139,43 @@ describe("the catalog reads of a registration", function () {
       undefined,
       OnPostgres() ? [] : triggers,
     ]);
+  });
+
+  it("answer each of two tables whose names differ by an accent as a read of it alone does", async () => {
+    await Register(ACCENTED, ALIKE);
+    const watched = new Schema<{ zoe: Row }>(ACCENTED, ALIKE);
+    const feed = await Opened(watched.instance().table("zoe"), "watched");
+    await feed.return?.();
+    const names = ["zoé", "zoe"].map((id) => PhysicalName(ACCENTED, id));
+    const [together, alone] = await OnDedicatedConnection(async (session) => [
+      await ObserveAll(session, names),
+      [await Observe(session, names[0]), await Observe(session, names[1])],
+    ]);
+    expect(alone.map((table) => table?.indexes.length)).to.deep.equal([1, 1]);
+    expect(together).to.deep.equal(alone);
+  });
+
+  it("build a unique index declared later on the second of two such tables, so it refuses a duplicate", async () => {
+    await Register(REINDEXED, { zoé: SKU, zoe: SKU });
+    const indexed = {
+      zoé: SKU,
+      zoe: { ...SKU, indexes: { sku: { unique: true } } },
+    };
+    await Register(REINDEXED, indexed);
+    const items = new Schema<{ zoe: { _id: string; sku: string } }>(
+      REINDEXED,
+      indexed,
+    )
+      .instance()
+      .table("zoe");
+    await items.insert({ _id: "first", sku: "taken" }).run();
+    const refusal: unknown = await items
+      .insert({ _id: "second", sku: "taken" })
+      .run()
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      );
+    expect(IsDuplicateKeyError(refusal), String(refusal)).to.equal(true);
   });
 });
