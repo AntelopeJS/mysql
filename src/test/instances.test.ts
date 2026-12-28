@@ -170,6 +170,27 @@ describe("the instance registry", function () {
   });
 });
 
+describe("rows sorted by their instance, reduced to an answer no order changes", function () {
+  this.timeout(30_000);
+  before(async () => {
+    await Schemas.register(SCHEMA_ID, DEFINITION);
+    await Seed(SCHEMA_ID);
+  });
+  after(() => Schemas.unregister(SCHEMA_ID));
+
+  it("answers the count, the distinct values and the groups of the rows", async () => {
+    const sorted = () =>
+      schema.instance(CROSS_INSTANCE).table("items").orderBy("_instance");
+    expect(await sorted().count().run()).to.equal(3);
+    expect(await sorted().distinct("_id").run()).to.deep.equal(["row"]);
+    const groups = sorted().group("_id", (stream, id) => ({
+      id,
+      count: stream.count(),
+    }));
+    expect(await groups.run()).to.deep.equal([{ id: "row", count: 3 }]);
+  });
+});
+
 describe("an instance id that ends in a space", function () {
   this.timeout(30_000);
   before(() => Schemas.register(SCHEMA_ID, DEFINITION));

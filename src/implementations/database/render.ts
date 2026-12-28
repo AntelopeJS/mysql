@@ -1,7 +1,4 @@
-import assert from "node:assert";
-
 import {
-  Bind,
   HoldsSubselect,
   Identity,
   IsQualifiedName,
@@ -251,20 +248,8 @@ function OrderByClause(relation: Relation): Sql | undefined {
   return terms === undefined ? undefined : sql`ORDER BY ${terms}`;
 }
 
-/**
- * Takes the order terms off the relation, for a stream aggregate that absorbs it: no ordering can
- * change what the aggregate reduces to. The refusal asserts that a term carries no bound value: a
- * discarded term holding one would leave nothing wrong in the text, but an order term that ever
- * decodes an argument has to be rendered into a subselect instead, and this says so where that
- * edit lands.
- */
+/** Takes the order off a relation a stream aggregate reduces: no order changes what it answers. */
 export function AbsorbOrder(relation: Relation): void {
-  const terms = OrderTerms(relation);
-  assert(
-    terms === undefined ||
-      Bind(terms, relation.dialect.spelling).args.length === 0,
-    "An order term must carry no bound value, since absorbing an aggregate discards it",
-  );
   relation.orderBy = [];
 }
 
