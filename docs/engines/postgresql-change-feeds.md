@@ -44,6 +44,15 @@ A feed delivers exactly the events committed after it opened. That includes the 
 
 Each commit that logged rows announces its tables with `NOTIFY` on the channel `antelopejs_changes`. A process that has opened a feed keeps one connection that listens there, and wakes the feeds of the announced tables. That connection is outside the pool, and it opens with the same `url` and `pool` options, TLS included. It needs a session of its own on the server, so where they lead to a connection pooler in transaction mode, feeds wait for `changePollIntervalMs` instead.
 
+Feeds that read the log at the same moment share one statement, up to 50 feeds each. That is the case for the feeds that one write woke, and for the feeds with nothing to deliver, which wait out `changePollIntervalMs` together. Feeds share when the server gets the same SQL for them apart from the values: the same stages over the same fields, with other constants, another instance or both. Each feed receives exactly the rows that a statement of its own would read at that moment. While more than ten feeds are open, a shared statement reads fewer than `changeBatchSize` events for each, 51 from 50 feeds on. A feed that has more to read goes on at once.
+
+These feeds read with a statement of their own:
+
+- A feed whose stages read another table, such as a `lookup`, and a feed that reads on after more than five full batches in a row, which it then reads at `changeBatchSize`. Others would have to wait for them.
+- For a minute, a feed whose read the server refused, or that took more than its part of a shared statement that ran longer than 100 ms.
+
+When a shared statement fails, each of its feeds reads again alone at once, so only a feed whose own read fails logs a failure and waits. If that happens twice in a row and no feed's own read fails, they all read alone for a minute.
+
 When the listening connection fails, the module logs a warning and opens it again after 50 ms, doubled up to 5 s. No event is lost meanwhile: every feed also reads the log each `changePollIntervalMs`, 5 s by default, without being woken.
 
 ## Retention

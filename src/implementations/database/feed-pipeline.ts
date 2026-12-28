@@ -1,7 +1,14 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { Dialect } from "../../dialect";
-import { Settled, type Sql, ident, join, sql } from "../../statement";
+import {
+  ReadsTable,
+  Settled,
+  type Sql,
+  ident,
+  join,
+  sql,
+} from "../../statement";
 import { SplitWrite } from "./writes";
 import { AsJson } from "./readings";
 import { DecodingContext } from "./context";
@@ -62,6 +69,8 @@ export interface FeedPlan {
   readonly new: Sql;
   /** Decodes a side, with the instants its document declares revived. */
   readonly decode: Decode;
+  /** Whether a side reads a table, as a `lookup` does, so what a poll costs depends on the feed. */
+  readonly readsTable: boolean;
 }
 
 const EVENT = ident(EVENT_ALIAS);
@@ -231,14 +240,16 @@ export function CompileFeed(
     sql`(${passes(OLD_IMAGE_COLUMN, before.matched)} OR ${passes(NEW_IMAGE_COLUMN, after.matched)})`;
   const shown = (image: string, { projected, matched }: typeof before) => {
     const side = WhereLogged(image, Render(Side(projected, matched)));
-    return Settled(
-      admitted ? sql`CASE WHEN ${admitted} THEN ${side} END` : side,
-      dialect.spelling,
-    );
+    return admitted ? sql`CASE WHEN ${admitted} THEN ${side} END` : side;
   };
-  return {
+  const sides = {
     old: shown(OLD_IMAGE_COLUMN, before),
     new: shown(NEW_IMAGE_COLUMN, after),
+  };
+  return {
+    old: Settled(sides.old, dialect.spelling),
+    new: Settled(sides.new, dialect.spelling),
+    readsTable: ReadsTable(sides.old) || ReadsTable(sides.new),
     decode: CellDecoder(
       JsonOf({
         [DOC_KEY]: CurrentValue(before.projected).type,

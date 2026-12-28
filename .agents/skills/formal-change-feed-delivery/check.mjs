@@ -30,7 +30,7 @@ const COPIED = [
       }
       return capture.position(StateOf(await session.read(capture.opening)));
     }),
-  read: Read,`,
+  read: ReadPollOf,`,
   },
   {
     file: "src/implementations/database/change-loop.ts",

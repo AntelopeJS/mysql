@@ -254,15 +254,27 @@ class Binder {
   }
 }
 
-/** A fragment being written with its values left out, so its text falls into the pieces between them. */
+/**
+ * A fragment being written with its values left out, so its text falls into the pieces between them.
+ * Each piece is joined rather than appended to: V8 keeps an appended string as the tree of its parts,
+ * and walks it again in every statement that repeats the piece.
+ */
 class Settler extends Binder {
-  public readonly texts: string[] = [];
   public readonly values: BoundValue[] = [];
+  private readonly pieces: string[][] = [[]];
+
+  public override text(text: string): void {
+    this.pieces[this.values.length].push(text);
+  }
 
   public override value(bound: BoundValue): void {
-    this.texts.push(this.sql);
     this.values.push(bound);
-    this.sql = "";
+    this.pieces.push([]);
+  }
+
+  /** The text before each value, then the text after the last one. */
+  public texts(): string[] {
+    return this.pieces.map((parts) => parts.join(""));
   }
 }
 
@@ -288,9 +300,33 @@ export function Settled(fragment: Sql, spelling: Spelling): Sql {
   const settle = (isIndexMissing: boolean) => {
     const settler = new Settler(spelling, isIndexMissing);
     Sql.Write(fragment, settler);
-    return new Template([...settler.texts, settler.sql], settler.values);
+    return new Template(settler.texts(), settler.values);
   };
   return throughIndex(settle(false), settle(true));
+}
+
+/**
+ * The same statement with other text in place of some of its values, for a spelling that names its
+ * arguments: `by` answers it for the value at an index of the arguments {@link Bind} gives, or
+ * nothing to leave the value bound.
+ */
+export function Rebound(
+  statement: Sql,
+  spelling: Spelling,
+  by: (index: number) => Sql | undefined,
+): Sql {
+  const settler = new Settler(spelling);
+  Sql.Write(statement, settler);
+  const fragments = new Map(
+    [...new Set(settler.values)].map((value, index) => [
+      value,
+      by(index) ?? value,
+    ]),
+  );
+  return new Template(
+    settler.texts(),
+    settler.values.map((value) => fragments.get(value) ?? value),
+  );
 }
 
 /** The operand of a call of one operand written as `opening`, such as `to_jsonb(`; undefined for any other fragment. */

@@ -6,7 +6,15 @@ import type {
   ScalarKind,
   ScalarSyntax,
 } from "../sql-types";
-import { type Sql, int, join, lit, param, sql } from "../../statement";
+import {
+  type Sql,
+  type SqlValue,
+  int,
+  join,
+  lit,
+  param,
+  sql,
+} from "../../statement";
 import { BOOLEAN_LOGIC } from "../boolean-logic";
 import { PatternTranslator } from "../javascript-pattern";
 
@@ -69,9 +77,15 @@ const LISTS: Record<ScalarKind, Sql> = {
 };
 
 /** One element of an array as the server reads it, quoted so that no text is a delimiter or a NULL. */
-function ArrayElement(value: ScalarConstant): string {
-  const text = value instanceof Date ? InstantText(value) : String(value);
-  return `"${text.replace(/["\\]/g, "\\$&")}"`;
+function ArrayElement(value: SqlValue): string {
+  return value === null
+    ? "NULL"
+    : `"${String(value).replace(/["\\]/g, "\\$&")}"`;
+}
+
+/** An array of `values` as the server reads one. */
+export function ArrayText(values: readonly SqlValue[]): string {
+  return `{${values.map(ArrayElement).join(",")}}`;
 }
 
 /**
@@ -83,7 +97,10 @@ function IsListed(
   list: readonly ScalarConstant[],
   kind: ScalarKind,
 ): Sql {
-  const array = param(`{${list.map(ArrayElement).join(",")}}`);
+  const texts = list.map((each) =>
+    each instanceof Date ? InstantText(each) : String(each),
+  );
+  const array = param(ArrayText(texts));
   return sql`(${value} = ANY (${array}::${LISTS[kind]}) AND ${value} IS NOT NULL)`;
 }
 

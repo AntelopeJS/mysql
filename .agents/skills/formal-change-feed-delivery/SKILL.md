@@ -115,6 +115,7 @@ Left out, each covered by its own tests or not at all:
 - Lost connections, failed statements and retried polls: no statement fails in a scenario unless the code issues one the model refuses.
 - A backlog of more than 10,000 rows, which a pass numbers in several transactions.
 - Filtered feeds, `CROSS_INSTANCE` feeds and the documents a poll projects: every side matches, and its document carries only the change's label. The poll of a filtered feed tests both sides of each event, and the model does not know that statement.
+- The polls that feeds share in one statement on PostgreSQL (`shared-polls.ts`): the model is MySQL, where each poll is a statement of its own. `postgres/feeds-shared.test.ts` covers them on a real server.
 - More than one feed, and more than two writers, two ticks or two reapers. Three writers with two ticks and two reapers left 52 of 300 scenarios cut at 50,000 orders in 17 minutes, too slow for a check run on every change.
 
 ## Confirm the check can fail
