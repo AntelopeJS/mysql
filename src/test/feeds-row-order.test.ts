@@ -22,10 +22,10 @@ const ordered = new Schema<{ rows: Row }>(SCHEMA_ID, {
 
 /**
  * Ten to this power is how many log rows an open transaction holds, which a pass has to read past
- * before it reaches the rows logged after them: about 1.5 s of reading on MySQL and 90 ms on
+ * before it reaches the rows logged after them: about 150 ms of reading on MySQL and 90 ms on
  * MariaDB, against the millisecond the server takes to commit both writes once the pass scans.
  */
-const BACKLOG_PLACES = 6;
+const BacklogPlaces = () => (GetDialect().id === "mariadb" ? 6 : 5);
 
 /**
  * How often the test reads the server's state: longer than InnoDB keeps the snapshot it answers
@@ -141,7 +141,7 @@ describe("a sequencer pass reading the log while one document is written twice",
     await Run(Relabel("first"), writer);
     await Run(sql`START TRANSACTION`, backlog);
     await Run(
-      sql`INSERT INTO ${LogTable()} (tbl, inst, op) SELECT 'backlog', '', 'added' FROM ${Numbers(BACKLOG_PLACES)} AS numbers`,
+      sql`INSERT INTO ${LogTable()} (tbl, inst, op) SELECT 'backlog', '', 'added' FROM ${Numbers(BacklogPlaces())} AS numbers`,
       backlog,
     );
     const second = Run(Relabel("second"), rewriter);

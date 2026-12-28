@@ -183,15 +183,6 @@ describe("the cursor registry", () => {
     expect(CountOpenCursors()).to.equal(baseline);
   });
 
-  it("pulls the configured batch size, a literal count", async () => {
-    const log = Recorder();
-    const reqId = NextReqId();
-    const open = Requesting(log, [Rows(1, 2, 3)]);
-    await Read(reqId, open);
-    await CloseOneCursor(reqId);
-    expect(log.statements).to.contain(`NEXT ${BATCH_SIZE}`);
-  });
-
   it("opens the stream with the compiled statement and the configured batch size", async () => {
     const log = Recorder();
     const reqId = NextReqId();

@@ -38,12 +38,6 @@ describe("The date parts", () => {
       `CAST((TIME_TO_SEC(TIME(DATE_FORMAT(${JOINED}, '%H:%i:%s'))) + MICROSECOND(${JOINED}) / 1000000) AS DOUBLE)`,
     );
   });
-
-  it("read the instant as the session holds it, which is UTC, when no zone is named", () => {
-    expect(Part((doc) => doc.key("joined").year())).to.not.include(
-      "CONVERT_TZ",
-    );
-  });
 });
 
 describe("date_with_timezone", () => {

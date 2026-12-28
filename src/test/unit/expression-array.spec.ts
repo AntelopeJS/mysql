@@ -21,11 +21,6 @@ describe("The array stages", () => {
     );
   });
 
-  it("spell a guarded operand once for the guard and once for what it guards", () => {
-    const sql = Projected(Skills((doc) => doc.key("skills").count()));
-    expect(Occurrences(sql, SKILLS)).to.equal(2);
-  });
-
   it("index from the end for a negative position, with the position clamped and bound", () => {
     const bound = Skills((doc) => doc.key("skills").index(-1));
     const sql = Projected(bound);

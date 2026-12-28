@@ -10,10 +10,11 @@ import { type Exit, RegisterElsewhere } from "./elsewhere";
 import { NativeSql, OnSqlServer } from "./native-sql";
 import { IsInMemory } from "./sqlite/file";
 import { PhysicalName, Snapshot, StoredTable } from "./tables";
+import { ShortenLockWaits } from "./lock-waits";
 
 const OTHER_PROCESSES = 2;
-/** Longer than the five seconds a DDL statement waits for a metadata lock. */
-const HELD_MS = 6000;
+/** Longer than a DDL statement waits for a lock under {@link ShortenLockWaits}. */
+const HELD_MS = 1500;
 const IN_THIS_PROCESS = 2;
 
 /** Has a read keep its lock on the table until its transaction ends, as one does unasked elsewhere. */
@@ -88,6 +89,8 @@ describe("a convergence step that meets another session", function () {
     Schemas.unregister("contention_reference");
     Schemas.unregister("contention_waited");
   });
+
+  ShortenLockWaits();
 
   it("is tried again once a transaction holding its table ends", async () => {
     const schemaId = "contention_waited";

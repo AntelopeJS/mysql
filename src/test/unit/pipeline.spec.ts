@@ -205,12 +205,12 @@ describe("A selection by key", () => {
     );
   });
 
-  it("compiles eight times the keys in about eight times the time, where copying the list for each key takes far longer", () => {
+  it("compiles eight times the keys in about eight times the processor time, where copying the list for each key takes far longer", () => {
     const timed = (count: number) => {
       const keys = Array.from({ length: count }, (_, index) => `n${index}`);
-      const started = performance.now();
+      const started = process.cpuUsage();
       Compile(Root().getAll(keys, "byName"));
-      return performance.now() - started;
+      return process.cpuUsage(started).user;
     };
     const ratios = Array.from({ length: 5 }, () => {
       const short = timed(4000);

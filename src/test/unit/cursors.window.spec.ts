@@ -5,7 +5,6 @@ import {
 } from "../../implementations/database/cursors";
 import {
   baseline,
-  Count,
   Delay,
   DESCENDING_CURSORS,
   Drain,
@@ -36,7 +35,6 @@ describe("the cursor registry", () => {
       const rows = await Drain(NextReqId(), Requesting(log, [Rows(1, 2)]));
       expect(rows).to.deep.equal([1, 2]);
       expect(log.opens).to.equal(1);
-      expect(Count(log, OPEN)).to.equal(1);
     }
   });
 

@@ -15,11 +15,14 @@ import {
   Release,
   UNIQUE_PRICE,
 } from "./locked-unique-index-fixture";
+import { ShortenLockWaits } from "../lock-waits";
 
 const REPLACED_ID = "locked_unique_replaced";
 
 describe("a unique index a long transaction holds off, as its schema's registration changes", function () {
   this.timeout(180_000);
+
+  ShortenLockWaits();
 
   after(() => {
     Schemas.unregister(REPLACED_ID);

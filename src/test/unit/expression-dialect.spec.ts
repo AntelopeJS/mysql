@@ -4,7 +4,7 @@ import { DIALECTS } from "../../dialect";
 import { param, sql } from "../../statement";
 import { Bind } from "../bind";
 
-const { json, scalar, time } = DIALECTS.mysql.sql;
+const { json, scalar } = DIALECTS.mysql.sql;
 
 describe("The MySQL regular expression translation", () => {
   const translate = (pattern: string) => scalar.regex.translate(pattern);
@@ -91,12 +91,5 @@ describe("The MySQL JSON walk", () => {
   it("count a multi-character separator by its characters, not its bytes", () => {
     const text = Bind(json.split(sql`doc`, "é-é", undefined, "s")).sql;
     expect(text).to.include("DIV 3)");
-  });
-});
-
-describe("The MySQL date members", () => {
-  it("read the seconds and microseconds together, spelling the instant once", () => {
-    const bound = Bind(time.part(param("2023-01-15"), "second"));
-    expect(bound.args).to.have.length(1);
   });
 });

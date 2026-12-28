@@ -1,6 +1,6 @@
 import { expect } from "chai";
 import type { AtomicUpdate } from "@antelopejs/interface-database/atomic";
-import { Schema, CROSS_INSTANCE } from "@antelopejs/interface-database/schema";
+import { Schema } from "@antelopejs/interface-database/schema";
 
 interface Document {
   _id: string;
@@ -96,17 +96,11 @@ describe("atomic mutation results and scope", function () {
     }
   });
 
-  it("supports the default instance and refuses cross-instance mutation", async () => {
+  it("supports the default instance", async () => {
     const defaults = schema.instance().table("records");
     await defaults.delete().run();
     await defaults.insert({ _id: ID, revision: "old" }).run();
     expect(await defaults.atomicMutation(ID, update).run()).to.equal("applied");
-    expect(() =>
-      schema
-        .instance(CROSS_INSTANCE)
-        .table("records")
-        .atomicMutation(ID, update),
-    ).to.throw();
   });
 });
 

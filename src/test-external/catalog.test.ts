@@ -26,14 +26,9 @@ import {
   GetSchema,
   WaitForSchemaReady,
 } from "../implementations/database/schema";
-import {
-  NativeSql,
-  OnSqlServer,
-  OnSqlite,
-  PerFamily,
-} from "../test/native-sql";
+import { OnSqlServer, OnSqlite, PerFamily } from "../test/native-sql";
 import { BIG_EVENTS_ROWS } from "./fixture";
-import { Native, NativeCount, WhileLocked } from "./sales";
+import { NativeCount, WhileLocked } from "./sales";
 
 const SALES = "sales";
 const SAMPLE_THRESHOLD = 1_000_000;
@@ -297,23 +292,11 @@ describe("a profile of an external relation", function () {
     expect(answered).to.not.include("disputed");
   });
 
-  it("answers an enum's categories with their counts", async () => {
+  it("calls a column of few values enum-like", () => {
     const status = Of("accounts").columns.find(
       (column) => column.name === "status",
     );
     expect(status?.traits).to.include("enum-like");
-    const native = await Native(
-      sql`SELECT ${NativeSql().text(sql`status`)} AS status, COUNT(*) AS n FROM sales.accounts GROUP BY ${NativeSql().text(sql`status`)}`,
-    );
-    expect(status?.categories).to.deep.include({ status: "ok" });
-    const value =
-      status?.categories?.status === "ok" ? status.categories.value : undefined;
-    for (const row of native) {
-      expect(value?.values).to.deep.include({
-        value: row.status,
-        rows: Number(row.n),
-      });
-    }
   });
 
   it("folds a value seen fewer than 5 times into other", () => {

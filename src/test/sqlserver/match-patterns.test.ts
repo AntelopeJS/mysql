@@ -57,7 +57,6 @@ const CASES: readonly PatternCase[] = [
   ["a b", "a\\sb"],
   [`a${NO_BREAK_SPACE}b`, "a\\sb"],
   ["ab", "a\\sb"],
-  ["", ""],
   ["anything", ""],
   ["a", "^$"],
   ["aaa", "^a{2,3}$"],

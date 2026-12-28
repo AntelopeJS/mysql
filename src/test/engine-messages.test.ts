@@ -6,6 +6,7 @@ import { Logger } from "../logger";
 import { sql } from "../statement";
 import { EndSession, OnSqlite, PoolOf, ServerEngine } from "./native-sql";
 import { Reconnect, Run } from "./tables";
+import { CapturingTimers, TimerRecorder } from "./unit/cursors-fixture";
 
 const SLOW_ACQUIRE_MS = 10_000;
 
@@ -75,10 +76,13 @@ describe("the connection's warnings and refusals", function () {
     await Reconnect({ ...original, pool: PoolOf(1) });
     const held = await AcquireConnection();
     const stop = CollectWarnings();
-    const waiting = AcquireConnection();
-    await Delay(SLOW_ACQUIRE_MS + SETTLE_MS);
-    held.release();
-    (await waiting).release();
+    const timers = TimerRecorder();
+    await CapturingTimers(timers, SLOW_ACQUIRE_MS, async () => {
+      const waiting = AcquireConnection();
+      timers.handlers[0]?.();
+      held.release();
+      (await waiting).release();
+    });
     const slow = `no ${engine} connection has become available in`;
     expect(Openings(stop(), slow)).to.include(slow);
   });

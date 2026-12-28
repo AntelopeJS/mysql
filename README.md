@@ -247,7 +247,7 @@ pnpm test:unit      # fast loop: this repository's unit specs, no Docker
 pnpm test           # everything, on PostgreSQL 18, MySQL 8.4 and 9.7, MariaDB 11.8 and 12.3, SQLite, and SQL Server 2017 to 2025
 ```
 
-`pnpm test` starts server containers with Docker, so it needs a Docker daemon. It starts the Developer edition of SQL Server with `ACCEPT_EULA=Y`, which accepts Microsoft's license for you. On each image it runs this repository's own tests, the external-mode tests, the shared conformance suites of the interfaces listed in `antelopeJs.implements`, the `@antelopejs/interface-database-decorators` suite through [`scripts/decorators.sh`](scripts/decorators.sh), and the generated query chains of the [`formal-pipeline-chains`](.agents/skills/formal-pipeline-chains/SKILL.md) check.
+`pnpm test` starts server containers with Docker, so it needs a Docker daemon. It starts the Developer edition of SQL Server with `ACCEPT_EULA=Y`, which accepts Microsoft's license for you. On each image it runs this repository's own tests, the external-mode tests, the shared conformance suites of the interfaces listed in `antelopeJs.implements`, the tests of `@antelopejs/interface-database-decorators` that reach the database, through [`scripts/decorators.sh`](scripts/decorators.sh), and the generated query chains of the [`formal-pipeline-chains`](.agents/skills/formal-pipeline-chains/SKILL.md) check.
 
 These variables change a run. The `MYSQL_TEST_` ones apply to every engine:
 
