@@ -23,6 +23,7 @@ import {
   TABLE_ID,
   WhileConfigured,
 } from "./feeds-fixture";
+import { WithOptions } from "./spec-fixture";
 
 /** How long a woken feed may take to deliver: far below its fallback wait of seconds. */
 const WOKEN_WITHIN_MS = 500;
@@ -199,7 +200,10 @@ describe("a change feed whose polls fail", () => {
     };
     await Feed(async (reqId) => {
       const started = Date.now();
-      expect(await Step(reqId, env)).to.have.length(1);
+      const read = WithOptions({ changePollIntervalMs: 10 }, () =>
+        Step(reqId, env),
+      );
+      expect(await read).to.have.length(1);
       expect(Date.now() - started).to.be.lessThan(WOKEN_WITHIN_MS);
     });
   });
