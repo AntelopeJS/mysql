@@ -25,6 +25,9 @@ const MAX_PREPARED_STATEMENTS = 1461;
  */
 const DELAY_MS = 500;
 
+/** The timeout of a probe whose server stops answering, which its test waits out in full. */
+const SILENT_TIMEOUT_MS = 1000;
+
 /** Each step the probe takes after the sign-in, by the command that starts it. */
 const STEPS = [
   ["the account's query", QUERY_COMMAND, 1],
@@ -77,7 +80,7 @@ describe("probe, at each step of a live server", function () {
           const started = performance.now();
           const answer = await probe({
             url: Through(relay.port),
-            timeoutMs: TIMEOUT_MS,
+            timeoutMs: SILENT_TIMEOUT_MS,
             signal: Unaborted(),
           });
           expect(performance.now() - started).to.be.lessThan(TIMEOUT_MS * 2);

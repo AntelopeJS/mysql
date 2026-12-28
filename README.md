@@ -254,7 +254,7 @@ These variables change a run. The `MYSQL_TEST_` ones apply to every engine:
 | Variable              | What it sets                                                                                                                                                    |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MYSQL_TEST_IMAGES`   | A space-separated list of images to test instead of the eleven. `sqlite:file` and `sqlite:memory` start no container                                            |
-| `MYSQL_TEST_PARALLEL` | How many images run at a time, `2` by default, because the change-feed tests measure how long a server takes                                                    |
+| `MYSQL_TEST_PARALLEL` | How many images run at a time. `2` by default, as the change-feed tests time the server, and `1` on Linux with less than 12 GiB of memory                       |
 | `MYSQL_TEST_SERVERS`  | How many servers each image gets, `4` by default. The test files go to them slowest first, by the seconds in [`scripts/test-times.tsv`](scripts/test-times.tsv) |
 | `MYSQL_TEST_TIMES`    | A file. Every test file then runs alone, and its slowest time is written there, which is how to refresh that table                                              |
 | `MYSQL_TEST_URL`      | An existing server to test instead of a container                                                                                                               |
