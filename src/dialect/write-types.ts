@@ -78,6 +78,14 @@ export interface KeyedRows {
   readonly where: Sql;
 }
 
+/** An update of several rows of a table, each to values of its own, in an order the caller states. */
+export interface OrderedUpdate {
+  /** The most that one statement takes, `bytes` being those of its text and its values together. */
+  readonly most: { readonly rows: number; readonly bytes: number };
+  /** Changes the rows one after the other, by ascending `order`. */
+  update(rows: KeyedRows, set: Sql, order: Sql): Sql;
+}
+
 /** An insert that settles a taken key by itself, in the one statement. */
 export interface ConflictSyntax {
   /** The value the row that was not inserted gives a column. */
@@ -147,6 +155,8 @@ export interface WriteSyntax {
   /** Changes, or deletes, the rows of a table its own columns name. */
   updateRows(rows: KeyedRows, set: Sql): Sql;
   removeRows(rows: KeyedRows): Sql;
+  /** Absent where {@link WriteSyntax.conflict} settles taken keys, the one use of such an update. */
+  readonly ordered?: OrderedUpdate;
   /** Absent where the server ends a deadlock at once, so a rerun costs little. */
   readonly turns?: TurnSyntax;
   /** Absent where an insert that finds a key taken acts on any unique key, whichever row it collided with. */

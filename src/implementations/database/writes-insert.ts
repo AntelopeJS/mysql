@@ -3,8 +3,20 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { DuplicateKeyError } from "@antelopejs/interface-database";
 
 import type { Dialect } from "../../dialect";
-import type { ConflictSyntax, InsertParts } from "../../dialect/write-types";
-import { type Sql, ident, join, sql } from "../../statement";
+import type {
+  ConflictSyntax,
+  InsertParts,
+  OrderedUpdate,
+} from "../../dialect/write-types";
+import {
+  Bind,
+  ReadsTable,
+  type Sql,
+  ident,
+  int,
+  join,
+  sql,
+} from "../../statement";
 import { TableReference } from "../../dialect/names";
 import type { TableOrigin } from "./relation";
 import type { DecodingContext } from "./context";
@@ -34,7 +46,7 @@ import {
 } from "./writes-shared";
 import type { DocumentView } from "./member";
 import { NullJson } from "./value";
-import { Assert } from "./guards";
+import { Assert, IsString } from "./guards";
 import { LockedRows } from "./render";
 
 const INSERTED: PayloadOptions = { id: ID_AS_KEY };
@@ -243,53 +255,147 @@ function LockStatement(plan: InsertPlan, rows: readonly InsertRow[]): Sql {
   );
 }
 
-/**
- * The assignments an existing row takes. `update` names the columns the document wrote and merges
- * its undeclared keys into the row's own; `replace` names every declared column, NULL where the
- * document is silent, and writes the overflow document whole.
- */
-function ConflictAssignments(
-  plan: InsertPlan,
-  row: InsertRow,
-  mode: ConflictMode,
-): Sql[] {
-  const model = plan.origin.model;
-  const json = plan.dialect.sql.json;
-  if (mode === "replace") {
-    const declared = DeclaredColumns(model).map((column) =>
-      Assignment(
-        plan.dialect,
-        column,
-        row.values.get(column)?.sql ?? NULL_VALUE,
-      ),
-    );
-    const extra = row.extra?.document.sql ?? json.emptyObject;
-    return [...declared, Assignment(plan.dialect, EXTRA_COLUMN, extra)];
-  }
-  const declared = BatchColumns(model, [row]).map((column) =>
-    Assignment(plan.dialect, column, row.values.get(column)?.sql ?? NULL_VALUE),
-  );
-  return [
-    ...declared,
-    Assignment(plan.dialect, EXTRA_COLUMN, MergeExtra(plan.dialect, row.extra)),
-  ];
+/** A row whose key is taken, and what it takes in each column its document writes. */
+interface TakenRow {
+  row: InsertRow;
+  values: ReadonlyMap<string, Sql>;
 }
 
-function UpdateStatement(
-  plan: InsertPlan,
+/**
+ * What an existing row takes. `update` names the columns the document wrote and merges its undeclared
+ * keys into the row's own; `replace` names every declared column, NULL where the document is silent,
+ * and writes the overflow document whole.
+ */
+function TakenRowOf(
+  { dialect, origin }: InsertPlan,
   row: InsertRow,
   mode: ConflictMode,
-): Sql {
-  const id = QualifiedColumn(WRITE_ALIAS, ID_COLUMN);
+): TakenRow {
+  const replaces = mode === "replace";
+  const columns = replaces
+    ? DeclaredColumns(origin.model)
+    : BatchColumns(origin.model, [row]);
+  const values = new Map(
+    columns.map((column) => [
+      column,
+      row.values.get(column)?.sql ?? NULL_VALUE,
+    ]),
+  );
+  const extra = replaces
+    ? (row.extra?.document.sql ?? dialect.sql.json.emptyObject)
+    : MergeExtra(dialect, row.extra);
+  return { row, values: values.set(EXTRA_COLUMN, extra) };
+}
+
+const WRITTEN_ID = QualifiedColumn(WRITE_ALIAS, ID_COLUMN);
+
+/** The one row's update, by its key alone. */
+function UpdateAlone(plan: InsertPlan, { row, values }: TakenRow): Sql {
   const instance = QualifiedColumn(WRITE_ALIAS, INSTANCE_COLUMN);
-  const assignments = join(ConflictAssignments(plan, row, mode), COMMA);
+  const assignments = [...values].map(([column, value]) =>
+    Assignment(plan.dialect, column, value),
+  );
   return plan.dialect.sql.writes.updateRows(
     KeyedWrite(
       plan.origin,
-      sql`${instance} = ${plan.instance} AND ${id} = ${row.key.sql}`,
+      sql`${instance} = ${plan.instance} AND ${WRITTEN_ID} = ${row.key.sql}`,
     ),
-    assignments,
+    join(assignments, COMMA),
   );
+}
+
+/** One choice of a `CASE` over the key of the row an update is at. */
+function When({ row }: TakenRow, value: Sql): Sql {
+  return sql` WHEN ${row.key.sql} THEN ${value}`;
+}
+
+/**
+ * One update that gives each row what {@link UpdateAlone} would, in input order: the row that changes
+ * first decides whether its old value of a unique index is free for the next.
+ */
+function UpdateTogether(
+  plan: InsertPlan,
+  ordered: OrderedUpdate,
+  rows: readonly TakenRow[],
+): Sql {
+  const instance = QualifiedColumn(WRITE_ALIAS, INSTANCE_COLUMN);
+  const columns = [...DeclaredColumns(plan.origin.model), EXTRA_COLUMN];
+  const assignments = columns.flatMap((column) => {
+    const choices = rows.flatMap((taken) => {
+      const value = taken.values.get(column);
+      return value ? [When(taken, value)] : [];
+    });
+    const stored = QualifiedColumn(WRITE_ALIAS, column);
+    const value = sql`CASE ${WRITTEN_ID}${join(choices, sql``)} ELSE ${stored} END`;
+    return choices.length > 0 ? [Assignment(plan.dialect, column, value)] : [];
+  });
+  const keys = join(
+    rows.map(({ row }) => row.key.sql),
+    COMMA,
+  );
+  const places = rows.map((taken, place) => When(taken, int(place)));
+  return ordered.update(
+    KeyedWrite(
+      plan.origin,
+      sql`${instance} = ${plan.instance} AND ${WRITTEN_ID} IN (${keys})`,
+    ),
+    join(assignments, COMMA),
+    sql`CASE ${WRITTEN_ID}${join(places, sql``)} END`,
+  );
+}
+
+const NUMBER_BYTES = 8;
+
+/** The bytes of a statement's text and of its values. */
+function BytesOf(statement: Sql, dialect: Dialect): number {
+  const { sql: text, args } = Bind(statement, dialect.spelling);
+  const bytes = args.map((value) =>
+    IsString(value) ? Buffer.byteLength(value) : NUMBER_BYTES,
+  );
+  return bytes.reduce((sum, one) => sum + one, Buffer.byteLength(text));
+}
+
+/**
+ * The updates of the rows whose key is taken, as few as the engine's limits allow. A document that
+ * queries a table is written alone, since the servers differ in whether a query sees the rows its own
+ * statement has changed.
+ */
+function UpdateStatements(plan: InsertPlan, rows: readonly TakenRow[]): Sql[] {
+  const { ordered } = plan.dialect.sql.writes;
+  if (!ordered || rows.length < 2) {
+    return rows.map((taken) => UpdateAlone(plan, taken));
+  }
+  const statements: Sql[] = [];
+  let run: TakenRow[] = [];
+  let bytes = 0;
+  const flush = () => {
+    statements.push(
+      ...(run.length > 1
+        ? [UpdateTogether(plan, ordered, run)]
+        : run.map((taken) => UpdateAlone(plan, taken))),
+    );
+    run = [];
+    bytes = 0;
+  };
+  for (const taken of rows) {
+    const written = join([...taken.values.values()], COMMA);
+    const queries = ReadsTable(written);
+    const cost =
+      BytesOf(written, plan.dialect) +
+      (taken.values.size + 2) * BytesOf(When(taken, sql``), plan.dialect);
+    const isFull =
+      run.length === ordered.most.rows || bytes + cost > ordered.most.bytes;
+    if (queries || isFull) {
+      flush();
+    }
+    run.push(taken);
+    bytes += cost;
+    if (queries) {
+      flush();
+    }
+  }
+  flush();
+  return statements;
 }
 
 /** The order a batch settles its taken keys in, so that two batches of the same keys queue instead of deadlocking. */
@@ -303,7 +409,7 @@ function ByKey(left: InsertRow, right: InsertRow): number {
  *
  * Only the primary key is a conflict target. Where the engine's insert can settle a taken key by
  * itself, a batch with a conflict mode is one statement. Elsewhere it becomes a select-then-write
- * transaction: the keys that exist are locked and updated row by row, and the rest are inserted.
+ * transaction: the keys that exist are locked and updated together, and the rest are inserted.
  */
 export const InsertWrite: WriteCompiler = (target, stage, context) => {
   const instance = RequireInstance(target, stage);
@@ -360,9 +466,12 @@ export const InsertWrite: WriteCompiler = (target, stage, context) => {
     lock: LockStatement(plan, rows),
     write: (existing) => {
       const missing = rows.filter((row) => !existing.has(row.id));
-      const updates = rows
-        .filter((row) => existing.has(row.id))
-        .map((row) => UpdateStatement(plan, row, mode));
+      const updates = UpdateStatements(
+        plan,
+        rows
+          .filter((row) => existing.has(row.id))
+          .map((row) => TakenRowOf(plan, row, mode)),
+      );
       return missing.length === 0
         ? updates
         : [...updates, InsertStatement(plan, missing)];
