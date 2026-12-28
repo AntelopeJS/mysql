@@ -162,12 +162,20 @@ export class DecodingContext {
     return `${ALIAS_PREFIX}${this.aliasCounter++}`;
   }
 
-  /** Builds part of the statement; where that answers nothing, the next build takes the same aliases. */
+  /**
+   * Builds part of the statement; where that answers nothing, the next build takes the same aliases,
+   * and the open subqueries have read what they had before.
+   */
   public attempt<T>(build: () => T | undefined): T | undefined {
     const first = this.aliasCounter;
+    const read = this.open.map(({ reads, rows }) => ({
+      reads,
+      rows: new Set(rows),
+    }));
     const built = build();
     if (built === undefined) {
       this.aliasCounter = first;
+      this.open.splice(0, read.length, ...read);
     }
     return built;
   }

@@ -1,3 +1,4 @@
+import assert from "node:assert";
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
 import type { Dialect } from "../../dialect";
@@ -10,6 +11,7 @@ import type { DecodingContext } from "./context";
 import { JsonRowSource, LaidRowSource, type RowSource } from "./row-source";
 import { IsString } from "./guards";
 import { ClassifyMember, StageOperand } from "./member";
+import { OptionsOf } from "./utils";
 
 /**
  * Accumulator threaded through the stages of one expression.
@@ -105,6 +107,21 @@ export function FieldNames(
     throw new Error(`Stage '${stage.stage}' requires a list of field names`);
   }
   return fields;
+}
+
+interface LookupKeys {
+  localKey: string;
+  otherKey: string;
+}
+
+export function LookupKeysOf(stage: QueryStage): LookupKeys {
+  const localKey: unknown = OptionsOf(stage)?.localKey;
+  const otherKey: unknown = OptionsOf(stage)?.otherKey;
+  assert(
+    IsString(localKey) && IsString(otherKey),
+    "The 'lookup' stage names the local key and the other key with strings",
+  );
+  return { localKey, otherKey };
 }
 
 /**

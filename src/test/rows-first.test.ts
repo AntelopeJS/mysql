@@ -285,6 +285,16 @@ describe("a projection filtered by a field that was undeclared when some rows we
         .run();
       expect(found, name).to.deep.equal(expected);
       expect(IdsOf(found), name).to.include("moved");
+      const joined = await table
+        .joinInner(
+          projected,
+          (visit, other) => other.key("_id").eq(visit.key("_id")),
+          (_, other) => ({ _id: other.key("_id"), city: other.key("city") }),
+        )
+        .orderBy("_id")
+        .run();
+      const cities = joined.filter(({ city }) => city === "Bergen");
+      expect(IdsOf(cities), name).to.deep.equal(IdsOf(expected));
     }
   });
 });

@@ -3,6 +3,7 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { Identity } from "../../statement";
 import type { DecodingContext } from "./context";
 import { SortTerms } from "./json";
+import { KeptField, ReadingKept } from "./kept-fields";
 import {
   KeptThrough,
   type KeptMembers,
@@ -13,88 +14,16 @@ import {
   IndexColumns,
   type OrderTerm,
   type Relation,
-  RequireOrigin,
   SortedTerms,
 } from "./relation";
 import { HasFlag, WHERE_BLOCKERS } from "./relation-flags";
 import { IsBounded, NestedInOrder, TieKeyOf } from "./render";
-import { PATH_SEPARATOR, type RowSource } from "./row-source";
-import { type Compiled, QualifiedColumn } from "./sql";
+import { PATH_SEPARATOR } from "./row-source";
+import type { Compiled } from "./sql";
 import { ORDER_BLOCKERS, ROW_STAGES, SortOf } from "./stages-rows";
 import { IsJsonBacked } from "./types";
-import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
+import { ID_COLUMN } from "./utils";
 import { Prepare } from "./wrap";
-
-/**
- * A member of the document that stages make of a table's row, as that document answers it, or nothing
- * where only the document does: a member a stage computes, or one stored as JSON. A JSON column does
- * not tell an absent value from a null left in the overflow document, and a repeated key of either
- * reads apart once they are merged. An undeclared field is a member of the overflow document alone,
- * and stays the same member of the row's document where no key can repeat.
- */
-function KeptField(
-  relation: Relation,
-  member: string,
-  kept: KeptMembers,
-): Compiled | undefined {
-  const { fields } = RequireOrigin(relation).model;
-  const { aheadOfLookup } = relation.dialect.sql.rows;
-  const name = kept.fieldOf(member);
-  if (!aheadOfLookup || name === undefined || name === INSTANCE_COLUMN) {
-    return undefined;
-  }
-  const value = relation.source.field(name);
-  if (name !== ID_COLUMN && !Object.hasOwn(fields, name)) {
-    return aheadOfLookup.keysOnce && kept.ofRow ? value : undefined;
-  }
-  if (IsJsonBacked(value.type)) {
-    return undefined;
-  }
-  if (name === ID_COLUMN) {
-    return value;
-  }
-  const extra = QualifiedColumn(relation.alias, EXTRA_COLUMN);
-  const left = kept.byField
-    ? undefined
-    : relation.dialect.sql.json.member(extra, name);
-  const { merged } = kept;
-  const sql = aheadOfLookup.documented(value.sql, value.type.kind, {
-    left,
-    merged,
-  });
-  return sql === value.sql ? value : { sql, type: value.type };
-}
-
-/** Ends the compilation of a filter that reads what only the document answers. */
-class ReadsDocument extends Error {}
-
-/** A table's row where it reads as the document made of it, and {@link ReadsDocument} elsewhere. */
-class KeptFields implements RowSource {
-  public constructor(
-    private readonly relation: Relation,
-    private readonly kept: KeptMembers,
-  ) {}
-
-  public field(name: string, def?: Compiled): Compiled {
-    const kept = def ? undefined : KeptField(this.relation, name, this.kept);
-    if (!kept) {
-      throw new ReadsDocument();
-    }
-    return kept;
-  }
-
-  public dynamicField(): never {
-    throw new ReadsDocument();
-  }
-
-  public toJson(): never {
-    throw new ReadsDocument();
-  }
-
-  public keyTypes(): never {
-    throw new ReadsDocument();
-  }
-}
 
 /** Applies a stage to the rows before the documents are made, or nothing where it reads what only they answer. */
 type StageAhead = (
@@ -106,20 +35,18 @@ type StageAhead = (
 
 const FilterAhead: StageAhead = (relation, stage, context, kept) => {
   const prepared = Prepare(relation, WHERE_BLOCKERS, context);
-  const source = new KeptFields(prepared, kept);
   const where = [...prepared.where];
-  try {
-    const rows = { ...prepared, where, source };
-    const filtered = ROW_STAGES.filter(rows, stage, context, []);
-    const readsId = kept.fieldOf(ID_COLUMN) === ID_COLUMN;
-    const idBound = readsId ? filtered.idBound : prepared.idBound;
-    return { ...filtered, idBound, source: prepared.source };
-  } catch (error) {
-    if (error instanceof ReadsDocument) {
-      return undefined;
+  const filtered = ReadingKept(prepared, kept, (source) =>
+    ROW_STAGES.filter({ ...prepared, where, source }, stage, context, []),
+  );
+  const readsId = kept.fieldOf(ID_COLUMN) === ID_COLUMN;
+  return (
+    filtered && {
+      ...filtered,
+      idBound: readsId ? filtered.idBound : prepared.idBound,
+      source: prepared.source,
     }
-    throw error;
-  }
+  );
 };
 
 /** Whether a sort reads the name of an undeclared field as a path below its first segment. */
@@ -182,14 +109,15 @@ interface Folding {
   readonly stages: readonly QueryStage[];
 }
 
-/** Whether the stages that follow are given the rows of a table, and are read once for each. */
+/** Whether the stages `made` are given the rows of a table and are read once for each, as lookups are outside a nested query. */
 function ReadsTableRows(
   relation: Relation,
+  made: readonly QueryStage[],
   { depth }: DecodingContext,
 ): boolean {
   return (
     relation.dialect.sql.rows.aheadOfLookup !== undefined &&
-    depth === 0 &&
+    (depth === 0 || made.every(({ stage }) => stage !== "lookup")) &&
     relation.table !== undefined &&
     !HasFlag(relation, ["projection", "distinct", "aggregated"])
   );
@@ -208,10 +136,10 @@ export function RowsChosenFirst(
 ): Folding | undefined {
   const count = LeadingRowStages(stages);
   const isChosen = STAGES_AHEAD.has(stages[count]?.stage);
-  if (count === 0 || !isChosen || !ReadsTableRows(relation, context)) {
+  const made = stages.slice(0, count);
+  if (count === 0 || !isChosen || !ReadsTableRows(relation, made, context)) {
     return undefined;
   }
-  const made = stages.slice(0, count);
   const kept = KeptThrough(made);
   if (!kept) {
     return undefined;
