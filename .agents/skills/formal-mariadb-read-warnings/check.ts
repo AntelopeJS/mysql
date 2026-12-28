@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import fc from "fast-check";
 
+import type { Mode } from "../../../src/config";
 import { Connect, Disconnect, AcquireConnection, GetDialect, Read, type Row, Write } from "../../../src/connection";
 import { IsNumber, IsString } from "../../../src/implementations/database/guards";
 import { OpenStream } from "../../../src/implementations/database/cursors";
@@ -25,7 +26,8 @@ const BOUNDS = {
 };
 const DEFAULT_SEED = 2031;
 const HANG_MS = 3000;
-const TABLELESS = sql`SELECT 1 AS ${ident("one")}`;
+/** Calls a JSON function, so the read asks for its warnings, and would find those an earlier statement left. */
+const TABLELESS = sql`SELECT JSON_VALID(${lit("1")}) AS ${ident("one")}`;
 
 /** Rules the code breaks today; SKILL.md records each one. */
 const FINDINGS: ReadonlySet<string> = new Set(["NeverWrongPastTheListedWarnings"]);
@@ -40,6 +42,8 @@ function statementOf(payload: Payload): Sql {
       return sql`SELECT JSON_ARRAYAGG(${merged}) AS ${ident("j")}, ${tag} AS ${ident("tag")} FROM ${ident("rows")}`;
     case "plain":
       return sql`SELECT ${ident("id")}, ${ident("doc")} AS ${ident("j")}, ${tag} AS ${ident("tag")} FROM ${ident("rows")}`;
+    case "view":
+      return sql`SELECT ${ident("id")}, ${ident("j")}, ${tag} AS ${ident("tag")} FROM ${ident("merged_rows")}`;
     case "update":
       return sql`UPDATE ${ident("rows")} SET ${ident("doc")} = ${merged} WHERE ${tag} <> ${lit("")}`;
     case "stamp":
@@ -146,9 +150,11 @@ async function nextStatement(limit: number): Promise<string | undefined> {
   }
 }
 
-async function runOp(op: Op): Promise<Omit<Outcome, "next">> {
-  const idle: Omit<Outcome, "next"> = { delivered: [], error: undefined, isExhausted: true, isHung: false, affected: undefined };
-  const work: Promise<Omit<Outcome, "next">> =
+type Answered = Omit<Outcome, "listings" | "next">;
+
+async function runOp(op: Op): Promise<Answered> {
+  const idle: Answered = { delivered: [], error: undefined, isExhausted: true, isHung: false, affected: undefined };
+  const work: Promise<Answered> =
     op.kind === "write"
       ? writeOp(op).then((done) => ({ ...idle, ...done }))
       : (op.kind === "read" ? readOp(op) : cursorOp(op)).then((done) => ({ ...idle, ...done }));
@@ -171,7 +177,7 @@ async function execute(scenario: Scenario, positions: readonly number[]): Promis
   const engine = new MariaDb(scenario.rows);
   const uninstall = installDriver(engine);
   try {
-    await Connect({ url: "mysql://root@fake/db", dialect: "mariadb", pool: { connectionLimit: scenario.limit } });
+    await Connect({ url: "mysql://root@fake/db", mode: scenario.mode, dialect: "mariadb", pool: { connectionLimit: scenario.limit } });
     engine.statements = 0;
     const pending = scenario.writers.map((mutation, at) => ({ mutation, position: positions[at] ?? Infinity }));
     engine.beforeStatement = (count) => {
@@ -182,9 +188,11 @@ async function execute(scenario: Scenario, positions: readonly number[]): Promis
     const outcomes: Outcome[] = [];
     for (const [index, op] of scenario.ops.entries()) {
       engine.opIndex = index;
+      const started = engine.trace.length;
       const outcome = await runOp(op);
+      const listings = engine.trace.slice(started).filter((step) => step.text === "SHOW WARNINGS").length;
       const next = outcome.isHung ? undefined : await withinHang(nextStatement(scenario.limit));
-      outcomes.push({ ...outcome, next: next === "hung" ? "every connection could not be taken again" : next });
+      outcomes.push({ ...outcome, listings, next: next === "hung" ? "every connection could not be taken again" : next });
     }
     const dialect = GetDialect();
     return {
@@ -209,7 +217,7 @@ interface Counterexample {
 function describe(run: Run, problems: readonly string[]): string {
   const { scenario } = run;
   const lines = [
-    `scenario ${scenario.name}: ${JSON.stringify({ rows: scenario.rows, ops: scenario.ops, writers: scenario.writers, limit: scenario.limit })}`,
+    `scenario ${scenario.name}: ${JSON.stringify({ mode: scenario.mode, rows: scenario.rows, ops: scenario.ops, writers: scenario.writers, limit: scenario.limit })}`,
     `writers commit before statements ${JSON.stringify(run.positions)}`,
     ...run.trace.map((step, at) => `  ${at}. session ${step.session}: ${step.text} => ${step.answer}`),
     ...run.outcomes.map(
@@ -248,11 +256,11 @@ const BEYOND: DocRow = { containers: 3, bytes: 100, warns: 65_536 };
 const MERGED: Payload = { kind: "rows", wrap: 1 };
 const SUMMED: Payload = { kind: "aggregate", wrap: 0 };
 
-function pinned(name: string, rows: readonly DocRow[], ops: readonly Op[], writers: readonly Mutation[] = []): Scenario {
-  return { name, rows, ops, writers, limit: 2 };
+function pinned(name: string, rows: readonly DocRow[], ops: readonly Op[], writers: readonly Mutation[] = [], mode: Mode = "owned"): Scenario {
+  return { name, mode, rows, ops, writers, limit: 2 };
 }
 
-/** The reads each fix of the escape chain answers (PRs #41 to #91), run beside the drawn scenarios. */
+/** The reads each fix of the escape chain answers (PRs #41 to #91), and a plain read of each mode, run beside the drawn scenarios. */
 const PINNED: readonly Scenario[] = [
   pinned("a plain read of a document nested past the limit (#66)", [DEEP], [{ kind: "read", payload: MERGED, isHeld: false }]),
   pinned("a held read of a too-deep document, then a table-less read (#71)", [PLAIN, DEEP], [{ kind: "read", payload: MERGED, isHeld: true }]),
@@ -271,6 +279,8 @@ const PINNED: readonly Scenario[] = [
   pinned("a cursor over a too-deep document after more warnings than MariaDB lists", [BEYOND, DEEP], [{ kind: "cursor", payload: MERGED, batch: 1, calls: 3 }]),
   pinned("a write that stores an aggregate cut short", [HUGE, HUGE], [{ kind: "write", payload: { kind: "stamp", wrap: 0 }, isHeld: false }]),
   pinned("a write that merges a too-deep document", [DEEP], [{ kind: "write", payload: { kind: "update", wrap: 1 }, isHeld: true }]),
+  pinned("an owned read that calls no JSON function", [DEEP], [{ kind: "read", payload: { kind: "plain", wrap: 0 }, isHeld: false }]),
+  pinned("an external read of a view that merges a too-deep document", [PLAIN, DEEP], [{ kind: "read", payload: { kind: "view", wrap: 1 }, isHeld: false }], [], "external"),
 ];
 
 interface Settings {

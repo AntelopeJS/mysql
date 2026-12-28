@@ -89,7 +89,7 @@ export async function Open(
   options: ResolvedOptions<MysqlPoolSettings>,
   engineName: string,
 ): Promise<Driver> {
-  const { url, pool: settings, statementTimeoutMs } = options;
+  const { url, pool: settings, statementTimeoutMs, mode } = options;
   const configured = Configured(options);
   const pool = createPool({
     ...settings,
@@ -123,7 +123,7 @@ export async function Open(
       const { connection } = await Prepared(pool, (taken) =>
         Pin(taken, dialect, statementTimeoutMs),
       );
-      return new MysqlConnection(connection, dialect, statementTimeoutMs);
+      return new MysqlConnection(connection, dialect, statementTimeoutMs, mode);
     },
     end: () => End(pool),
   };

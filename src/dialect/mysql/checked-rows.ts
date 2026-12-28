@@ -1,12 +1,27 @@
 import { Bind, type Sql, ident, int, lit, sql } from "../../statement";
+import { KEY_COLUMN_PREFIX } from "../fitted-names";
 import { MAX_IDENTIFIER_CHARS, SPELLING } from "./spelling";
 
 /**
  * A call MariaDB can answer with a warning a read fails on: a JSON function, which MariaDB 11.8
  * answers SQL NULL past the nesting it builds, or an aggregate, which MariaDB cuts short at
- * `max_allowed_packet`.
+ * `max_allowed_packet`. It finds the calls a statement spells, not those behind a view or a
+ * generated column it reads.
  */
 const MAY_WARN = /\b(?:JSON_\w+|GROUP_CONCAT)\s*\(/i;
+
+/**
+ * Whether a read of the module's own tables can raise a warning it fails on. A key column, which
+ * may call a JSON function of its own, is read without its JSON value beside it only in a sort.
+ */
+export function OwnedReadMayWarn(statement: Sql): boolean {
+  const text = Bind(statement, SPELLING).sql;
+  const sort = text.indexOf("ORDER BY");
+  return (
+    MAY_WARN.test(text) ||
+    (sort !== -1 && text.includes(`\`${KEY_COLUMN_PREFIX}`, sort))
+  );
+}
 
 /** The largest row count, which stands for none: MariaDB materializes a derived table with a `LIMIT`. */
 const NO_LIMIT = sql`18446744073709551615`;

@@ -6,7 +6,8 @@ const DIGEST_CHARS = 8;
 const DIGEST_SEPARATOR = "_";
 const TABLE_SEPARATOR = "__";
 const CROSS_INSTANCE_INDEX_SUFFIX = "__g";
-const KEY_COLUMN_PREFIX = "__k_";
+/** What the name of every key column, a generated column of the module, starts with. */
+export const KEY_COLUMN_PREFIX = "__k_";
 /** What a readable name leaves out, letters past U+FFFF included, which MySQL takes in no name. */
 const UNREADABLE = /[^\p{L}\p{N}_]|[\u{10000}-\u{10FFFF}]/gu;
 

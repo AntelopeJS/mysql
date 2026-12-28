@@ -3,6 +3,7 @@ import { ValueProxy } from "@antelopejs/interface-database";
 
 import { DIALECTS } from "../../dialect";
 import {
+  BadgesRoot,
   Compile,
   CompiledRelation,
   CrossInstanceRoot,
@@ -237,6 +238,21 @@ describe("A selection by key", () => {
       `(${NameKey()} >= LEFT(?, 640) AND \`t0\`.\`name\` >= ?) AND (${NameKey()} <= LEFT(?, 640) AND \`t0\`.\`name\` < ?)`,
     );
     expect(bound.args).to.deep.equal(["", "A", "A", "M", "M"]);
+  });
+
+  it("reads a key column over JSON beside the JSON on MySQL and MariaDB, never alone, so the text shows a JSON function", () => {
+    const badges = BadgesRoot();
+    for (const dialect of [DIALECTS.mysql, DIALECTS.mariadb]) {
+      for (const selected of [
+        badges.getAll(["Ann"], "byHolder"),
+        badges.between("byHolder", "A", "M"),
+        badges.filter((doc) => doc.key("holder").key("name").eq("Ann")),
+      ]) {
+        const { sql } = Compile(selected.count(), dialect);
+        expect(sql).to.match(/`__k_holder_name_[0-9a-f]{8}`/);
+        expect(sql).to.match(/\bJSON_\w+\(/);
+      }
+    }
   });
 });
 

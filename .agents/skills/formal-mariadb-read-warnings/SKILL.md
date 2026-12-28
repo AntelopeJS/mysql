@@ -5,7 +5,7 @@ description: Interleaving check, with fast-check over a fake MariaDB 11.8, that 
 
 # Formal check: MariaDB reads never hand over a cut value
 
-MariaDB 11.8 answers SQL NULL, with warning 4040 listed beside it, where a JSON function builds a document of 32 containers, and cuts an aggregate at `max_allowed_packet` with warning 1260 where MySQL fails the statement. The module reads those warnings back: `WarnedFailure` after a read, `CutBehind` after a failed statement, and for a cursor, whose rows leave the server before the statement ends, a check written into the statement (`CheckedRows`) that fails before its first row, then a run counting the warnings to tolerate inside one snapshot (`CheckedBehind`, `OpenRowStream`). A feed's poll is a `Read`, so it takes the same path.
+MariaDB 11.8 answers SQL NULL, with warning 4040 listed beside it, where a JSON function builds a document of 32 containers, and cuts an aggregate at `max_allowed_packet` with warning 1260 where MySQL fails the statement. The module reads those warnings back: `WarnedFailure` after a read, unless `OwnedReadMayWarn` finds that an owned read can raise none, `CutBehind` after a failed statement, and for a cursor, whose rows leave the server before the statement ends, a check written into the statement (`CheckedRows`) that fails before its first row, then a run counting the warnings to tolerate inside one snapshot (`CheckedBehind`, `OpenRowStream`). A feed's poll is a `Read`, so it takes the same path.
 
 **The property.** For any read path (a run, a cursor of 1 to n batches, a feed poll, a write), any document depth or size around 31 containers and `max_allowed_packet`, and any write committed between the statements of a read, the caller receives exactly the reference rows or an error that names the limit (too deep, cut at `max_allowed_packet`, or more warnings than MariaDB lists), never a wrong row before the error, and the next statement on the connection answers.
 
@@ -14,7 +14,7 @@ MariaDB 11.8 answers SQL NULL, with warning 4040 listed beside it, where a JSON 
 The check runs the real `Read`, `Write` and `OpenStream` of `src/`, compiled with this folder, over `driver.ts`, a `mysql2` pool of sessions of `engine.ts`, a model of the server. `driver.ts` replaces the one export `createPool` of `mysql2/promise` and hands the code a connection that is an instance of the callback driver's `PoolConnection`, so a cursor streams from it as it streams from the driver's. A statement the engine does not know stops the check with exit 2, so an edit to the SQL cannot pass unread.
 
 - `check.mjs` compiles this folder and the `src/` it imports into a scratch folder with the repository's `tsc`, runs `check.ts` there and deletes the folder. It copies no code of `src/`, so it has nothing to keep in step.
-- `check.ts` draws scenarios with a fixed seed and runs each once with no writer, then once per placement of its writers among the engine's statements: a writer commits before the n-th statement the engine runs, for every n. The pinned scenarios, one per fix of the escape chain, run beside the drawn ones.
+- `check.ts` draws scenarios with a fixed seed and runs each once with no writer, then once per placement of its writers among the engine's statements: a writer commits before the n-th statement the engine runs, for every n. The pinned scenarios, one per fix of the escape chain and a plain read of each mode, run beside the drawn ones. A scenario runs in owned or in external mode.
 - `rules.ts` holds the scenario generator and the rules.
 - `engine.ts` is the model. A table of documents is the whole database, each with its nesting (`containers`), its size (`bytes`) and the harmless warnings computing it raises (`warns`).
 
@@ -32,8 +32,8 @@ node .agents/skills/formal-mariadb-read-warnings/check.mjs --trace  # the pinned
 
 | Bounds | Scenario size | Drawn scenarios | Pinned | Runs | Wall time |
 | --- | --- | --- | --- | --- | --- |
-| CI (default) | 0 to 3 rows, 1 to 2 operations, 0 to 1 writer | 150 | 12 | 912 | 3 s |
-| Full (`--full`) | 0 to 3 rows, 1 to 3 operations, 0 to 2 writers | 200 | 12 | 11,965 | 2 min 40 s |
+| CI (default) | 0 to 3 rows, 1 to 2 operations, 0 to 1 writer | 150 | 14 | 915 | 25 s |
+| Full (`--full`) | 0 to 3 rows, 1 to 3 operations, 0 to 2 writers | 200 | 14 | 13,585 | 6 min 30 s |
 
 - Exit 0 means every rule that held still holds and each finding still breaks.
 - Exit 1 means a rule changed: a rule that held now breaks (`BROKEN`), or a finding now holds (`HOLDS`).
@@ -47,8 +47,9 @@ node .agents/skills/formal-mariadb-read-warnings/check.mjs --trace  # the pinned
 | `FailsOnlyOnALimit` | A failing operation fails with the too-deep error, the `max_allowed_packet` error or the unlisted-warnings refusal, and a run of its statement reached that limit: no failure for a harmless warning, no `re-run the query` refusal |
 | `NextStatementAnswers` | After each operation, a table-less read answers on every connection the pool can give, and every connection can be taken again |
 | `WriteStoresNoCutValue` | A write that answers a row count stored no aggregate cut at `max_allowed_packet` and no null for a too-deep document |
+| `OwnedPlainReadListsNothing` | An owned read that calls no JSON function sends no `SHOW WARNINGS` |
 | `Settles` | Every operation ends |
-| `NeverWrongPastTheListedWarnings` | The four rules above, for the runs in which a statement raised more warnings than MariaDB lists at most (65,535). This is the recorded finding below |
+| `NeverWrongPastTheListedWarnings` | `HandsOverTheReferenceRows`, `NextStatementAnswers`, `WriteStoresNoCutValue` and `Settles`, for the runs in which a statement raised more warnings than MariaDB lists at most (65,535). This is the recorded finding below |
 
 ## Findings
 
@@ -73,15 +74,15 @@ What the check covers, at the sync commit:
 | `src/dialect/mysql/driver/index.ts`, `src/dialect/mysql/driver/connection.ts` | the real code | `Open`, `Pin`, `ReadRows`, and the `read`, `write` and `stream` of `MysqlConnection` |
 | `src/dialect/mysql/driver/warnings.ts` | the real code | `WarnedFailure`, `CutBehind`, `CheckedBehind`, `Listed` |
 | `src/dialect/mysql/driver/row-stream.ts` | the real code | `OpenRowStream` and its `Settle`, `Take`, `Snapshotted`, `Ended`, `close` |
-| `src/dialect/mysql/checked-rows.ts` | the real code | `CheckedRows`, `CheckFailed` |
+| `src/dialect/mysql/checked-rows.ts` | the real code | `CheckedRows`, `CheckFailed`, and `OwnedReadMayWarn` but for its sort by a key column |
 | `src/dialect/mysql/capture.ts` | the real code, through `GetDialect()` | the `warnings` syntax, `tooDeep`, `cutAggregate` |
 | `src/dialect/mariadb/index.ts` | the real code | the session pin the first statement of every connection runs, which sets `max_error_count` |
 
-The statements the scenarios read and write are stand-ins for what the compiler writes: a `JSON_MERGE_PATCH` over each row, a `JSON_ARRAYAGG` over the table, a plain read of the column, an `UPDATE` that merges, an `UPDATE` that stores an aggregate. Each carries a literal that names what the engine must compute, and the real wrapper of a cursor (`CheckedRows`) and the real statements for warnings, snapshots and clearing are the code's own. The compiler's SQL for a read, and the feed's poll statement, are not run: `feed-poll.ts` only shapes the rows a `Read` answers.
+The statements the scenarios read and write are stand-ins for what the compiler writes: a `JSON_MERGE_PATCH` over each row, a `JSON_ARRAYAGG` over the table, a plain read of the column, in external mode a plain read of a client's view that merges each row, an `UPDATE` that merges, an `UPDATE` that stores an aggregate. Each carries a literal that names what the engine must compute, and the real wrapper of a cursor (`CheckedRows`) and the real statements for warnings, snapshots and clearing are the code's own. The compiler's SQL for a read, and the feed's poll statement, are not run: `feed-poll.ts` only shapes the rows a `Read` answers.
 
 What the model assumes, each read off a real `mariadb:11.8.9` session:
 
-- A statement that reads a table, a derived table included (`SELECT 1 FROM (SELECT 1) AS cleared`), clears the session's warnings before it runs. A statement that reads none, a `SELECT 1`, `SET`, `START TRANSACTION`, `ROLLBACK`, `SHOW WARNINGS` or `SELECT @@warning_count`, leaves them listed.
+- A statement that reads a table, a derived table included (`SELECT 1 FROM (SELECT 1) AS cleared`), clears the session's warnings before it runs. A statement that reads none, a `SELECT JSON_VALID('1')`, `SET`, `START TRANSACTION`, `ROLLBACK`, `SHOW WARNINGS` or `SELECT @@warning_count`, leaves them listed.
 - `JSON_MERGE_PATCH` of a document of 31 containers, wrapped one level, answers NULL and raises one warning 4040 for the row. A `JSON_ARRAYAGG` or `GROUP_CONCAT` past `max_allowed_packet` answers its value cut and raises warning 1260.
 - `@@warning_count` counts every warning and error the statement raised, `SHOW WARNINGS` lists the first `max_error_count` of them (64 until the pin raises it), and a statement that failed lists its warnings and then its error, which counts.
 - A cursor's statement is computed whole before its first row, so the check of `CheckedRows` reads the full warning count at the first row and, on a failure, no row has left. A statement of no row never evaluates it.
@@ -95,11 +96,13 @@ Left out:
 - Lost connections, `statementTimeoutMs`, the sort-buffer retry of `Out of sort memory`, and a cursor closed before it was read: `row-stream-close.test.ts`, `cursors-timeout.test.ts` and the sort-buffer tests cover them.
 - `cursors.ts`'s batching and idle timeout, which sit above `OpenStream`: the scenarios drive `OpenStream` and its `next` directly.
 - A write committed while a result streams, which no statement of the model can see, and more than one open cursor.
+- A sort by a key column that calls a JSON function of its own, which `read-depth.test.ts` covers.
+- A cursor over a client's view that calls a JSON function: `CheckedRows` finds no function in its text, so the cursor fails at its end, after the batches it already handed over.
 - The compiler's SQL, and the real size of a document: the model's documents are descriptors, and `max_allowed_packet` is 1,000 of them.
 
 ## Confirm the check can fail
 
-Each row was run under the CI bounds, in a scratch worktree of the commit named, with this folder copied in. A row that names a fix runs the code of that fix's parent; the others are a scratch change to `src/` at the sync commit, and with it dropped the check exits 0 with the finding only.
+Each row was run under the CI bounds, in a scratch worktree of the commit named, with this folder copied in. A row that names a fix runs the code of that fix's parent, and was run with this folder as it was before `src/dialect/mysql/driver/`, which it now compiles against; the others are a scratch change to `src/` at the sync commit, and with it dropped the check exits 0 with the finding only.
 
 | Code | Result |
 | --- | --- |
@@ -113,10 +116,13 @@ Each row was run under the CI bounds, in a scratch worktree of the commit named,
 | Before #90 (`9c1ac1d`) | `BROKEN HandsOverTheReferenceRows` (a cursor hands over the null row a write swapped in between its runs), `BROKEN FailsOnlyOnALimit` |
 | Before #91 (`ba47b96`) | `BROKEN HandsOverTheReferenceRows`, `BROKEN FailsOnlyOnALimit` |
 | `Listed` no longer clears what it lists (warnings.ts) | `BROKEN NextStatementAnswers` |
-| The cursor's second run starts outside a snapshot (row-stream.ts, `isSnapshotted = true` for `await Snapshotted(connection)`) | `BROKEN HandsOverTheReferenceRows`, `BROKEN FailsOnlyOnALimit` |
-| The session pin drops `max_error_count` (mariadb/index.ts) | `BROKEN HandsOverTheReferenceRows`, `BROKEN FailsOnlyOnALimit` |
+| The cursor's second run starts outside a snapshot (row-stream.ts, `isSnapshotted = true` for `await Snapshotted(connection)`) | `BROKEN HandsOverTheReferenceRows` |
+| The session pin drops `max_error_count` (mariadb/index.ts) | `BROKEN HandsOverTheReferenceRows`, `BROKEN FailsOnlyOnALimit`, `BROKEN WriteStoresNoCutValue` |
 | `CheckedRows` leaves every statement unchecked (checked-rows.ts) | `BROKEN HandsOverTheReferenceRows` |
 | `WarnedFailure` lists no warning (warnings.ts) | `BROKEN HandsOverTheReferenceRows`, `BROKEN WriteStoresNoCutValue` |
+| `WarnedFailure` no longer clears what it lists (warnings.ts) | `BROKEN NextStatementAnswers` |
+| A read skips its warning check whatever the mode (connection.ts, `OwnedReadMayWarn(statement)` alone) | `BROKEN HandsOverTheReferenceRows`, `BROKEN NextStatementAnswers` |
+| Every read asks for its warnings (connection.ts) | `BROKEN OwnedPlainReadListsNothing` |
 | `write` skips its warning check (connection.ts) | `BROKEN NextStatementAnswers`, `BROKEN WriteStoresNoCutValue` |
 | `CheckedBehind` tolerates one warning too many (warnings.ts, `raised` for `raised - 1`) | `BROKEN FailsOnlyOnALimit` |
 
@@ -124,7 +130,7 @@ Each `BROKEN` run exited 1. The rules a run reports depend on the first scenario
 
 ## Keep it in step
 
-Sync commit: `734eb7b`. At that commit the model and the covered files above describe the same code.
+Sync commit: `8b61ec3`, with the change on top of it that made a scenario owned or external. At that point the model and the covered files above describe the same code.
 
 When a change touches a covered file:
 
