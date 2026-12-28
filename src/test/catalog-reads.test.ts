@@ -1,5 +1,8 @@
 import { expect } from "chai";
-import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
+import {
+  Schema,
+  type SchemaDefinition,
+} from "@antelopejs/interface-database/schema";
 
 import { GetOptions } from "../config";
 import { OnDedicatedConnection } from "../connection";
@@ -7,8 +10,9 @@ import { ObserveAll } from "../implementations/database/observe";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import { StartRelayTo } from "../test-external/relays";
 import { ident, sql } from "../statement";
-import { DEFAULT_PORTS, OnMysql, OnSqlite } from "./native-sql";
-import { PhysicalName, Reconnect, Run } from "./tables";
+import { DEFAULT_PORTS, OnMysql, OnPostgres, OnSqlite } from "./native-sql";
+import { NamesOn, PhysicalName, Reconnect, Run } from "./tables";
+import { Opened, type Row } from "./watch";
 
 const FEW = "catalog_reads_few";
 const MANY = "catalog_reads_many";
@@ -16,6 +20,11 @@ const NAMED = "catalog_reads_named";
 
 const FEW_TABLES = 2;
 const MANY_TABLES = 9;
+
+const LISTED = {
+  items: { fields: { a: "number" }, indexes: { a: {} } },
+  others: { fields: { b: "object", c: "string" }, indexes: { c: {} } },
+} as const;
 
 /** Fewer round trips than one more for each table that only the larger schema has. */
 const LEEWAY = 4;
@@ -30,6 +39,14 @@ function TablesOf(count: number): SchemaDefinition {
       },
     ]),
   );
+}
+
+/** Has the triggers of a feed log `others`, and answers their names. */
+async function WatchOthers(): Promise<string[]> {
+  const watched = new Schema<{ others: Row }>(NAMED, LISTED);
+  const feed = await Opened(watched.instance().table("others"), "watched");
+  await feed.return?.();
+  return NamesOn(PhysicalName(NAMED, "others"), "triggers");
 }
 
 async function Register(schemaId: string, definition: SchemaDefinition) {
@@ -86,10 +103,9 @@ describe("the catalog reads of a registration", function () {
       const { table } = PhysicalName(NAMED, "ITEMS");
       await Run(sql`CREATE TABLE ${ident(table)} (b int, KEY other (b))`);
     }
-    await Register(NAMED, {
-      items: { fields: { a: "number" }, indexes: { a: {} } },
-      others: { fields: { b: "object", c: "string" }, indexes: { c: {} } },
-    });
+    await Register(NAMED, LISTED);
+    const triggers = await WatchOthers();
+    expect(triggers.length).to.be.above(0);
     const names = ["items", "missing", "others"].map((tableId) =>
       PhysicalName(NAMED, tableId),
     );
@@ -106,6 +122,11 @@ describe("the catalog reads of a registration", function () {
       1,
       undefined,
       1,
+    ]);
+    expect(observed.map((table) => table?.triggers)).to.deep.equal([
+      [],
+      undefined,
+      OnPostgres() ? [] : triggers,
     ]);
   });
 });
