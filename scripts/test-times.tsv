@@ -8,7 +8,6 @@
 42	decorators
 41	rest
 39	feeds-row-order.test.js
-34	mysql/probe-steps.test.js
 33	outer-row-walked-stages.test.js
 28	write-contention.test.js
 25	crash.test.js
@@ -17,6 +16,7 @@
 18	filtered-paged-sort.test.js
 18	start-together.test.js
 17	mysql/index-build-killed.test.js
+14	mysql/probe-steps.test.js
 13	convergence-contention.test.js
 12	cursors-timeout.test.js
 12	engine-messages.test.js
