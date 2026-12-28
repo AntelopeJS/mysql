@@ -19,7 +19,7 @@ export async function ReadRows(
 
 /**
  * Whether the server would take a statement from the account on `connection`. It prepares the
- * statement and forgets it, never running it, which checks the account's privileges on what the
+ * statement and closes it, never running it, which checks the account's privileges on what the
  * statement names however they reached it. A refusal answers false; a lost connection, or a server
  * that could not take the statement up at all, still fails.
  */
@@ -30,8 +30,8 @@ export async function PreparesOn(
 ): Promise<boolean> {
   const bound = Bind(statement, SPELLING);
   try {
-    await connection.prepare(bound.sql);
-    connection.unprepare(bound.sql);
+    const prepared = await connection.prepare(bound.sql);
+    await prepared.close();
     return true;
   } catch (error) {
     if (
