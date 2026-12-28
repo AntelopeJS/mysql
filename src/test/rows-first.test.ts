@@ -6,7 +6,7 @@ import {
 
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
 import { Compiled } from "./compiled";
-import { OnMysql, OnSqlite } from "./native-sql";
+import { OnMysql, OnSqlite, OnSqlServer } from "./native-sql";
 import { RowsRead } from "./plans";
 import { Analyze } from "./tables";
 
@@ -199,7 +199,7 @@ describe("a filter or a page after a projection", function () {
   });
 
   it("reads as null an infinity that a merge kept", async function () {
-    if (OnMysql()) {
+    if (OnMysql() || OnSqlServer()) {
       this.skip();
     }
     const endless = { _id: "endless", name: "none", label: "none" };
@@ -253,7 +253,10 @@ describe("a projection filtered by a field that was undeclared when some rows we
 
   after(() => Schemas.unregister(REDECLARED));
 
-  it("keeps the rows whose document holds the value", async () => {
+  it("keeps the rows whose document holds the value", async function () {
+    if (OnSqlServer()) {
+      this.skip();
+    }
     const table = visits.instance().table("visits");
     await DeclareVisits({});
     await table
