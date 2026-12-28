@@ -84,8 +84,10 @@ export const TextIn: ForColumn<Conversion | undefined> = (column) => {
   };
 };
 
-/** Inside the range of a `bigint` with room to spare, since a `float` cannot name its edge. */
-const INTEGER_BOUND = sql`9.2e18`;
+const BIGINT_LEAST = sql`CAST(-9223372036854775808 AS bigint)`;
+const BIGINT_MOST = sql`CAST(9223372036854775807 AS bigint)`;
+/** 2^63 as a `float`, one past the greatest `bigint`, and the least one is its negative. */
+const BIGINT_END = sql`9223372036854775808e0`;
 
 const ROUNDINGS: ReadonlyMap<string, Sql> = new Map([
   [">", sql`FLOOR`],
@@ -97,13 +99,14 @@ const ROUNDINGS: ReadonlyMap<string, Sql> = new Map([
 /**
  * A number compared with an integer column, as a whole number of the widest type, so the column's
  * index serves it. An ordering rounds toward the operator, and equality keeps only a whole number.
+ * An ordering against a number past every `bigint` takes the last one on that side, which stands for
+ * that number itself.
  */
 export const IntegerNumber: Conversion = (other, operator) => {
   const rounding = ROUNDINGS.get(operator);
-  const whole = rounding
-    ? sql`CASE WHEN ${other} >= ${INTEGER_BOUND} THEN ${INTEGER_BOUND} WHEN ${other} <= -${INTEGER_BOUND} THEN -${INTEGER_BOUND} ELSE ${rounding}(${other}) END`
-    : sql`CASE WHEN ${other} = ROUND(${other}, 0, 1) AND ABS(${other}) <= ${INTEGER_BOUND} THEN ${other} END`;
-  return sql`TRY_CAST(${whole} AS bigint)`;
+  return rounding
+    ? sql`(CASE WHEN ${other} >= ${BIGINT_END} THEN ${BIGINT_MOST} WHEN ${other} < -${BIGINT_END} THEN ${BIGINT_LEAST} ELSE TRY_CAST(${rounding}(${other}) AS bigint) END)`
+    : sql`TRY_CAST(CASE WHEN ${other} = ROUND(${other}, 0, 1) THEN ${other} END AS bigint)`;
 };
 
 const MOST_DIGITS = 38;

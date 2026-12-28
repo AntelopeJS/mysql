@@ -4,7 +4,7 @@ import type { Schema } from "@antelopejs/interface-database/schema";
 import { param, sql } from "../../statement";
 import { CompeteFor } from "../../test/compete";
 import { OwnTables } from "../own-table";
-import { Failure, Reset } from "../writes-fixture";
+import { Failure, Reset, WriteFailure } from "../writes-fixture";
 import {
   Native,
   NativeCount,
@@ -54,6 +54,48 @@ describe("inserting into an external relation of PostgreSQL", function () {
           sql`SELECT COUNT(*) FROM sales.w_accounts WHERE code = ${param(String(document.code))}`,
         ),
       ).to.equal(0);
+    });
+  }
+});
+
+describe("a change of an external row that others reference", function () {
+  this.timeout(30_000);
+  const own = OwnTables();
+  before(() => own.setup());
+  after(() => own.teardown());
+
+  for (const [action, table] of [
+    ["NO ACTION", "r_checked"],
+    ["RESTRICT", "r_restricted"],
+  ]) {
+    it(`is refused as referenced where the key says ${action}`, async () => {
+      const owners = await own.make(
+        table,
+        "id int PRIMARY KEY, code int UNIQUE",
+        { id: "number", code: "number" },
+      );
+      await own.run(
+        `CREATE TABLE sales.r_items (code int CONSTRAINT r_items_code REFERENCES sales.${table} (code) ON DELETE ${action} ON UPDATE ${action})`,
+        `INSERT INTO sales.${table} VALUES (1, 10)`,
+        "INSERT INTO sales.r_items VALUES (10)",
+      );
+      try {
+        const changes = {
+          delete: () => owners().get("1").delete().run(),
+          update: () => owners().get("1").update({ code: 11 }).run(),
+        };
+        for (const [change, run] of Object.entries(changes)) {
+          const failure = await WriteFailure(async () => {
+            await run();
+          });
+          expect(failure, change).to.include({
+            kind: "referenced",
+            constraint: "r_items_code",
+          });
+        }
+      } finally {
+        await own.run("DROP TABLE sales.r_items");
+      }
     });
   }
 });

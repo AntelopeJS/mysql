@@ -22,6 +22,7 @@ export interface ServerError {
   readonly column?: string;
   readonly detail?: string;
   readonly schema?: string;
+  readonly table?: string;
 }
 
 /** A text the driver or the socket set on the error itself. */
@@ -56,6 +57,7 @@ export function ServerErrorOf(error: Error): ServerError | undefined {
         column: Field(error, "column"),
         detail: Field(error, "detail"),
         schema: Field(error, "schema"),
+        table: Field(error, "table"),
       };
 }
 

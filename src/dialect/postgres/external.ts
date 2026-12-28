@@ -8,25 +8,46 @@ import { int, param, sql } from "../../statement";
 import { LOCK_NOT_AVAILABLE, QUERY_CANCELED, UNIQUE_VIOLATION } from "./errors";
 import { EXTERNAL_CATALOG } from "./external-catalog";
 import { AsType, EXTERNAL_TYPES } from "./external-types";
-import { ServerErrorOf } from "./server-error";
+import { type ServerError, ServerErrorOf } from "./server-error";
 
 const LOCK_TIMEOUT_MS = 1000;
 const SAMPLE_SEED = 42;
 
 const FOREIGN_KEY_VIOLATION = "23503";
+/** What PostgreSQL 18 answers where the key says `RESTRICT`, and an older one as any other violation. */
+const RESTRICT_VIOLATION = "23001";
 
 const FAILURES: ReadonlyMap<string, ExternalFailureKind> = new Map([
   ["23502", "missing"],
   [UNIQUE_VIOLATION, "duplicate"],
+  [RESTRICT_VIOLATION, "referenced"],
   [FOREIGN_KEY_VIOLATION, "reference"],
   ["23514", "check"],
   ["42501", "forbidden"],
 ]);
 
-/** What the detail of a foreign key violation says when the row it refuses is the one others reference. */
-const STILL_REFERENCED = "is still referenced";
+/** The marks the server's translations quote a name with, one before it and one after. */
+const QUOTE_MARKS = /["«»„“”]/g;
+/** The marks around the two names a violation always gives: the table that holds the key, and the key. */
+const MARKS_OF_TABLE_AND_KEY = 4;
 
 const TIMEOUTS: readonly string[] = [QUERY_CANCELED, LOCK_NOT_AVAILABLE];
+
+/**
+ * Whether a foreign key violation is of a row that others still reference. The server gives both
+ * sides one code and the same fields, in a message of its own language. Only this side's message
+ * quotes a third name, the referenced table's.
+ */
+function IsStillReferenced(
+  message: string,
+  { state, table = "", constraint = "" }: ServerError,
+): boolean {
+  const others = message.replaceAll(constraint, "").replaceAll(table, "");
+  const marks = others.match(QUOTE_MARKS) ?? [];
+  return (
+    state === FOREIGN_KEY_VIOLATION && marks.length > MARKS_OF_TABLE_AND_KEY
+  );
+}
 
 function Failure(error: Error): ExternalFailure | undefined {
   const server = ServerErrorOf(error);
@@ -34,11 +55,8 @@ function Failure(error: Error): ExternalFailure | undefined {
   if (!server || !kind) {
     return undefined;
   }
-  const isReferenced =
-    server.state === FOREIGN_KEY_VIOLATION &&
-    server.detail?.includes(STILL_REFERENCED) === true;
   return {
-    kind: isReferenced ? "referenced" : kind,
+    kind: IsStillReferenced(error.message, server) ? "referenced" : kind,
     code: server.state,
     column: server.column,
     constraint: server.constraint,
