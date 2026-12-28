@@ -83,6 +83,21 @@ describe("an owned write or change feed where the server logs statements", funct
     }).to.deep.equal({ setting: true, remedy: true, errno: 1665 });
   });
 
+  it("leaves its connection able to take a plain insert", async () => {
+    await Reconnect({
+      ...options,
+      pool: { ...options.pool, connectionLimit: 1 },
+    });
+    try {
+      await Refusal(Items().get("before").update({ name: "during" }).run());
+      expect(
+        await Items().insert({ _id: "after", name: "after" }).run(),
+      ).to.deep.equal(["after"]);
+    } finally {
+      await Reconnect(options);
+    }
+  });
+
   it("refuses to open a change feed with an error that names binlog_format and the formats it takes", async () => {
     const feed = Items().changes().cursor();
     const err = await Refusal(feed.next());

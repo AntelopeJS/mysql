@@ -30,7 +30,12 @@ import {
 } from "./writes-shared";
 import { CompileWrite, type SplitQuery, SplitRoot } from "./writes";
 import { ATOMIC_MUTATION, ExecuteAtomicWrite } from "./writes-atomic";
-import { Atomically, InTransaction, Rerunning } from "./transaction";
+import {
+  Atomically,
+  InStatement,
+  InTransaction,
+  Rerunning,
+} from "./transaction";
 import { ID_COLUMN, OptionsOf } from "./utils";
 import { CloseOneCursor, type CursorRequest, ReadCursorBatch } from "./cursors";
 import { CloseOneFeed, ReadFeedEvents } from "./feeds";
@@ -186,9 +191,15 @@ async function Execute(
 ): Promise<WriteAnswer> {
   const dialect = target.relation.dialect;
   switch (statement.kind) {
-    case "count":
-      return dialect.sql.writes.transacts
-        ? InTransaction((connection) => connection.write(statement.statement))
+    case "count": {
+      const { transacts } = dialect.sql.writes;
+      if (transacts === true) {
+        return InTransaction((connection) =>
+          connection.write(statement.statement),
+        );
+      }
+      return transacts
+        ? InStatement(statement.statement, transacts)
         : Rerunning((attempt) =>
             Write(
               attempt > 1 && statement.again
@@ -196,6 +207,7 @@ async function Execute(
                 : statement.statement,
             ),
           );
+    }
     case "atomic":
       return ExecuteAtomicWrite(dialect, () => Write(statement.statement));
     case "insert": {
