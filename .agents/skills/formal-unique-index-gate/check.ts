@@ -6,7 +6,8 @@ import { Connect, Disconnect, PoolGeneration } from "../../../src/connection";
 import { GetTablePlan, Schemas, WaitForUniqueIndexes } from "../../../src/implementations/database/schema";
 import { VirtualClock, installClock } from "./clock";
 import { installDriver } from "./driver";
-import { type Conditions, ModelError, MysqlServer } from "./server";
+import { ModelError } from "./definitions";
+import { type Conditions, MysqlServer } from "./server";
 import { type Declaration, type EventKind, type GateAnswer, RULES, type Run, type Scenario, scenarioArb, type Size } from "./rules";
 
 /**
@@ -259,6 +260,17 @@ interface Settings {
   readonly pinned: number | undefined;
 }
 
+function positiveInteger(flag: string, given: string | undefined, fallback: number): number {
+  if (given === undefined) {
+    return fallback;
+  }
+  const value = Number(given);
+  if (!/^\d+$/.test(given) || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`${flag} takes a positive integer, got ${given}`);
+  }
+  return value;
+}
+
 function settings(): Settings {
   const { values } = parseArgs({
     options: {
@@ -271,8 +283,8 @@ function settings(): Settings {
   });
   const bounds = values.full ? BOUNDS.full : BOUNDS.ci;
   return {
-    count: values.scenarios === undefined ? bounds.scenarios : Number(values.scenarios),
-    seed: values.seed === undefined ? DEFAULT_SEED : Number(values.seed),
+    count: positiveInteger("--scenarios", values.scenarios, bounds.scenarios),
+    seed: positiveInteger("--seed", values.seed, DEFAULT_SEED),
     size: bounds.size,
     stride: bounds.stride,
     isVerbose: values.verbose,
@@ -303,10 +315,11 @@ async function main(): Promise<number> {
   const options = settings();
   if (options.pinned !== undefined) {
     const scenario = PINNED[options.pinned];
-    if (scenario) {
-      const run = await execute(scenario, scenario.events.map(() => 0));
-      console.log(describe(run, Object.values(RULES).flatMap((judge) => judge(run))));
+    if (!scenario) {
+      throw new Error(`--pinned takes a scenario from 0 to ${PINNED.length - 1}`);
     }
+    const run = await execute(scenario, scenario.events.map(() => 0));
+    console.log(describe(run, Object.values(RULES).flatMap((judge) => judge(run))));
     return EXIT.ok;
   }
   const drawn = fc.sample(scenarioArb(options.size), { numRuns: options.count, seed: options.seed });

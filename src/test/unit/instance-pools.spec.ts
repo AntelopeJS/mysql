@@ -3,7 +3,7 @@ import { expect } from "chai";
 
 import type { Driver } from "../../driver";
 import { InstancePools, type PoolBounds } from "../../instance-pools";
-import { postgres } from "../../dialect/postgres";
+import { DIALECTS } from "../../dialect";
 
 /** The pools one spec opens, and how many are open at each moment. */
 class Server {
@@ -26,7 +26,7 @@ class Server {
       throw new Error("database 'missing' does not exist");
     }
     return {
-      dialect: postgres,
+      dialect: DIALECTS.postgres,
       poolAdvice: "",
       acquire: () => Promise.reject(new Error("no spec takes a connection")),
       end: async () => {

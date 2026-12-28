@@ -16,7 +16,7 @@ The check runs the real `Schemas.register`, `WaitForUniqueIndexes`, `Connect` an
 - `check.mjs` compiles this folder and the `src/` it imports into a scratch folder with the repository's `tsc`, runs `check.ts` there and deletes the folder. It copies no code of `src/`, so it has nothing to keep in step.
 - `check.ts` draws scenarios with a fixed seed. A scenario holds the server's state at the start (a fresh database, or a table that exists without its unique index), the schema's first registration, the faults and conditions of the server, and up to two events. Each runs once with no event, to count the server's statements, then once per placement of its events before those statements. The pinned scenarios, one per fix of the escape chain, run beside the drawn ones.
 - `rules.ts` holds the scenario generator and the rules.
-- `server.ts` is the model: a catalog of tables, columns and indexes, named locks, sessions, and the DDL the module issues, parsed from its text.
+- `server.ts` is the model: a catalog of tables, columns and indexes, named locks, sessions, and the DDL the module issues. `definitions.ts` parses the columns and indexes that the DDL names.
 
 ## Run it
 

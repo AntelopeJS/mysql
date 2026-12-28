@@ -74,6 +74,25 @@ const OTHER_WRITES = 6000;
 /** Long enough for a feed to read twice where the log stands, at the slowest engine's default interval. */
 const STANDING_MS = 12_000;
 const PROBE_GAP_MS = 100;
+/** How long a feed may take to open, or to deliver a write. */
+const DELIVERY_DEADLINE_MS = 60_000;
+
+/** Answers `work`, or fails past the deadline: a feed that lost an event waits for it forever. */
+async function InTime<T>(expected: string, work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const overdue = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new Error(`the feed did not ${expected} in ${DELIVERY_DEADLINE_MS} ms`),
+      );
+    }, DELIVERY_DEADLINE_MS);
+  });
+  try {
+    return await Promise.race([work, overdue]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * A feed on the small instance's notes, and runs that each write one note and wait for its event.
@@ -88,7 +107,7 @@ function Watched(busy: boolean): Open {
       return label;
     };
     const feed = smallNotes.changes().cursor();
-    const delivered = async (label: string) => {
+    const delivery = async (label: string) => {
       for (;;) {
         const step = await feed.next();
         if (step.done || step.value.newValue?.label === label) {
@@ -96,8 +115,10 @@ function Watched(busy: boolean): Open {
         }
       }
     };
+    const delivered = (label: string) =>
+      InTime("deliver a write", delivery(label));
     let opened = false;
-    const first = feed.next().finally(() => {
+    const first = InTime("open", feed.next()).finally(() => {
       opened = true;
     });
     while (!opened) {
