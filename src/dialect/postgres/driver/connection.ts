@@ -1,6 +1,5 @@
 import {
   DatabaseError,
-  type Pool,
   type PoolClient,
   type QueryResult,
   type QueryResultRow,
@@ -17,6 +16,7 @@ import {
 } from "../../../driver";
 import { Bind, type Sql, sql } from "../../../statement";
 import { SPELLING } from "../spelling";
+import type { Clients } from "./clients";
 import { OpenRowStream } from "./row-stream";
 import { PreparesOn, ReadRows, Run } from "./statements";
 
@@ -163,13 +163,13 @@ export class PostgresConnection implements HeldConnection {
 
 /** Runs one statement on the next client of the pool, which goes back as soon as the server answered. */
 function OnNextClient<T>(
-  pool: Pool,
+  clients: Clients,
   statement: Sql,
   answer: (result: QueryResult<QueryResultRow>) => T,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const bound = Bind(statement, SPELLING);
-    pool.connect((refused, client) => {
+    clients.next((refused, client) => {
       if (!client) {
         reject(refused);
         return;
@@ -190,17 +190,19 @@ function OnNextClient<T>(
   });
 }
 
-/** {@link Driver.idle} over a pool: a client is idle for a caller while more are idle than callers wait. */
-export function IdleClients(pool: Pool): () => StatementRunner | undefined {
+/** {@link Driver.idle} over the clients of a pool. */
+export function IdleClients(
+  clients: Clients,
+): () => StatementRunner | undefined {
   const runner: StatementRunner = {
     read: (statement) =>
-      OnNextClient(pool, statement, ({ rows }) =>
+      OnNextClient(clients, statement, ({ rows }) =>
         rows.map((row) => new ClientRow(row)),
       ).catch(async (err: unknown) => {
         if (!(err instanceof DatabaseError && IsSharedMemoryFull(err))) {
           throw err;
         }
-        const connection = new PostgresConnection(await pool.connect());
+        const connection = new PostgresConnection(await clients.take());
         try {
           return await connection.readWithoutWorkers(statement);
         } finally {
@@ -208,7 +210,7 @@ export function IdleClients(pool: Pool): () => StatementRunner | undefined {
         }
       }),
     write: (statement) =>
-      OnNextClient(pool, statement, ({ rowCount }) => rowCount ?? 0),
+      OnNextClient(clients, statement, ({ rowCount }) => rowCount ?? 0),
   };
-  return () => (pool.idleCount > pool.waitingCount ? runner : undefined);
+  return () => (clients.hasIdle ? runner : undefined);
 }

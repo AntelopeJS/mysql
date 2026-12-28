@@ -268,10 +268,15 @@ type TablesWork<T> = (
 ) => Promise<T>;
 
 /** Whether a statement of the phase, or what it was wrapped in, failed so. */
-function HasFailed(cause: unknown, failure: DdlFailure): boolean {
+function HasFailed(
+  dialect: Dialect,
+  cause: unknown,
+  failure: DdlFailure,
+): boolean {
   return (
     cause instanceof Error &&
-    (FailureOf(cause) === failure || HasFailed(cause.cause, failure))
+    (dialect.ddl.failure(cause) === failure ||
+      HasFailed(dialect, cause.cause, failure))
   );
 }
 
@@ -318,11 +323,14 @@ async function InTablesTransaction<T>(
       if (err instanceof TableBeingIndexed) {
         await delay(pause);
         pause = Math.min(pause * 2, LONGEST_CLAIM_PAUSE_MS);
-      } else if (stalePlans < STALE_PLAN_RETRIES && HasFailed(err, "present")) {
+      } else if (
+        stalePlans < STALE_PLAN_RETRIES &&
+        HasFailed(dialect, err, "present")
+      ) {
         stalePlans += 1;
       } else if (
         lockWaits + 1 < LOCK_ATTEMPTS &&
-        HasFailed(err, "lockTimeout")
+        HasFailed(dialect, err, "lockTimeout")
       ) {
         lockWaits += 1;
         await delay(RetryDelayMs(lockWaits));

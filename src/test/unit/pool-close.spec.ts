@@ -7,7 +7,7 @@ import { GetOptions } from "../../config";
 import { Open as OpenPostgres } from "../../dialect/postgres/driver";
 import { Closed } from "../../dialect/sockets";
 import { Open as OpenSqlServer } from "../../dialect/sqlserver/driver";
-import type { Driver } from "../../driver";
+import type { Driver, HeldConnection } from "../../driver";
 import { InstancePools } from "../../instance-pools";
 import { Serve } from "./probe-fixture";
 import { WithOptions } from "./spec-fixture";
@@ -17,6 +17,12 @@ const SERVER_CLOSES_MS = 30;
 
 /** Past the 5 s a driver gives the server to close its side, with room to spare. */
 const CUT_TIMEOUT_MS = 20_000;
+
+/** Far longer than a request of these pools takes to be served or refused. */
+const SETTLED_MS = 1000;
+
+const ENDED =
+  "Error: the PostgreSQL pool ended before it had a connection to give, so nothing ran";
 
 /** `AuthenticationOk`, then `ReadyForQuery` outside a transaction. */
 const SIGNED_IN = Buffer.from("R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I", "latin1");
@@ -121,6 +127,63 @@ const ENGINES: readonly {
       ),
   },
 ];
+
+/** What became of a request for a connection, once it had time to settle. */
+function Outcome(request: Promise<HeldConnection>): Promise<string> {
+  return Promise.race([
+    request.then(() => "served", String),
+    pause(SETTLED_MS, "still waiting"),
+  ]);
+}
+
+describe("a PostgreSQL pool that ends while requests wait for a connection", () => {
+  async function OnPool(
+    max: number,
+    work: (driver: Driver) => Promise<void>,
+  ): Promise<void> {
+    const server = await Serve(
+      (socket) => Listen(socket, PostgresProtocol, []),
+      undefined,
+      true,
+    );
+    try {
+      const url = `postgres://reader@127.0.0.1:${server.port}/a`;
+      await work(
+        await WithOptions({ url }, () =>
+          OpenPostgres({ ...GetOptions(), pool: { max } }),
+        ),
+      );
+    } finally {
+      await server.close();
+    }
+  }
+
+  it("refuses the ones in its queue at once, and serves the one it opens a connection for", async () => {
+    await OnPool(2, async (driver) => {
+      const held = await driver.acquire();
+      const opening = driver.acquire();
+      const queued = [driver.acquire(), driver.acquire()];
+      const ended = driver.end();
+      expect(await Promise.all(queued.map(Outcome))).to.deep.equal([
+        ENDED,
+        ENDED,
+      ]);
+      expect(await Outcome(opening)).to.equal("served");
+      held.release();
+      (await opening).release();
+      await ended;
+    });
+  });
+
+  it("refuses the one it was about to give an idle connection", async () => {
+    await OnPool(1, async (driver) => {
+      const request = driver.acquire();
+      const ended = driver.end();
+      expect(await Outcome(request)).to.equal(ENDED);
+      await ended;
+    });
+  });
+});
 
 describe("an instance pool that ends", () => {
   for (const { name, speak, open } of ENGINES) {

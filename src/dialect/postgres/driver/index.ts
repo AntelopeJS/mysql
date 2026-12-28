@@ -11,6 +11,7 @@ import { LONGEST_TIMER_MS } from "../../timers";
 import { postgres } from "..";
 import type { PostgresPoolSettings } from "../options";
 import { CELLS } from "./cells";
+import { Clients } from "./clients";
 import { IdleClients, PostgresConnection } from "./connection";
 import { ListenOn } from "./listener";
 
@@ -69,8 +70,9 @@ export async function Open({
       await Pin(client);
     },
   });
+  const clients = new Clients(pool);
   const end = async () => {
-    await pool.end();
+    await clients.end();
     await Closed(sockets, (error) =>
       Logger.Warn("a PostgreSQL pool did not close in time", error),
     );
@@ -89,8 +91,8 @@ export async function Open({
     dialect: postgres,
     poolAdvice:
       "Raise pool.max, or set pool.connectionTimeoutMillis to fail rather than wait",
-    acquire: async () => new PostgresConnection(await pool.connect()),
-    idle: IdleClients(pool),
+    acquire: async () => new PostgresConnection(await clients.take()),
+    idle: IdleClients(clients),
     listen: (channel, heard) => ListenOn(config, channel, heard),
     end,
   };
