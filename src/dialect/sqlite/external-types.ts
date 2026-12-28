@@ -198,7 +198,10 @@ function Described(
       sql`(${same(before)} IS ${same(incoming)})`,
     lossy: reading.lossy,
     conversion: reading.conversion,
-    numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),
+    exact:
+      kind.kind === "float" && NUMERIC_FAMILIES.includes(family)
+        ? Bare
+        : undefined,
     writing: column.generated ? undefined : reading.writing,
     initial,
     defaultRead: initial && (() => reading.value(initial)),

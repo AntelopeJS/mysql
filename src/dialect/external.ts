@@ -208,7 +208,8 @@ export interface ColumnReading {
   readonly present?: (column: Sql) => Sql;
   readonly lossy?: string;
   readonly conversion?: Conversion;
-  readonly numeric: boolean;
+  /** The column as an aggregate reduces it without drifting; absent where it reads a double. */
+  readonly exact?: (column: Sql) => Sql;
   readonly writing?: (value: Sql) => Sql;
   /**
    * A written value of a key column as the column holds it: rounded, cut, and compared as the column

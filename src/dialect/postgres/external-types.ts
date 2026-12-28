@@ -478,7 +478,10 @@ function Described(
     defaultRead: DefaultRead(column, reading.value),
     lossy: reading.lossy,
     conversion: reading.conversion?.(column),
-    numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),
+    exact:
+      kind.kind === "float" && NUMERIC_FAMILIES.includes(family)
+        ? Bare
+        : undefined,
     writing: readOnly === undefined ? reading.writing?.(column) : undefined,
     readOnly,
     valid: reading.valid?.(column),
@@ -499,7 +502,6 @@ function ArrayReading(
     value: (value) => sql`to_jsonb(${value})`,
     unchanged: UnchangedOf(ArrayOf(elem)),
     lossy: FLOAT_READINGS[family]?.lossy,
-    numeric: false,
     readOnly: ReadOnlyReason(column, false),
   };
 }
