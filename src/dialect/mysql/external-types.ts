@@ -424,7 +424,10 @@ function ReadingOf(flavour: Flavour, kind: SqlType, column: CatalogColumn) {
     defaultRead: DefaultRead(flavour, column, reading.value),
     lossy: InstantLoss(kind, family, column, reading.lossy),
     conversion: ConversionOf(family, column, reading.conversion),
-    numeric: kind.kind === "float" && NUMERIC_FAMILIES.includes(family),
+    exact:
+      kind.kind === "float" && NUMERIC_FAMILIES.includes(family)
+        ? Bare
+        : undefined,
     writing: readOnly ? undefined : reading.writing,
     readOnly,
     check: CheckFor(flavour, kind, family, column),
@@ -459,7 +462,6 @@ function KeyReading(
     value: text?.value ?? AsText,
     unchanged: UnchangedOf(TEXT, family, column),
     conversion: ConversionOf(family, column, TEXT_CONVERSIONS[family]),
-    numeric: false,
     writing: readOnly ? undefined : (text?.writing ?? Bare),
     held: Held(family, column),
     readOnly,

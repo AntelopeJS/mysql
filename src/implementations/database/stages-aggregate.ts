@@ -111,8 +111,8 @@ export const Mean: Aggregation = (dialect, operand, rows) =>
  * a total stays exact and the column's index answers an extremum.
  */
 function Reduced(dialect: Dialect, operand: Compiled): Compiled {
-  return operand.native?.numeric
-    ? { sql: operand.native.sql, type: operand.type }
+  return operand.native?.exact
+    ? { sql: operand.native.exact, type: operand.type }
     : Numeric(dialect, operand);
 }
 
@@ -131,7 +131,7 @@ const ORDERED_KINDS: ReadonlySet<SqlType["kind"]> = new Set([
 function Extremum(func: Sql): Aggregation {
   return (dialect, operand, rows) => {
     const isOrdered =
-      ORDERED_KINDS.has(operand.type.kind) && !operand.native?.numeric;
+      ORDERED_KINDS.has(operand.type.kind) && !operand.native?.exact;
     const ordered = isOrdered ? operand : Reduced(dialect, operand);
     const applied = Applied(dialect, func, ordered.sql, rows);
     return ordered.type.kind === "float"
