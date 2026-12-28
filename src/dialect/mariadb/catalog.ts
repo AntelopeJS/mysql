@@ -17,12 +17,12 @@ const DEFAULT_IS_EXPRESSION = sql`NOT (${DEFAULT_IS_NULL} OR ${DEFAULT_IS_QUOTED
  * are read once for all the tables, where a subquery would read them again for each column. Two
  * tables may differ by case alone, which the catalog's own comparison would not tell apart.
  */
-function TypeOf(column: Sql, tables: Sql): CatalogType {
+function TypeOf(column: Sql, isListed: Sql): CatalogType {
   const name = sql`${column}.COLUMN_NAME`;
   const check = sql`CONCAT('json_valid(\`', REPLACE(${name}, '\`', '\`\`'), '\`)')`;
   return {
     value: sql`IF(k.CHECK_CLAUSE IS NULL, ${column}.COLUMN_TYPE, CONCAT('json collate ', ${column}.COLLATION_NAME))`,
-    join: sql`LEFT JOIN (SELECT DISTINCT CAST(TABLE_NAME AS BINARY) AS table_name, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME IN (${tables})) AS k ON k.table_name = CAST(${column}.TABLE_NAME AS BINARY) AND k.CHECK_CLAUSE = ${check}`,
+    join: sql`LEFT JOIN (SELECT DISTINCT CAST(TABLE_NAME AS BINARY) AS table_name, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND ${isListed}) AS k ON k.table_name = CAST(${column}.TABLE_NAME AS BINARY) AND k.CHECK_CLAUSE = ${check}`,
   };
 }
 

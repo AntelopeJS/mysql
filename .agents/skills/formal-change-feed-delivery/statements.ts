@@ -107,7 +107,7 @@ const STATEMENTS: readonly (readonly [RegExp, Parser])[] = [
     (_, bound, db) => reap(db, BigInt(text(bound.args[0], "the reaped seq"))),
   ],
   [
-    /^SELECT FIELD\(CAST\(IF\(@@lower_case_table_names = 0, TABLE_NAME, LOWER\(TABLE_NAME\)\) AS BINARY\), IF\(@@lower_case_table_names = 0, \?, LOWER\(\?\)\)\) - 1 AS place, TABLE_TYPE AS kind, TABLE_COMMENT AS comment FROM information_schema\.TABLES WHERE TABLE_SCHEMA = DATABASE\(\) AND TABLE_NAME IN \(\?\)$/,
+    /^SELECT FIELD\(CAST\(IF\(@@lower_case_table_names = 0, TABLE_NAME, LOWER\(TABLE_NAME\)\) AS BINARY\), IF\(@@lower_case_table_names = 0, \?, LOWER\(\?\)\)\) - 1 AS place, TABLE_TYPE AS kind, TABLE_COMMENT AS comment FROM information_schema\.TABLES WHERE TABLE_SCHEMA = DATABASE\(\) AND \(TABLE_NAME = \?\)$/,
     (_, bound) =>
       constant(
         "read the log's catalog entry",
