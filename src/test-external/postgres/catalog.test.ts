@@ -1,10 +1,12 @@
 import { expect } from "chai";
 import {
   ListRelations,
+  Profile,
   SampleRows,
 } from "@antelopejs/interface-database-catalog";
 
 import { BIG_EVENTS_ROWS } from "../fixture";
+import { OwnTables } from "../own-table";
 
 const SALES = "sales";
 
@@ -40,5 +42,37 @@ describe("the catalog of an external PostgreSQL instance", function () {
       limit: 1,
     });
     expect(sample.rows).to.deep.equal([[{ text: "on", truncated: false }]]);
+  });
+});
+
+describe("a profile of a PostgreSQL schema whose name holds a dot", function () {
+  this.timeout(60_000);
+
+  const own = OwnTables();
+  before(async () => {
+    await own.setup();
+    await own.run(
+      'CREATE SCHEMA "north.shop"',
+      'CREATE TABLE "north.shop".parents (id int PRIMARY KEY)',
+      'CREATE TABLE "north.shop"."own.children" (id int PRIMARY KEY, parent int REFERENCES "north.shop".parents)',
+      'INSERT INTO "north.shop".parents VALUES (1), (2)',
+      'INSERT INTO "north.shop"."own.children" VALUES (1, 1), (2, 1), (3, 1)',
+    );
+  });
+  after(async () => {
+    await own.run('DROP SCHEMA "north.shop" CASCADE');
+    await own.teardown();
+  });
+
+  it("counts children per parent", async () => {
+    const { references } = await Profile({
+      relation: "north.shop.own.children",
+    });
+    expect(references.map(({ fanOut }) => fanOut)).to.deep.equal([
+      {
+        status: "ok",
+        value: { average: 3, max: 3, parentsWithoutChildren: 1 },
+      },
+    ]);
   });
 });

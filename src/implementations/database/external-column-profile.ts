@@ -266,19 +266,16 @@ function CategoryOf(column: ProfiledColumn, row: Row): CategoryCount {
 }
 
 /**
- * The most frequent values, at most one more than {@link CATEGORY_LIMIT}, with every value counted
- * fewer than {@link CATEGORY_MIN_ROWS} times folded into one row of `NULL` category inside the
- * statement, so a rare value never leaves the database.
+ * The values, the most frequent first, with every value counted fewer than {@link CATEGORY_MIN_ROWS}
+ * times folded into one row of `NULL` category inside the statement, so a rare value never leaves
+ * the database.
  */
 function CategoriesSql(column: ProfiledColumn, source: Source): Sql {
   const key = sql`ranked.category_key`;
   const named = IsInteger(column) ? CategoryValue(column, key) : key;
-  const ranked = FirstRows(
-    GetDialect(),
-    sql`counted.category_key, COUNT(*) AS category_rows`,
-    sql`FROM (SELECT ${CountedKey(column)} AS category_key FROM ${source.from} WHERE ${column.quoted} IS NOT NULL) AS counted GROUP BY counted.category_key ORDER BY 2 DESC, 1`,
-    { count: CATEGORY_LIMIT + 1, ordered: true },
-  );
+  const ranked = sql`SELECT counted.category_key, COUNT(*) AS category_rows
+    FROM (SELECT ${CountedKey(column)} AS category_key FROM ${source.from} WHERE ${column.quoted} IS NOT NULL) AS counted
+    GROUP BY counted.category_key`;
   return sql`SELECT named.category, SUM(named.category_rows) AS category_rows
     FROM (SELECT CASE WHEN ranked.category_rows >= ${int(CATEGORY_MIN_ROWS)} THEN ${named} END AS category, ranked.category_rows
       FROM (${ranked}) AS ranked) AS named
