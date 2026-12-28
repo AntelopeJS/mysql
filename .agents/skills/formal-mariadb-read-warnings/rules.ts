@@ -1,5 +1,6 @@
 import fc from "fast-check";
 
+import type { Mode } from "../../../src/config";
 import {
   CUT_AGGREGATE,
   type DocRow,
@@ -28,6 +29,7 @@ export type Op =
 
 export interface Scenario {
   readonly name: string;
+  readonly mode: Mode;
   readonly rows: readonly DocRow[];
   readonly ops: readonly Op[];
   readonly writers: readonly Mutation[];
@@ -41,6 +43,8 @@ export interface Outcome {
   readonly isExhausted: boolean;
   readonly isHung: boolean;
   readonly affected: number | undefined;
+  /** How many times the operation asked the server for its warnings. */
+  readonly listings: number;
   /** What went wrong asking the connections the operation used for a table-less read, if anything. */
   readonly next: string | undefined;
 }
@@ -128,6 +132,13 @@ const PROMISES = {
         ? [`op ${op} answered ${outcome.affected} rows written and stored a cut or null value`]
         : [],
     ),
+  OwnedPlainReadListsNothing: (run) =>
+    perOp(run, (op, outcome) => {
+      const ran = run.scenario.ops[op];
+      return run.scenario.mode === "owned" && ran?.kind === "read" && ran.payload.kind === "plain" && outcome.listings > 0
+        ? [`op ${op} is an owned read that calls no JSON function, and asked for its warnings`]
+        : [];
+    }),
   Settles: (run) =>
     perOp(run, (op, outcome) => (outcome.isHung ? [`op ${op} never ended`] : [])),
 } satisfies Record<string, Judge>;
@@ -138,6 +149,7 @@ export const RULES = {
   FailsOnlyOnALimit: within(PROMISES.FailsOnlyOnALimit),
   NextStatementAnswers: within(PROMISES.NextStatementAnswers),
   WriteStoresNoCutValue: within(PROMISES.WriteStoresNoCutValue),
+  OwnedPlainReadListsNothing: within(PROMISES.OwnedPlainReadListsNothing),
   Settles: within(PROMISES.Settles),
   NeverWrongPastTheListedWarnings: (run) =>
     isPastTheListing(run)
@@ -172,6 +184,8 @@ const warns = fc.oneof(
 const row: fc.Arbitrary<DocRow> = fc.record({ containers, bytes, warns });
 const wrap = fc.constantFrom(0, 1, 2);
 const readKind = fc.constantFrom("rows", "aggregate", "plain");
+/** A view that merges the documents is the client's, so only external mode reads one. */
+const viewedKind = fc.constantFrom("rows", "aggregate", "plain", "view");
 
 function mutation(size: number): fc.Arbitrary<Mutation> {
   return fc.oneof(
@@ -181,10 +195,11 @@ function mutation(size: number): fc.Arbitrary<Mutation> {
   );
 }
 
-function op(): fc.Arbitrary<Op> {
+function op(mode: Mode): fc.Arbitrary<Op> {
   const held = fc.boolean();
+  const kind = mode === "external" ? viewedKind : readKind;
   return fc.oneof(
-    fc.record({ kind: fc.constant("read" as const), payload: fc.record({ kind: readKind, wrap }), isHeld: held }),
+    fc.record({ kind: fc.constant("read" as const), payload: fc.record({ kind, wrap }), isHeld: held }),
     fc.record({
       kind: fc.constant("cursor" as const),
       payload: fc.record({ kind: readKind, wrap }),
@@ -206,11 +221,14 @@ export interface Size {
 }
 
 export function scenarioArb(size: Size): fc.Arbitrary<Scenario> {
-  return fc.record({
-    name: fc.constant("drawn"),
-    rows: fc.array(row, { maxLength: size.rows }),
-    ops: fc.array(op(), { minLength: 1, maxLength: size.ops }),
-    writers: fc.array(mutation(size.rows), { maxLength: size.writers }),
-    limit: fc.integer({ min: 2, max: 3 }),
-  });
+  return fc.constantFrom<Mode>("owned", "external").chain((mode) =>
+    fc.record({
+      name: fc.constant("drawn"),
+      mode: fc.constant(mode),
+      rows: fc.array(row, { maxLength: size.rows }),
+      ops: fc.array(op(mode), { minLength: 1, maxLength: size.ops }),
+      writers: fc.array(mutation(size.rows), { maxLength: size.writers }),
+      limit: fc.integer({ min: 2, max: 3 }),
+    }),
+  );
 }

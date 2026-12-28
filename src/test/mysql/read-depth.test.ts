@@ -1,12 +1,20 @@
 import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
+import type { RowDataPacket } from "mysql2/promise";
 import type { Stream } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { param, sql } from "../../statement";
-import { AcquireConnection, GetDialect, Read } from "../../connection";
+import {
+  AcquireConnection,
+  GetDialect,
+  type HeldConnection,
+  Read,
+} from "../../connection";
 import { GetOptions } from "../../config";
-import { Reconnect } from "../tables";
+import { Compiled } from "../compiled";
+import { Native } from "../native";
+import { Reconnect, StoredTable } from "../tables";
 import { HandedOver, InBatchesOfOne } from "../batches";
 import type { Nest, Row } from "../watch";
 
@@ -101,9 +109,70 @@ describe("a plain read that builds a document deeper than the server builds", fu
   });
 });
 
+const plain = new Schema<{ rows: Row; sorted: Row }>("read-depth-plain", {
+  rows: {
+    fields: { label: "string", tree: "object" },
+    indexes: { label: {} },
+  },
+  sorted: { fields: { tree: "object" }, indexes: { tree: {} } },
+});
+
+/** Deeper than MariaDB 11.8 builds, and stored only by a client that turns the column's check off. */
+const PAST_CHECK = 40;
+
+/** How many times a session's statements asked the server for its warnings. */
+async function WarningsAsked(held: HeldConnection): Promise<number> {
+  const [rows] = await Native(held).query<RowDataPacket[]>(
+    "SHOW SESSION STATUS LIKE 'Com_show_warnings'",
+  );
+  return Number(rows[0]?.Value);
+}
+
+describe("a read that calls no JSON function", function () {
+  this.timeout(30_000);
+
+  it("does not ask the server for its warnings", async () => {
+    const rows = plain.instance().table("rows");
+    await rows.insert({ _id: "a", label: "x", tree: Nested(1) }).run();
+    const held = await AcquireConnection();
+    try {
+      const before = await WarningsAsked(held);
+      for (const read of [rows.get("a"), rows.getAll(["x"], "label")]) {
+        expect(await held.read(Compiled(read))).to.have.length(1);
+      }
+      expect((await WarningsAsked(held)) - before).to.equal(0);
+    } finally {
+      held.release();
+    }
+  });
+
+  it("fails with the engine's too-deep error where it sorts by an index over a document that is too deep", async function () {
+    if (!GetDialect().capture.warnings) {
+      this.skip();
+    }
+    const rows = plain.instance().table("sorted");
+    const shallow = { _id: "shallow", tree: Nested(1) };
+    const deep = { _id: "deep", tree: Nested(PAST_CHECK) };
+    await rows.insert(shallow).run();
+    const client = await AcquireConnection();
+    try {
+      await client.apply(sql`SET check_constraint_checks = 0, sql_mode = ''`);
+      await client.apply(
+        sql`INSERT INTO ${StoredTable("read-depth-plain", "sorted")} (_id, _instance, tree) VALUES (${param(deep._id)}, '', ${param(JSON.stringify(deep.tree))})`,
+      );
+    } finally {
+      client.destroy();
+    }
+    expect(await Answer(rows.orderBy("tree").run())).to.deep.equal(
+      (await Nests(PAST_CHECK)) ? [shallow, deep] : "too deep",
+    );
+  });
+});
+
 const DEEP = sql`SELECT JSON_VALID(${param("[".repeat(100) + "]".repeat(100))}) AS valid`;
 
-const TABLELESS = sql`SELECT 1 AS one`;
+/** Calls a JSON function, so the read asks for its warnings, and would find those an earlier read left. */
+const TABLELESS = sql`SELECT JSON_VALID('1') AS one`;
 
 /** Long enough for a result of one row to end after the row was read. */
 const END_ARRIVES_MS = 300;
