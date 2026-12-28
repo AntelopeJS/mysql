@@ -3,7 +3,9 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
 images=${MYSQL_TEST_IMAGES:-mysql:8.4 mysql:9.7 mariadb:11.8 mariadb:12.3 $(printf 'mcr.microsoft.com/mssql/server:%s-latest ' 2017 2019 2022 2025) postgres:18-alpine sqlite:file sqlite:memory}
-parallel=${MYSQL_TEST_PARALLEL:-2}
+memory_kb=$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo 2>/dev/null)
+two_images_kb=$((12 * 1024 * 1024))
+parallel=${MYSQL_TEST_PARALLEL:-$((${memory_kb:-$two_images_kb} < two_images_kb ? 1 : 2))}
 servers=${MYSQL_TEST_SERVERS:-4}
 record=${MYSQL_TEST_TIMES:-}
 prefix=${MYSQL_TEST_CONTAINER_PREFIX:-ajs-sql-test}
@@ -161,7 +163,7 @@ start_sqlserver() {
 }
 
 start_server() {
-  local image=$1 name=$2 tries=0 port client=mysql args=()
+  local image=$1 name=$2 tries=0 port client=mysql args=(--performance-schema=OFF --innodb-redo-log-capacity=32M)
   case "$(family_of "$image")" in
     postgres)
       start_postgres "$image" "$name"
