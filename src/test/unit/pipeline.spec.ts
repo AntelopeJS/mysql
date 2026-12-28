@@ -211,7 +211,8 @@ describe("A selection by key", () => {
       const keys = Array.from({ length: count }, (_, index) => `n${index}`);
       const started = process.cpuUsage();
       Compile(Root().getAll(keys, "byName"));
-      return process.cpuUsage(started).user;
+      const { user, system } = process.cpuUsage(started);
+      return user + system;
     };
     const ratios = Array.from({ length: 5 }, () => {
       const short = timed(4000);
