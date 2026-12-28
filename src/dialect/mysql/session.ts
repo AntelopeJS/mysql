@@ -19,6 +19,13 @@ const MESSAGES = "en_US";
 
 const UTC = "+00:00";
 
+/**
+ * Applies to the next transaction only, so the session's own level is untouched. READ COMMITTED
+ * takes no gap locks, which at REPEATABLE READ make two writers of different missing keys wait on
+ * each other.
+ */
+export const READ_COMMITTED = sql`SET TRANSACTION ISOLATION LEVEL READ COMMITTED`;
+
 const LOCK_VENDOR = "ajs";
 const LOCK_SEPARATOR = ":";
 const LOCK_DIGEST_CHARS = 40;
@@ -40,7 +47,7 @@ export interface FamilySession extends SessionSyntax {
   /**
    * The one statement that pins a new connection: UTC, utf8mb4 with the binary NO PAD collation,
    * strict mode without `NO_BACKSLASH_ESCAPES`, `PIPES_AS_CONCAT` or `ANSI_QUOTES`, English server
-   * messages, and a group concatenation limit no aggregate reaches.
+   * messages, and {@link Flavour.pinned}.
    */
   pin(settings: SessionSettings): Sql;
   /** Sets the session's read timeout to `ms`, where 0 leaves reads unbounded. */

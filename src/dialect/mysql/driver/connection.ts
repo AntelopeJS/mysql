@@ -9,9 +9,10 @@ import {
   type Row,
   type RowStream,
 } from "../../../driver";
-import { Bind, type Sql, sql } from "../../../statement";
+import { Bind, type Sql } from "../../../statement";
 import type { MysqlDialect } from "..";
 import { OwnedReadMayWarn } from "../checked-rows";
+import { READ_COMMITTED } from "../session";
 import { SPELLING } from "../spelling";
 import { SendWithoutMissingIndex } from "./missing-index";
 import { OpenRowStream } from "./row-stream";
@@ -23,13 +24,6 @@ const CONNECTION_ERROR = "error";
 
 /** Connections {@link MysqlConnection.destroy} destroyed, whose later failures are their destroy's own. */
 const discarded = new WeakSet<object>();
-
-/**
- * Applies to the next transaction only, so the session's own level is untouched. READ COMMITTED
- * takes no gap locks, which at REPEATABLE READ make two writers of different missing keys wait on
- * each other.
- */
-const READ_COMMITTED = sql`SET TRANSACTION ISOLATION LEVEL READ COMMITTED`;
 
 /**
  * Gives a pooled connection, for its whole life, an `error` listener of its own.

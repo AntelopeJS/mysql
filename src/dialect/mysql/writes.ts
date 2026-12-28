@@ -7,6 +7,7 @@ import type {
 import { PLAIN_KEYED_WRITES, PlainInsert } from "../plain-writes";
 import { type Sql, ident, join, sql } from "../../statement";
 import type { Flavour } from "./flavour";
+import { READ_COMMITTED } from "./session";
 
 const AND = sql` AND `;
 
@@ -127,7 +128,7 @@ const ORDERED: OrderedUpdate = {
 export const WritesOf = (flavour: Flavour): WriteSyntax => ({
   locksRead: true,
   checksWritten: false,
-  transacts: true,
+  transacts: flavour.warnsTooDeep || READ_COMMITTED,
   before: "read",
   assignment: Assignment,
   assignments: Assignments,
