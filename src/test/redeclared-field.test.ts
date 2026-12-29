@@ -7,10 +7,13 @@ import { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetOptions } from "../config";
 import { Schemas, WaitForIndexes } from "../implementations/database/schema";
-import { Reconnect } from "./tables";
+import { type Sql, sql } from "../statement";
+import { OnSqlite, OnSqlServer } from "./native-sql";
+import { Reconnect, Run } from "./tables";
 
 const RETYPED = "redeclared_retyped";
 const CUT = "redeclared_cut";
+const DOCUMENTS = "redeclared_documents";
 const LONG =
   "a_name_longer_than_any_engine_lets_a_column_have_a_name_longer_than_any_engine_lets_a_column_have_a_name_longer_than_any_engine_lets_a_column_have_";
 
@@ -53,15 +56,22 @@ const LAST = {
 };
 
 function Definition(fields: TableDefinition["fields"]): SchemaDefinition {
-  return { items: { fields, indexes: {} } };
+  return {
+    items: { fields, indexes: {} },
+    links: { fields: {}, indexes: {} },
+  };
 }
 
 /** One schema, whose definition a project changes from one start to the next. */
 function Project(schemaId: string) {
-  const schema = new Schema<{ items: Row }>(schemaId, Definition({}));
+  const schema = new Schema<{ items: Row; links: { _id: string } }>(
+    schemaId,
+    Definition({}),
+  );
   const items = schema.instance().table("items");
   return {
     items,
+    links: schema.instance().table("links"),
     declare: async (fields: TableDefinition["fields"]) => {
       await Schemas.register(schemaId, Definition(fields));
       await WaitForIndexes(schemaId);
@@ -185,6 +195,56 @@ describe("a field left undeclared, written, then declared again", function () {
   });
 });
 
+describe("the documents made of a row whose field was declared again, then written", function () {
+  this.timeout(60_000);
+
+  after(() => {
+    Schemas.unregister(DOCUMENTS);
+  });
+
+  it("hold what was written since, not the null or the value of another type left from before", async () => {
+    const { items, links, declare } = Project(DOCUMENTS);
+    await declare({ city: "string" });
+    await items
+      .insert([
+        { _id: "null", city: "Paris" },
+        { _id: "typed", city: "Paris" },
+      ])
+      .run();
+    await links.insert([{ _id: "null" }, { _id: "typed" }]).run();
+    await declare({});
+    await items.get("null").update({ city: null, size: 1 }).run();
+    await items.get("typed").update({ city: 42 }).run();
+    await declare({ city: "string" });
+    await items.get("null").update({ city: "Bergen" }).run();
+    await items.get("typed").update({ city: "Ulm" }).run();
+
+    const rows = [
+      { _id: "null", city: "Bergen", size: 1 },
+      { _id: "typed", city: "Ulm" },
+    ];
+    const sorted = items.orderBy("_id");
+    expect(await sorted.run()).to.deep.equal(rows);
+    expect(await sorted.map((held) => ({ held })).run()).to.deep.equal(
+      rows.map((held) => ({ held })),
+    );
+    expect(
+      await sorted.map((row) => row.merge({ open: true })).run(),
+    ).to.deep.equal(rows.map((row) => ({ ...row, open: true })));
+    expect(
+      await links.orderBy("_id").lookup(items, "_id", "_id").run(),
+    ).to.deep.equal(rows.map((row) => ({ _id: row })));
+    expect(await sorted.without("city").run()).to.deep.equal([
+      { _id: "null", size: 1 },
+      { _id: "typed" },
+    ]);
+    await items.update((row) => row.merge({ open: true })).run();
+    expect(await sorted.run()).to.deep.equal(
+      rows.map((row) => ({ ...row, open: true })),
+    );
+  });
+});
+
 describe("a field declared again whose name is longer than its column's", function () {
   this.timeout(60_000);
 
@@ -239,5 +299,68 @@ describe("a field declared again as another type", function () {
     } finally {
       await Reconnect(options);
     }
+  });
+});
+
+const RELEASED = "redeclared_released";
+
+/**
+ * What release 0.3.0 stored for {@link RELEASED}: its own statements, and the rows it left where a
+ * field was undeclared, written as a null, a number or a string, declared again, and written over the
+ * null and the number.
+ */
+function StoredByRelease(): readonly Sql[] {
+  const create = OnSqlite()
+    ? [
+        sql`CREATE TABLE IF NOT EXISTS "__antelope_marks" ("table_name" text NOT NULL COLLATE NOCASE, "column_name" text NOT NULL COLLATE NOCASE, "mark" text NOT NULL, PRIMARY KEY ("table_name", "column_name")) WITHOUT ROWID`,
+        sql`CREATE TABLE IF NOT EXISTS "redeclared_released__items" ("_id" text NOT NULL, "_instance" text NOT NULL DEFAULT '', "city" text, "_extra" json_text NOT NULL DEFAULT '{}', PRIMARY KEY ("_instance", "_id"))`,
+        sql`INSERT INTO "__antelope_marks" ("table_name", "column_name", "mark") VALUES ('redeclared_released__items', '', 'antelopejs:1:table:["redeclared_released","items"]')`,
+      ]
+    : [
+        sql`CREATE TABLE [redeclared_released__items] ([_id] nvarchar(322) COLLATE Latin1_General_100_BIN2 NOT NULL, [_instance] nvarchar(128) COLLATE Latin1_General_100_BIN2 NOT NULL, [city] nvarchar(max) COLLATE Latin1_General_100_BIN2 NULL, [_extra] nvarchar(max) COLLATE Latin1_General_BIN2 NOT NULL DEFAULT N'{}', PRIMARY KEY CLUSTERED ([_instance], [_id]))`,
+        sql`DECLARE @schema sysname = SCHEMA_NAME(); EXEC sys.sp_addextendedproperty @name = N'antelopejs', @value = N'antelopejs:1:table:["redeclared_released","items"]', @level0type = N'SCHEMA', @level0name = @schema, @level1type = N'TABLE', @level1name = N'redeclared_released__items'`,
+      ];
+  return [
+    ...create,
+    sql`INSERT INTO redeclared_released__items (_id, _instance, city, _extra) VALUES ('null', '', 'Bergen', '{"city":null,"note":"kept"}'), ('typed', '', 'Ulm', '{"city":42.0}'), ('string', '', 'Lyon', '{}'), ('left', '', 'Paris', '{}')`,
+  ];
+}
+
+describe("a database release 0.3.0 wrote, with values of a field declared again left beside its column", function () {
+  this.timeout(60_000);
+
+  before(async function () {
+    if (!OnSqlite() && !OnSqlServer()) {
+      this.skip();
+    }
+    for (const statement of StoredByRelease()) {
+      await Run(statement);
+    }
+  });
+
+  after(() => {
+    Schemas.unregister(RELEASED);
+  });
+
+  it("opens with every row, and answers the newer value in a row and in a document alike", async () => {
+    const schema = new Schema<{ items: Row }>(RELEASED, {
+      items: { fields: { city: "string" }, indexes: {} },
+    });
+    const items = schema.instance().table("items");
+    const rows = [
+      { _id: "left", city: "Paris" },
+      { _id: "null", city: "Bergen", note: "kept" },
+      { _id: "string", city: "Lyon" },
+      { _id: "typed", city: "Ulm" },
+    ];
+    const sorted = items.orderBy("_id");
+    expect(await sorted.run()).to.deep.equal(rows);
+    expect(await sorted.map((held) => ({ held })).run()).to.deep.equal(
+      rows.map((held) => ({ held })),
+    );
+    await items.update((row) => row.merge({ open: true })).run();
+    expect(await sorted.run()).to.deep.equal(
+      rows.map((row) => ({ ...row, open: true })),
+    );
   });
 });

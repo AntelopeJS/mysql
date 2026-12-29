@@ -246,10 +246,7 @@ describe("a looked-up list filtered by a field that was undeclared when some row
 
   after(() => Schemas.unregister(REDECLARED));
 
-  it("keeps the rows whose looked-up document holds the value on PostgreSQL", async function () {
-    if (!OnPostgres()) {
-      this.skip();
-    }
+  it("keeps the rows whose looked-up document holds the value", async () => {
     const instance = visits.instance();
     const looked = () =>
       instance.table("visits").lookup(instance.table("guides"), "guide", "_id");
