@@ -34,6 +34,7 @@ import {
   type ExternalWrite,
   ExternalOf,
   IdOfWrittenRow,
+  Overwriting,
   RequireKey,
   type ServerCheck,
   CheckValues,
@@ -86,10 +87,11 @@ function GuardedAssignment(
     return Assignment(dialect, descriptor.column, Cleared(descriptor));
   }
   const same = SameRead(assignment);
+  const written = Written(descriptor, assignment.value);
   return Assignment(
     dialect,
     descriptor.column,
-    sql`(CASE WHEN ${same} THEN ${WriteColumn(descriptor.column)} ELSE ${Written(descriptor, assignment.value)} END)`,
+    sql`(CASE WHEN ${same} THEN ${WriteColumn(descriptor.column)} ELSE ${Overwriting(descriptor, written)} END)`,
   );
 }
 

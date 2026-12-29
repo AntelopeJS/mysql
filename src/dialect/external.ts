@@ -223,6 +223,12 @@ export interface ColumnReading {
   readonly exact?: (column: Sql) => Sql;
   readonly writing?: (value: Sql) => Sql;
   /**
+   * A value as a write stores it over what the column holds, which fails the statement for a NULL over
+   * a value that a read cannot answer: the caller may have read that value as no value. Absent for a
+   * column whose every value a read answers.
+   */
+  readonly overwriting?: (column: Sql, written: Sql) => Sql;
+  /**
    * A written value of a key column as the column holds it: rounded, cut, and compared as the column
    * is. Only for an engine whose insert does not answer the row, which is then read back by its key.
    */

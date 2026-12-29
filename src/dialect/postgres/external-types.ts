@@ -15,6 +15,7 @@ import {
   TEXT,
   TIMESTAMP,
 } from "../../implementations/database/types";
+import { UnlessNullOver } from "./null-over-unread";
 import { SPELLING } from "./spelling";
 
 /** The types read alike here, finer than {@link NativeFamily}, which the shared code tells apart. */
@@ -207,6 +208,8 @@ interface Reading {
   readonly writing?: ForColumn<Value>;
   /** Absent where the column takes every value of the kind. */
   readonly valid?: ForColumn<Value | undefined>;
+  /** Whether the column holds a value that a read cannot answer. */
+  readonly unread?: Value;
 }
 
 /** A type with no length or precision of its own takes any text, so there is nothing to ask. */
@@ -296,23 +299,35 @@ const FLOAT_READINGS: Partial<Record<Family, Reading>> = {
   },
 };
 
+/** The first millisecond past the last one a JavaScript `Date` holds, in UTC. */
+const PAST_DATES = lit("275760-09-13 00:00:00.001+00");
+
+/** Whether an instant is past every `Date`, or before every one as `-infinity` is. */
+const UnreadInstant: Value = (column) =>
+  sql`(${column} >= ${PAST_DATES}::timestamptz OR ${column} = '-infinity')`;
+const UnreadNaive: Value = (column) =>
+  sql`(${column} >= ${PAST_DATES}::timestamp OR ${column} = '-infinity')`;
+
 const TIMESTAMP_READINGS: Partial<Record<Family, Reading>> = {
   timestamptz: {
     value: Bare,
     lossy: MICROSECONDS,
     conversion: Always<Conversion>(Bare),
     writing: Always(Bare),
+    unread: UnreadInstant,
   },
   timestamp: {
     value: NaiveAsUtc,
     lossy: `a timestamp without time zone is read as UTC; ${MICROSECONDS}`,
     conversion: Always<Conversion>(InstantAsNaive),
     writing: Always(InstantAsNaive),
+    unread: UnreadNaive,
   },
   date: {
     value: DayAsUtc,
     conversion: Always<Conversion>(InstantAsNaive),
     writing: Always(InstantAsDay),
+    unread: UnreadNaive,
   },
 };
 
@@ -471,6 +486,7 @@ function Described(
   reading: Reading,
 ): ColumnReading {
   const readOnly = ReadOnlyReason(column, reading.writing !== undefined);
+  const { unread } = reading;
   return {
     family: SHARED[family],
     value: reading.value,
@@ -483,6 +499,10 @@ function Described(
         ? Bare
         : undefined,
     writing: readOnly === undefined ? reading.writing?.(column) : undefined,
+    overwriting:
+      unread &&
+      ((held, written) =>
+        UnlessNullOver(column.name, held, unread(held), written)),
     readOnly,
     valid: reading.valid?.(column),
   };

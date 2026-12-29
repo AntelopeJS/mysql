@@ -24,6 +24,7 @@ import {
   type ExternalWrite,
   ExternalOf,
   IdOfWrittenRow,
+  Overwriting,
   RequireKey,
   CheckValues,
   Written,
@@ -122,29 +123,24 @@ function UpsertSets(
   { sql: { writes } }: Dialect,
 ): Sql[] {
   const keyColumns = new Set(key.map((part) => part.column));
-  const assigned = columns.filter((column) => !keyColumns.has(column.column));
-  const set = (column: string, value: Sql) =>
-    writes.assignment(WRITE_ALIAS, column, value);
-  const sets = assigned.map(({ column, value }) => set(column, value));
-  if (conflict === "replace") {
-    const named = new Set(assigned.map((column) => column.column));
-    for (const spec of Object.values(target.origin.model.fields)) {
-      const descriptor = spec.native;
-      assert(
-        descriptor,
-        "An external field needs the column it was resolved to",
-      );
-      if (
-        !named.has(descriptor.column) &&
-        !keyColumns.has(descriptor.column) &&
-        descriptor.identity === null &&
-        !IsReadOnly(descriptor)
-      ) {
-        sets.push(set(descriptor.column, Cleared(descriptor)));
-      }
+  const incoming = new Map(columns.map(({ column, value }) => [column, value]));
+  return Object.values(target.origin.model.fields).flatMap(({ native }) => {
+    assert(native, "An external field needs the column it was resolved to");
+    const { column } = native;
+    if (keyColumns.has(column)) {
+      return [];
     }
-  }
-  return sets;
+    const written = incoming.get(column);
+    if (written !== undefined) {
+      const value = Overwriting(native, written);
+      return [writes.assignment(WRITE_ALIAS, column, value)];
+    }
+    return conflict === "replace" &&
+      native.identity === null &&
+      !IsReadOnly(native)
+      ? [writes.assignment(WRITE_ALIAS, column, Cleared(native))]
+      : [];
+  });
 }
 
 /** An upsert's mode, and how its insert settles a taken key. */
@@ -193,7 +189,7 @@ function SettledInsert(
     key: key.map((part) => part.column),
     set: join(sets, COMMA),
   };
-  return Answering({ ...insert, taken }, key, dialect);
+  return Answering({ ...insert, alias: WRITE_ALIAS, taken }, key, dialect);
 }
 
 function InsertRow(
