@@ -61,6 +61,8 @@ The sequencer numbers the rows it picked by key, naming each one in its `UPDATE`
 
 The first `changes()` on a table creates its three triggers. MariaDB writes a DDL recovery log and the trigger files with an fsync of their own for each, where MySQL keeps triggers in its InnoDB dictionary, so on a slow disk a first feed takes longer to open on MariaDB. A write made while it opens is not logged. The test servers keep their data on tmpfs for that reason.
 
+A write that MariaDB prepares while one of these triggers is being created can miss the trigger. The server then refuses every run of that prepared statement with errno 1146, `Table '…__antelope_changes' doesn't exist`, although the table is there. The module prepares such a write again and sends it once more. Another program that writes a watched table through prepared statements has to do the same. MySQL prepares the statement again by itself.
+
 ## External mode
 
 | MySQL                                                                                  | MariaDB                                                                                                                                                                                                                                                          |
