@@ -20,7 +20,7 @@ import {
   SetProjection,
 } from "./relation";
 import { AbsorbOrder } from "./render";
-import type { RelationFlag } from "./relation-flags";
+import { WHERE_BLOCKERS } from "./relation-flags";
 import {
   HeldStreamProvider,
   type StreamReads,
@@ -31,15 +31,6 @@ import { AsJson } from "./readings";
 import { Prepare } from "./wrap";
 import { IsString } from "./guards";
 import { OptionsOf } from "./utils";
-
-/** Everything that blocks a whole-stream aggregate. */
-const GROUP_BLOCKERS: readonly RelationFlag[] = [
-  "projection",
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
-];
 
 function GroupName(stage: QueryStage): string {
   const name: unknown = OptionsOf(stage)?.index;
@@ -135,7 +126,7 @@ function MappedOverFolds(
     { ...grouped, aggregated: true },
     { sql: row, type: OPAQUE },
   );
-  const held = Prepare(selected, GROUP_BLOCKERS, context);
+  const held = Prepare(selected, WHERE_BLOCKERS, context);
   const list = CurrentValue(held).sql;
   const [ownKey, ...read] = members.map(({ type }, position) =>
     Cast(
@@ -173,7 +164,7 @@ const GroupStage: PipelineStage = (relation, stage, context) => {
   const mapper = RecordedLambda(stage, FIRST_OPERAND);
   const prepared =
     RecordRows(relation, mapper, context) ??
-    Prepare(relation, GROUP_BLOCKERS, context);
+    Prepare(relation, WHERE_BLOCKERS, context);
   AbsorbOrder(prepared);
   const { rows } = context.dialect.sql;
   const lift = LiftInto(prepared.joins, context.dialect, () =>

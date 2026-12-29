@@ -7,8 +7,6 @@ import { KeyColumnsOf, type KeyPart, TextCapacity } from "./paths";
 import type { TableOrigin } from "./relation";
 import type { UnbuiltCause, UnbuiltUniqueIndex } from "./unbuilt-unique";
 
-const PRIMARY_KEY_FIELDS = [ID_COLUMN];
-
 /** The fields an index keys on, `_instance` aside. */
 function IndexedFields(index: IndexPlan): string[] {
   return index.parts.flatMap((part) =>
@@ -51,7 +49,7 @@ function DuplicateOf(
     return new DuplicateKeyError(index.id, IndexedFields(index));
   }
   return duplicated.isPrimary
-    ? new DuplicateKeyError(ID_COLUMN, [...PRIMARY_KEY_FIELDS])
+    ? new DuplicateKeyError(ID_COLUMN, [ID_COLUMN])
     : undefined;
 }
 

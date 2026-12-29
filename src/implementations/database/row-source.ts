@@ -58,7 +58,7 @@ export interface DocumentMember extends Compiled {
   name: string;
 }
 
-export function MemberKeyTypes(members: DocumentMember[]): KeyTypes {
+function MemberKeyTypes(members: DocumentMember[]): KeyTypes {
   const keyTypes: Record<string, SqlType> = {};
   for (const member of members) {
     keyTypes[member.name] = member.type;
@@ -207,19 +207,74 @@ function IsTypedRead(read: KeyColumn["read"]): read is TypedRead {
   );
 }
 
+/** Shared dynamic-member lookup for row sources backed by a dialect and a document view. */
+abstract class DynamicRowSource implements RowSource {
+  public constructor(protected readonly dialect: Dialect) {}
+
+  public abstract field(
+    name: string,
+    def?: Compiled,
+    nextAlias?: () => string,
+  ): Compiled;
+
+  public dynamicField(
+    key: Compiled,
+    def?: Compiled,
+    nextAlias?: () => string,
+  ): Compiled {
+    const name = Cast(this.dialect, key, TEXT).sql;
+    return WithDefault(
+      this.dialect,
+      {
+        sql: this.dialect.sql.json.dynamicMember(this.toJson().sql, name),
+        type: OPAQUE,
+      },
+      def,
+      nextAlias,
+    );
+  }
+
+  public abstract toJson(): Compiled;
+  public abstract keyTypes(): KeyTypes | undefined;
+}
+
+/** Shared base for table row sources whose document is built from a fixed list of field names. */
+export abstract class TableRowSource extends DynamicRowSource {
+  protected abstract fieldNames(): string[];
+
+  protected members(): DocumentMember[] {
+    return this.fieldNames().map((name) => ({
+      name,
+      ...this.field(name),
+    }));
+  }
+
+  public toJson(): Compiled {
+    return this.toJsonWithout([]);
+  }
+
+  public abstract toJsonWithout(names: readonly string[]): Compiled;
+
+  public keyTypes(): KeyTypes {
+    return MemberKeyTypes(this.members());
+  }
+}
+
 /**
  * A row of a table the adapter owns: declared fields are their own typed columns, anything else a
  * member of the overflow column. `keys` are the table's key columns where the row is the table
  * itself, so a read that a key column holds can name it; a subselect over the table leaves them
  * out of its select list.
  */
-export class ColumnRowSource implements RowSource {
+export class ColumnRowSource extends TableRowSource {
   public constructor(
-    private readonly dialect: Dialect,
+    dialect: Dialect,
     private readonly address: ColumnAddress,
     private readonly table: TableModel,
     private readonly keys?: RowKeys,
-  ) {}
+  ) {
+    super(dialect);
+  }
 
   public field(name: string, def?: Compiled): Compiled {
     if (name === ID_COLUMN) {
@@ -305,28 +360,8 @@ export class ColumnRowSource implements RowSource {
     return this.address(EXTRA_COLUMN, OPAQUE).sql;
   }
 
-  public dynamicField(key: Compiled, def?: Compiled): Compiled {
-    const document = this.toJson().sql;
-    const name = Cast(this.dialect, key, TEXT).sql;
-    return WithDefault(
-      this.dialect,
-      {
-        sql: this.dialect.sql.json.dynamicMember(document, name),
-        type: OPAQUE,
-      },
-      def,
-    );
-  }
-
-  private members(): DocumentMember[] {
-    return DocumentKeys(this.table).map((name) => ({
-      name,
-      ...this.field(name),
-    }));
-  }
-
-  public toJson(): Compiled {
-    return this.toJsonWithout([]);
+  protected fieldNames(): string[] {
+    return DocumentKeys(this.table);
   }
 
   /** The overflow can hold a key of any name, so the names are removed from the document too. */
@@ -338,10 +373,6 @@ export class ColumnRowSource implements RowSource {
       sql`COALESCE(${this.overflow()}, ${json.emptyObject})`,
     );
     return { ...document, sql: json.removeKeys(document.sql, names) };
-  }
-
-  public keyTypes(): KeyTypes {
-    return MemberKeyTypes(this.members());
   }
 
   /**
@@ -398,11 +429,13 @@ export class ColumnRowSource implements RowSource {
 }
 
 /** A row that is one JSON value, as a projection or a nested document yields it. */
-export class JsonRowSource implements RowSource {
+export class JsonRowSource extends DynamicRowSource {
   public constructor(
-    protected readonly dialect: Dialect,
+    dialect: Dialect,
     private readonly value: Compiled,
-  ) {}
+  ) {
+    super(dialect);
+  }
 
   /** A member, read from the document the value itself was read from where it still is a read. */
   public field(
@@ -423,23 +456,6 @@ export class JsonRowSource implements RowSource {
     return WithDefault(
       this.dialect,
       Cast(this.dialect, raw, this.fieldType(name)),
-      def,
-      nextAlias,
-    );
-  }
-
-  public dynamicField(
-    key: Compiled,
-    def?: Compiled,
-    nextAlias?: () => string,
-  ): Compiled {
-    const name = Cast(this.dialect, key, TEXT).sql;
-    return WithDefault(
-      this.dialect,
-      {
-        sql: this.dialect.sql.json.dynamicMember(this.toJson().sql, name),
-        type: OPAQUE,
-      },
       def,
       nextAlias,
     );

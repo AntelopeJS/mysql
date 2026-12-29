@@ -15,19 +15,8 @@ import {
 } from "./context";
 import { CurrentValue, LiftInto, SetProjection } from "./relation";
 import { Numbered, Render, RowValueOf } from "./render";
-import type { RelationFlag } from "./relation-flags";
+import { UNMERGED } from "./relation-flags";
 import { CollectedInPlace, Prepare } from "./wrap";
-
-/**
- * What has already decided *which* rows there are blocks the aggregate from absorbing. Shorter
- * than the stream list by `projection`, which is exactly what this aggregate collects.
- */
-const SUBQUERY_BLOCKERS: readonly RelationFlag[] = [
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
-];
 
 /**
  * Collects the rows a nested query answers into one JSON array in place where the engine reads no
@@ -58,7 +47,7 @@ export function Aggregated(
   if (inPlace) {
     return inPlace;
   }
-  const prepared = Prepare(nested.relation, SUBQUERY_BLOCKERS, context);
+  const prepared = Prepare(nested.relation, UNMERGED, context);
   const numbered =
     prepared.orderBy.length > 0 ? Numbered(prepared, context) : undefined;
   const rows = numbered?.relation ?? prepared;

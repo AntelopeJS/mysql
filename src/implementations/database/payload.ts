@@ -106,13 +106,6 @@ export interface PayloadOptions {
   undefinedIsNull?: true;
 }
 
-const ADAPTER_OWNED =
-  "is a column this adapter owns and no payload may write it";
-
-function Refusal(name: string): Error {
-  return new Error(`Payload key '${name}' ${ADAPTER_OWNED}`);
-}
-
 interface PayloadWalk {
   split: PayloadSplit;
   added: [string, Member][];
@@ -129,10 +122,7 @@ function Overflow(
   const entries: [string, Compiled][] = [];
   const keyTypes: Record<string, SqlType> = {};
   for (const [name, member] of added) {
-    const value = DecodeValue(member, context);
-    if (!value) {
-      continue;
-    }
+    const value = Decoded(context, member);
     entries.push([name, AsJson(context.dialect, value)]);
     keyTypes[name] = value.type;
   }
@@ -142,8 +132,8 @@ function Overflow(
   return { entries, document: { sql: document, type: JsonOf(keyTypes) } };
 }
 
-function Decoded(walk: PayloadWalk, value: Member): Compiled {
-  const compiled = DecodeValue(value, walk.context);
+function Decoded(context: DecodingContext, value: Member): Compiled {
+  const compiled = DecodeValue(value, context);
   assert(compiled, "A supplied payload value always decodes");
   return compiled;
 }
@@ -190,7 +180,9 @@ function TakeKey(walk: PayloadWalk, name: string, given: Member): void {
       return;
     }
     if (name !== ID_COLUMN) {
-      throw Refusal(name);
+      throw new Error(
+        `Payload key '${name}' is a column this adapter owns and no payload may write it`,
+      );
     }
     if (NoIdSupplied(value)) {
       return;
@@ -199,7 +191,7 @@ function TakeKey(walk: PayloadWalk, name: string, given: Member): void {
       walk.split,
       WrittenAs(
         walk.context.dialect,
-        Decoded(walk, value),
+        Decoded(walk.context, value),
         TEXT,
         KeySubject(name),
       ),
@@ -223,7 +215,7 @@ function TakeKey(walk: PayloadWalk, name: string, given: Member): void {
       column: spec.column,
       value: WrittenAs(
         walk.context.dialect,
-        Decoded(walk, value),
+        Decoded(walk.context, value),
         spec.type,
         KeySubject(name),
       ),

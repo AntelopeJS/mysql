@@ -318,17 +318,14 @@ function ResolveStatementTimeout(
   family: EngineFamily,
   supplied: number | undefined,
 ): number | undefined {
-  if (supplied === undefined) {
-    return undefined;
-  }
   const timeout = SafeInteger(
     "statementTimeoutMs",
     supplied,
-    SMALLEST_TIMEOUT,
+    undefined,
     SMALLEST_TIMEOUT,
     LONGEST_STATEMENT_TIMEOUT_MS,
   );
-  if (timeout > SMALLEST_TIMEOUT && family.neverStops) {
+  if (timeout && family.neverStops) {
     throw new Error(
       `statementTimeoutMs cannot be set on ${family.name}: ${family.neverStops}`,
     );

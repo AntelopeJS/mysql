@@ -8,6 +8,13 @@ export type RelationFlag =
   | "ordered"
   | "aggregated";
 
+export const UNMERGED: readonly RelationFlag[] = [
+  "limit",
+  "offset",
+  "distinct",
+  "aggregated",
+];
+
 /**
  * The flags that block absorbing a predicate into `WHERE`, which is the relation's own clause order.
  * A `WHERE` runs before the clauses that choose rows and cannot mention an aggregate, and a pending
@@ -15,10 +22,7 @@ export type RelationFlag =
  */
 export const WHERE_BLOCKERS: readonly RelationFlag[] = [
   "projection",
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
+  ...UNMERGED,
 ];
 
 type RelationPredicate = (relation: Relation) => boolean;
@@ -31,13 +35,6 @@ const FLAG_PREDICATES: Record<RelationFlag, RelationPredicate> = {
   ordered: (relation) => relation.orderBy.length > 0,
   aggregated: (relation) => relation.aggregated,
 };
-
-const UNMERGED: readonly RelationFlag[] = [
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
-];
 
 /** Whether the engine reads the relation apart, rather than merging it into the statement around it. */
 export function IsUnmerged(relation: Relation): boolean {

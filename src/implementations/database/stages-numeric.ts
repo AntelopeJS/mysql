@@ -233,7 +233,6 @@ const BitRshiftStage = BinaryStage((dialect, left, right, stage) => {
 /**
  * Arithmetic and bitwise stages.
  *
- * - `round` is `FLOOR(x + 0.5)`, which is `Math.round`: halves go up, so `-2.5` is `-2`.
  * - The bitwise stages read each operand as JavaScript's `ToInt32` does, through the dialect,
  *   so they agree with JavaScript at every magnitude a double holds exactly. There is no NaN or
  *   infinity to read: the engine has neither.

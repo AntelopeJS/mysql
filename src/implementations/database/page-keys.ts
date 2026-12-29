@@ -14,12 +14,15 @@ export function ReadByKeys(
   keys: Sql,
   alias: string,
 ): Relation {
-  const isCut = rowKey.map(
-    (column, part) => sql`${column} = ${QualifiedColumn(alias, KeyName(part))}`,
-  );
   return {
     ...relation,
-    joins: [JoinOn("JOIN", FromItem(sql`(${keys})`, alias), join(isCut, AND))],
+    joins: [
+      JoinOn(
+        "JOIN",
+        FromItem(sql`(${keys})`, alias),
+        KeyMatches(rowKey, alias),
+      ),
+    ],
     limit: undefined,
     offset: undefined,
   };
@@ -32,6 +35,17 @@ function KeyName(part: number): string {
 /** The columns of a row key, named as {@link ReadByKeys} reads them. */
 export function KeysNamed(key: readonly Sql[]): Sql[] {
   return key.map((column, part) => sql`${column} AS ${ident(KeyName(part))}`);
+}
+
+/** Matches each column of a row key to the column {@link KeysNamed} named under `alias`. */
+export function KeyMatches(key: readonly Sql[], alias: string): Sql {
+  return join(
+    key.map(
+      (column, part) =>
+        sql`${column} = ${QualifiedColumn(alias, KeyName(part))}`,
+    ),
+    AND,
+  );
 }
 
 const APART = "_apart";
@@ -176,13 +190,10 @@ export function KeysByMatches(
     { ...relation, orderBy: [], limit: few, offset: undefined },
     KeysNamed(key),
   );
-  const isMatch = key.map(
-    (column, part) => sql`${column} = ${QualifiedColumn(MATCH, KeyName(part))}`,
-  );
   const sorted = RenderColumns(
     {
       ...relation,
-      joins: [JoinOn("JOIN", matched, join(isMatch, AND))],
+      joins: [JoinOn("JOIN", matched, KeyMatches(key, MATCH))],
       where: [sql`(${held} < ${param(few)})`],
     },
     KeysNamed(key),

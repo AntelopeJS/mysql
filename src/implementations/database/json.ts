@@ -5,7 +5,7 @@ import type { Walk } from "../../dialect/sql-types";
 import { type Sql, join, sql } from "../../statement";
 import type { KeyColumn } from "./paths";
 import { IsJsonBacked, type SqlType, TEXT } from "./types";
-import { KeyColumnsIn, ValueKeyAt, ValueKeyRead } from "./value-key";
+import { KeyColumnsIn, SamePath, ValueKeyAt, ValueKeyRead } from "./value-key";
 import {
   type Compiled,
   Equal,
@@ -26,13 +26,6 @@ const MEMBER_KEY_READS: Partial<
   float: "double",
   bool: "bool",
 };
-
-function SamePath(left: readonly string[], right: readonly string[]): boolean {
-  return (
-    left.length === right.length &&
-    left.every((segment, index) => segment === right[index])
-  );
-}
 
 /** An exact key holds the whole value, so it is preferred; among prefixes the widest is. */
 function KeyRank(key: KeyColumn): number {

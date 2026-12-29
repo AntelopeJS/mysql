@@ -106,10 +106,7 @@ export function FirstRow<R>(
   measured: Measure<Row[]>,
   read: (row: Row) => R,
 ): Measure<R> {
-  if (measured.status !== "ok") {
-    return measured;
-  }
-  return { status: "ok", value: read(measured.value[0]) };
+  return Mapped(measured, (rows) => read(rows[0]));
 }
 
 export function Mapped<T, R>(

@@ -230,16 +230,7 @@ export function ClassifyMember(value: QueryValue): Member {
 
 /** Whether an operand is a document: an object that is neither staged, a date nor a list. */
 export function IsOperandRecord(value: QueryValue): value is QueryRecord {
-  return (
-    value !== null &&
-    value !== undefined &&
-    !IsList(value) &&
-    !IsStagedObject(value) &&
-    !(value instanceof Date) &&
-    !IsString(value) &&
-    !IsNumber(value) &&
-    !IsBoolean(value)
-  );
+  return ClassifyMember(value).document !== undefined;
 }
 
 /**

@@ -23,7 +23,7 @@ import { KeyColumnsOf, TextCapacity } from "./paths";
 import { type IndexPlan, InstanceLookupColumns } from "./plan";
 import type { OrderTerm, Relation } from "./relation";
 import { IsLookupColumn, RenderColumns, RowKeyOf } from "./render";
-import { HasFlag, type RelationFlag } from "./relation-flags";
+import { HasFlag, UNMERGED } from "./relation-flags";
 import { RowsReadBy } from "./row-window";
 import { MergedMember, MergedRowSource, type RowSource } from "./row-source";
 import {
@@ -76,14 +76,6 @@ export function TieBreak(
     .map((column) => ({ sql: column, descending, breaksTie: true }));
 }
 
-/** What ends the rows a sort can still be read from, once a projection reshaped them. */
-const SORT_BLOCKERS: readonly RelationFlag[] = [
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
-];
-
 /**
  * The member `name` that a `merge` lays over each row, as the merged document answers it, for a page
  * that is sorted by it ahead of the merge. Nothing where the engine merges cheaply, where the query
@@ -104,7 +96,7 @@ export function MemberSortedAhead(
     projection?.laid?.readByQuery ||
     !mergesPageLast ||
     context.depth > 0 ||
-    HasFlag(relation, SORT_BLOCKERS) ||
+    HasFlag(relation, UNMERGED) ||
     ((relation.overUnmerged || mergesPageLast === "values") &&
       HoldsSubselect(member.sql)) ||
     RowsReadBy(later)?.limit === undefined
@@ -137,7 +129,7 @@ export function MergedAhead<T>(
     dialect.sql.rows.mergesPageLast !== "queries" ||
     context.depth > 0 ||
     sort?.stage !== "orderBy" ||
-    HasFlag(relation, SORT_BLOCKERS) ||
+    HasFlag(relation, UNMERGED) ||
     relation.overUnmerged ||
     RowsReadBy(paged)?.limit === undefined
   ) {

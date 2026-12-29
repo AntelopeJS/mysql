@@ -63,19 +63,23 @@ export interface KeyFieldClaim {
   raw: Member;
 }
 
+function ReadMember(
+  value: Member,
+  type: SqlType,
+  subject: string,
+  context: DecodingContext,
+): Compiled {
+  const decoded = DecodeValue(value, context);
+  assert(decoded, `${subject} is never undefined, so it always decodes`);
+  return WrittenAs(context.dialect, decoded, type, subject);
+}
+
 /** A key field's value read as the field's declared kind, decoded where it is used. */
 export function KeyFieldValue(
   claim: KeyFieldClaim,
   context: DecodingContext,
 ): Compiled {
-  const decoded = DecodeValue(claim.raw, context);
-  assert(decoded, "A key field claim is never undefined, so it always decodes");
-  return WrittenAs(
-    context.dialect,
-    decoded,
-    claim.type,
-    `Field '${claim.field}'`,
-  );
+  return ReadMember(claim.raw, claim.type, `Field '${claim.field}'`, context);
 }
 
 /** A key column's claimed value, with the field that claimed it for the message a conflict raises. */
@@ -93,13 +97,11 @@ export function KeyValue(
   asserted: AssertedKey,
   context: DecodingContext,
 ): Compiled {
-  const decoded = DecodeValue(ClassifyMember(asserted.raw), context);
-  assert(decoded, "A claimed key is a string, so it always decodes");
-  return WrittenAs(
-    context.dialect,
-    decoded,
+  return ReadMember(
+    ClassifyMember(asserted.raw),
     TEXT,
     `Key column ${asserted.descriptor.label}`,
+    context,
   );
 }
 
@@ -110,14 +112,6 @@ interface ExternalWalk {
   mode: ExternalWriteMode;
   context: DecodingContext;
   payload: ExternalPayload;
-}
-
-function Decoded(walk: ExternalWalk, value: Member): Compiled {
-  const decoded = DecodeValue(value, walk.context);
-  if (!decoded) {
-    throw new Error(`A payload value for '${walk.path}' could not be read`);
-  }
-  return decoded;
 }
 
 function Undeclared(walk: ExternalWalk, name: string): Error {
@@ -235,8 +229,7 @@ function Disagrees(claim: KeyFieldClaim, text: string): boolean {
 
 /**
  * On insert, a key field gives its column only where `_id` does not. Where both give it, they must
- * agree, checked only when the field is read as exact text, since a lossy reading of the same key
- * (a date, a `BIGINT` read as a number) is not `_id`'s spelling of it and proves nothing either way.
+ * agree as {@link Disagrees} checks them.
  */
 function SettleInsertKeys(walk: ExternalWalk): void {
   walk.payload.keyFields = walk.payload.keyFields.filter((claim) => {
@@ -256,21 +249,6 @@ function SettleInsertKeys(walk: ExternalWalk): void {
   });
 }
 
-/**
- * A value for a column only the database writes. Ignored on update and replace, since a whole row
- * written back carries these among its fields, and refused on insert, where nothing excuses it.
- */
-function TakeReadOnly(
-  walk: ExternalWalk,
-  name: string,
-  descriptor: ColumnDescriptor,
-  supplied: boolean,
-): void {
-  if (walk.mode === "insert" && supplied) {
-    throw ReadOnlyValue(walk, name, descriptor);
-  }
-}
-
 /** The caller's own value, kept where it is a constant a check can read before anything runs. */
 function ConstantOf(value: Member): Member | undefined {
   return value.kind === "proxy" ||
@@ -280,6 +258,10 @@ function ConstantOf(value: Member): Member | undefined {
     : value;
 }
 
+/**
+ * A column only the database writes is ignored on update and replace, since a whole row written
+ * back carries it, and refused on insert, where nothing excuses it.
+ */
 function TakeField(walk: ExternalWalk, name: string, value: Member): void {
   const spec = Object.hasOwn(walk.model.fields, name)
     ? walk.model.fields[name]
@@ -288,10 +270,11 @@ function TakeField(walk: ExternalWalk, name: string, value: Member): void {
   const supplied = value.kind !== "absent" && value.kind !== "null";
   const descriptor = spec.native;
   assert(descriptor, "An external field needs the column it was resolved to");
+  const readOnly = IsReadOnly(descriptor);
+  if (readOnly && walk.mode === "insert" && supplied) {
+    throw ReadOnlyValue(walk, name, descriptor);
+  }
   if (KeyColumn(walk, descriptor.column)) {
-    if (IsReadOnly(descriptor)) {
-      TakeReadOnly(walk, name, descriptor, supplied);
-    }
     if (supplied) {
       walk.payload.keyFields.push({
         field: name,
@@ -302,20 +285,16 @@ function TakeField(walk: ExternalWalk, name: string, value: Member): void {
     }
     return;
   }
-  if (IsReadOnly(descriptor)) {
-    TakeReadOnly(walk, name, descriptor, supplied);
-    return;
-  }
-  if (value.kind === "absent" && walk.mode !== "update") {
+  if (readOnly || (value.kind === "absent" && walk.mode !== "update")) {
     return;
   }
   const written: Compiled = !supplied
     ? Absent(spec.type)
-    : WrittenAs(
-        walk.context.dialect,
-        Decoded(walk, value),
+    : ReadMember(
+        value,
         spec.type,
         `Field '${walk.path}.${name}'`,
+        walk.context,
       );
   walk.payload.assignments.push({
     field: name,

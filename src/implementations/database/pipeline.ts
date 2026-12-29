@@ -45,23 +45,16 @@ const PIPELINE_STAGES = {
 export const CHANGES_STAGE = "changes";
 
 /**
- * Stages this backend refuses wherever they reach the fold. An iterated feed is dispatched before
+ * Refuses an unknown stage or one the fold cannot compile. An iterated feed is dispatched before
  * any compilation, so a `changes` that arrives here is either not the last stage or is being
  * awaited, which asks for a finite answer to an unbounded question.
  */
-const REJECTED_STAGES = new Map<string, string>([
-  [
-    CHANGES_STAGE,
-    "A 'changes' feed must be the last stage of a query and must be iterated rather than awaited",
-  ],
-]);
-
 function StageError(name: string): Error {
-  const refusal = REJECTED_STAGES.get(name);
-  if (refusal !== undefined) {
-    return new Error(refusal);
-  }
-  return new Error(`Unsupported query stage '${name}'`);
+  return new Error(
+    name === CHANGES_STAGE
+      ? "A 'changes' feed must be the last stage of a query and must be iterated rather than awaited"
+      : `Unsupported query stage '${name}'`,
+  );
 }
 
 /** Whether the read pipeline knows a stage by name. */

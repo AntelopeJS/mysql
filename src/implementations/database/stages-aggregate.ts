@@ -3,8 +3,8 @@ import type { QueryStage } from "@antelopejs/interface-database/common";
 import { IsOneTerm, type Sql, sql } from "../../statement";
 import type { Dialect } from "../../dialect";
 import type { Compiled } from "./sql";
-import { FLOAT, IsJsonBacked, type SqlType } from "./types";
-import { AsFloat, Numeric } from "./readings";
+import { FLOAT, IsJsonBacked } from "./types";
+import { AsFloat, Numeric, ORDERED_KINDS } from "./readings";
 import type { DecodingContext } from "./context";
 import type { PipelineStage, PipelineStageMap } from "./pipeline";
 import {
@@ -15,22 +15,15 @@ import {
   SetProjection,
 } from "./relation";
 import { AbsorbOrder } from "./render";
-import { HasFlag, type RelationFlag } from "./relation-flags";
+import {
+  HasFlag,
+  type RelationFlag,
+  UNMERGED,
+  WHERE_BLOCKERS,
+} from "./relation-flags";
 import { Prepare } from "./wrap";
 import { Assert, IsString } from "./guards";
 import { OptionsOf } from "./utils";
-
-/**
- * An aggregate reads whichever rows the relation has already selected. `ordered` is deliberately
- * absent: an ordering cannot change an aggregate, so the terms clear.
- */
-const AGGREGATE_BLOCKERS: readonly RelationFlag[] = [
-  "projection",
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
-];
 
 /**
  * What an aggregate takes of its rows, which a group's sub-stream leaves pending: the *distinct*
@@ -127,13 +120,6 @@ function Reduced(dialect: Dialect, operand: Compiled): Compiled {
     : Numeric(dialect, operand);
 }
 
-/** The kinds an extremum compares as themselves; any other operand is compared as a number. */
-const ORDERED_KINDS: ReadonlySet<SqlType["kind"]> = new Set([
-  "text",
-  "float",
-  "timestamp",
-]);
-
 /**
  * `min` and `max` over the kinds that order as themselves, and over a numeric reading of the rest,
  * which is the answer `arr_min`/`arr_max` give. The result keeps the operand's type, and only a
@@ -142,7 +128,7 @@ const ORDERED_KINDS: ReadonlySet<SqlType["kind"]> = new Set([
 function Extremum(func: Sql): Aggregation {
   return (dialect, operand, rows) => {
     const isOrdered =
-      ORDERED_KINDS.has(operand.type.kind) && !operand.native?.exact;
+      Object.hasOwn(ORDERED_KINDS, operand.type.kind) && !operand.native?.exact;
     const ordered = isOrdered ? operand : Reduced(dialect, operand);
     const applied = Applied(dialect, func, ordered.sql, rows);
     return ordered.type.kind === "float"
@@ -181,7 +167,7 @@ function LiftOf(
 
 function AggregateStage(aggregate: Aggregation): PipelineStage {
   return (relation, stage, context) => {
-    const prepared = Prepare(relation, AGGREGATE_BLOCKERS, context);
+    const prepared = Prepare(relation, WHERE_BLOCKERS, context);
     return SetAggregate(
       prepared,
       aggregate(context.dialect, Operand(prepared, stage), {
@@ -255,10 +241,10 @@ const CountStage: PipelineStage = (relation, stage, context) => {
   const readsRows =
     field === undefined &&
     relation.orderBy.length === 0 &&
-    !HasFlag(relation, VALUE_DISTINCT_BLOCKERS);
+    !HasFlag(relation, UNMERGED);
   const prepared = readsRows
     ? relation
-    : Prepare(relation, AGGREGATE_BLOCKERS, context);
+    : Prepare(relation, WHERE_BLOCKERS, context);
   const counted =
     field === undefined
       ? AsFloat(context.dialect, sql`COUNT(*)`)
@@ -269,25 +255,19 @@ const CountStage: PipelineStage = (relation, stage, context) => {
 };
 
 /**
- * A dedup of the whole value dedups the select list, which a plain projection already is, so the
- * projection stays in the select that filters the rows. A subquery that reads its outer row then
- * keeps that read out of a derived table, which MariaDB cannot correlate.
- */
-const VALUE_DISTINCT_BLOCKERS: readonly RelationFlag[] =
-  AGGREGATE_BLOCKERS.filter((flag) => flag !== "projection");
-
-/**
  * Dedups the relation, on one named field or on whole rows. A named field also becomes the
  * projection; either way the relation stays a stream.
  *
- * A dedup promises no order, and both engines drop the order of a derived table that a `DISTINCT`
- * reads, so the dedup drops the order before it in the select that reads the rows: `SELECT
- * DISTINCT … ORDER BY` a term outside the select list is refused.
+ * A dedup of the whole value dedups the select list, which a plain projection already is, so the
+ * projection stays in the select that filters the rows; a subquery that reads its outer row then
+ * keeps that read out of a derived table, which MariaDB cannot correlate. A dedup promises no
+ * order, and both engines drop the order of a derived table that a `DISTINCT` reads, so the dedup
+ * drops the order before it in the select that reads the rows: `SELECT DISTINCT … ORDER BY` a term
+ * outside the select list is refused.
  */
 const DistinctStage: PipelineStage = (relation, stage, context) => {
   const field = NamedField(stage);
-  const blockers =
-    field === undefined ? VALUE_DISTINCT_BLOCKERS : AGGREGATE_BLOCKERS;
+  const blockers = field === undefined ? UNMERGED : WHERE_BLOCKERS;
   const prepared = Prepare(relation, blockers, context);
   AbsorbOrder(prepared);
   const value =

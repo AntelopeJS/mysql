@@ -9,9 +9,6 @@ import {
 import type { RowStream } from "../../driver";
 import type { RowValue } from "./result";
 
-/** Nothing left: a registry holding no cursor the sweep still has work for. */
-const EMPTY = 0;
-
 /** The idle timeout of a cursor that never armed a reaper, which no reclaimed cursor can be. */
 const UNARMED = 0;
 
@@ -62,12 +59,6 @@ export type CursorOpener = () => Promise<CursorRequest>;
  * `exhausted`, `closed` and `failed` answer an empty batch; `reaped` and `forgotten` throw instead.
  */
 type EndReason = "exhausted" | "closed" | "reaped" | "failed" | "forgotten";
-
-const EXHAUSTED: EndReason = "exhausted";
-const CLOSED: EndReason = "closed";
-const REAPED: EndReason = "reaped";
-const FAILED: EndReason = "failed";
-const FORGOTTEN: EndReason = "forgotten";
 
 interface OpenCursor {
   readonly source: RowStream;
@@ -153,11 +144,11 @@ function Forgotten(reqId: number): never {
 }
 
 const ENDED_ANSWERS: Record<EndReason, EndedAnswer> = {
-  [EXHAUSTED]: Exhausted,
-  [CLOSED]: Exhausted,
-  [FAILED]: Exhausted,
-  [REAPED]: Reclaimed,
-  [FORGOTTEN]: Forgotten,
+  exhausted: Exhausted,
+  closed: Exhausted,
+  failed: Exhausted,
+  reaped: Reclaimed,
+  forgotten: Forgotten,
 };
 
 function IsLive(state: CursorState): boolean {
@@ -183,11 +174,8 @@ function PendingReqIds(): number[] {
 /** Records an ending and drops the oldest; only a state that holds nothing is ever queued. */
 function Forget(reqId: number) {
   retired.push(reqId);
-  while (retired.length > REMEMBERED_ENDINGS) {
-    const dropped = retired.shift();
-    if (dropped === undefined) {
-      break;
-    }
+  if (retired.length > REMEMBERED_ENDINGS) {
+    const [dropped] = retired.splice(0, 1);
     cursors.delete(dropped);
     forgotten.add(dropped);
   }
@@ -224,7 +212,7 @@ function Registered(reqId: number): CursorState {
     idleTimeoutMs: UNARMED,
   };
   if (forgotten.has(reqId)) {
-    state.reason = FORGOTTEN;
+    state.reason = "forgotten";
   } else {
     cursors.set(reqId, state);
   }
@@ -299,7 +287,7 @@ async function Expire(
   if (state.cursor?.timer !== timer) {
     return;
   }
-  await Teardown(reqId, state, REAPED);
+  await Teardown(reqId, state, "reaped");
 }
 
 /** Queues the reclaim behind whatever the entry is already doing, so it cannot cut into a read. */
@@ -342,7 +330,7 @@ async function Refill(
   try {
     return await FetchBatch(cursor, batchSize);
   } catch (err) {
-    await Teardown(reqId, state, FAILED);
+    await Teardown(reqId, state, "failed");
     throw err;
   }
 }
@@ -381,7 +369,7 @@ async function Established(
     state.cursor = cursor;
     return cursor;
   } catch (err) {
-    Retire(reqId, state, FAILED);
+    Retire(reqId, state, "failed");
     throw err;
   }
 }
@@ -393,13 +381,13 @@ async function Advance(
   options: ResolvedOptions,
 ): Promise<RowValue[]> {
   if (isSweeping || IsDisconnecting()) {
-    await Teardown(reqId, state, CLOSED);
+    await Teardown(reqId, state, "closed");
   }
   if (state.reason) {
     return ENDED_ANSWERS[state.reason](reqId, state);
   }
   if (state.isSpent) {
-    Retire(reqId, state, EXHAUSTED);
+    Retire(reqId, state, "exhausted");
     return Exhausted();
   }
   const cursor = await Established(reqId, state, open, options);
@@ -407,10 +395,10 @@ async function Advance(
   const batch = await Refill(reqId, state, cursor, options.cursorBatchSize);
   if (!batch.isLast) {
     ArmReaper(reqId, state, cursor, options.cursorIdleTimeoutMs);
-  } else if (batch.values.length > EMPTY) {
+  } else if (batch.values.length > 0) {
     await Spend(state, cursor);
   } else {
-    await Teardown(reqId, state, EXHAUSTED);
+    await Teardown(reqId, state, "exhausted");
   }
   return batch.values;
 }
@@ -470,7 +458,7 @@ export function ReadCursorBatch(
  */
 export function CloseOneCursor(reqId: number): Promise<void> {
   const state = Registered(reqId);
-  const closed = state.chain.then(() => Teardown(reqId, state, CLOSED));
+  const closed = state.chain.then(() => Teardown(reqId, state, "closed"));
   state.chain = closed.then(Ignore, Ignore);
   return closed;
 }
@@ -495,7 +483,7 @@ export async function CloseAllCursors(): Promise<void> {
   isSweeping = true;
   try {
     let pending = PendingReqIds();
-    while (pending.length > EMPTY) {
+    while (pending.length > 0) {
       await Promise.all(pending.map((reqId) => CloseOneCursor(reqId)));
       pending = PendingReqIds();
     }

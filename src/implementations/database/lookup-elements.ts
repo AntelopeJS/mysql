@@ -1,8 +1,9 @@
 import type { Dialect } from "../../dialect";
-import { Identity, type Sql, ident, join, sql } from "../../statement";
+import { Identity, type Sql, join, sql } from "../../statement";
 import { Cast } from "./coerce";
 import type { DecodingContext } from "./context";
 import { EqualityKey } from "./json";
+import { KeyMatches, KeysNamed } from "./page-keys";
 import { InstanceLookupColumns } from "./plan";
 import type { Relation } from "./relation";
 import { FromItem } from "./render";
@@ -79,21 +80,13 @@ function ReadByKey(
   context: DecodingContext,
 ): void {
   const keys = context.nextAlias();
-  const parts = key.map((column, part) => ({ column, name: `_key${part}` }));
-  const selected = parts.map(
-    ({ column, name }) => sql`${column} AS ${ident(name)}`,
-  );
   const table = FromItem(right.from, right.alias);
   right.from = inKeyOrder(
-    sql`SELECT ${join(selected, sql`, `)} FROM ${table} WHERE ${found} ORDER BY ${join(key, sql`, `)}`,
+    sql`SELECT ${join(KeysNamed(key), sql`, `)} FROM ${table} WHERE ${found} ORDER BY ${join(key, sql`, `)}`,
     keys,
     right.from,
   );
-  right.where.push(
-    ...parts.map(
-      ({ column, name }) => sql`(${column} = ${QualifiedColumn(keys, name)})`,
-    ),
-  );
+  right.where.push(sql`(${KeyMatches(key, keys)})`);
 }
 
 /** Keeps the rows `found` holds on, in the order of `key` after the terms they have. */
