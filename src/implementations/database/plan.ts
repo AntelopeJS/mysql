@@ -339,6 +339,17 @@ function ElementColumns(indexes: readonly IndexPlan[]): string[] {
   return [...new Set(columns)];
 }
 
+/** The refusal of a name that two parts of a schema would both take. */
+export function ClaimedTwice(
+  name: string,
+  owner: string,
+  claimant: string,
+): Error {
+  return new Error(
+    `The physical name '${name}' is claimed by both ${owner} and ${claimant}; rename one`,
+  );
+}
+
 /** Refuses two names the engine would read as one. */
 function AssertDistinct(
   names: NamingSyntax,
@@ -349,9 +360,7 @@ function AssertDistinct(
     const folded = names.fold(name);
     const owner = owners.get(folded);
     if (owner !== undefined) {
-      throw new Error(
-        `The physical name '${name}' is claimed by both ${owner} and ${claimant}; rename one`,
-      );
+      throw ClaimedTwice(name, owner, claimant);
     }
     owners.set(folded, claimant);
   }

@@ -32,9 +32,9 @@ MariaDB takes the same table with [a few other types](./engines/mariadb.md). Pos
 
 These rules hold on every engine:
 
-- **When `_id` is absent, the module generates one** with `node:crypto.randomUUID` before the statement runs. That is why `insert` answers the keys it created without reading anything back. Callers may supply any string, such as `"user-123"`.
+- **When `_id` is absent, the module generates one** with `node:crypto.randomUUID` before the statement runs. So `insert` answers the keys without reading anything back. Callers may supply any string, such as `"user-123"`.
 - **`_instance` is the instance discriminator.** It holds `''` for the unnamed instance, and it leads the primary key, so the primary key serves `WHERE _instance = ?` with no extra index. `CROSS_INSTANCE` is the absence of that condition. A document of a named instance carries that instance under `_instance` in every read. A document of the default instance carries no `_instance` key at all.
-- **`_extra` holds undeclared fields.** You may write a field that your schema does not declare, and it round-trips. It lives in `_extra`, not in a column of its own, with the consequences listed under [Behaviour worth knowing](./behaviour.md).
+- **`_extra` holds undeclared fields.** You may write a field that your schema does not declare, and it round-trips. It has no column of its own, with the consequences listed under [Behaviour worth knowing](./behaviour.md).
 - **`_id`, `_instance` and `_extra` are reserved.** Declaring `_instance` or `_extra` is an error at registration. Every engine but PostgreSQL compares these names without case. Declaring `_id` restates the key column, and the module accepts it as `string` and no other type. It adds no column, and the field is dropped from the shape.
 - **A write payload may name `_id` and `_instance`, but not `_extra`.** A payload's `_id` is an assertion about which row is written, not an assignment. The module drops a payload's `_instance`, because no write moves a row between instances. Naming `_extra` is an error at query time.
 - **`destroyInstance` deletes rows and never drops a table.** It deletes the instance's rows from every table of the schema, and the registry row, in one transaction. That transaction runs again when it meets a deadlock or a lock-wait timeout.
@@ -54,7 +54,7 @@ Registration refuses a table at the derived name that lacks the mark, so the mod
 
 ### Two schemas that reach one table name
 
-Everywhere but on PostgreSQL, the schema `shop` with the table `eu__items` and the schema `shop__eu` with the table `items` both give the name `shop__eu__items`. On SQLite, and on SQL Server unless the database compares names with case, `Shop` and `shop` give one name too. **The table belongs to the schema that registers it first.** The other is refused with `Table '…' holds the rows of '…'`, and so is every query on it, `destroyInstance` included. Rename one of the two.
+Everywhere but on PostgreSQL, the schema `shop` with the table `eu__items` and the schema `shop__eu` with the table `items` both give the name `shop__eu__items`. On SQLite, and on SQL Server unless the database compares names with case, `Shop` and `shop` give one name too. **The table belongs to the schema that registers it first.** The other is refused with `Table '…' holds the rows of '…'`, and so is every query on it, `destroyInstance` included. Rename one.
 
 Earlier versions did not refuse the second schema on SQLite and SQL Server, so the two shared the table, and `destroyInstance` on one deleted the rows of the other. **A table made by such a version has no owner until a schema registers it again. The first to do so becomes its owner, with every row in it.** The module deletes and moves nothing, because no row says which schema wrote it. If two schemas share a table in your project:
 
@@ -62,7 +62,7 @@ Earlier versions did not refuse the second schema on SQLite and SQL Server, so t
 2. Upgrade and start the project. The renamed one gets an empty table of its own.
 3. Copy the rows that belong to it with SQL, then delete them from the first table. Until you do, `destroyInstance` on the owner also deletes the rows of that instance that the other schema wrote.
 
-To hand a table to another schema on purpose, for example after you renamed a schema from `Shop` to `shop`, take its owner away. The next schema that registers it becomes the owner. On SQLite:
+To hand a table to another schema, for example after you renamed a schema from `Shop` to `shop`, take its owner away. The next schema that registers it becomes the owner. On SQLite:
 
 ```sql
 DELETE FROM __antelope_marks WHERE table_name = 'shop__items' AND column_name = '';
@@ -84,7 +84,7 @@ On MySQL and MariaDB:
 
 Every table, every text column, `_id`, `_instance` and every key column is `utf8mb4_0900_bin`, or `utf8mb4_nopad_bin` on MariaDB. Every connection sets the same collation for its literals and bound values. The choice follows from what the interface needs:
 
-- **Binary.** Text compares and sorts by code point and is case-sensitive, so `eq("vase")` does not match `"Vase"`, and `"Vase"` sorts before `"bulb"`. The JavaScript string comparison the interface describes behaves the same way.
+- **Binary.** Text compares and sorts by code point and is case-sensitive, so `eq("vase")` does not match `"Vase"`, and `"Vase"` sorts before `"bulb"`. JavaScript compares strings the same way.
 - **NO PAD.** Trailing spaces are significant. `utf8mb4_bin` is a PAD SPACE collation, so `"a"` and `"a "` would be one primary key there.
 - **One collation on both sides.** A literal in another collation than its column's stops the index from serving the comparison. The server default, `utf8mb4_0900_ai_ci`, never reaches a comparison.
 
@@ -142,6 +142,7 @@ Under `safe`, a column stays when its field is no longer declared. From then on 
 
 - **Registration marks the column when the field goes**, and moves the values only for a marked column. Earlier versions, `@antelopejs/mysql` and `@antelopejs/postgres` included, gave it no mark. If you upgrade while the field is undeclared, start the project once before you declare it again. If the field was declared again under such a version, the column keeps the value it has, and the other one stays in `_extra`. The module cannot tell which is newer.
 - **A null written last reads as null**, and so does a value of another type, such as a number written to a field that is declared a `string` again. That value stays in `_extra`. There is one exception. If the table already held such a null or such a value under a value of the column when the field went, the column keeps its value on every row whose value in `_extra` it cannot hold. So does the column of a field whose name passes the engine's limit, or comes within three characters of it.
+- **A value left in `_extra` because its column could not take it can read again** after an `update` of the field: once the field is undeclared again, and on PostgreSQL also when that update wrote null. A `replace` removes it.
 - **Removing the field is no value.** If you set it to `undefined`, or replace the document without it, while it is undeclared, the older value reads again.
 - **Do not write one field from two definitions at once.** When a process that declares the field and one that does not both write it on the same row, the next registration that declares it takes the value in `_extra`.
 - **If you go back to an earlier version, take the marks away before you upgrade again.** An earlier version leaves them, so a field that it declared and wrote again would lose those writes to the older values of `_extra`. See [the statements](#take-the-marks-away).
@@ -175,7 +176,7 @@ The rest of this section is about MySQL and MariaDB. [PostgreSQL](./engines/post
 
 **The module moves a new column's values out of `_extra` in chunks.** The new column is added with the comment `antelopejs:1:pending`. The module then moves the existing values from `_extra` into it, 1000 rows per statement in key order, and clears the comment. Until it is cleared, the next registration moves values again, so a stop part way finishes on the next start. A value that the column cannot hold, such as a string under a declared `number`, a date string that names no real day, or a JSON `null`, stays in `_extra` and is not coerced. A read through the module does not answer it, because the declared column wins over an `_extra` key of the same name and the column is NULL. SQL still reads it in `_extra`.
 
-**MySQL has no transactional DDL, so each statement commits on its own.** The module reads the catalog, plans the next step from what it finds, runs it, and reads the catalog again. Progress lives in the catalog only: the table comment, the pending column comment and the index comments. A process that stops after any statement leaves a table that the next registration finishes from where it is, and a test stops convergence after every statement of each kind of change and checks that the end state is the same. A step whose object another process already created or dropped counts as done.
+**MySQL has no transactional DDL, so each statement commits on its own.** The module reads the catalog, plans the next step from what it finds, runs it, and reads the catalog again. Progress lives in the catalog only: the table comment, the pending column comment and the index comments. A process that stops after any statement leaves a table that the next registration finishes from where it is. A step whose object another process already created or dropped counts as done.
 
 **Indexes build online, except a `multi` one.** The module builds a btree index with `ALGORITHM=INPLACE, LOCK=NONE`, so the table keeps taking reads and writes while the index builds. MySQL cannot build a multi-valued index that way, so a `multi` index builds with `LOCK=SHARED`, which blocks writes to the table until it is built. An index carries its signature as its comment in the statement that builds it, so there is no unsigned window, and a failed build leaves no index behind.
 

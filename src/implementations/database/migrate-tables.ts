@@ -7,7 +7,7 @@ import type { MigrationMode } from "../../config";
 import type { Sql } from "../../statement";
 import type { Dialect, ObservedTable, RowKey } from "../../dialect";
 import { Observe, ObserveAll } from "./observe";
-import type { TablePlan } from "./plan";
+import { ClaimedTwice, type TablePlan } from "./plan";
 import { RegistryStatements, SchemaKey } from "./registry";
 import { NextTableStep, type TableStep } from "./convergence";
 import { ApplyTriggerSwap } from "./change-log";
@@ -254,6 +254,29 @@ function EnsureRegistry(dialect: Dialect): Promise<void> {
   return done;
 }
 
+/**
+ * Refuses a table two of whose columns the database would take for one, those it still holds of
+ * fields no longer declared included. The statement that adds the second one names no other.
+ */
+async function AssertNamedApart(
+  session: ConvergenceSession,
+  { plan, observed }: PlannedAndFound,
+): Promise<void> {
+  const { alike, fold } = GetDialect().names;
+  if (!alike) {
+    return;
+  }
+  const declared = plan.columns.map(({ name }) => name);
+  const known = new Set(declared.map(fold));
+  const held = (observed?.columns ?? []).map(({ name }) => name);
+  const undeclared = held.filter((name) => !known.has(fold(name)));
+  const [pair] = await session.read(alike([...undeclared, ...declared]));
+  if (pair) {
+    const [first, second] = [pair.get("first"), pair.get("second")].map(String);
+    throw ClaimedTwice(second, `column '${first}'`, `column '${second}'`);
+  }
+}
+
 /** The tables the phase alters rather than creates, as their plans and the catalog say before it starts. */
 function Altered(
   dialect: Dialect,
@@ -315,7 +338,11 @@ export async function ConvergeTables(
       await session.apply(createNamespace(schemaKey));
     }
     for (const found of tables) {
-      const isStale = transactional && altered.includes(found.plan);
+      const isAltered = altered.includes(found.plan);
+      if (isAltered || !found.observed) {
+        await AssertNamedApart(session, found);
+      }
+      const isStale = transactional && isAltered;
       const current = isStale
         ? { ...found, observed: await Observe(session, found.plan) }
         : found;

@@ -34,6 +34,11 @@ export interface NamingSyntax {
   fit(name: string): string;
   /** A name as the engine compares it: two names that fold alike are one name. */
   readonly fold: (name: string) => string;
+  /**
+   * Reads which two of `names` the database takes for one, as one row of a `first` and a `second`, on
+   * an engine where the collation of the database decides it, which {@link fold} cannot tell.
+   */
+  readonly alike?: (names: readonly string[]) => Sql;
   /** What bounds the columns that store the keys of a row; absent where they hold any text. */
   readonly limits?: KeyLimits;
   /** Whether `=` and a unique key take texts for equal that differ only in the spaces they end with. */
