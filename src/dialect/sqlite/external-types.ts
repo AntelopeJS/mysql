@@ -14,7 +14,7 @@ import {
   TEXT,
   TIMESTAMP,
 } from "../../implementations/database/types";
-import { IsoText } from "./sql-time";
+import { IsoDay, IsoText } from "./sql-time";
 
 /** The families a declared type falls in. SQLite has no enum, set or array. */
 type SqliteFamily = Exclude<
@@ -63,7 +63,6 @@ const AsPlainJson: Value = (value) => sql`ajs_plain(${value})`;
 /** An instant as most programs write one into SQLite, in UTC: SQLite's own form, and to the millisecond. */
 const AsWritten: Value = (value) =>
   sql`replace(rtrim(${IsoText(value)}, 'Z'), 'T', ' ')`;
-const AsWrittenDay: Value = (value) => sql`substr(${IsoText(value)}, 1, 10)`;
 
 /** The largest number of seconds since 1970 an integer is read as; above it, it counts milliseconds. */
 const LATEST_SECONDS = sql`100000000000`;
@@ -136,7 +135,7 @@ const READINGS: Record<
   },
   timestamp: {
     datetime: { value: AsInstant, lossy: LOSSY_INSTANT, writing: AsWritten },
-    date: { value: AsInstant, lossy: LOSSY_INSTANT, writing: AsWrittenDay },
+    date: { value: AsInstant, lossy: LOSSY_INSTANT, writing: IsoDay },
   },
   json: { json: JSON_READING },
   array: { json: JSON_READING },

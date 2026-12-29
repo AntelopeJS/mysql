@@ -60,26 +60,28 @@ function Part(moment: Sql, part: TimePart, zone?: string): Sql {
   }
 }
 
-/**
- * An instant outside the years 0 to 9999, which `strftime` does not format: its day and time are those
- * of the instant whole cycles away that it does, and its year has a sign and six digits.
- */
-function DistantIsoText(moment: Sql): Sql {
-  const within = WithinCycle(moment);
-  return sql`(printf('%+07d', ${DistantYear(moment, within)}) || ${Formatted(sql`'-%m-%dT%H:%M:%fZ'`, within)})`;
-}
-
-/** Epoch milliseconds as ISO 8601, by SQLite's own functions alone, so a trigger may spell it. */
-export function IsoText(moment: Sql): Sql {
-  return sql`COALESCE(${Formatted(sql`'%Y-%m-%dT%H:%M:%fZ'`, moment)}, ${DistantIsoText(moment)})`;
-}
-
-/** The first instant of the year 0, the earliest whose text always reads back as the instant. */
+/** The first instant of the year 0; `strftime` gives an earlier year three digits, which is no ISO 8601. */
 const YEAR_0_MS = sql`-62167219200000`;
 
-/** A stored instant as a document answers it, which holds it as its {@link IsoText}. */
-export function AsWrittenInstant(moment: Sql): Sql {
-  return sql`(CASE WHEN ${moment} < ${YEAR_0_MS} THEN ${TIME.parseText(IsoText(moment))} ELSE ${moment} END)`;
+/**
+ * An instant as ISO 8601, by SQLite's own functions alone, so a trigger may spell it: its year, then
+ * what `rest` formats. `strftime` does not spell a year outside 0 to 9999, which has a sign and six
+ * digits: the rest is then that of the instant whole cycles away that it does.
+ */
+function Iso(moment: Sql, rest: string): Sql {
+  const near = sql`CASE WHEN ${moment} >= ${YEAR_0_MS} THEN ${Formatted(lit(`%Y${rest}`), moment)} END`;
+  const within = WithinCycle(moment);
+  return sql`COALESCE(${near}, printf('%+07d', ${DistantYear(moment, within)}) || ${Formatted(lit(rest), within)})`;
+}
+
+/** Epoch milliseconds as `toISOString` spells them. */
+export function IsoText(moment: Sql): Sql {
+  return Iso(moment, "-%m-%dT%H:%M:%fZ");
+}
+
+/** The day of an {@link IsoText}. */
+export function IsoDay(moment: Sql): Sql {
+  return Iso(moment, "-%m-%d");
 }
 
 /** An instant is stored as its epoch milliseconds, which sort and compare as numbers whatever the year. */

@@ -71,6 +71,22 @@ describe("a write a table of a SQLite file changes or refuses by itself", functi
     expect(failure.message).to.contain('unique "a, b"');
   });
 
+  it("keeps the whole day of a year that has a sign and six digits", async () => {
+    const days = await own.make(
+      "w_far_days",
+      "id TEXT PRIMARY KEY, on_day DATE",
+      {
+        on_day: "date",
+      },
+    );
+    const rows = ["-000043-03-15", "+010000-01-02"].map((day) => ({
+      _id: day,
+      on_day: new Date(day),
+    }));
+    await days().insert(rows).run();
+    expect(await days().orderBy("_id", "desc").run()).to.deep.equal(rows);
+  });
+
   it("answers no _id for a row a trigger left out", async () => {
     const kept = await own.make("w_kept", "id TEXT PRIMARY KEY, label TEXT", {
       id: "string",
