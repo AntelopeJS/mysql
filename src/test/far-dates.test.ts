@@ -5,13 +5,12 @@ import { OnPostgres, OnSqlite } from "./native-sql";
 
 const SCHEMA_ID = "far_dates";
 const DEFINITION = {
-  items: { fields: { at: "date" }, indexes: {} },
+  items: { fields: { at: "date", held: "object" }, indexes: {} },
 } as const;
 
-const schema = new Schema<{ items: { _id: string; at: Date } }>(
-  SCHEMA_ID,
-  DEFINITION,
-);
+const schema = new Schema<{
+  items: { _id: string; at: Date; held: { at: Date } };
+}>(SCHEMA_ID, DEFINITION);
 /** The same table, for a caller that reads its date as the text it takes it for. */
 const spelled = new Schema<{ items: { _id: string; at: string } }>(
   SCHEMA_ID,
@@ -26,7 +25,10 @@ const DATES = [
   "9999-12-31T23:59:59.999Z",
   "+010000-01-01T00:00:00.000Z",
   "+275760-09-13T00:00:00.000Z",
-].map((text, index) => ({ _id: String(index), at: new Date(text) }));
+].map((text, index) => {
+  const at = new Date(text);
+  return { _id: String(index), at, held: { at } };
+});
 
 const LATER = DATES.slice(3);
 
@@ -48,27 +50,32 @@ describe("a date far from today", function () {
     const written = DATES.map(({ at }) => at.toISOString());
     const rows = await items.orderBy("_id").run();
     expect(rows.map(({ at }) => at.toISOString())).to.deep.equal(written);
-    const kept = OnSqlite() ? DATES.slice(1) : DATES;
     const mapped = await items
       .orderBy("_id")
-      .slice(DATES.length - kept.length)
       .map((row) => ({ at: row.key("at") }))
       .run();
-    expect(mapped.map(({ at }) => at)).to.deep.equal(kept.map(({ at }) => at));
+    expect(mapped.map(({ at }) => at)).to.deep.equal(DATES.map(({ at }) => at));
   });
 
   it("is spelled as toISOString spells it, in a text the query builds", async () => {
-    const kept = OnSqlite() ? DATES.slice(1) : DATES;
     const texts = await spelled
       .instance("one")
       .table("items")
       .orderBy("_id")
-      .slice(DATES.length - kept.length)
       .map((row) => ({ text: row.key("at").concat("") }))
       .run();
     expect(texts.map(({ text }) => text)).to.deep.equal(
-      kept.map(({ at }) => at.toISOString()),
+      DATES.map(({ at }) => at.toISOString()),
     );
+  });
+
+  it("is found inside an object that holds it", async () => {
+    for (const { _id, held } of DATES) {
+      const found = await items
+        .filter((row) => row.key("held").key("at").eq(held.at))
+        .run();
+      expect(found.map((row) => row._id)).to.deep.equal([_id]);
+    }
   });
 
   it("answers each part of itself", async () => {
