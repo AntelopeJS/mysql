@@ -38,11 +38,12 @@ const FLAG_PREDICATES: Record<RelationFlag, RelationPredicate> = {
 
 /** Whether the engine reads the relation apart, rather than merging it into the statement around it. */
 export function IsUnmerged(relation: Relation): boolean {
-  return (
-    relation.fenced === true ||
-    relation.overUnmerged === true ||
-    HasFlag(relation, UNMERGED)
-  );
+  return relation.overUnmerged === true || IsApart(relation);
+}
+
+/** Whether the engine computes the relation's own select before the statement around it reads its rows. */
+export function IsApart(relation: Relation): boolean {
+  return relation.fenced === true || HasFlag(relation, UNMERGED);
 }
 
 /** Whether any of the flags is set on the relation. */

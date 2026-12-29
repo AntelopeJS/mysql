@@ -106,6 +106,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
     joinScope: JoinScope,
     nestedLoopJoin: flavour.nestedLoopJoin !== undefined,
     nullFields: "absent",
+    fence: { clause: EVERY_ROW, streams: false },
     aggregatesGroupTerms: flavour.aggregatesGroupTerms,
     countsDistinct: true,
     termOfGroup: (term) => sql`MIN(${term})`,
@@ -133,7 +134,7 @@ export function RowsOf(flavour: Flavour): RowSyntax {
         ...rows,
         mergesPageLast: "queries",
         nullSafeKey: NullSafeKey,
-        fence: { clause: EVERY_ROW, streams: false },
+        fence: { clause: EVERY_ROW, streams: false, holdsSubselects: true },
         keyedJoin: {
           unmerged: (select) => sql`${select} ${EVERY_ROW}`,
           unindexed: Unindexed,
