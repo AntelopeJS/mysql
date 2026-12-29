@@ -72,7 +72,8 @@ CREATE TABLE [shop__items] (
 );
 ```
 
-- **A table is named `<schemaPrefix><schemaId>__<tableId>`**, in the default schema of the account. Its extended property `antelopejs` names [the schema that owns it](../storage.md#two-schemas-that-reach-one-table-name). A name longer than 128 characters is cut, and ends in a digest of the whole name.
+- **A table is named `<schemaPrefix><schemaId>__<tableId>`**, in the default schema of the account. Its extended property `antelopejs` names [the schema that owns it](../storage.md#two-schemas-that-reach-one-table-name). A name longer than 128 characters is cut, and ends in a digest of it.
+- **Column names compare in the database's collation**, which may read two as one, such as `mood😀` and `mood🎉`. Registration then fails, and names both.
 - **An `_id` holds 322 characters and an instance id 128.** The two fill the 900 bytes that SQL Server gives a clustered key.
 - **An instance id cannot end in a space.** SQL Server compares texts without the spaces at their end, so the module refuses such an id in every query, feed, `createInstance` and `destroyInstance`, with `The instance id "{id}" ends in a space, …`.
 - **JSON is text**, on every version. The module writes the keys of each object in the order of their UTF-16 units, so two objects with the same members have the same text.
