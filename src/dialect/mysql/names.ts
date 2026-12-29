@@ -8,8 +8,11 @@ import { MAX_IDENTIFIER_CHARS } from "./spelling";
 
 const PRIMARY_KEY_NAME = "primary";
 
+/** What no name holds, such as an emoji: MySQL stores a `?` for one, and MariaDB refuses it. */
+const PAST_U_FFFF = /[\u{10000}-\u{10FFFF}]/gu;
+
 /** MySQL counts a name's characters, not its bytes. */
-const { names, keyColumn } = FittedNamesOf(MAX_IDENTIFIER_CHARS);
+const { names, keyColumn } = FittedNamesOf(MAX_IDENTIFIER_CHARS, PAST_U_FFFF);
 
 export const KeyColumnName = keyColumn;
 

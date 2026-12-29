@@ -203,6 +203,17 @@ function TableOptions(engine: Engine): Sql {
   return sql`ENGINE=InnoDB ROW_FORMAT=DYNAMIC DEFAULT CHARSET=utf8mb4 COLLATE=${lit(engine.flavour.binaryCollation)}`;
 }
 
+/** The two halves of each character past U+FFFF, which a comment holds as `?` on MySQL, and not at all on MariaDB. */
+const SURROGATES = /[\uD800-\uDFFF]/g;
+
+/** An ownership comment, which is JSON, with those characters as escapes. */
+function Commentable(comment: string): string {
+  return comment.replaceAll(
+    SURROGATES,
+    (half) => `\\u${half.charCodeAt(0).toString(16)}`,
+  );
+}
+
 function CreateTable(engine: Engine, plan: TablePlan, comment: string): Sql {
   const definitions = [
     ...plan.columns.map((column) => ColumnDefinition(engine, column, "")),
@@ -210,7 +221,7 @@ function CreateTable(engine: Engine, plan: TablePlan, comment: string): Sql {
     sql`PRIMARY KEY (${ROW_KEY})`,
     ...plan.indexes.map((index) => IndexDefinition(engine, index)),
   ];
-  return sql`CREATE TABLE ${TableReference(plan)} (${join(definitions, sql`, `)}) ${TableOptions(engine)} COMMENT=${lit(comment)}`;
+  return sql`CREATE TABLE ${TableReference(plan)} (${join(definitions, sql`, `)}) ${TableOptions(engine)} COMMENT=${lit(Commentable(comment))}`;
 }
 
 /** Rows strictly after `after` in key order; every row when there is none. */
@@ -307,7 +318,7 @@ export function DdlOf(flavour: Flavour, syntax: FamilySql): DdlSyntax {
   ];
   return {
     owns: (comment, observed) =>
-      observed.kind === "table" && observed.comment === comment,
+      observed.kind === "table" && observed.comment === Commentable(comment),
     createTable: (plan, comment) => [CreateTable(engine, plan, comment)],
     addColumn: (table, column, comment) => [
       sql`ALTER TABLE ${TableReference(table)} ADD COLUMN ${ColumnDefinition(engine, column, comment)}`,

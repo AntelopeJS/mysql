@@ -77,7 +77,7 @@ EXEC sys.sp_dropextendedproperty @name = N'antelopejs', @level0type = N'SCHEMA',
 On MySQL and MariaDB:
 
 - The module never creates a database per schema id, so its account needs rights on one database only.
-- A name longer than 64 characters keeps its first 55, then `_` and 8 hex digits of the SHA-256 of the whole name. Registration refuses two tables, columns or indexes that reach one name, and compares names without case, as MySQL does.
+- A name longer than 64 characters keeps its first 55, then `_` and 8 hex digits of the SHA-256 of the whole name. A character past U+FFFF, such as an emoji, becomes `_`, and adds the digits too. Registration refuses two tables, columns or indexes that reach one name, and compares names without case, as MySQL does.
 - An `_id` longer than 512 characters fails with the server's own error, `Data too long for column '_id'`. `createInstance` and `destroyInstance` refuse an id longer than 128 characters. The two widths keep the primary key at 2560 bytes, within InnoDB's 3072-byte key limit at four bytes per character.
 
 ### One collation everywhere on MySQL and MariaDB
