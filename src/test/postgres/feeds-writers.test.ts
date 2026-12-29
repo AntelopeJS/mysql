@@ -1,16 +1,7 @@
 import { expect } from "chai";
-import {
-  Schema,
-  type SchemaDefinition,
-} from "@antelopejs/interface-database/schema";
 
-import { join, param, sql } from "../../statement";
-import type { HeldConnection } from "../../connection";
 import { CloseOneFeed } from "../../implementations/database/feeds";
-import { EnsureTriggers } from "../../implementations/database/change-log";
-import { WaitForIndexes } from "../../implementations/database/schema";
-import { RegisteredOrigin } from "../../implementations/database/selection";
-import { Run, StoredTable } from "../tables";
+import { FeedWriters } from "../feed-writers";
 import { Pause } from "../watch";
 import {
   BATCH_SIZE,
@@ -21,71 +12,18 @@ import {
 } from "../polled-feed";
 import { BegunWithXid } from "./begun";
 
-interface Order {
-  _id: string;
-  name: string;
-}
-
 const SCHEMA_ID = "feed_writers";
-const SHOP = "shop";
 
 /** Long enough for a feed that polls every ten milliseconds to open and poll several times. */
 const SEVERAL_POLLS_MS = 150;
 
-const DEFINITION: SchemaDefinition = {
-  orders: { fields: { name: "string" }, indexes: {} },
-};
-
-const schema = new Schema<{ orders: Order }>(SCHEMA_ID, DEFINITION);
-const orders = () => schema.instance(SHOP).table("orders");
-const Changes = () => orders().changes().build();
-
-function Stored(id: string, name = id) {
-  return { _id: id, _instance: SHOP, name };
-}
-
-function Added(id: string) {
-  return { changeType: "added", newValue: Stored(id) };
-}
+const { orders, Changes, Writer, Stored, Added, Hooks } = FeedWriters(
+  SCHEMA_ID,
+  BegunWithXid,
+);
 
 function Names(prefix: string, count: number): string[] {
   return Array.from({ length: count }, (_, n) => `${prefix}-${n}`);
-}
-
-const openWriters = new Set<Writer>();
-
-/** A transaction that drew its id as it began, and draws a `seq` for each row it writes. */
-class Writer {
-  private constructor(private readonly session: HeldConnection) {}
-
-  static async begin(): Promise<Writer> {
-    const writer = new Writer(await BegunWithXid());
-    openWriters.add(writer);
-    return writer;
-  }
-
-  insert(...ids: string[]): Promise<void> {
-    const rows = ids.map(
-      (id) => sql`(${param(SHOP)}, ${param(id)}, ${param(id)})`,
-    );
-    return Run(
-      sql`INSERT INTO ${StoredTable(SCHEMA_ID, "orders")} (_instance, _id, name) VALUES ${join(rows, sql`, `)}`,
-      this.session,
-    );
-  }
-
-  rename(id: string, name: string): Promise<void> {
-    return Run(
-      sql`UPDATE ${StoredTable(SCHEMA_ID, "orders")} SET name = ${param(name)} WHERE _instance = ${param(SHOP)} AND _id = ${param(id)}`,
-      this.session,
-    );
-  }
-
-  async end(outcome: "commit" | "rollback"): Promise<void> {
-    openWriters.delete(this);
-    await this.session[outcome]();
-    this.session.release();
-  }
 }
 
 describe("a change feed of an instance with concurrent writers", function () {
@@ -93,26 +31,9 @@ describe("a change feed of an instance with concurrent writers", function () {
 
   let feed: PolledFeed | undefined;
 
-  before(async () => {
-    await WaitForIndexes(SCHEMA_ID);
-    await schema.createInstance(SHOP).run();
-    await EnsureTriggers(RegisteredOrigin(SCHEMA_ID, "orders").plan);
-  });
-
-  beforeEach(async () => {
-    await orders().delete().run();
-  });
-
-  afterEach(async () => {
-    for (const writer of openWriters) {
-      await writer.end("rollback");
-    }
+  Hooks(async () => {
     await feed?.close();
     feed = undefined;
-  });
-
-  after(async () => {
-    await schema.destroyInstance(SHOP).run();
   });
 
   it("delivers a lower seq that commits after a higher one", async () => {

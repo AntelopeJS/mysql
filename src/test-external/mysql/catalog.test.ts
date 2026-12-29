@@ -3,21 +3,14 @@ import {
   DescribeRelations,
   ListRelations,
   Profile,
-  type RelationSummary,
 } from "@antelopejs/interface-database-catalog";
 
 import { sql, stored } from "../../statement";
 import { ServerEngine } from "../../test/native-sql";
 import { OwnTables } from "../own-table";
-import { Native } from "../sales";
+import { Named, Native } from "../sales";
 
 const SALES = "sales";
-
-function Named(relations: RelationSummary[], name: string): RelationSummary {
-  const found = relations.find((relation) => relation.name === name);
-  if (!found) throw new Error(`no relation ${name} was listed`);
-  return found;
-}
 
 describe("the privileges the catalog of MySQL or MariaDB reports", () => {
   it("keeps apart relations whose names differ only by case", async function () {

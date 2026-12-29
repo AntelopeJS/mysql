@@ -30,6 +30,19 @@ export function Rows(table: string): Sql {
   return sql`${ident("sales")}.${ident(table)}`;
 }
 
+/** Replaces the rows of a `(a, b, v)` composite-key table with one row per text part. */
+export async function Seed(
+  table: string,
+  parts: readonly string[],
+): Promise<void> {
+  await NativeWrite(sql`DELETE FROM ${Rows(table)}`);
+  for (const [at, part] of parts.entries()) {
+    await NativeWrite(
+      sql`INSERT INTO ${Rows(table)} (a, b, v) VALUES (${param(part)}, 1, ${param(at)})`,
+    );
+  }
+}
+
 export async function Reset(): Promise<void> {
   for (const table of [
     "w_items",

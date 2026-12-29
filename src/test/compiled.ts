@@ -86,3 +86,13 @@ export function CompiledWrite(
   Assert(write.kind === "count", () => "The write answers no count");
   return write;
 }
+
+/** A JSON object nested to an arbitrary depth under string keys. */
+export interface Nested {
+  [key: string]: Nested | string | null;
+}
+
+/** A `Nested` object `depth` levels deep under `"k"`, holding `leaf` at the bottom. */
+export function NestOf(depth: number, leaf: string | null): Nested {
+  return { k: depth === 1 ? leaf : NestOf(depth - 1, leaf) };
+}

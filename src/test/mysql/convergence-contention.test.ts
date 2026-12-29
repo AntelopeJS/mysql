@@ -1,10 +1,5 @@
 import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  type Connection,
-  type RowDataPacket,
-  createConnection,
-} from "mysql2/promise";
 
 import {
   AcquireConnection,
@@ -13,9 +8,7 @@ import {
   Read,
 } from "../../connection";
 import { lit, sql } from "../../statement";
-import { Bind } from "../bind";
 import { GetOptions, type ResolvedOptions } from "../../config";
-import { SchemaKey } from "../../implementations/database/registry";
 import { ParseTable } from "../../implementations/database/fields";
 import {
   BuildTablePlan,
@@ -24,10 +17,7 @@ import {
 import { PENDING } from "../../implementations/database/left-columns";
 import { ConvergeTable } from "../../implementations/database/migrate-tables";
 import { ConvergeIndexes } from "../../implementations/database/migrate-indexes";
-import {
-  type ConvergenceSession,
-  LockName,
-} from "../../implementations/database/locks";
+import type { ConvergenceSession } from "../../implementations/database/locks";
 import { Observe } from "../../implementations/database/observe";
 import { Schemas, WaitForIndexes } from "../../implementations/database/schema";
 import { EndSession } from "../native-sql";
@@ -35,6 +25,7 @@ import { Prepare, RegisterHere } from "../contention";
 import { BEFORE, CONTENDED } from "../contention-schema";
 import { PhysicalName, Reconnect, Run, Snapshot, StoredTable } from "../tables";
 import { SettlesWithin } from "../watch";
+import { HoldIndexPhasesElsewhere } from "./locked-unique-index-fixture";
 
 function ContendedPlan(schemaId: string): TablePlan {
   return BuildTablePlan(
@@ -122,29 +113,6 @@ describe("a convergence step another session ran first", function () {
   });
 });
 
-/** A connection of another process, outside this one's pool, holding the tables lock of each schema. */
-async function HoldTablesPhasesElsewhere(
-  url: string,
-  schemaIds: readonly string[],
-): Promise<Connection> {
-  const dialect = GetDialect();
-  const elsewhere = await createConnection(url);
-  for (const schemaId of schemaIds) {
-    const name = await LockName(
-      { read: Read },
-      dialect,
-      "tables",
-      SchemaKey(schemaId),
-    );
-    const take = Bind(dialect.session.acquireLock(name));
-    const [rows] = await elsewhere.query<RowDataPacket[]>(take.sql, [
-      ...take.args,
-    ]);
-    expect(Number(rows[0]?.acquired), "the lock is free to take").to.equal(1);
-  }
-  return elsewhere;
-}
-
 describe("tables phases waiting for another process's convergence", function () {
   this.timeout(60_000);
   const reader = "tables_phase_reader";
@@ -169,7 +137,11 @@ describe("tables phases waiting for another process's convergence", function () 
   });
 
   it("hold no pooled connection while they wait, so a read of a ready schema runs", async () => {
-    const elsewhere = await HoldTablesPhasesElsewhere(restore.url, waiting);
+    const elsewhere = await HoldIndexPhasesElsewhere(
+      restore.url,
+      waiting,
+      "tables",
+    );
     const registrations = waiting.map((schemaId) =>
       Schemas.register(schemaId, BEFORE),
     );

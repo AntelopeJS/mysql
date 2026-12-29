@@ -1,7 +1,9 @@
 import {
+  BIG_EVENTS_REFUND_EVERY,
   BIG_EVENTS_ROWS,
   type ClientDatabase,
   READER_PASSWORD,
+  WRITABLE_TABLES,
 } from "./fixture";
 
 /** An external schema id names a schema, so the client's tables live in one of this database. */
@@ -12,12 +14,6 @@ const CLIENT_USER = "dms_client";
 /** The roles the account's rights reach it through, one of them by way of the other. */
 const TEAM_ROLE = "dms_team";
 const READER_ROLE = "dms_reader";
-
-/**
- * One `big_events` row in this many starts as a `refund`, and the sample a profile reads keeps
- * three of them: too many in the table for a value to be folded, and too few in the sample to be named.
- */
-const BIG_EVENTS_REFUND_EVERY = 20_000;
 
 /** The row numbers `1..n` as `s.g`, which every generated table derives its values from. */
 function Series(n: number): string {
@@ -194,18 +190,6 @@ const STATEMENTS: readonly string[] = [
   `UPDATE sales.big_events SET kind = 'view' WHERE id IN (SELECT id FROM (
     SELECT id, ROW_NUMBER() OVER (ORDER BY id) AS place FROM sales.big_events TABLESAMPLE SYSTEM (9.091 PERCENT) REPEATABLE (42) WHERE kind = 'refund'
   ) AS sampled WHERE place > 3)`,
-];
-
-/** The tables the external suite writes; every other relation stays readable only. */
-const WRITABLE_TABLES: readonly string[] = [
-  "w_accounts",
-  "w_items",
-  "w_serial",
-  "w_lines",
-  "w_events",
-  "w_big",
-  "w_defaults",
-  "w_pairs",
 ];
 
 /** The account, whose rights to read reach it through a role of a role. */

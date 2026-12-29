@@ -75,23 +75,23 @@ describe("a membership test on a column with a multi-valued index", function () 
     await Analyze(SCHEMA_ID);
   });
 
-  it("reads the index's elements for `includes`, and finds the same rows", async () => {
-    const query = Items().filter((row) => row.key("tags").includes("tag-7"));
-    expect(await ElementsRead(query)).to.equal(
-      GetDialect().indexes.elements.supported ? 1 : 0,
-    );
-    const found = await query.run();
-    expect(found.map((item) => item._id).sort()).to.deep.equal(["i6", "i7"]);
-  });
+  const ELEMENT_READS = {
+    "for `includes`, and finds the same rows": () =>
+      Items().filter((row) => row.key("tags").includes("tag-7")),
+    "for a key looked up in a `multi` index": () =>
+      Items().getAll("tag-7", "tags"),
+  };
 
-  it("reads the index's elements for a key looked up in a `multi` index", async () => {
-    const query = Items().getAll("tag-7", "tags");
-    expect(await ElementsRead(query)).to.equal(
-      GetDialect().indexes.elements.supported ? 1 : 0,
-    );
-    const found = await query.run();
-    expect(found.map((item) => item._id).sort()).to.deep.equal(["i6", "i7"]);
-  });
+  for (const [label, build] of Object.entries(ELEMENT_READS)) {
+    it(`reads the index's elements ${label}`, async () => {
+      const query = build();
+      expect(await ElementsRead(query)).to.equal(
+        GetDialect().indexes.elements.supported ? 1 : 0,
+      );
+      const found = await query.run();
+      expect(found.map((item) => item._id).sort()).to.deep.equal(["i6", "i7"]);
+    });
+  }
 });
 
 describe("rows whose list in a `multi` index is empty", function () {

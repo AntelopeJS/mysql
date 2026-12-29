@@ -42,10 +42,12 @@ const EDGE_NUMBERS: readonly Decimal[] = [
 );
 
 /**
- * Spellings of numbers at the edges of the integer and double ranges, whose value MySQL and MariaDB
- * parse alike and which `src/test/mysql/equal-numbers.test.ts` checks on both.
+ * Spellings of JSON numbers at the edges of the integer and double ranges that another writer may
+ * store, which MySQL's JSON `=` and orderings tell apart where a double would not (or find equal
+ * where their text differs) and which `src/test/mysql/equal-numbers.test.ts` checks on both MySQL
+ * and MariaDB.
  */
-const VETTED_NUMBERS = [
+export const VETTED_NUMBERS = [
   "18446744073709549568e0",
   "18446744073709550000",
   "18446744073709549568",

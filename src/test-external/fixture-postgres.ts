@@ -1,19 +1,15 @@
 import {
+  BIG_EVENTS_REFUND_EVERY,
   BIG_EVENTS_ROWS,
   type ClientDatabase,
   READER_PASSWORD,
+  WRITABLE_TABLES,
 } from "./fixture";
 
 /** An external schema id names a schema, so the client's tables live in one of this database. */
 const CLIENT_DATABASE = "antelopejs_external";
 
 const CLIENT_USER = "dms_client";
-
-/**
- * One `big_events` row in this many is a `refund`: 55 rows in the table, but 3 in its seeded sample,
- * so the value is a category of the table and a record of the sample.
- */
-const BIG_EVENTS_REFUND_EVERY = 20_000;
 
 const STATEMENTS: readonly string[] = [
   "CREATE EXTENSION IF NOT EXISTS citext",
@@ -187,22 +183,11 @@ const STATEMENTS: readonly string[] = [
     FROM generate_series(1, ${BIG_EVENTS_ROWS}) g`,
 ];
 
-/** The tables the external suite writes; every other relation stays readable only. */
-const WRITABLE_TABLES: readonly string[] = [
-  "sales.w_accounts",
-  "sales.w_items",
-  "sales.w_serial",
-  "sales.w_lines",
-  "sales.w_events",
-  "sales.w_big",
-  "sales.w_defaults",
-  "sales.w_pairs",
-];
-
 /** What a client grants the account the DMS writes with: rows of the writable tables, and their sequences. */
 function WriterGrants(role: string): string[] {
+  const tables = WRITABLE_TABLES.map((table) => `sales.${table}`).join(", ");
   return [
-    `GRANT INSERT, UPDATE, DELETE ON ${WRITABLE_TABLES.join(", ")} TO ${role}`,
+    `GRANT INSERT, UPDATE, DELETE ON ${tables} TO ${role}`,
     `GRANT USAGE ON ALL SEQUENCES IN SCHEMA sales TO ${role}`,
   ];
 }

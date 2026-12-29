@@ -10,6 +10,7 @@ import { Schemas, WaitForIndexes } from "../../implementations/database/schema";
 import { param, sql } from "../../statement";
 import { Compiled } from "../compiled";
 import { IndexName, IndexesRead } from "../plans";
+import { Refusal } from "../rejection";
 import { Analyze, PhysicalTable, Run, StoredTable } from "../tables";
 
 interface Item {
@@ -57,19 +58,6 @@ async function KeptCharacters(): Promise<number> {
     sql`SELECT MAX(max_length) / 2 AS n FROM sys.computed_columns WHERE object_id = OBJECT_ID(${param(PhysicalTable(SCHEMA_ID))})`,
   );
   return Number(row.get("n"));
-}
-
-/** What a write was refused with, or nothing where it was taken. */
-async function Refusal<T>(work: PromiseLike<T>): Promise<Error | undefined> {
-  try {
-    await work;
-    return undefined;
-  } catch (error) {
-    if (!(error instanceof Error)) {
-      throw error;
-    }
-    return error;
-  }
 }
 
 describe("indexes on SQL Server", function () {

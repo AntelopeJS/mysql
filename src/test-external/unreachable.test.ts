@@ -2,10 +2,11 @@ import { expect } from "chai";
 
 import { type CatalogOptions, GetOptions } from "../config";
 import { Connect, Read } from "../connection";
-import { Logger } from "../logger";
 import { sql } from "../statement";
+import { CaptureWarnings } from "../test/logs";
 import { OnSqlite, PerFamily } from "../test/native-sql";
 import { Info } from "../implementations/catalog";
+import { Altered } from "./fixture";
 
 const EXTERNAL = "external";
 const WRONG_PASSWORD = "not-the-password";
@@ -57,28 +58,6 @@ async function Refusal<T>(work: () => PromiseLike<T>): Promise<string> {
     return err.message;
   }
   throw new Error("the call was expected to be refused");
-}
-
-async function CaptureWarnings(
-  work: () => PromiseLike<void>,
-): Promise<string[]> {
-  const warnings: string[] = [];
-  const original = Logger.Warn.bind(Logger);
-  Logger.Warn = (...args: unknown[]) => {
-    warnings.push(args.map(String).join(" "));
-  };
-  try {
-    await work();
-  } finally {
-    Logger.Warn = original;
-  }
-  return warnings;
-}
-
-function Altered(url: string, change: (target: URL) => void): string {
-  const target = new URL(url);
-  change(target);
-  return target.toString();
 }
 
 describe("an external instance whose first connection fails", function () {

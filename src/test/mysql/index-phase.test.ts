@@ -1,33 +1,23 @@
 import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  type Connection,
-  type RowDataPacket,
-  createConnection,
-} from "mysql2/promise";
+import { type Connection, createConnection } from "mysql2/promise";
 import { IsDuplicateKeyError } from "@antelopejs/interface-database";
 import {
   Schema,
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { type Sql, param, sql } from "../../statement";
+import { param, sql } from "../../statement";
 import { Bind } from "../bind";
 import { GetOptions, type ResolvedOptions } from "../../config";
 import {
   AcquireConnection,
-  GetDialect,
   Read,
   RegisterBeforeDisconnect,
   type HeldConnection,
 } from "../../connection";
-import {
-  FailureOf,
-  Interrupt,
-  LockName,
-} from "../../implementations/database/locks";
+import { FailureOf, Interrupt } from "../../implementations/database/locks";
 import { ConvergeIndexes } from "../../implementations/database/migrate-indexes";
-import { SchemaKey } from "../../implementations/database/registry";
 import {
   GetTablePlan,
   Schemas,
@@ -37,6 +27,13 @@ import {
 } from "../../implementations/database/schema";
 import { Numbers, PhysicalTable, Reconnect, Run, StoredTable } from "../tables";
 import { SettlesWithin } from "../watch";
+import {
+  HoldIndexPhasesElsewhere,
+  HoldTable,
+  IndexNames,
+  Release,
+  TakePhaseLock,
+} from "./locked-unique-index-fixture";
 
 interface Settling {
   isSettled: boolean;
@@ -94,13 +91,6 @@ async function Fresh(schemaId: string, rows: number): Promise<void> {
   await Seed(schemaId, rows);
 }
 
-async function IndexNames(schemaId: string): Promise<string[]> {
-  const rows = await Read(
-    sql`SELECT DISTINCT INDEX_NAME AS name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${param(PhysicalTable(schemaId))} AND INDEX_NAME <> 'PRIMARY' ORDER BY INDEX_NAME`,
-  );
-  return rows.map((row) => String(row.get("name")));
-}
-
 /** Whether a statement adding an index to the table is running on the server right now. */
 async function IsBuilding(schemaId: string): Promise<boolean> {
   const pattern = `ALTER TABLE \`${PhysicalTable(schemaId)}\` ADD %INDEX%`;
@@ -130,34 +120,6 @@ function Track(promise: Promise<unknown>): Settling {
   return settling;
 }
 
-/** An open transaction that has read the table, which holds off any `ALTER` on it until it ends. */
-async function HoldTable(schemaId: string): Promise<HeldConnection> {
-  const connection = await AcquireConnection();
-  await Run(sql`START TRANSACTION`, connection);
-  await connection.read(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`);
-  return connection;
-}
-
-async function Release(connection: HeldConnection): Promise<void> {
-  await Run(sql`COMMIT`, connection);
-  connection.release();
-}
-
-/** The statement that takes the schema's lock of a phase at once, as another process's phase does. */
-async function TakePhaseLock(
-  schemaId: string,
-  phase: "tables" | "indexes",
-): Promise<Sql> {
-  const dialect = GetDialect();
-  const name = await LockName(
-    { read: Read },
-    dialect,
-    phase,
-    SchemaKey(schemaId),
-  );
-  return dialect.session.acquireLock(name);
-}
-
 /**
  * A connection holding the schema's index-phase lock, as another process's index phase holds it
  * while it builds.
@@ -168,23 +130,6 @@ async function HoldIndexPhase(schemaId: string): Promise<HeldConnection> {
   const [held] = await connection.read(take);
   expect(Number(held?.get("acquired")), "the lock is free to take").to.equal(1);
   return connection;
-}
-
-/** A connection of another process, outside this one's pool, holding the lock of a phase of each schema. */
-async function HoldIndexPhasesElsewhere(
-  url: string,
-  schemaIds: readonly string[],
-  phase: "tables" | "indexes" = "indexes",
-): Promise<Connection> {
-  const elsewhere = await createConnection(url);
-  for (const schemaId of schemaIds) {
-    const take = Bind(await TakePhaseLock(schemaId, phase));
-    const [rows] = await elsewhere.query<RowDataPacket[]>(take.sql, [
-      ...take.args,
-    ]);
-    expect(Number(rows[0]?.acquired), "the lock is free to take").to.equal(1);
-  }
-  return elsewhere;
 }
 
 /** An open transaction of another process that has read the table, which holds off any `ALTER` on it. */
@@ -246,16 +191,15 @@ describe("an index build on a large table", function () {
   it("stops a running build when it is interrupted, leaving no index behind", async () => {
     await Run(sql`ALTER TABLE ${StoredTable(schemaId)} DROP INDEX color`);
     const connection = await AcquireConnection();
-    const session = connection;
     const stop = new AbortController();
     const plan = GetTablePlan(schemaId, "items");
-    const phase = ConvergeIndexes(session, plan, stop.signal).then(
+    const phase = ConvergeIndexes(connection, plan, stop.signal).then(
       () => undefined,
       (err: unknown) => FailureOf(err),
     );
     await UntilBuilding(schemaId);
     stop.abort();
-    await Interrupt(session);
+    await Interrupt(connection);
     expect(await phase).to.equal("interrupted");
     connection.release();
     expect(await IndexNames(schemaId)).to.deep.equal([]);

@@ -1,3 +1,5 @@
+import { expect } from "chai";
+import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { WaitForIndexes } from "../implementations/database/schema";
@@ -40,6 +42,46 @@ export function Items() {
 
 export function Owners() {
   return schema.instance(INSTANCE).table("owners");
+}
+
+export interface Read<T> {
+  id: string;
+  value: T;
+}
+
+/** Runs `read` for every owner, answering each owner's `_id` paired with its read `value`. */
+export function EachOwner<U>(read: (owner: ValueProxy<Owner>) => U) {
+  return Owners()
+    .map((owner) => ({ id: owner.key("_id"), value: read(owner) }))
+    .run();
+}
+
+/** Each owner's read as `expected` computes it for its `take`. */
+export function ExpectEach<T>(
+  read: Read<T>[],
+  expected: (take: number) => T,
+): void {
+  expect(read).to.have.deep.members(
+    OWNERS.map((owner) => ({ id: owner._id, value: expected(owner.take) })),
+  );
+}
+
+/** Runs a query the module refuses as it builds it, and checks the refusal's code. */
+export async function ExpectRefused(run: () => Promise<object>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    expect(error).to.have.property(
+      "code",
+      "ANTELOPEJS_MYSQL_NESTED_GROUP_READ",
+    );
+    return;
+  }
+  expect.fail("the query was run, not refused");
+}
+
+export function ByNumber(left: number, right: number): number {
+  return left - right;
 }
 
 const KINDS = ["a", "b", "c"];

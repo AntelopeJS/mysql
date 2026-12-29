@@ -1,20 +1,13 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../../statement";
 import { Failure, Reset, WriteFailure } from "../writes-fixture";
-import { NativeCount, RegisterSales, type SalesTables } from "../sales";
-
-let sales: Schema<SalesTables>;
-
-function Table(tableId: string) {
-  return sales.instance().table(tableId);
-}
+import { NativeCount, RegisterSales, Table } from "../sales";
 
 describe("inserting into an external relation of MySQL or MariaDB", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await Reset();
   });
 

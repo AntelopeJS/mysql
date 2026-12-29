@@ -4,45 +4,10 @@ import { Schema } from "@antelopejs/interface-database/schema";
 import { AcquireConnection, GetDialect } from "../../connection";
 import { type Sql, join, param, sql } from "../../statement";
 import { Compiled } from "../compiled";
+import { VETTED_NUMBERS as NUMBERS } from "../json-draw";
 import { Run, StoredTable } from "../tables";
 
 const SCHEMA_ID = "equal_numbers";
-
-/**
- * Spellings of JSON numbers another writer stores, which MySQL's JSON `=` and orderings tell apart
- * where a double holding both would not, or find equal where their text differs.
- */
-const NUMBERS = [
-  "18446744073709549568e0",
-  "18446744073709550000",
-  "18446744073709549568",
-  "9223372036854774784e0",
-  "9223372036854775000",
-  "9223372036854774784",
-  "-9223372036854775808",
-  "-9223372036854775808e0",
-  "100000000000000000001",
-  "1e20",
-  "1e19",
-  "10000000000000000000",
-  "9007199254740993",
-  "9007199254740992e0",
-  "1",
-  "1.0",
-  "1e0",
-  "0.5",
-  "5e-1",
-  "0.1",
-  "0.10000000000000001",
-  "4e-324",
-  "5e-324",
-  "2e-324",
-  "0",
-  "1e-400",
-  "18446744073709551615",
-  "1.8446744073709552e19",
-  "18446744073709551616",
-] as const;
 
 /** Spellings of numbers beyond the doubles, which MariaDB stores as written and MySQL refuses. */
 const OVERFLOWS = ["1e309", "1E309", "1e+309", "10e308", "-1e309"] as const;
@@ -136,38 +101,42 @@ function Parsed(text: string): Sql {
   return sql`JSON_EXTRACT(${param(text)}, '$')`;
 }
 
+/** Every ordered pair of `numbers` as a row holding scalars `l`/`r` and single-item arrays `la`/`ra`. */
+function PairRows(
+  numbers: readonly string[],
+): readonly (readonly [string, Sql])[] {
+  return numbers.flatMap((left, l) =>
+    numbers.map(
+      (right, r) =>
+        [
+          `${l}-${r}`,
+          sql`JSON_OBJECT('l', ${Parsed(left)}, 'r', ${Parsed(right)}, 'la', JSON_ARRAY(${Parsed(left)}), 'ra', JSON_ARRAY(${Parsed(right)}))`,
+        ] as const,
+    ),
+  );
+}
+
+/** Each entry of `numbers` as a row holding scalar `n` and single-item array `na`. */
+function SingleRows(
+  numbers: readonly string[],
+): readonly (readonly [string, Sql])[] {
+  return numbers.map(
+    (number, index) =>
+      [
+        String(index),
+        sql`JSON_OBJECT('n', ${Parsed(number)}, 'na', JSON_ARRAY(${Parsed(number)}))`,
+      ] as const,
+  );
+}
+
 describe("eq on JSON numbers another writer spelled", function () {
   this.timeout(30_000);
 
   before(async () => {
     await schema.instance().table("pairs").delete().run();
     await schema.instance().table("singles").delete().run();
-    await Run(
-      Insert(
-        "pairs",
-        NUMBERS.flatMap((left, l) =>
-          NUMBERS.map(
-            (right, r) =>
-              [
-                `${l}-${r}`,
-                sql`JSON_OBJECT('l', ${Parsed(left)}, 'r', ${Parsed(right)}, 'la', JSON_ARRAY(${Parsed(left)}), 'ra', JSON_ARRAY(${Parsed(right)}))`,
-              ] as const,
-          ),
-        ),
-      ),
-    );
-    await Run(
-      Insert(
-        "singles",
-        NUMBERS.map(
-          (number, index) =>
-            [
-              String(index),
-              sql`JSON_OBJECT('n', ${Parsed(number)}, 'na', JSON_ARRAY(${Parsed(number)}))`,
-            ] as const,
-        ),
-      ),
-    );
+    await Run(Insert("pairs", PairRows(NUMBERS)));
+    await Run(Insert("singles", SingleRows(NUMBERS)));
   });
 
   it("answers as MySQL's JSON = between two keys of a row", async () => {
@@ -263,32 +232,8 @@ describe("eq on JSON numbers beyond the doubles", function () {
     }
     await schema.instance().table("overflows").delete().run();
     await schema.instance().table("overflowPairs").delete().run();
-    await Run(
-      Insert(
-        "overflows",
-        OVERFLOWS.map(
-          (number, index) =>
-            [
-              String(index),
-              sql`JSON_OBJECT('n', ${Parsed(number)}, 'na', JSON_ARRAY(${Parsed(number)}))`,
-            ] as const,
-        ),
-      ),
-    );
-    await Run(
-      Insert(
-        "overflowPairs",
-        OVERFLOWS.flatMap((left, l) =>
-          OVERFLOWS.map(
-            (right, r) =>
-              [
-                `${l}-${r}`,
-                sql`JSON_OBJECT('l', ${Parsed(left)}, 'r', ${Parsed(right)}, 'la', JSON_ARRAY(${Parsed(left)}), 'ra', JSON_ARRAY(${Parsed(right)}))`,
-              ] as const,
-          ),
-        ),
-      ),
-    );
+    await Run(Insert("overflows", SingleRows(OVERFLOWS)));
+    await Run(Insert("overflowPairs", PairRows(OVERFLOWS)));
   });
 
   it("finds in a join that hashes the key the pairs eq finds between two keys of a row", async () => {

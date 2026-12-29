@@ -1,26 +1,13 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
 import type { StagedObject } from "@antelopejs/interface-database/common";
 
 import { type Sql, sql } from "../statement";
 import { Compiled } from "../test/compiled";
 import { NativeSql, OnSqlite } from "../test/native-sql";
 import { IndexesRead } from "../test/plans";
-import {
-  KeyIndex,
-  Native,
-  NativeCount,
-  RegisterSales,
-  type SalesTables,
-} from "./sales";
+import { KeyIndex, Native, NativeCount, RegisterSales, Table } from "./sales";
 
 type IntegerComparison = "gt" | "ge" | "lt" | "le" | "eq";
-
-let sales: Schema<SalesTables>;
-
-function Table(tableId: string) {
-  return sales.instance().table(tableId);
-}
 
 /** The indexes the optimizer reads a query through. */
 function IndexesOf(query: StagedObject): Promise<string[]> {
@@ -30,7 +17,7 @@ function IndexesOf(query: StagedObject): Promise<string[]> {
 describe("an external key that its column cannot hold", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
   });
 
   for (const [table, key] of [
@@ -62,7 +49,7 @@ describe("an external key that its column cannot hold", function () {
 describe("the indexes that serve reads of an external relation", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
   });
 
   it("gets by a bigint _id through the primary key index", async () => {
@@ -119,7 +106,7 @@ describe("the indexes that serve reads of an external relation", function () {
 describe("numbers read from an external relation's exact types", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
   });
 
   it("sums a decimal column exactly", async () => {
@@ -159,7 +146,7 @@ describe("numbers read from an external relation's exact types", function () {
 describe("inequality against an external column's own type", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
   });
 
   const INEQUALITIES: [string, string | number, number][] = [

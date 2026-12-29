@@ -2,7 +2,9 @@ import { expect } from "chai";
 import { ValueProxy } from "@antelopejs/interface-database";
 import { GetDialect } from "../connection";
 import {
+  ByNumber,
   BySlug,
+  ExpectRefused,
   OWNERS,
   Owners,
   Items,
@@ -13,24 +15,6 @@ import {
 
 const VIEWS = [0, 1, 2, 3];
 const TAKES = OWNERS.map((owner) => owner.take).sort(ByNumber);
-
-function ByNumber(left: number, right: number): number {
-  return left - right;
-}
-
-/** Runs a query the module refuses as it builds it, and checks the refusal's code. */
-async function ExpectRefused(run: () => Promise<object>): Promise<void> {
-  try {
-    await run();
-  } catch (error) {
-    expect(error).to.have.property(
-      "code",
-      "ANTELOPEJS_MYSQL_NESTED_GROUP_READ",
-    );
-    return;
-  }
-  expect.fail("the query was run, not refused");
-}
 
 function Slugs(views: number): string[] {
   return BySlug(Viewed(views)).map((item) => item.slug);

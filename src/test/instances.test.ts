@@ -6,7 +6,7 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { type Sql, sql } from "../statement";
+import { sql } from "../statement";
 import { Read } from "../connection";
 import {
   CreateInstance,
@@ -44,10 +44,6 @@ function Destroy(id?: string): QueryStage {
   return { stage: "destroyInstance", args: [], options: { id } };
 }
 
-function Table(schemaId: string, tableId: string): Sql {
-  return StoredTable(schemaId, tableId);
-}
-
 /** What a request was refused with. */
 function Refusal(work: PromiseLike<unknown>): PromiseLike<string> {
   return work.then(() => "answered", String);
@@ -56,7 +52,7 @@ function Refusal(work: PromiseLike<unknown>): PromiseLike<string> {
 /** One row per table for each of the default instance, `alpha` and `beta`. */
 async function Seed(schemaId: string): Promise<void> {
   for (const tableId of ["items", "notes"]) {
-    const table = Table(schemaId, tableId);
+    const table = StoredTable(schemaId, tableId);
     await Run(sql`DELETE FROM ${table}`);
     await Run(
       sql`INSERT INTO ${table} (_id, _instance) VALUES ('row', ''), ('row', 'alpha'), ('row', 'beta')`,
@@ -69,7 +65,7 @@ async function InstancesWithRows(
   tableId: string,
 ): Promise<string[]> {
   const rows = await Read(
-    sql`SELECT _instance AS instance FROM ${Table(schemaId, tableId)} ORDER BY _instance`,
+    sql`SELECT _instance AS instance FROM ${StoredTable(schemaId, tableId)} ORDER BY _instance`,
   );
   return rows.map((row) => String(row.get("instance")));
 }

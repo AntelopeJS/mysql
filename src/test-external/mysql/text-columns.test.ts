@@ -1,19 +1,9 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, sql } from "../../statement";
+import { sql } from "../../statement";
 import { ExternalWriteError } from "../../implementations/database/external-errors";
-import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
-
-let sales: Schema<SalesTables>;
-
-function Table(tableId: string) {
-  return sales.instance().table(tableId);
-}
-
-function Rows(table: string): Sql {
-  return sql`${ident("sales")}.${ident(table)}`;
-}
+import { NativeWrite, RegisterSales, Table } from "../sales";
+import { Rows } from "../writes-fixture";
 
 const EMOJI = "😀";
 const CJK = "日本";
@@ -47,7 +37,7 @@ describe("a write to a text column compared in a collation that folds case, acce
   this.timeout(60_000);
 
   beforeEach(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await Reset();
   });
 
@@ -145,7 +135,7 @@ describe("a value a text column's character set cannot hold", function () {
   this.timeout(60_000);
 
   beforeEach(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await Reset();
   });
 

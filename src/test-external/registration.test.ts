@@ -5,7 +5,7 @@ import {
   type TableDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { Logger } from "../logger";
+import { CaptureWarnings } from "../test/logs";
 import { OnPostgres, OnSqlite, PerFamily, Quoted } from "../test/native-sql";
 import {
   GetTableModel,
@@ -14,8 +14,6 @@ import {
 } from "../implementations/database/schema";
 
 const SCHEMA_ID = "sales";
-
-type LogMethod = "Warn" | "Info";
 
 function Table(
   fields: TableDefinition["fields"],
@@ -37,23 +35,6 @@ async function Refusal(definition: SchemaDefinition): Promise<string> {
     return err.message;
   }
   throw new Error("registration was expected to fail");
-}
-
-async function Logged(
-  method: LogMethod,
-  work: () => Promise<void>,
-): Promise<string[]> {
-  const lines: string[] = [];
-  const original = Logger[method].bind(Logger);
-  Logger[method] = (...args: unknown[]) => {
-    lines.push(args.map(String).join(" "));
-  };
-  try {
-    await work();
-  } finally {
-    Logger[method] = original;
-  }
-  return lines;
 }
 
 function KeyColumns(tableId: string): string[] | undefined {
@@ -125,7 +106,7 @@ describe("registering an external schema", () => {
   });
 
   it("registers a lossy pairing and warns once, saying what is lost", async () => {
-    const warnings = await Logged("Warn", () =>
+    const warnings = await CaptureWarnings(() =>
       Register({
         accounts: Table({ big_counter: "number", revenue: "string" }),
       }),
@@ -141,7 +122,7 @@ describe("registering an external schema", () => {
     if (OnSqlite()) {
       this.skip();
     }
-    const warnings = await Logged("Warn", () =>
+    const warnings = await CaptureWarnings(() =>
       Register({
         accounts: Table({ created_at: "date", last_seen: "date" }),
       }),
@@ -162,7 +143,7 @@ describe("registering an external schema", () => {
   });
 
   it("registers a declared index the database does not back, and warns that it may be slow", async () => {
-    const warnings = await Logged("Warn", () =>
+    const warnings = await CaptureWarnings(() =>
       Register({
         accounts: Table(
           { name: "string", active: "boolean" },
@@ -176,7 +157,7 @@ describe("registering an external schema", () => {
   });
 
   it("does not warn about a declared index the database backs", async () => {
-    const warnings = await Logged("Warn", () =>
+    const warnings = await CaptureWarnings(() =>
       Register({ accounts: Table({ name: "string" }, { name: {} }) }),
     );
     expect(

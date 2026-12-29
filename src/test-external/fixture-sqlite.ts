@@ -1,17 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { BIG_EVENTS_ROWS } from "./fixture";
-
-/**
- * One `big_events` row in this many is a `refund`: too many in the table for a value to be folded,
- * and too few in its sample to be named.
- */
-const BIG_EVENTS_REFUND_EVERY = 20_000;
-
-/** The row numbers `1..n`, which every generated table derives its values from. */
-function Series(n: number): string {
-  return `WITH RECURSIVE seq (g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM seq WHERE g < ${n})`;
-}
+import { BIG_EVENTS_REFUND_EVERY, BIG_EVENTS_ROWS, Series } from "./fixture";
 
 /** A UUID-shaped text of a row number, scattered as a random one is, and apart from another table's. */
 function Uuid(table: number, row = "g"): string {

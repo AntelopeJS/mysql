@@ -1,12 +1,12 @@
 import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { Logger } from "../logger";
 import { AcquireConnection } from "../connection";
 import { type Sql, sql } from "../statement";
 import { Schemas } from "../implementations/database/schema";
 import { Prepare, RegisterHere } from "./contention";
 import { type Exit, RegisterElsewhere } from "./elsewhere";
+import { CaptureLogs } from "./logs";
 import { NativeSql, OnSqlServer } from "./native-sql";
 import { IsInMemory } from "./sqlite/file";
 import { PhysicalName, Snapshot, StoredTable } from "./tables";
@@ -20,21 +20,6 @@ const IN_THIS_PROCESS = 2;
 /** Has a read keep its lock on the table until its transaction ends, as one does unasked elsewhere. */
 function HoldingLocks(): Sql {
   return OnSqlServer() ? sql` WITH (HOLDLOCK)` : sql``;
-}
-
-/** Runs `work` with the module's information lines recorded, and answers them. */
-async function CaptureInfo(work: () => Promise<void>): Promise<string[]> {
-  const logged: string[] = [];
-  const original = Logger.Info.bind(Logger);
-  Logger.Info = (...args: unknown[]) => {
-    logged.push(args.map(String).join(" "));
-  };
-  try {
-    await work();
-  } finally {
-    Logger.Info = original;
-  }
-  return logged;
 }
 
 describe("one schema registered by several module instances at once", function () {
@@ -59,7 +44,7 @@ describe("one schema registered by several module instances at once", function (
     const schemaId = "contention_together";
     await Prepare(schemaId);
     let exits: Exit[] = [];
-    const here = await CaptureInfo(async () => {
+    const here = await CaptureLogs("Info", async () => {
       const elsewhere = Array.from({ length: OTHER_PROCESSES }, () =>
         RegisterElsewhere(schemaId),
       );

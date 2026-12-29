@@ -50,9 +50,3 @@ export async function RunAsOwner(...statements: string[]): Promise<void> {
     owner.close();
   }
 }
-
-export function Altered(url: string, change: (target: URL) => void): string {
-  const target = new URL(url);
-  change(target);
-  return target.toString();
-}

@@ -1,16 +1,10 @@
 import { expect } from "chai";
-import type { ValueProxy } from "@antelopejs/interface-database";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../../statement";
 import { Compiled } from "../../test/compiled";
 import { PlanNodes } from "../../test/plans";
-import {
-  NativeWrite,
-  RegisterSales,
-  type SalesRow,
-  type SalesTables,
-} from "../sales";
+import { LISTED, Lists } from "../lookup-list";
+import { NativeWrite, RegisterSales, Table } from "../sales";
 import { Reset } from "../writes-fixture";
 
 /** A column of another type than text, its index, and values a list holds that are the key of no row. */
@@ -31,19 +25,10 @@ const CONVERTED: readonly OtherKey[] = [
   ["accounts", "last_seen", "accounts_last_seen", ["2026-01-01", 7]],
 ];
 
-/** The rows whose keys a list holds, by their place in the table's own order. */
-const LISTED = [40, 5, 12];
-
-let sales: Schema<SalesTables>;
-
-function Table(tableId: string) {
-  return sales.instance().table(tableId);
-}
-
 describe("the indexes PostgreSQL reads an external relation through", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await Reset();
   });
 
@@ -74,11 +59,11 @@ describe("the indexes PostgreSQL reads an external relation through", function (
       const rows = await Table(table).orderBy("_id").slice(0, 50).run();
       const listed = rows.filter((_, place) => LISTED.includes(place));
       const values = LISTED.map((place) => rows[place][key]);
-      const lookedUp = Table("flags")
-        .map((flag: ValueProxy<SalesRow>) => ({
-          found: [...strangers, ...values, values[0], flag.key("ref")],
-        }))
-        .lookup(Table(table).orderBy("_id"), "found", key);
+      const lookedUp = Lists([...strangers, ...values, values[0]]).lookup(
+        Table(table).orderBy("_id"),
+        "found",
+        key,
+      );
       for (const { found } of await lookedUp.run()) {
         expect(found).to.deep.equal(listed);
       }

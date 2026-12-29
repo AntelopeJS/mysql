@@ -1,20 +1,11 @@
 import { expect } from "chai";
-import {
-  ListRelations,
-  type RelationSummary,
-} from "@antelopejs/interface-database-catalog";
+import { ListRelations } from "@antelopejs/interface-database-catalog";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { WaitForSchemaReady } from "../../implementations/database/schema";
-import { RegisterSales } from "../sales";
+import { Named, RegisterSales } from "../sales";
 
 const SALES = "sales";
-
-function Named(relations: RelationSummary[], name: string): RelationSummary {
-  const found = relations.find((relation) => relation.name === name);
-  if (!found) throw new Error(`no relation ${name} was listed`);
-  return found;
-}
 
 describe("the catalog of a SQLite file", function () {
   this.timeout(30_000);

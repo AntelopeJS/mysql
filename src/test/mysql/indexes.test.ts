@@ -4,7 +4,6 @@ import {
   type SchemaDefinition,
 } from "@antelopejs/interface-database/schema";
 
-import { Logger } from "../../logger";
 import { GetDialect, Read, type Row } from "../../connection";
 import { type Sql, ident, param, sql } from "../../statement";
 import {
@@ -18,6 +17,7 @@ import {
   Schemas,
   WaitForIndexes,
 } from "../../implementations/database/schema";
+import { CaptureWarnings } from "../logs";
 import {
   IndexExpression,
   Numbers,
@@ -138,20 +138,6 @@ async function IndexUsed(schemaId: string, condition: Sql): Promise<string> {
     sql`EXPLAIN FORMAT=TRADITIONAL SELECT _id FROM ${StoredTable(schemaId)} WHERE ${condition}`,
   );
   return Text(plan, "key");
-}
-
-async function CaptureWarnings(work: () => Promise<void>): Promise<string[]> {
-  const warnings: string[] = [];
-  const original = Logger.Warn.bind(Logger);
-  Logger.Warn = (...args: unknown[]) => {
-    warnings.push(args.map(String).join(" "));
-  };
-  try {
-    await work();
-  } finally {
-    Logger.Warn = original;
-  }
-  return warnings;
 }
 
 describe("indexes declared on a populated table", function () {

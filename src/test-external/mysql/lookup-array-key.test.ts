@@ -1,20 +1,10 @@
 import { expect } from "chai";
-import type { ValueProxy } from "@antelopejs/interface-database";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { GetDialect } from "../../connection";
 import { Compiled } from "../../test/compiled";
 import { IndexesRead } from "../../test/plans";
-import { RegisterSales, type SalesRow, type SalesTables } from "../sales";
-
-/** A column an index of the client's database leads with, as the other key of a lookup. */
-interface OtherKey {
-  readonly table: string;
-  readonly key: string;
-  readonly index: string;
-  /** Values the list holds that are the key of no row, though the column's type may take them. */
-  readonly strangers: readonly (string | number | null)[];
-}
+import { LISTED, Lists, type OtherKey } from "../lookup-list";
+import { RegisterSales, Table } from "../sales";
 
 const KEYS: readonly OtherKey[] = [
   {
@@ -61,27 +51,11 @@ const KEYS: readonly OtherKey[] = [
   },
 ];
 
-/** The rows whose keys a list holds, by their place in the table's own order. */
-const LISTED = [40, 5, 12];
-
-let sales: Schema<SalesTables>;
-
-function Table(name: string) {
-  return sales.instance().table(name);
-}
-
-/** Every row of `flags` with a list of the values and of a column of its own, so the list is the row's. */
-function Lists(values: readonly SalesRow[string][]) {
-  return Table("flags").map((flag: ValueProxy<SalesRow>) => ({
-    found: [...values, flag.key("ref")],
-  }));
-}
-
 describe("a lookup on a list against an external relation", function () {
   this.timeout(60_000);
 
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
   });
 
   for (const { table, key, index, strangers } of KEYS) {

@@ -155,13 +155,6 @@ function Expected(listed: readonly Listed[]): unknown[] {
   }));
 }
 
-function LookedUpIn(
-  key: "ids" | "pages",
-  other: "_id" | "slug" | "pages",
-): Promise<string[]> {
-  return LookedUpThrough(Compiled(Readers().lookup(Books(), key, other)));
-}
-
 describe("a lookup of a list key on a real server", function () {
   this.timeout(60_000);
 
@@ -199,9 +192,9 @@ describe("a lookup of a list key on a real server", function () {
       ["ids", "slug"],
       ["pages", "pages"],
     ] as const) {
-      expect(await LookedUpIn(key, other)).to.deep.equal([
-        IndexName("books", other),
-      ]);
+      expect(
+        await LookedUpThrough(Compiled(Readers().lookup(Books(), key, other))),
+      ).to.deep.equal([IndexName("books", other)]);
     }
   });
 

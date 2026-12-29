@@ -1,19 +1,8 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
-import { type Sql, ident, param, sql } from "../statement";
 import { OnPostgres } from "../test/native-sql";
-import { NativeWrite, RegisterSales, type SalesTables } from "./sales";
-
-let sales: Schema<SalesTables>;
-
-function Table(tableId: string) {
-  return sales.instance().table(tableId);
-}
-
-function Rows(table: string): Sql {
-  return sql`${ident("sales")}.${ident(table)}`;
-}
+import { RegisterSales, Table } from "./sales";
+import { Seed } from "./writes-fixture";
 
 /** Key parts JSON writes with an escape: a newline, a tab, a control character, a quote and a backslash. */
 const ESCAPED_PARTS = [
@@ -29,20 +18,11 @@ function Parts(): string[] {
   return OnPostgres() ? ESCAPED_PARTS : [...ESCAPED_PARTS, "nul\0char"];
 }
 
-async function Seed(table: string, parts: readonly string[]): Promise<void> {
-  await NativeWrite(sql`DELETE FROM ${Rows(table)}`);
-  for (const [at, part] of parts.entries()) {
-    await NativeWrite(
-      sql`INSERT INTO ${Rows(table)} (a, b, v) VALUES (${param(part)}, 1, ${param(at)})`,
-    );
-  }
-}
-
 describe("a composite key whose text part JSON escapes", function () {
   this.timeout(60_000);
 
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await Seed("w_pairs", Parts());
   });
 

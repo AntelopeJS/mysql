@@ -240,3 +240,18 @@ export async function ListsShallowOnly(): Promise<boolean> {
   const [version] = await Read(sql`SELECT VERSION() AS v`);
   return String(version?.get("v")).startsWith("11.8.");
 }
+
+/** Inserts `rows` records built by `make` into `table` in batches of at most `batch`. */
+export async function InsertInBatches<T>(
+  table: { insert(rows: T[]): { run(): Promise<string[]> } },
+  rows: number,
+  batch: number,
+  make: (index: number) => T,
+): Promise<void> {
+  for (let at = 0; at < rows; at += batch) {
+    const slice = Array.from({ length: Math.min(batch, rows - at) }, (_, n) =>
+      make(at + n),
+    );
+    await table.insert(slice).run();
+  }
+}

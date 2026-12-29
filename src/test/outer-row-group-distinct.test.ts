@@ -1,6 +1,7 @@
 import { expect } from "chai";
 import {
   AllBySlug,
+  ByNumber,
   ByText,
   type Item,
   OWNERS,
@@ -15,10 +16,6 @@ type Entry = unknown[];
 interface KindRead {
   kind: string | null;
   owners: Entry[][];
-}
-
-function ByNumber(left: number, right: number): number {
-  return left - right;
 }
 
 function ByJson(left: Entry | Entry[], right: Entry | Entry[]): number {

@@ -7,9 +7,9 @@ import {
 import { sql } from "../../statement";
 import { GetOptions } from "../../config";
 import { ConvergingProcess } from "../converging-process";
+import { CaptureWarnings } from "../logs";
 import { Run, StoredTable } from "../tables";
 import {
-  CaptureWarnings,
   BuiltIndexes,
   Catalog,
   DECLARED_INDEXES,

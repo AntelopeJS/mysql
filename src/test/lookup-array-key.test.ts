@@ -16,7 +16,6 @@ interface Owner {
   name: string;
   rank: number;
   title: { fr: string };
-  "title.fr"?: string;
   _instance?: string;
 }
 

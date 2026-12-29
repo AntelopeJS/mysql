@@ -5,7 +5,7 @@ import {
   MAX_INSTANCE_ID_CHARS,
   MAX_KEY_CHARS,
 } from "../implementations/database/utils";
-import { IdChars } from "./native-sql";
+import { IdChars, InsertInBatches } from "./native-sql";
 
 const SCHEMA_ID = "outer_row_held_slice";
 const OWNER = "o";
@@ -49,18 +49,12 @@ function IdAt(n: number): string {
 
 async function Seed(): Promise<void> {
   await schema.createInstance(INSTANCE).run();
-  const entries = schema.instance(INSTANCE).table("entries");
-  for (let at = 0; at < ROWS; at += BATCH) {
-    const batch = Array.from(
-      { length: Math.min(BATCH, ROWS - at) },
-      (_, n) => ({
-        _id: IdAt(at + n),
-        owner: OWNER,
-        n: at + n,
-      }),
-    );
-    await entries.insert(batch).run();
-  }
+  await InsertInBatches(
+    schema.instance(INSTANCE).table("entries"),
+    ROWS,
+    BATCH,
+    (n) => ({ _id: IdAt(n), owner: OWNER, n }),
+  );
   await schema
     .instance(INSTANCE)
     .table("holders")

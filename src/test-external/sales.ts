@@ -1,4 +1,5 @@
 import { Client } from "pg";
+import type { RelationSummary } from "@antelopejs/interface-database-catalog";
 import {
   Schema,
   type SchemaDefinition,
@@ -208,6 +209,8 @@ export type SalesRow = { _id?: string } & Record<string, SalesValue>;
 
 export type SalesTables = Record<string, SalesRow>;
 
+let sales: Schema<SalesTables> | undefined;
+
 /** Registers the declaration and waits for it, as a generated module's startup does. */
 export async function RegisterSales(): Promise<Schema<SalesTables>> {
   const schema = new Schema<SalesTables>(
@@ -220,7 +223,33 @@ export async function RegisterSales(): Promise<Schema<SalesTables>> {
     }),
   );
   await WaitForSchemaReady(SALES);
+  sales = schema;
   return schema;
+}
+
+/** A table of the schema {@link RegisterSales} last registered. */
+export function Table(name: string) {
+  if (!sales) {
+    throw new Error("RegisterSales() has not run yet");
+  }
+  return sales.instance().table(name);
+}
+
+/** The relation named `name` from a `ListRelations` result, throwing if it was not listed. */
+export function Named(
+  relations: RelationSummary[],
+  name: string,
+): RelationSummary {
+  const found = relations.find((relation) => relation.name === name);
+  if (!found) throw new Error(`no relation ${name} was listed`);
+  return found;
+}
+
+/** Values ordered by their JSON text, so an unordered list compares deterministically. */
+export function Sorted(values: readonly unknown[] | undefined): unknown[] {
+  return [...(values ?? [])].sort((left, right) =>
+    JSON.stringify(left).localeCompare(JSON.stringify(right)),
+  );
 }
 
 /** A native cell as the server spells it: text, or a number the driver did not stringify. */

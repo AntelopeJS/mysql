@@ -105,16 +105,8 @@ describe("a group key of 0 and -0", function () {
     await schema.destroyInstance(INSTANCE).run();
   });
 
-  it("hands the mapper 0 as the key of an undeclared field's zeros, -0 stored first", async () => {
-    const groups = await Readings()
-      .group("loose", (rows, key) => ({ key, size: rows.count() }))
-      .run();
-    const zeros = groups.find((group) => group.size === 2);
-    expect(Object.is(zeros?.key, 0), String(zeros?.key)).to.equal(true);
-  });
-
-  for (const key of ["n", "byN"] as const) {
-    it(`hands the mapper 0 as the ${key} key of a declared number's zeros, -0 stored first`, async () => {
+  for (const key of ["loose", "n", "byN"] as const) {
+    it(`hands the mapper 0 as the ${key} key of the zeros, -0 stored first`, async () => {
       const groups = await Readings()
         .group(key, (rows, value) => ({ value, size: rows.count() }))
         .run();

@@ -5,6 +5,7 @@ import { expect } from "chai";
 import { Client } from "pg";
 
 import { probe } from "../../probe";
+import { Altered } from "../fixture";
 
 export const TIMEOUT_MS = 2000;
 
@@ -176,11 +177,7 @@ export function WithProbeLogins(): void {
   after(() => RunAsOwner(TEARDOWN));
 }
 
-export function Altered(url: string, change: (target: URL) => void): string {
-  const target = new URL(url);
-  change(target);
-  return target.toString();
-}
+export { Altered };
 
 export function LoginUrl(role: string, password = SECRET): string {
   return Altered(OwnerUrl(), (target) => {

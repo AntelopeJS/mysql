@@ -23,7 +23,6 @@ interface Book {
   _id: string;
   title: Localized;
   _internal: { data: { title: Localized } };
-  "title.fr"?: string;
   "_internal.data.title.fr"?: string;
 }
 
@@ -35,7 +34,6 @@ interface Review {
 interface Event {
   _id: string;
   meta: { at: Date | null };
-  "meta.at"?: Date;
 }
 
 interface Tables {
