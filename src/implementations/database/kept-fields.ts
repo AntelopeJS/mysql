@@ -1,5 +1,5 @@
 import type { KeptMembers } from "./kept-members";
-import { type Relation, RequireOrigin } from "./relation";
+import type { Relation } from "./relation";
 import type { RowSource } from "./row-source";
 import { type Compiled, QualifiedColumn } from "./sql";
 import { IsJsonBacked } from "./types";
@@ -10,21 +10,27 @@ import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
  * where only the document does: a member a stage computes, or one stored as JSON. A JSON column does
  * not tell an absent value from a null left in the overflow document, and a repeated key of either
  * reads apart once they are merged. An undeclared field is a member of the overflow document alone,
- * and stays the same member of the row's document where no key can repeat.
+ * and stays the same member of the row's document where no key can repeat. Rows that are no longer a
+ * table's, as those MariaDB walks after a bound, have only their document.
  */
 export function KeptField(
   relation: Relation,
   member: string,
   kept: KeptMembers,
 ): Compiled | undefined {
-  const { fields } = RequireOrigin(relation).model;
+  const { origin } = relation;
   const { aheadOfLookup } = relation.dialect.sql.rows;
   const name = kept.fieldOf(member);
-  if (!aheadOfLookup || name === undefined || name === INSTANCE_COLUMN) {
+  if (
+    !origin ||
+    !aheadOfLookup ||
+    name === undefined ||
+    name === INSTANCE_COLUMN
+  ) {
     return undefined;
   }
   const value = relation.source.field(name);
-  if (name !== ID_COLUMN && !Object.hasOwn(fields, name)) {
+  if (name !== ID_COLUMN && !Object.hasOwn(origin.model.fields, name)) {
     return aheadOfLookup.keysOnce && kept.ofRow ? value : undefined;
   }
   if (IsJsonBacked(value.type)) {
