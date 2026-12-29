@@ -19,6 +19,7 @@ import { IsoText } from "../mysql/sql-time";
 import { CATALOG } from "./catalog";
 import { ESCAPED_KEYS, EveryKey } from "./escaped-keys";
 import { BINARY_COLLATION, Json } from "./json-text";
+import { KeyPath, RereadKeys } from "./key-paths";
 import {
   CanonicalNumber,
   IsNumber,
@@ -401,6 +402,8 @@ const MARIADB: Flavour = {
   jsonEquals: (left, right) => HeldOnce([left, right], JsonEquals),
   heldOnce: HeldOnce,
   json: Json,
+  keyPath: KeyPath,
+  rereadKeys: RereadKeys,
   escapedKeys: ESCAPED_KEYS,
   memberKeys: EveryKey,
   present: Present,

@@ -9,6 +9,7 @@ import {
   sql,
 } from "../../statement";
 import { BINARY_COLLATION, Json } from "./json-text";
+import { ComputedPath, DASH, IsSpellable, KeyPath } from "./key-paths";
 
 /** A backslash, which every escaped key is spelled with. */
 const BACKSLASH = lit("\\");
@@ -44,21 +45,21 @@ function SearchPattern(key: Sql): Sql {
 }
 
 /**
- * A path the decoding functions read as the keys themselves. Each member is JSON text, so a control
- * character is an escape there: a raw one makes `JSON_EXISTS` and `JSON_QUERY` answer NULL.
- */
-function DecodedPath(keys: readonly string[]): Sql {
-  return lit(`$${keys.map((key) => `.${JSON.stringify(key)}`).join("")}`);
-}
-
-/**
- * Whether the document holds the member at the decoding `path` under another spelling of it.
+ * Whether the document holds the member at `path` under another spelling of it.
  * `JSON_EXISTS` decodes a key and `JSON_EXTRACT` does not. A document without a backslash spells
  * every key as it reads; a byte search tells, where a `LIKE` or a search in the text's collation
  * costs more than the read.
  */
 function HeldEscaped(document: Sql, path: Sql): Sql {
   return sql`(LOCATE(${BACKSLASH}, CAST(${document} AS BINARY)) > 0 AND JSON_EXISTS(${document}, ${path}))`;
+}
+
+/** Whether the document holds the member at the keys where a read by their path may miss it. */
+function HeldUnread(document: Sql, keys: readonly string[]): Sql {
+  const path = KeyPath(keys);
+  return keys.every(IsSpellable)
+    ? HeldEscaped(document, path)
+    : sql`JSON_EXISTS(${document}, ${path})`;
 }
 
 /** Every key of an object as it is spelled, one for each member, in order. */
@@ -86,6 +87,15 @@ function SpelledMember(object: Sql, pattern: Sql): Sql {
   const listed = sql`JSON_KEYS(${object})`;
   const omits = sql`JSON_LENGTH(${listed}) < JSON_LENGTH(${object})`;
   return sql`COALESCE(${ListedMember(object, listed, pattern)}, IF(${omits}, ${ListedMember(object, EveryKey(object), pattern)}, NULL))`;
+}
+
+/**
+ * The member of an object by a key that starts with {@link DASH}, read by its place: no quoted step
+ * names such a key as {@link SpelledMember} spells it.
+ */
+function PlacedMember(object: Sql, pattern: Sql): Sql {
+  const place = sql`JSON_UNQUOTE(JSON_SEARCH(${EveryKey(object)}, 'one', ${pattern}))`;
+  return sql`JSON_EXTRACT(JSON_OBJECT_TO_ARRAY(${object}), CONCAT(${place}, '[1]'))`;
 }
 
 /** A column of a table, as a generated key column reads its source. */
@@ -127,6 +137,9 @@ function OnDocument(
  * uses it, and a key computed by a read of a computed key grows the statement no faster than before.
  * A document itself read through a computed key is held beside the key, so a chain of such reads
  * spells each document once.
+ *
+ * A path that is not {@link IsSpellable} misses its member however the document spells it, so there
+ * the read looks whether the document holds the member at all.
  */
 export const ESCAPED_KEYS: EscapedKeys = {
   member: (member, read) => {
@@ -134,14 +147,17 @@ export const ESCAPED_KEYS: EscapedKeys = {
       return read(member.document);
     }
     const { holder, key } = member;
-    const path = DecodedPath([...holder, key]);
+    const keys = [...holder, key];
     const pattern = lit(key.replace(SEARCH_SPECIAL, "\\$&"));
     const spelled = (held: Sql) => {
       const object =
         holder.length === 0
           ? held
-          : sql`JSON_QUERY(${held}, ${DecodedPath(holder)})`;
-      return sql`COALESCE(${read(held)}, IF(${HeldEscaped(held, path)}, ${SpelledMember(object, pattern)}, NULL))`;
+          : sql`JSON_QUERY(${held}, ${KeyPath(holder)})`;
+      const found = key.startsWith(DASH)
+        ? PlacedMember(object, pattern)
+        : SpelledMember(object, pattern);
+      return sql`COALESCE(${read(held)}, IF(${HeldUnread(held, keys)}, ${found}, NULL))`;
     };
     return OnDocument(member.document, spelled, Json);
   },
@@ -149,14 +165,16 @@ export const ESCAPED_KEYS: EscapedKeys = {
     if (IsPlain(member)) {
       return found(member.document);
     }
-    const path = DecodedPath([...member.holder, member.key]);
+    const keys = [...member.holder, member.key];
     return OnDocument(
       member.document,
-      (held) => sql`(${found(held)} OR ${HeldEscaped(held, path)})`,
+      (held) => sql`(${found(held)} OR ${HeldUnread(held, keys)})`,
     );
   },
-  computed: (document, key, path) => {
+  computed: (document, key) => {
     const name = sql`${HELD_KEY}.${KEY_COLUMN}`;
+    const path = ComputedPath(name);
+    const pattern = SearchPattern(name);
     const tables = [
       sql`JSON_TABLE(JSON_QUOTE(${key}), '$' COLUMNS (${KEY_COLUMN} LONGTEXT COLLATE ${ident(BINARY_COLLATION)} PATH '$')) AS ${HELD_KEY}`,
     ];
@@ -170,10 +188,10 @@ export const ESCAPED_KEYS: EscapedKeys = {
     const spelled = OnDocument(
       source,
       (held) =>
-        sql`IF(${HeldEscaped(held, path(name))}, ${SpelledMember(held, SearchPattern(name))}, NULL)`,
+        sql`IF(LEFT(${name}, 1) = ${lit(DASH)}, IF(JSON_EXISTS(${held}, ${path}), ${PlacedMember(held, pattern)}, NULL), IF(${HeldEscaped(held, path)}, ${SpelledMember(held, pattern)}, NULL))`,
       Json,
     );
-    const read = sql`COALESCE(JSON_EXTRACT(${source}, ${path(name)}), IF(${NotPlain(name)}, ${spelled}, NULL))`;
+    const read = sql`COALESCE(JSON_EXTRACT(${source}, ${path}), IF(${NotPlain(name)}, ${spelled}, NULL))`;
     return sql`(SELECT ${read} FROM ${join(tables, sql`, `)})`;
   },
 };

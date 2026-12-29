@@ -83,6 +83,11 @@ export interface Walk {
 export interface KeyColumnSyntax {
   /** The name of a key column over the readable `words` it reads, one per definition. */
   readonly name: (words: readonly string[], definition: string) => string;
+  /**
+   * What ends the definition of a key column over a path that an older version read another value
+   * by, so that its columns are replaced; absent where every column kept its value.
+   */
+  readonly reread?: (path: readonly string[]) => string;
   /** The most bytes an index key may span, `_instance` included, which bounds its text columns. */
   readonly budgetBytes: number;
   /** The most bytes one character takes in an index key. */
