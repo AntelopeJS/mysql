@@ -1,5 +1,4 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { param, sql } from "../../statement";
 import { CompeteFor } from "../../test/compete";
@@ -10,19 +9,13 @@ import {
   NativeCount,
   RegisterSales,
   type SalesRow as Row,
-  type SalesTables,
+  Table,
 } from "../sales";
-
-let sales: Schema<SalesTables>;
-
-function Table(tableId: string) {
-  return sales.instance().table(tableId);
-}
 
 describe("inserting into an external relation of PostgreSQL", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await Reset();
   });
 
@@ -103,7 +96,7 @@ describe("a change of an external row that others reference", function () {
 describe("grouping the mapped rows of an external relation", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await Reset();
   });
 
@@ -128,7 +121,7 @@ describe("grouping the mapped rows of an external relation", function () {
 describe("writes of an external relation that wait for a row another transaction changes", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
   });
 
   beforeEach(async () => {
@@ -163,30 +156,22 @@ describe("writes of an external relation that wait for a row another transaction
     );
   }
 
+  const WRITTEN_SECOND = [
+    { line: "1", qty: "5" },
+    { line: "2", qty: "6" },
+  ];
+
   for (const [selection, Rows] of Object.entries(SELECTIONS)) {
-    it(`do not update a row that left ${selection}`, async () => {
-      const update = Rows().update({ qty: 6 });
-      expect(await CompeteFor(WAITING, CHANGED, update)).to.equal(1);
-      expect(await StoredLines()).to.deep.equal([
-        { line: "1", qty: "5" },
-        { line: "2", qty: "6" },
-      ]);
-    });
-
-    it(`do not replace a row that left ${selection}`, async () => {
-      const replacement = Rows().replace({ qty: 6 });
-      expect(await CompeteFor(WAITING, CHANGED, replacement)).to.equal(1);
-      expect(await StoredLines()).to.deep.equal([
-        { line: "1", qty: "5" },
-        { line: "2", qty: "6" },
-      ]);
-    });
-
-    it(`do not delete a row that left ${selection}`, async () => {
-      const removal = Rows().delete();
-      expect(await CompeteFor(WAITING, CHANGED, removal)).to.equal(1);
-      expect(await StoredLines()).to.deep.equal([{ line: "1", qty: "5" }]);
-    });
+    for (const [verb, action, expected] of [
+      ["update", () => Rows().update({ qty: 6 }), WRITTEN_SECOND],
+      ["replace", () => Rows().replace({ qty: 6 }), WRITTEN_SECOND],
+      ["delete", () => Rows().delete(), [{ line: "1", qty: "5" }]],
+    ] as const) {
+      it(`do not ${verb} a row that left ${selection}`, async () => {
+        expect(await CompeteFor(WAITING, CHANGED, action())).to.equal(1);
+        expect(await StoredLines()).to.deep.equal(expected);
+      });
+    }
 
     it(`update a row that changed and still meets ${selection}`, async () => {
       const update = Rows().update({ qty: 6 });

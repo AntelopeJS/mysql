@@ -1,8 +1,22 @@
+import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
+import {
+  type Connection,
+  type RowDataPacket,
+  createConnection,
+} from "mysql2/promise";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { param, sql } from "../../statement";
-import { AcquireConnection, Read, type HeldConnection } from "../../connection";
+import { type Sql, param, sql } from "../../statement";
+import { Bind } from "../bind";
+import {
+  AcquireConnection,
+  GetDialect,
+  Read,
+  type HeldConnection,
+} from "../../connection";
+import { LockName } from "../../implementations/database/locks";
+import { SchemaKey } from "../../implementations/database/registry";
 import { Schemas, WaitForIndexes } from "../../implementations/database/schema";
 import { PhysicalTable, Run, StoredTable } from "../tables";
 
@@ -94,4 +108,36 @@ export async function Stored(price: number, schemaId: string): Promise<number> {
     sql`SELECT COUNT(*) AS n FROM ${StoredTable(schemaId)} WHERE price = ${param(price)}`,
   );
   return Number(rows[0]?.get("n"));
+}
+
+/** The statement that takes the schema's lock of a phase at once, as another process's phase does. */
+export async function TakePhaseLock(
+  schemaId: string,
+  phase: "tables" | "indexes",
+): Promise<Sql> {
+  const dialect = GetDialect();
+  const name = await LockName(
+    { read: Read },
+    dialect,
+    phase,
+    SchemaKey(schemaId),
+  );
+  return dialect.session.acquireLock(name);
+}
+
+/** A connection of another process, outside this one's pool, holding the lock of a phase of each schema. */
+export async function HoldIndexPhasesElsewhere(
+  url: string,
+  schemaIds: readonly string[],
+  phase: "tables" | "indexes" = "indexes",
+): Promise<Connection> {
+  const elsewhere = await createConnection(url);
+  for (const schemaId of schemaIds) {
+    const take = Bind(await TakePhaseLock(schemaId, phase));
+    const [rows] = await elsewhere.query<RowDataPacket[]>(take.sql, [
+      ...take.args,
+    ]);
+    expect(Number(rows[0]?.acquired), "the lock is free to take").to.equal(1);
+  }
+  return elsewhere;
 }

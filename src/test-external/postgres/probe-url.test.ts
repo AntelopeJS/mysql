@@ -42,6 +42,16 @@ function Bounded(url: string) {
   });
 }
 
+/** Checks that probing `url` is refused with `other` before {@link BOUND_MS} elapses. */
+async function expectRefusedWithinBound(url: string): Promise<void> {
+  const started = performance.now();
+  expect(await Bounded(url)).to.include({
+    outcome: "refused",
+    refusal: "other",
+  });
+  expect(performance.now() - started).to.be.lessThan(BOUND_MS);
+}
+
 /** The parameters of a PostgreSQL StartupMessage: length, protocol, then `name\0value\0` pairs. */
 function StartupParameters(packet: Buffer | undefined): Map<string, string> {
   const fields = (packet ?? Buffer.alloc(0))
@@ -256,12 +266,7 @@ function WorkCases() {
           "sslrootcert",
           path,
         );
-        const started = performance.now();
-        expect(await Bounded(url)).to.include({
-          outcome: "refused",
-          refusal: "other",
-        });
-        expect(performance.now() - started).to.be.lessThan(BOUND_MS);
+        await expectRefusedWithinBound(url);
         expect(Seen(server)).to.deep.equal(NO_CONNECTION);
       });
     });
@@ -316,12 +321,7 @@ function WorkCases() {
 
   it("refuses many sslrootcert keys within its bound", async () => {
     const url = `${OnPort(LoginUrl(LOGIN.reader), await ClosedPort())}?${`sslrootcert=${__filename}&`.repeat(10_000)}`;
-    const started = performance.now();
-    expect(await Bounded(url)).to.include({
-      outcome: "refused",
-      refusal: "other",
-    });
-    expect(performance.now() - started).to.be.lessThan(BOUND_MS);
+    await expectRefusedWithinBound(url);
   });
 
   for (const [key, character] of [
@@ -334,12 +334,7 @@ function WorkCases() {
         const name = `${key.slice(0, 3)}${character}${key.slice(3)}`;
         const path = key === "sslrootcert" ? "/dev/zero" : __filename;
         const url = `${OnPort(LoginUrl(LOGIN.reader), server.port)}?${name}=${path}`;
-        const started = performance.now();
-        expect(await Bounded(url)).to.include({
-          outcome: "refused",
-          refusal: "other",
-        });
-        expect(performance.now() - started).to.be.lessThan(BOUND_MS);
+        await expectRefusedWithinBound(url);
         expect(Seen(server)).to.deep.equal(NO_CONNECTION);
       });
     });

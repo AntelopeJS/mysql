@@ -1,15 +1,9 @@
 import { expect } from "chai";
-import type { ValueProxy } from "@antelopejs/interface-database";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { Compiled } from "../../test/compiled";
 import { IndexesRead } from "../../test/plans";
-import {
-  KeyIndex,
-  RegisterSales,
-  type SalesRow,
-  type SalesTables,
-} from "../sales";
+import { LISTED, Lists } from "../lookup-list";
+import { KeyIndex, RegisterSales, type SalesRow, Table } from "../sales";
 
 /** A column of another type than text, its index, and values a list holds that are the key of no row. */
 type OtherKey = readonly [
@@ -31,19 +25,10 @@ const CONVERTED: readonly OtherKey[] = [
   ["accounts", "score", () => "accounts_score", [7.5, null]],
 ];
 
-/** The rows whose keys a list holds, by their place in the table's own order. */
-const LISTED = [40, 5, 12];
-
-let sales: Schema<SalesTables>;
-
-function Table(tableId: string) {
-  return sales.instance().table(tableId);
-}
-
 describe("the indexes SQLite reads an external relation through", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
   });
 
   for (const [table, key, index, strangers] of CONVERTED) {
@@ -61,11 +46,11 @@ describe("the indexes SQLite reads an external relation through", function () {
         .filter((row) => row.key(key).eq(values[2]))
         .run();
       const expected = [...new Set([...named, ...third].map((row) => row._id))];
-      const lookedUp = Table("flags")
-        .map((flag: ValueProxy<SalesRow>) => ({
-          found: [...strangers, ...values, values[0], flag.key("ref")],
-        }))
-        .lookup(Table(table).orderBy("_id"), "found", key);
+      const lookedUp = Lists([...strangers, ...values, values[0]]).lookup(
+        Table(table).orderBy("_id"),
+        "found",
+        key,
+      );
       for (const { found } of await lookedUp.run()) {
         expect(found.map((row: SalesRow) => row._id)).to.have.members(expected);
       }

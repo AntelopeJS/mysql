@@ -1,7 +1,6 @@
 import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
 import { Schema } from "@antelopejs/interface-database/schema";
-import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
 import { type Sql, param, sql } from "../statement";
 import {
@@ -13,30 +12,15 @@ import {
 } from "../connection";
 import { GetOptions, type Options } from "../config";
 import { Schemas } from "../implementations/database/schema";
+import { DEFINITION, Seeded, type Tables } from "./cursor-items";
 import {
-  NativeSql,
   OnMysql,
   OnSqlServer,
   OnSqlite,
-  Padded,
   PerFamily,
   PoolOf,
 } from "./native-sql";
-import { Numbers, ReadOn, Reconnect, Run, StoredTable } from "./tables";
-
-interface Item {
-  _id: string;
-  n: number;
-  pad: string;
-}
-
-interface Tables {
-  items: Item;
-}
-
-const DEFINITION: SchemaDefinition = {
-  items: { fields: { n: "number", pad: "string" }, indexes: {} },
-};
+import { ReadOn, Reconnect, Run, StoredTable } from "./tables";
 
 const SCHEMA_ID = "cursors_timeout";
 const ROWS = 20_000;
@@ -48,16 +32,6 @@ const CONNECTIONS = 2;
 const SLOW_WRITE_SECONDS = 1;
 const ONE_YEAR_MS = 31_536_000_000;
 const BETWEEN_READS_MS = 50;
-
-async function Seeded(): Promise<Schema<Tables>> {
-  const schema = new Schema<Tables>(SCHEMA_ID, DEFINITION);
-  await schema.instance().table("items").get("absent").run();
-  const places = String(ROWS).length;
-  await Run(
-    sql`INSERT INTO ${StoredTable(SCHEMA_ID, "items")} (_id, _instance, n, pad, _extra) SELECT ${Padded(sql`n`, places)}, '', n, ${NativeSql().repeated("x", PADDING)}, '{}' FROM ${Numbers(places)} AS numbers WHERE n < ${param(ROWS)}`,
-  );
-  return schema;
-}
 
 /** The cap in milliseconds, as each engine's session holds it. */
 function ReadCap(): Sql {
@@ -135,7 +109,7 @@ describe("a cursor under statementTimeoutMs", function () {
       this.skip();
     }
     restore = GetOptions();
-    items = (await Seeded()).instance().table("items");
+    items = (await Seeded(SCHEMA_ID, ROWS, PADDING)).instance().table("items");
     await Reconnect({
       ...restore,
       statementTimeoutMs: CAP_MS,

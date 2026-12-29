@@ -160,6 +160,19 @@ async function LookupList(): Promise<void> {
   ]);
 }
 
+/** Each post's looked-up articles ordered by descending views. */
+const ORDERED_FOUND = [
+  {
+    id: "p1",
+    found: [
+      { _id: "a9", views: 9 },
+      { _id: "a7", views: 7 },
+    ],
+  },
+  { id: "p2", found: [] },
+  { id: "p3", found: [] },
+];
+
 async function LookupOrderedList(): Promise<void> {
   const found = await Posts()
     .lookup(
@@ -169,17 +182,7 @@ async function LookupOrderedList(): Promise<void> {
     )
     .map((post) => ({ id: post.key("_id"), found: post.key("articleIds") }))
     .run();
-  expect(found).to.have.deep.members([
-    {
-      id: "p1",
-      found: [
-        { _id: "a9", views: 9 },
-        { _id: "a7", views: 7 },
-      ],
-    },
-    { id: "p2", found: [] },
-    { id: "p3", found: [] },
-  ]);
+  expect(found).to.have.deep.members(ORDERED_FOUND);
 }
 
 async function LookupMappedOrderedList(): Promise<void> {
@@ -196,17 +199,7 @@ async function LookupMappedOrderedList(): Promise<void> {
     )
     .map((post) => ({ id: post.key("_id"), found: post.key("articleIds") }))
     .run();
-  expect(found).to.have.deep.members([
-    {
-      id: "p1",
-      found: [
-        { _id: "a9", views: 9 },
-        { _id: "a7", views: 7 },
-      ],
-    },
-    { id: "p2", found: [] },
-    { id: "p3", found: [] },
-  ]);
+  expect(found).to.have.deep.members(ORDERED_FOUND);
 }
 
 async function LookupOrderedListInNestedQuery(): Promise<void> {

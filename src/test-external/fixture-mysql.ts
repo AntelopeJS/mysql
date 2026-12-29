@@ -2,6 +2,7 @@ import {
   BIG_EVENTS_ROWS,
   type ClientDatabase,
   READER_PASSWORD,
+  Series,
 } from "./fixture";
 
 /** An external schema id names a database, so the client's tables live in a database of their own. */
@@ -24,11 +25,6 @@ const ACCESS_ROLE = "dms_access";
  * keeps every `refund`, too few to name.
  */
 const BIG_EVENTS_REFUND_EVERY = 360_360;
-
-/** The row numbers `1..n`, which every generated table derives its values from. */
-function Series(n: number): string {
-  return `WITH RECURSIVE seq (g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM seq WHERE g < ${n})`;
-}
 
 /** A UUID-shaped text derived from a seed; MySQL 9 has no `MD5`, so it is cut from a SHA-256. */
 function Uuid(seed: string): string {

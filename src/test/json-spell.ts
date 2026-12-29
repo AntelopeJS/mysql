@@ -1,4 +1,11 @@
-import type { Decimal, Json, Template, Written } from "./json-model";
+import {
+  type Decimal,
+  type Json,
+  SIGNED_MIN,
+  type Template,
+  UNSIGNED_MAX,
+  type Written,
+} from "./json-model";
 
 /** How far a writer may vary the text of one value: engines that keep a document as written read each variation as another value. */
 export interface Spelling {
@@ -6,8 +13,6 @@ export interface Spelling {
   readonly keyOrder: boolean;
 }
 
-const SIGNED_MIN = -(2n ** 63n);
-const UNSIGNED_MAX = 2n ** 64n - 1n;
 const EXACT_SIGNIFICAND = 15;
 const EXACT_POWER = 22;
 const INTEGER_DIGITS = 19;
@@ -17,7 +22,7 @@ const MAX_FRACTION_DIGITS = 12;
 const HEX = 16;
 const HEX_DIGITS = 4;
 const ASCII_END = 0x80;
-const CONTROL_END = 0x20;
+export const CONTROL_END = 0x20;
 const ASTRAL_BASE = 0x10000;
 const BMP_END = 0xffff;
 const HIGH_BASE = 0xd800;
@@ -134,8 +139,18 @@ function SpellDecimal(value: Decimal, next: () => number): string {
   throw new Error(`no spelling of ${sign}${digits}e${exponent} parses exactly`);
 }
 
-function Unit(code: number): string {
-  return `\\u${code.toString(HEX).padStart(HEX_DIGITS, "0")}`;
+function Unit(code: number, upper: boolean): string {
+  const digits = code.toString(HEX).padStart(HEX_DIGITS, "0");
+  return `\\u${upper ? digits.toUpperCase() : digits}`;
+}
+
+/** A Unicode code point spelled as JSON `\uXXXX` escape(s), using a surrogate pair above the BMP. */
+export function Escaped(code: number, upper = false): string {
+  if (code > BMP_END) {
+    const offset = code - ASTRAL_BASE;
+    return `${Unit(HIGH_BASE + (offset >> SURROGATE_SHIFT), upper)}${Unit(LOW_BASE + (offset & SURROGATE_MASK), upper)}`;
+  }
+  return Unit(code, upper);
 }
 
 /** Writes a string as JSON, escaping a character as `\uXXXX` where `escapes` allows and `next` chooses. */
@@ -152,14 +167,7 @@ function SpellString(
         code < CONTROL_END ||
         next() < RANDOM_ESCAPE_SHARE) &&
       next() < ESCAPE_SHARE;
-    if (!encode) {
-      return JSON.stringify(character).slice(1, -1);
-    }
-    if (code > BMP_END) {
-      const offset = code - ASTRAL_BASE;
-      return `${Unit(HIGH_BASE + (offset >> SURROGATE_SHIFT))}${Unit(LOW_BASE + (offset & SURROGATE_MASK))}`;
-    }
-    return Unit(code);
+    return encode ? Escaped(code) : JSON.stringify(character).slice(1, -1);
   });
   return `"${spelled.join("")}"`;
 }

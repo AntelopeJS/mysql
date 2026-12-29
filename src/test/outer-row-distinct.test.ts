@@ -1,27 +1,15 @@
-import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import {
   ByText,
+  EachOwner,
+  ExpectEach,
   KindsViewed,
-  OWNERS,
   type Owner,
-  Owners,
   Items,
+  type Read,
   Seed,
   Unseed,
 } from "./outer-row-fixture";
-
-interface Read<T> {
-  id: string;
-  value: T;
-}
-
-/** Each owner's read as `expected` computes it for its `take`. */
-function ExpectEach<T>(read: Read<T>[], expected: (take: number) => T): void {
-  expect(read).to.have.deep.members(
-    OWNERS.map((owner) => ({ id: owner._id, value: expected(owner.take) })),
-  );
-}
 
 /** The kinds of the items of `take` views, deduplicated by a query that reads the outer row. */
 function Kinds(owner: ValueProxy<Owner>) {
@@ -38,12 +26,9 @@ function SortedKinds(read: Read<(string | null)[]>[]) {
 }
 
 async function MapAfterDistinct(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Kinds(owner).map((kind) => ({ kind })),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Kinds(owner).map((kind) => ({ kind })),
+  );
   ExpectEach(
     read.map((row) => ({
       id: row.id,
@@ -54,12 +39,9 @@ async function MapAfterDistinct(): Promise<void> {
 }
 
 async function MapReadingOuterRowAfterDistinct(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Kinds(owner).map((kind) => ({ kind, take: owner.key("take") })),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Kinds(owner).map((kind) => ({ kind, take: owner.key("take") })),
+  );
   ExpectEach(
     read.map((row) => ({
       id: row.id,
@@ -72,12 +54,9 @@ async function MapReadingOuterRowAfterDistinct(): Promise<void> {
 }
 
 async function FilterAfterDistinct(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Kinds(owner).filter((kind) => kind.ne("a")),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Kinds(owner).filter((kind) => kind.ne("a")),
+  );
   ExpectEach(SortedKinds(read), (take) =>
     KindsViewed(take).filter((kind) => kind !== "a"),
   );

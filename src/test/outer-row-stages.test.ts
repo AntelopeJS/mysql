@@ -1,16 +1,15 @@
-import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import {
   AllBySlug,
   BySlug,
   ByText,
   CountsByKind,
+  EachOwner,
+  ExpectEach,
   type Item,
   type KindCount,
   KindsViewed,
-  OWNERS,
   type Owner,
-  Owners,
   Items,
   Seed,
   SortedByKind,
@@ -20,18 +19,6 @@ import {
 } from "./outer-row-fixture";
 import { OnPostgres } from "./native-sql";
 
-interface Read<T> {
-  id: string;
-  value: T;
-}
-
-/** Each owner's read as `expected` computes it for its `take`. */
-function ExpectEach<T>(read: Read<T>[], expected: (take: number) => T): void {
-  expect(read).to.have.deep.members(
-    OWNERS.map((owner) => ({ id: owner._id, value: expected(owner.take) })),
-  );
-}
-
 /** The groups a query that reads the outer row folds its items into, by kind. */
 function KindGroups(owner: ValueProxy<Owner>) {
   return Items()
@@ -40,22 +27,14 @@ function KindGroups(owner: ValueProxy<Owner>) {
 }
 
 async function CountAfterGroup(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: KindGroups(owner).count(),
-    }))
-    .run();
+  const read = await EachOwner((owner) => KindGroups(owner).count());
   ExpectEach(read, (take) => KindsViewed(take).length);
 }
 
 async function FilterAfterGroup(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: KindGroups(owner).filter((group) => group.key("count").gt(1)),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    KindGroups(owner).filter((group) => group.key("count").gt(1)),
+  );
   ExpectEach(
     read.map((row) => ({ id: row.id, value: SortedByKind(row.value) })),
     (take) => CountsByKind(Viewed(take)).filter((group) => group.count > 1),
@@ -71,24 +50,18 @@ function Descending(left: KindCount, right: KindCount): number {
 }
 
 async function OrderAndSliceAfterGroup(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: KindGroups(owner).orderBy("kind", "desc").slice(0, 2),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    KindGroups(owner).orderBy("kind", "desc").slice(0, 2),
+  );
   ExpectEach(read, (take) =>
     CountsByKind(Viewed(take)).sort(Descending).slice(0, 2),
   );
 }
 
 async function MapAfterGroup(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: KindGroups(owner).map((group) => group.key("kind")),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    KindGroups(owner).map((group) => group.key("kind")),
+  );
   ExpectEach(
     read.map((row) => ({ id: row.id, value: [...row.value].sort(ByText) })),
     KindsViewed,
@@ -97,15 +70,12 @@ async function MapAfterGroup(): Promise<void> {
 
 /** `o3` reads no item, so the default stands in for the maximum of none. */
 async function DefaultAfterAggregate(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Items()
-        .filter((item) => item.key("views").eq(owner.key("take")))
-        .max("views")
-        .default(-1),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Items()
+      .filter((item) => item.key("views").eq(owner.key("take")))
+      .max("views")
+      .default(-1),
+  );
   ExpectEach(read, (take) => (Viewed(take).length > 0 ? take : -1));
 }
 
@@ -122,22 +92,16 @@ function SlicedItems(take: number): Item[] {
 }
 
 async function OrderAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Sliced(owner).orderBy("slug", "desc"),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Sliced(owner).orderBy("slug", "desc"),
+  );
   ExpectEach(read, (take) => SlicedItems(take).reverse().map(Stored));
 }
 
 async function FilterAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Sliced(owner).filter((item) => item.key("kind").ne("a")),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Sliced(owner).filter((item) => item.key("kind").ne("a")),
+  );
   ExpectEach(read, (take) =>
     SlicedItems(take)
       .filter((item) => item.kind !== "a")
@@ -146,22 +110,14 @@ async function FilterAfterComputedSlice(): Promise<void> {
 }
 
 async function MapAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Sliced(owner).map((item) => item.key("slug")),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Sliced(owner).map((item) => item.key("slug")),
+  );
   ExpectEach(read, (take) => SlicedItems(take).map((item) => item.slug));
 }
 
 async function DistinctAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Sliced(owner).distinct("kind"),
-    }))
-    .run();
+  const read = await EachOwner((owner) => Sliced(owner).distinct("kind"));
   ExpectEach(
     read.map((row) => ({ id: row.id, value: [...row.value].sort(ByText) })),
     (take) =>
@@ -170,22 +126,17 @@ async function DistinctAfterComputedSlice(): Promise<void> {
 }
 
 async function CountAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({ id: owner.key("_id"), value: Sliced(owner).count() }))
-    .run();
+  const read = await EachOwner((owner) => Sliced(owner).count());
   ExpectEach(read, (take) => SlicedItems(take).length);
 }
 
 async function GroupAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Sliced(owner).group("kind", (stream, kind) => ({
-        kind,
-        count: stream.count(),
-      })),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Sliced(owner).group("kind", (stream, kind) => ({
+      kind,
+      count: stream.count(),
+    })),
+  );
   ExpectEach(
     read.map((row) => ({ id: row.id, value: SortedByKind(row.value) })),
     (take) => CountsByKind(SlicedItems(take)),
@@ -194,22 +145,19 @@ async function GroupAfterComputedSlice(): Promise<void> {
 
 /** A filter after the slice walks its rows twice, and `getAll` still reads the index's fields. */
 async function GetAllAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Sliced(owner)
-        .filter((item) => item.key("views").ge(0))
-        .getAll(
-          [
-            ["a", 2],
-            ["c", 2],
-            ["c", 3],
-          ],
-          "kindViews",
-        )
-        .map((item) => item.key("_id")),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Sliced(owner)
+      .filter((item) => item.key("views").ge(0))
+      .getAll(
+        [
+          ["a", 2],
+          ["c", 2],
+          ["c", 3],
+        ],
+        "kindViews",
+      )
+      .map((item) => item.key("_id")),
+  );
   ExpectEach(
     read.map((row) => ({ id: row.id, value: [...row.value].sort() })),
     (take) =>
@@ -223,14 +171,11 @@ async function GetAllAfterComputedSlice(): Promise<void> {
 }
 
 async function BetweenAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Sliced(owner)
-        .between("slug", "slug-04", "slug-12")
-        .map((item) => item.key("_id")),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Sliced(owner)
+      .between("slug", "slug-04", "slug-12")
+      .map((item) => item.key("_id")),
+  );
   ExpectEach(
     read.map((row) => ({ id: row.id, value: [...row.value].sort() })),
     (take) =>
@@ -242,9 +187,7 @@ async function BetweenAfterComputedSlice(): Promise<void> {
 }
 
 async function GetAfterComputedSlice(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({ id: owner.key("_id"), value: Sliced(owner).get("i2") }))
-    .run();
+  const read = await EachOwner((owner) => Sliced(owner).get("i2"));
   ExpectEach(read, (take) => {
     const found = SlicedItems(take).find((item) => item._id === "i2");
     return found ? Stored(found) : null;
@@ -253,19 +196,16 @@ async function GetAfterComputedSlice(): Promise<void> {
 
 /** Only the bound reads the outer row: the first `take` items of all, by slug. */
 async function GroupAfterSliceBoundByOuterRow(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Items()
-        .orderBy("slug")
-        .slice(0, owner.key("take"))
-        .map((item) => ({ sort: item.key("kind") }))
-        .group("sort", (stream, sort) => ({
-          kind: sort,
-          count: stream.count(),
-        })),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Items()
+      .orderBy("slug")
+      .slice(0, owner.key("take"))
+      .map((item) => ({ sort: item.key("kind") }))
+      .group("sort", (stream, sort) => ({
+        kind: sort,
+        count: stream.count(),
+      })),
+  );
   ExpectEach(
     read.map((row) => ({ id: row.id, value: SortedByKind(row.value) })),
     (take) => CountsByKind(AllBySlug().slice(0, take)),

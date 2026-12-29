@@ -2,7 +2,7 @@ import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { ExpectEachLinkReadOnce } from "./compiled";
+import { ExpectEachLinkReadOnce, type Nested, NestOf } from "./compiled";
 
 const INSTANCE = "one";
 const ROWS = 200;
@@ -11,10 +11,6 @@ const DEPTH = 14;
 const SHALLOW = 5;
 /** MariaDB 11.8's deepest JSON value: a row whose member is nested one level less. */
 const DEEPEST = 31;
-
-interface Nested {
-  [key: string]: Nested | string | null;
-}
 
 interface Doc {
   _id: string;
@@ -25,10 +21,6 @@ interface Doc {
 const schema = new Schema<{ docs: Doc }>("computed-key-default", {
   docs: { fields: {}, indexes: {} },
 });
-
-function NestOf(depth: number, leaf: string | null): Nested {
-  return { k: depth === 1 ? leaf : NestOf(depth - 1, leaf) };
-}
 
 const Docs = () => schema.instance(INSTANCE).table("docs");
 

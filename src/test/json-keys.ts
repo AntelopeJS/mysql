@@ -1,4 +1,4 @@
-import { Below, Pick, Random } from "./json-spell";
+import { Below, CONTROL_END, Escaped, Pick, Random } from "./json-spell";
 
 /** A JSON value of the kinds a key's member holds in these documents. */
 export type KeyValue = string | boolean | null | KeyValue[] | KeyObject;
@@ -60,27 +60,13 @@ const LEAVES = [
   null,
 ] as const;
 const SCALARS = ["x", "g", "é", "", true, false, null] as const;
-const HEX = 16;
-const HEX_DIGITS = 4;
 const MAX_MEMBERS = 3;
 const REPEAT_SHARE = 0.4;
 const DEEP_REPEAT_SHARE = 0.5;
 const PLAIN_SHARE = 0.4;
 const ARRAY_SHARE = 0.15;
 const COIN = 0.5;
-const CONTROL_END = 0x20;
 const ASCII_END = 0x7f;
-const BMP_END = 0xffff;
-const ASTRAL_BASE = 0x10000;
-const HIGH_BASE = 0xd800;
-const LOW_BASE = 0xdc00;
-const SURROGATE_SHIFT = 10;
-const SURROGATE_MASK = 0x3ff;
-
-function Unit(code: number, upper: boolean): string {
-  const digits = code.toString(HEX).padStart(HEX_DIGITS, "0");
-  return `\\u${upper ? digits.toUpperCase() : digits}`;
-}
 
 function SpellCharacter(
   character: string,
@@ -98,20 +84,12 @@ function SpellCharacter(
   }
   if (code < CONTROL_END) {
     const short = JSON.stringify(character).slice(1, -1);
-    return escape || short.startsWith("\\u") ? Unit(code, upper) : short;
+    return escape || short.startsWith("\\u") ? Escaped(code, upper) : short;
   }
   if (code <= ASCII_END) {
-    return escape && spelling.escapeAscii ? Unit(code, upper) : character;
+    return escape && spelling.escapeAscii ? Escaped(code, upper) : character;
   }
-  if (!escape) {
-    return character;
-  }
-  if (code > BMP_END) {
-    const offset = code - ASTRAL_BASE;
-    const high = Unit(HIGH_BASE + (offset >> SURROGATE_SHIFT), upper);
-    return `${high}${Unit(LOW_BASE + (offset & SURROGATE_MASK), upper)}`;
-  }
-  return Unit(code, upper);
+  return escape ? Escaped(code, upper) : character;
 }
 
 /** A key as JSON text: a control character, a quote and a backslash escaped as JSON requires, and anything else literal or as `\uXXXX`, as `next` chooses. */

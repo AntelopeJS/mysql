@@ -2,10 +2,12 @@ import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
-import { Schema } from "@antelopejs/interface-database/schema";
-import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
+import type {
+  Schema,
+  SchemaDefinition,
+} from "@antelopejs/interface-database/schema";
 
-import { param, sql } from "../statement";
+import { sql } from "../statement";
 import type { TableName } from "../dialect/names";
 import {
   AcquireConnection,
@@ -15,40 +17,13 @@ import {
 import { GetOptions, type Options } from "../config";
 import { CountOpenCursors } from "../implementations/database/cursors";
 import { Schemas } from "../implementations/database/schema";
-import {
-  EndSession,
-  NativeSql,
-  OnSqlServer,
-  OnSqlite,
-  Padded,
-  PoolOf,
-} from "./native-sql";
+import { type Item, Seeded, type Tables } from "./cursor-items";
+import { EndSession, OnSqlServer, OnSqlite, PoolOf } from "./native-sql";
 import { IsInMemory } from "./sqlite/file";
 import { StreamingSessions, WaitingAlters } from "./table-sessions";
-import {
-  NamesOn,
-  Numbers,
-  PhysicalName,
-  Reconnect,
-  Run,
-  StoredTable,
-} from "./tables";
+import { NamesOn, PhysicalName, Reconnect, Run, StoredTable } from "./tables";
 import { TcpBufferBytes } from "./helpers/tcp-buffers";
 import { SettlesWithin } from "./watch";
-
-interface Item {
-  _id: string;
-  n: number;
-  pad: string;
-}
-
-interface Tables {
-  items: Item;
-}
-
-const DEFINITION: SchemaDefinition = {
-  items: { fields: { n: "number", pad: "string" }, indexes: {} },
-};
 
 type ItemsTable = ReturnType<ReturnType<Schema<Tables>["instance"]>["table"]>;
 
@@ -77,21 +52,6 @@ function Retained(): number {
   runInNewContext("gc()");
   const usage = process.memoryUsage();
   return usage.heapUsed + usage.arrayBuffers;
-}
-
-/** One schema over a table of `rows` rows, each `padding` characters wide, in the default instance. */
-async function Seeded(
-  schemaId: string,
-  rows: number,
-  padding: number,
-): Promise<Schema<Tables>> {
-  const schema = new Schema<Tables>(schemaId, DEFINITION);
-  await schema.instance().table("items").get("absent").run();
-  const places = String(rows).length;
-  await Run(
-    sql`INSERT INTO ${StoredTable(schemaId, "items")} (_id, _instance, n, pad, _extra) SELECT ${Padded(sql`n`, places)}, '', n, ${NativeSql().repeated("x", padding)}, '{}' FROM ${Numbers(places)} AS numbers WHERE n < ${param(rows)} ORDER BY n`,
-  );
-  return schema;
 }
 
 /**

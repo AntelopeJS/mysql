@@ -2,9 +2,9 @@ import { expect } from "chai";
 import type { ProbeAnswer } from "@antelopejs/interface-database-catalog";
 
 import { probe } from "../../probe";
-import { READER_PASSWORD } from "../fixture";
+import { Altered, READER_PASSWORD } from "../fixture";
 import { ClosedPort, StartRecordingServer, StartRelayTo } from "../relays";
-import { Altered, OwnerUrl, RunAsOwner } from "./owner";
+import { OwnerUrl, RunAsOwner } from "./owner";
 
 const TIMEOUT_MS = 5000;
 

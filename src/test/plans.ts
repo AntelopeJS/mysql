@@ -336,16 +336,22 @@ async function RowsReadSoFar(held: HeldConnection): Promise<number> {
   return counters.reduce((sum, row) => sum + Number(row.get("Value")), 0);
 }
 
-/** The rows MySQL or MariaDB reads as it runs the statement, from its tables and the ones it builds. */
-export async function RowsRead(statement: Sql): Promise<number> {
+async function RowsReadAround(
+  run: (held: HeldConnection) => Promise<object | number>,
+): Promise<number> {
   const held = await AcquireConnection();
   try {
     const before = await RowsReadSoFar(held);
-    await ReadOn(statement, held);
+    await run(held);
     return (await RowsReadSoFar(held)) - before;
   } finally {
     held.release();
   }
+}
+
+/** The rows MySQL or MariaDB reads as it runs the statement, from its tables and the ones it builds. */
+export function RowsRead(statement: Sql): Promise<number> {
+  return RowsReadAround((held) => ReadOn(statement, held));
 }
 
 /** The most rows one step of PostgreSQL's plan reads from a table, as it runs the statement. */
@@ -406,14 +412,7 @@ export async function RowsReadByWrite(statement: Sql): Promise<number> {
       ...[...plan.matchAll(ROWS_READ)].map(([, rows]) => Number(rows)),
     );
   }
-  const held = await AcquireConnection();
-  try {
-    const before = await RowsReadSoFar(held);
-    await held.write(statement);
-    return (await RowsReadSoFar(held)) - before;
-  } finally {
-    held.release();
-  }
+  return RowsReadAround((held) => held.write(statement));
 }
 
 /** One of MariaDB's counters of a session that holds nothing another test left, once it runs a statement. */

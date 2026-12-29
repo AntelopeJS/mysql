@@ -1,100 +1,33 @@
 import { expect } from "chai";
-import {
-  Schema,
-  type SchemaDefinition,
-} from "@antelopejs/interface-database/schema";
 
-import { AcquireConnection, type HeldConnection } from "../../connection";
-import { EnsureTriggers } from "../../implementations/database/change-log";
-import { WaitForIndexes } from "../../implementations/database/schema";
-import { RegisteredOrigin } from "../../implementations/database/selection";
-import { join, param, sql } from "../../statement";
+import { AcquireConnection } from "../../connection";
+import { sql } from "../../statement";
+import { FeedWriters } from "../feed-writers";
 import { PolledFeed, ReapEverything } from "../polled-feed";
 import { Run, StoredTable } from "../tables";
 
-interface Order {
-  _id: string;
-  name: string;
-}
-
 const SCHEMA_ID = "sqlserver_feed_writers";
-const SHOP = "shop";
 
 /** The server takes at most 2,100 parameters with one request. */
 const MORE_THAN_A_REQUEST_BINDS = 2200;
 
-const DEFINITION: SchemaDefinition = {
-  orders: { fields: { name: "string" }, indexes: {} },
-};
-
-const schema = new Schema<{ orders: Order }>(SCHEMA_ID, DEFINITION);
-const orders = () => schema.instance(SHOP).table("orders");
-const Changes = () => orders().changes().build();
-
-function Stored(id: string, name = id) {
-  return { _id: id, _instance: SHOP, name };
-}
-
-function Added(id: string) {
-  return { changeType: "added", newValue: Stored(id) };
-}
-
-const openWriters = new Set<Writer>();
-
-/** A transaction whose rows the log numbers as they are written, not as they commit. */
-class Writer {
-  private constructor(private readonly session: HeldConnection) {}
-
-  static async begin(): Promise<Writer> {
+const { orders, Changes, Writer, Added, Hooks } = FeedWriters(
+  SCHEMA_ID,
+  async () => {
     const session = await AcquireConnection();
     await session.begin("session");
-    const writer = new Writer(session);
-    openWriters.add(writer);
-    return writer;
-  }
-
-  insert(...ids: string[]): Promise<void> {
-    const rows = ids.map(
-      (id) => sql`(${param(SHOP)}, ${param(id)}, ${param(id)})`,
-    );
-    return Run(
-      sql`INSERT INTO ${StoredTable(SCHEMA_ID, "orders")} (_instance, _id, name) VALUES ${join(rows, sql`, `)}`,
-      this.session,
-    );
-  }
-
-  async end(outcome: "commit" | "rollback"): Promise<void> {
-    openWriters.delete(this);
-    await this.session[outcome]();
-    this.session.release();
-  }
-}
+    return session;
+  },
+);
 
 describe("a change feed on SQL Server beside open transactions", function () {
   this.timeout(60_000);
 
   let feed: PolledFeed | undefined;
 
-  before(async () => {
-    await WaitForIndexes(SCHEMA_ID);
-    await schema.createInstance(SHOP).run();
-    await EnsureTriggers(RegisteredOrigin(SCHEMA_ID, "orders").plan);
-  });
-
-  beforeEach(async () => {
-    await orders().delete().run();
-  });
-
-  afterEach(async () => {
-    for (const writer of openWriters) {
-      await writer.end("rollback");
-    }
+  Hooks(async () => {
     await feed?.close();
     feed = undefined;
-  });
-
-  after(async () => {
-    await schema.destroyInstance(SHOP).run();
   });
 
   it("holds a row back while a transaction that wrote before it is open, then delivers both in the order they were written", async () => {

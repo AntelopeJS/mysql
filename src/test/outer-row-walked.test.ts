@@ -1,7 +1,7 @@
 import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
-import { IdChars } from "./native-sql";
+import { IdChars, InsertInBatches } from "./native-sql";
 
 const SCHEMA_ID = "outer_row_walked";
 const INSTANCE = "one";
@@ -36,13 +36,12 @@ function EntryAt(n: number): Entry {
 
 async function Seed(): Promise<void> {
   await schema.createInstance(INSTANCE).run();
-  const entries = schema.instance(INSTANCE).table("entries");
-  for (let at = 0; at < ROWS; at += BATCH) {
-    const batch = Array.from({ length: Math.min(BATCH, ROWS - at) }, (_, n) =>
-      EntryAt(at + n),
-    );
-    await entries.insert(batch).run();
-  }
+  await InsertInBatches(
+    schema.instance(INSTANCE).table("entries"),
+    ROWS,
+    BATCH,
+    EntryAt,
+  );
   await schema
     .instance(INSTANCE)
     .table("holders")

@@ -3,11 +3,12 @@ import type { ValueProxy } from "@antelopejs/interface-database";
 import {
   AllBySlug,
   BySlug,
+  EachOwner,
   type Item,
   Items,
   OWNERS,
   type Owner,
-  Owners,
+  type Read,
   Seed,
   Unseed,
   Viewed,
@@ -16,11 +17,6 @@ import {
 interface Pair {
   left: string;
   right: string | null;
-}
-
-interface Read {
-  id: string;
-  value: Pair[];
 }
 
 /** The items a query that reads the outer row selects. */
@@ -35,7 +31,10 @@ function BySlugs(left: Pair, right: Pair): number {
 }
 
 /** Each owner's pairs as `expected` computes them for its `take`, in any order. */
-function ExpectEach(read: Read[], expected: (take: number) => Pair[]): void {
+function ExpectEach(
+  read: Read<Pair[]>[],
+  expected: (take: number) => Pair[],
+): void {
   expect(
     read.map((row) => ({ id: row.id, value: [...row.value].sort(BySlugs) })),
   ).to.have.deep.members(
@@ -52,30 +51,24 @@ function SelfPairs(kept: readonly Item[]): Pair[] {
 }
 
 async function InnerJoinOfRowsThatReadTheOuterRow(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Items().joinInner(
-        Mine(owner),
-        (left, right) => left.key("_id").eq(right.key("_id")),
-        (left, right) => ({ left: left.key("slug"), right: right.key("slug") }),
-      ),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Items().joinInner(
+      Mine(owner),
+      (left, right) => left.key("_id").eq(right.key("_id")),
+      (left, right) => ({ left: left.key("slug"), right: right.key("slug") }),
+    ),
+  );
   ExpectEach(read, (take) => SelfPairs(Viewed(take)));
 }
 
 async function LeftJoinOfRowsThatReadTheOuterRow(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Items().join(
-        Mine(owner),
-        (left, right) => left.key("_id").eq(right.key("_id")),
-        (left, right) => ({ left: left.key("slug"), right: right.key("slug") }),
-      ),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Items().join(
+      Mine(owner),
+      (left, right) => left.key("_id").eq(right.key("_id")),
+      (left, right) => ({ left: left.key("slug"), right: right.key("slug") }),
+    ),
+  );
   ExpectEach(read, (take) =>
     AllBySlug().map((item) => ({
       left: item.slug,
@@ -85,16 +78,13 @@ async function LeftJoinOfRowsThatReadTheOuterRow(): Promise<void> {
 }
 
 async function InnerJoinOfSlicedRowsThatReadTheOuterRow(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Items().joinInner(
-        Mine(owner).orderBy("slug").slice(0, 2),
-        (left, right) => left.key("_id").eq(right.key("_id")),
-        (left, right) => ({ left: left.key("slug"), right: right.key("slug") }),
-      ),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Items().joinInner(
+      Mine(owner).orderBy("slug").slice(0, 2),
+      (left, right) => left.key("_id").eq(right.key("_id")),
+      (left, right) => ({ left: left.key("slug"), right: right.key("slug") }),
+    ),
+  );
   ExpectEach(read, (take) => SelfPairs(BySlug(Viewed(take)).slice(0, 2)));
 }
 

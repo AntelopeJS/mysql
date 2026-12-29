@@ -1,8 +1,38 @@
 /** Rows of the table above the sampling threshold, whose size a server only estimates. */
 export const BIG_EVENTS_ROWS = 1_100_000;
 
+/**
+ * One `big_events` row in this many is a `refund`: too many in the table for a value to be folded,
+ * and too few in its sample to be named.
+ */
+export const BIG_EVENTS_REFUND_EVERY = 20_000;
+
 /** The password of the account the module reads the client's database with. */
 export const READER_PASSWORD = "reader";
+
+/** The shared tables the external suite writes; every other relation stays readable only. */
+export const WRITABLE_TABLES: readonly string[] = [
+  "w_accounts",
+  "w_items",
+  "w_serial",
+  "w_lines",
+  "w_events",
+  "w_big",
+  "w_defaults",
+  "w_pairs",
+];
+
+/** The row numbers `1..n`, which every generated table derives its values from. */
+export function Series(n: number): string {
+  return `WITH RECURSIVE seq (g) AS (SELECT 1 UNION ALL SELECT g + 1 FROM seq WHERE g < ${n})`;
+}
+
+/** `url` with `change` applied to its parsed `URL`. */
+export function Altered(url: string, change: (target: URL) => void): string {
+  const target = new URL(url);
+  change(target);
+  return target.toString();
+}
 
 /**
  * The client's database of an engine: created by its owner before the module constructs, and never

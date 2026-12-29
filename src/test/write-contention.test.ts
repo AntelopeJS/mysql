@@ -269,25 +269,6 @@ describe("writes that contend for rows", function () {
     expect(await items().count().run()).to.equal(0);
   });
 
-  it("applies every write through a target nested in the read, from writers ordering it either way", async () => {
-    const outcomes = await Promise.allSettled(
-      Array.from({ length: WRITERS }, (_, i) =>
-        items()
-          .orderBy("n", i % 2 === 0 ? "asc" : "desc")
-          .slice(0, SEEDED)
-          .filter((row) => row.key("n").lt(NESTED_ROWS))
-          .update((row) => ({ g: row.key("g").default(0).add(1) }))
-          .run(),
-      ),
-    );
-    expect(Failures(outcomes)).to.deep.equal([]);
-    const written = await items()
-      .filter((row) => row.key("g").eq(WRITERS))
-      .count()
-      .run();
-    expect(written).to.equal(NESTED_ROWS);
-  });
-
   it("applies every increment that concurrent mapper updates of one row answer", async () => {
     const outcomes = await Promise.allSettled(
       Array.from({ length: WRITERS }, () =>
@@ -384,27 +365,39 @@ describe("an instance destroyed while another transaction holds its rows", funct
   });
 });
 
+describe("writes through a target nested in the read, from writers ordering it either way", function () {
+  this.timeout(60_000);
+
+  for (const [name, target, label] of [
+    ["items", items, "the read"],
+    ["sorted", sorted, "an indexed sort"],
+  ] as const) {
+    it(`applies every write through a nested target over ${label}`, async () => {
+      await Seeded(name);
+      const outcomes = await Promise.allSettled(
+        Array.from({ length: WRITERS }, (_, i) =>
+          target()
+            .orderBy("n", i % 2 === 0 ? "asc" : "desc")
+            .slice(0, SEEDED)
+            .filter((row) => row.key("n").lt(NESTED_ROWS))
+            .update((row) => ({ g: row.key("g").default(0).add(1) }))
+            .run(),
+        ),
+      );
+      expect(Failures(outcomes)).to.deep.equal([]);
+      const written = await target()
+        .filter((row) => row.key("g").eq(WRITERS))
+        .count()
+        .run();
+      expect(written).to.equal(NESTED_ROWS);
+    });
+  }
+});
+
 describe("writes through a nested target over an indexed sort", function () {
   this.timeout(60_000);
 
   beforeEach(() => Seeded("sorted"));
-
-  it("applies every write through a nested target over an indexed sort, from writers sorting it either way", async () => {
-    const outcomes = await Promise.allSettled(
-      Array.from({ length: WRITERS }, (_, i) =>
-        SortedBy(i)
-          .filter((row) => row.key("n").lt(NESTED_ROWS))
-          .update((row) => ({ g: row.key("g").default(0).add(1) }))
-          .run(),
-      ),
-    );
-    expect(Failures(outcomes)).to.deep.equal([]);
-    const written = await sorted()
-      .filter((row) => row.key("g").eq(WRITERS))
-      .count()
-      .run();
-    expect(written).to.equal(NESTED_ROWS);
-  });
 
   it("applies nested updates and deletes of different rows at once", async () => {
     const outcomes = await Promise.allSettled([

@@ -41,6 +41,15 @@ async function Depths() {
   return { inColumn, inExtra: inColumn - 1, inDocument: inColumn - 1 };
 }
 
+/** Registers a before hook that measures the server's JSON depth limits and answers a holder for them. */
+function DepthsOfServer() {
+  const holder = { value: { inColumn: 0, inExtra: 0, inDocument: 0 } };
+  before(async () => {
+    holder.value = await Depths();
+  });
+  return holder;
+}
+
 async function Nests(levels: number): Promise<boolean> {
   const text = `${"[".repeat(levels)}${"]".repeat(levels)}`;
   const isBuilt = LogsWholeRows()
@@ -110,19 +119,15 @@ const deep = new Schema<{
 
 describe("a watched table holding JSON as deep as the server stores it", function () {
   this.timeout(30_000);
-  let depths: Awaited<ReturnType<typeof Depths>>;
-
-  before(async () => {
-    depths = await Depths();
-  });
+  const depths = DepthsOfServer();
 
   it("updates and deletes a row stored before it was watched", async () => {
     const rows = deep.instance().table("stored");
     await rows
       .insert({
         _id: "deep",
-        deep: Nested(depths.inExtra),
-        tree: Nested(depths.inColumn),
+        deep: Nested(depths.value.inExtra),
+        tree: Nested(depths.value.inColumn),
       })
       .run();
     const feed = await Opened(rows, "probe");
@@ -141,7 +146,7 @@ describe("a watched table holding JSON as deep as the server stores it", functio
     const feed = await Opened(rows, "hollow-probe");
     await feed.return?.();
     const table = StoredTable("feeds-depth", "stored");
-    const limit = depths.inColumn;
+    const limit = depths.value.inColumn;
     for (const levels of [limit - 2, limit - 1, limit]) {
       const hollow = `${"[".repeat(levels)}${"]".repeat(levels)}`;
       await Run(
@@ -154,8 +159,8 @@ describe("a watched table holding JSON as deep as the server stores it", functio
   it("delivers the changes of a row as deep as a document holds", async () => {
     const rows = deep.instance().table("delivered");
     const stored = {
-      deep: Nested(depths.inExtra),
-      tree: Nested(depths.inDocument),
+      deep: Nested(depths.value.inExtra),
+      tree: Nested(depths.value.inDocument),
     };
     await rows.insert({ _id: "deep", ...stored }).run();
     const feed = await Opened(rows, "probe");
@@ -183,7 +188,7 @@ describe("a watched table holding JSON as deep as the server stores it", functio
     const rows = deep.instance().table("hollows");
     const feed = await Opened(rows, "hollows");
     try {
-      const levels = [3, 2, 1].map((short) => depths.inColumn - short);
+      const levels = [3, 2, 1].map((short) => depths.value.inColumn - short);
       await rows
         .insert(
           levels.map((level) => ({
@@ -207,11 +212,7 @@ describe("a watched table holding JSON as deep as the server stores it", functio
 
 describe("a change feed reaching a document deeper than the server builds", function () {
   this.timeout(30_000);
-  let depths: Awaited<ReturnType<typeof Depths>>;
-
-  before(async () => {
-    depths = await Depths();
-  });
+  const depths = DepthsOfServer();
 
   it("ends at once, naming where it stopped, at a document deeper than the server builds", async () => {
     const rows = deep.instance().table("ending");
@@ -219,17 +220,17 @@ describe("a change feed reaching a document deeper than the server builds", func
     try {
       await rows.insert({ _id: "shallow", label: "before" }).run();
       await rows
-        .insert({ _id: "deepest", tree: Nested(depths.inColumn) })
+        .insert({ _id: "deepest", tree: Nested(depths.value.inColumn) })
         .run();
       expect(await DeliveredRow(feed, "shallow")).to.have.nested.property(
         "newValue.label",
         "before",
       );
       const next = feed.next();
-      if (await Builds(depths.inColumn + 1)) {
+      if (await Builds(depths.value.inColumn + 1)) {
         expect((await Delivered(next)).newValue).to.deep.equal({
           _id: "deepest",
-          tree: Nested(depths.inColumn),
+          tree: Nested(depths.value.inColumn),
         });
         return;
       }
@@ -245,7 +246,7 @@ describe("a change feed reaching a document deeper than the server builds", func
     const rows = deep.instance().table("hollowed");
     const feed = await Opened(rows, "hollowed");
     try {
-      const tree = Hollow(depths.inColumn);
+      const tree = Hollow(depths.value.inColumn);
       await rows
         .insert([
           { _id: "before", label: "before" },
@@ -257,7 +258,7 @@ describe("a change feed reaching a document deeper than the server builds", func
         "before",
       );
       const next = feed.next();
-      if (await Builds(depths.inColumn + 1)) {
+      if (await Builds(depths.value.inColumn + 1)) {
         expect((await Delivered(next)).newValue).to.deep.equal({
           _id: "hollowest",
           tree,
@@ -282,7 +283,7 @@ describe("a change feed reaching a document deeper than the server builds", func
         .insert([
           { _id: "first", tree: Nested(1) },
           { _id: "second", tree: Nested(1) },
-          { _id: "wrapped", tree: Nested(depths.inDocument) },
+          { _id: "wrapped", tree: Nested(depths.value.inDocument) },
         ])
         .run();
       expect(await DeliveredRow(feed, "first")).to.have.nested.property(
@@ -304,11 +305,7 @@ describe("a change feed reaching a document deeper than the server builds", func
 
 describe("a change feed whose stages build a document deeper than the server builds", function () {
   this.timeout(30_000);
-  let depths: Awaited<ReturnType<typeof Depths>>;
-
-  before(async () => {
-    depths = await Depths();
-  });
+  const depths = DepthsOfServer();
 
   it("ends, naming where it stopped, at a projection deeper than the server builds", async () => {
     const rows = deep.instance().table("plucks");
@@ -323,7 +320,7 @@ describe("a change feed whose stages build a document deeper than the server bui
       { _id: "dropped" },
     );
     try {
-      const tree = Nested(depths.inColumn);
+      const tree = Nested(depths.value.inColumn);
       await rows.insert({ _id: "shallow", label: "before" }).run();
       await rows.insert({ _id: "deepest", label: "deep", tree }).run();
       for (const feed of [plucked, dropped]) {
@@ -332,7 +329,7 @@ describe("a change feed whose stages build a document deeper than the server bui
           "shallow",
         );
         const next = feed.next();
-        if (await Builds(depths.inColumn + 1)) {
+        if (await Builds(depths.value.inColumn + 1)) {
           expect((await Delivered(next)).newValue).to.deep.equal({
             _id: "deepest",
             tree,
@@ -360,7 +357,7 @@ describe("a change feed whose stages build a document deeper than the server bui
       { _id: "merged" },
     );
     try {
-      const tree = Nested(depths.inDocument);
+      const tree = Nested(depths.value.inDocument);
       await rows.insert({ _id: "deep", label: "before", tree }).run();
       expect((await DeliveredRow(merged, "deep")).newValue).to.deep.equal({
         _id: "deep",
@@ -375,11 +372,7 @@ describe("a change feed whose stages build a document deeper than the server bui
 
 describe("a change feed whose stages never build a deep row's document", function () {
   this.timeout(30_000);
-  let depths: Awaited<ReturnType<typeof Depths>>;
-
-  before(async () => {
-    depths = await Depths();
-  });
+  const depths = DepthsOfServer();
 
   it("reads past a row as deep as the server stores through stages that never build its document", async () => {
     const rows = deep.instance().table("projected");
@@ -397,7 +390,7 @@ describe("a change feed whose stages never build a deep row's document", functio
       { _id: "kept", label: "keep" },
     );
     try {
-      const tree = Nested(depths.inColumn);
+      const tree = Nested(depths.value.inColumn);
       await rows.insert({ _id: "deepest", label: "drop", tree }).run();
       await rows.insert({ _id: "after", label: "keep" }).run();
       expect((await DeliveredRow(plucked, "deepest")).newValue).to.deep.equal({

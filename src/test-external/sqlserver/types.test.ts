@@ -221,32 +221,31 @@ describe("the types of SQL Server", function () {
     }
   });
 
-  it("match a filter for the value they read as, and a row with no value matches none", async () => {
+  async function expectFoundUnlessFiner(
+    filtered: (name: string) => ReturnType<ReturnType<typeof rows>["filter"]>,
+  ): Promise<void> {
     for (const name of NAMES) {
-      const found = await rows()
-        .filter((row) => row.key(name).eq(CaseOf(name).read))
-        .run();
+      const found = await filtered(name).run();
       const expected = FINER_THAN_READ.has(name) ? [] : ["1"];
       expect(
         found.map(({ _id }) => _id),
         name,
       ).to.deep.equal(expected);
     }
+  }
+
+  it("match a filter for the value they read as, and a row with no value matches none", async () => {
+    await expectFoundUnlessFiner((name) =>
+      rows().filter((row) => row.key(name).eq(CaseOf(name).read)),
+    );
   });
 
   it("match a filter for the value another query of the statement reads", async () => {
-    for (const name of NAMES) {
-      const found = await rows()
-        .filter((row) =>
-          row.key(name).eq(rows().pluck("_id", name).nth(0).key(name)),
-        )
-        .run();
-      const expected = FINER_THAN_READ.has(name) ? [] : ["1"];
-      expect(
-        found.map(({ _id }) => _id),
-        name,
-      ).to.deep.equal(expected);
-    }
+    await expectFoundUnlessFiner((name) =>
+      rows().filter((row) =>
+        row.key(name).eq(rows().pluck("_id", name).nth(0).key(name)),
+      ),
+    );
   });
 
   it("order against the value they read as", async () => {

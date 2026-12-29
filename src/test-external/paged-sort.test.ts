@@ -1,16 +1,10 @@
 import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { ident, int, sql } from "../statement";
 import { Compiled } from "../test/compiled";
 import { IndexesRead } from "../test/plans";
-import {
-  Native,
-  RegisterSales,
-  type SalesRow,
-  type SalesTables,
-} from "./sales";
+import { Native, RegisterSales, type SalesRow, Table } from "./sales";
 
 const PAGE = 400;
 
@@ -22,12 +16,6 @@ const ACCOUNTS = 20_000;
 const ACCOUNTS_PAGE = 1_000;
 /** The revenue of all but the last six accounts, which each hold more than the one before. */
 const HIGH_REVENUE = 267_320;
-
-let sales: Schema<SalesTables>;
-
-function Lines() {
-  return sales.instance().table("order_lines");
-}
 
 async function EveryPage(
   read: (offset: number) => Promise<SalesRow[]>,
@@ -50,7 +38,7 @@ describe("a sorted list of an external relation read page by page, where rows sh
   let expected: unknown[];
 
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     const lines = await Native(
       sql`SELECT order_id, line_no FROM sales.order_lines ORDER BY qty, order_id, line_no`,
     );
@@ -62,14 +50,14 @@ describe("a sorted list of an external relation read page by page, where rows sh
 
   it("answers each row once, tied rows in the order of a composite key", async () => {
     const listed = await EveryPage((offset) =>
-      Lines().orderBy("qty").slice(offset, PAGE).run(),
+      Table("order_lines").orderBy("qty").slice(offset, PAGE).run(),
     );
     expect(listed).to.deep.equal(expected);
   });
 
   it("answers each row once where the rows are reshaped without their key", async () => {
     const listed = await EveryPage((offset) =>
-      Lines()
+      Table("order_lines")
         .map((line: ValueProxy<SalesRow>) => ({
           order_id: line.key("order_id"),
           line_no: line.key("line_no"),
@@ -85,11 +73,7 @@ describe("a sorted list of an external relation read page by page, where rows sh
   for (const [column, index] of Object.entries(INDEXED)) {
     it(`answers each row once, and reads a page through the index, on ${column}`, async () => {
       const page = (offset: number) =>
-        sales
-          .instance()
-          .table("accounts")
-          .orderBy(column)
-          .slice(offset, ACCOUNTS_PAGE);
+        Table("accounts").orderBy(column).slice(offset, ACCOUNTS_PAGE);
       const ids: unknown[] = [];
       for (let offset = 0; offset < ACCOUNTS; offset += ACCOUNTS_PAGE) {
         const accounts = await page(offset).run();
@@ -104,7 +88,7 @@ describe("a sorted list of an external relation read page by page, where rows sh
   }
 
   it("cuts a nested query of the outer row, sorted on a unique column", async () => {
-    const accounts = () => sales.instance().table("accounts");
+    const accounts = () => Table("accounts");
     const listed = await accounts()
       .filter((account) => account.key("revenue").gt(HIGH_REVENUE))
       .map((account) => ({

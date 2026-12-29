@@ -1,8 +1,7 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../../statement";
-import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
+import { NativeWrite, RegisterSales, Sorted, Table } from "../sales";
 
 /**
  * Spellings of 0, 1, 1.5, 1e19, 1e20, the greatest double below 2^64, 2^64 and 2^64 - 1, 1e35, 2e35, the greatest double and a 1 nested in an array or an
@@ -75,26 +74,15 @@ const CODES = "^jn";
 
 const SPELLED_ROWS = 54;
 
-let sales: Schema<SalesTables>;
-
 function Spelled() {
-  return sales
-    .instance()
-    .table("w_accounts")
-    .filter((row) => row.key("code").match(CODES));
-}
-
-function Sorted(values: readonly unknown[] | undefined): unknown[] {
-  return [...(values ?? [])].sort((left, right) =>
-    JSON.stringify(left).localeCompare(JSON.stringify(right)),
-  );
+  return Table("w_accounts").filter((row) => row.key("code").match(CODES));
 }
 
 describe("a dedup of external JSON number spellings", function () {
   this.timeout(30_000);
 
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await NativeWrite(sql`DELETE FROM sales.w_accounts WHERE code LIKE 'jn%'`);
     await NativeWrite(SPELLINGS);
   });

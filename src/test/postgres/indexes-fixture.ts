@@ -2,7 +2,6 @@ import { expect } from "chai";
 import { setTimeout as delay } from "node:timers/promises";
 import type { SchemaDefinition } from "@antelopejs/interface-database/schema";
 
-import { Logger } from "../../logger";
 import {
   AcquireConnection,
   GetDialect,
@@ -18,6 +17,7 @@ import {
 } from "../../implementations/database/plan";
 import { ConvergeTables } from "../../implementations/database/migrate-tables";
 import { BuildIndexes } from "../../implementations/database/migrate-indexes";
+import { CaptureLogs } from "../logs";
 import { PhysicalName, Run, StoredTable } from "../tables";
 
 interface CatalogIndex {
@@ -116,7 +116,7 @@ export async function WaitUntil(
   expect.fail("the condition never held");
 }
 
-/** Holds a transaction that wrote to the table, which every index build on it waits for. */
+/** Holds a transaction with a row-exclusive lock on the table, which every index build on it waits for. */
 export async function HoldWrites(schemaId: string): Promise<HeldConnection> {
   const held = await AcquireConnection();
   await held.begin("session");
@@ -129,27 +129,6 @@ export async function HoldWrites(schemaId: string): Promise<HeldConnection> {
 export async function ReleaseWrites(held: HeldConnection): Promise<void> {
   await held.commit();
   held.release();
-}
-
-async function CaptureLogs(
-  level: "Warn" | "Error",
-  work: () => Promise<void>,
-): Promise<string[]> {
-  const lines: string[] = [];
-  const original = Logger[level].bind(Logger);
-  Logger[level] = (...args: unknown[]) => {
-    lines.push(args.map(String).join(" "));
-  };
-  try {
-    await work();
-  } finally {
-    Logger[level] = original;
-  }
-  return lines;
-}
-
-export function CaptureWarnings(work: () => Promise<void>): Promise<string[]> {
-  return CaptureLogs("Warn", work);
 }
 
 /** Runs work and answers what it logged as errors, which is how an index phase that fails reports. */

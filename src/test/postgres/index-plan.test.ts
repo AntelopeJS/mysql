@@ -119,25 +119,20 @@ describe("a query over an indexed column", () => {
     expect(await scans("name")).to.be.above(1);
   });
 
-  it("reads the minimum through the index, not by scanning every row", async () => {
-    const nodes = await NodeTypes(
-      People()
-        .map((doc) => doc.key("name"))
-        .min(),
-    );
-    expect(nodes).to.include("Limit");
-    expect(nodes).to.not.include("Seq Scan");
-  });
-
-  it("reads the maximum through the index, not by scanning every row", async () => {
-    const nodes = await NodeTypes(
-      People()
-        .map((doc) => doc.key("name"))
-        .max(),
-    );
-    expect(nodes).to.include("Limit");
-    expect(nodes).to.not.include("Seq Scan");
-  });
+  for (const [method, label] of [
+    ["min", "minimum"],
+    ["max", "maximum"],
+  ] as const) {
+    it(`reads the ${label} through the index, not by scanning every row`, async () => {
+      const nodes = await NodeTypes(
+        People()
+          .map((doc) => doc.key("name"))
+          [method](),
+      );
+      expect(nodes).to.include("Limit");
+      expect(nodes).to.not.include("Seq Scan");
+    });
+  }
 
   it("counts the distinct values of a column no index covers without sorting them", async () => {
     const nodes = await NodeTypes(People().distinct("city").count());

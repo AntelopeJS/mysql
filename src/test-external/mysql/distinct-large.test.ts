@@ -1,9 +1,8 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { Read } from "../../connection";
 import { param, sql } from "../../statement";
-import { NativeWrite, RegisterSales, type SalesTables } from "../sales";
+import { NativeWrite, RegisterSales, Sorted, Table } from "../sales";
 
 /** The bytes of JSON text each document holds. */
 const DOCUMENT_BYTES = 400 * 1024;
@@ -48,25 +47,14 @@ const EXPECTED = [
 
 const CODES = "^jl";
 
-let sales: Schema<SalesTables>;
-
 function Large() {
-  return sales
-    .instance()
-    .table("w_accounts")
-    .filter((row) => row.key("code").match(CODES));
+  return Table("w_accounts").filter((row) => row.key("code").match(CODES));
 }
 
 /** The sort buffer of the pooled connection a read takes, which the pool hands out last in, first out. */
 async function SortBuffer(): Promise<number> {
   const [row] = await Read(sql`SELECT @@session.sort_buffer_size AS value`);
   return Number(row.get("value"));
-}
-
-function Sorted(values: readonly unknown[] | undefined): unknown[] {
-  return [...(values ?? [])].sort((left, right) =>
-    JSON.stringify(left).localeCompare(JSON.stringify(right)),
-  );
 }
 
 /** The result of `run` and its fastest time over up to {@link ATTEMPTS} runs, stopping at one in `budget`. */
@@ -93,7 +81,7 @@ describe("a dedup of large external JSON documents", function () {
   this.timeout(120_000);
 
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await NativeWrite(sql`DELETE FROM sales.w_accounts WHERE code LIKE 'jl%'`);
     for (const [index, text] of DOCUMENTS.entries()) {
       await NativeWrite(

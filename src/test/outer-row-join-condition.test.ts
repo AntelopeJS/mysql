@@ -1,29 +1,16 @@
-import { expect } from "chai";
 import type { ValueProxy } from "@antelopejs/interface-database";
 import {
   AllBySlug,
   BySlug,
+  EachOwner,
+  ExpectEach,
   type Item,
   Items,
-  OWNERS,
   type Owner,
-  Owners,
   Seed,
   Unseed,
   Viewed,
 } from "./outer-row-fixture";
-
-interface Read<T> {
-  id: string;
-  value: T;
-}
-
-/** Each owner's read as `expected` computes it for its `take`. */
-function ExpectEach<T>(read: Read<T>[], expected: (take: number) => T): void {
-  expect(read).to.have.deep.members(
-    OWNERS.map((owner) => ({ id: owner._id, value: expected(owner.take) })),
-  );
-}
 
 /** A condition that pairs an item with itself when the owner takes its view count. */
 function SameItemTaken(owner: ValueProxy<Owner>) {
@@ -51,44 +38,28 @@ function TakenPairAt(take: number, index: number) {
 }
 
 async function CountOfInnerJoin(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: TakenPairs(owner).count(),
-    }))
-    .run();
+  const read = await EachOwner((owner) => TakenPairs(owner).count());
   ExpectEach(read, (take) => Viewed(take).length);
 }
 
 async function CountOfLeftJoin(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: Items()
-        .join(Items(), SameItemTaken(owner), (left) => left.key("slug"))
-        .count(),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    Items()
+      .join(Items(), SameItemTaken(owner), (left) => left.key("slug"))
+      .count(),
+  );
   ExpectEach(read, () => AllBySlug().length);
 }
 
 async function NthOfSlicedJoin(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: TakenPairs(owner).slice(0, 5).nth(1),
-    }))
-    .run();
+  const read = await EachOwner((owner) => TakenPairs(owner).slice(0, 5).nth(1));
   ExpectEach(read, (take) => TakenPairAt(take, 1));
 }
 
 async function NthOfReorderedJoin(): Promise<void> {
-  const read = await Owners()
-    .map((owner) => ({
-      id: owner.key("_id"),
-      value: TakenPairs(owner).orderBy("right").nth(0),
-    }))
-    .run();
+  const read = await EachOwner((owner) =>
+    TakenPairs(owner).orderBy("right").nth(0),
+  );
   ExpectEach(read, (take) => TakenPairAt(take, 0));
 }
 

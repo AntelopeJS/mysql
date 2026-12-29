@@ -1,16 +1,9 @@
 import { expect } from "chai";
-import type { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../statement";
-import { NativeWrite, RegisterSales, type SalesTables } from "./sales";
+import { NativeWrite, RegisterSales, Table } from "./sales";
 
 const FALLBACK = "fallback";
-
-let sales: Schema<SalesTables>;
-
-function Accounts() {
-  return sales.instance().table("w_accounts");
-}
 
 async function Clear(): Promise<void> {
   await NativeWrite(
@@ -21,7 +14,7 @@ async function Clear(): Promise<void> {
 describe("default() over JSON text a client wrote to an external column", function () {
   this.timeout(30_000);
   before(async () => {
-    sales = await RegisterSales();
+    await RegisterSales();
     await Clear();
     await NativeWrite(
       sql`INSERT INTO sales.w_accounts (code, raw) VALUES ('dn1', ' null'), ('dn2', 'null\n'), ('dn3', '"null"'), ('dn4', ' "null" ')`,
@@ -30,7 +23,7 @@ describe("default() over JSON text a client wrote to an external column", functi
   after(Clear);
 
   it('answers the default for a null with whitespace around it, and keeps a "null" string', async () => {
-    const rows = await Accounts()
+    const rows = await Table("w_accounts")
       .filter((row) => row.key("code").match("^dn[1-4]$"))
       .orderBy("code")
       .map((row) => ({

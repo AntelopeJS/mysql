@@ -9,9 +9,9 @@ import { ident, sql } from "../../statement";
 import { Read } from "../../connection";
 import { BuildIndexes } from "../../implementations/database/migrate-indexes";
 import { Compiled } from "../compiled";
+import { CaptureWarnings } from "../logs";
 import { Analyze, PhysicalName, Run, StoredTable } from "../tables";
 import {
-  CaptureWarnings,
   Catalog,
   DECLARED_INDEXES,
   DEFINITION,
@@ -75,12 +75,8 @@ async function CatalogIndexNamed(schemaId: string, name: string) {
   return (await Catalog(schemaId)).find((index) => index.name === name);
 }
 
-async function PhaseOf(...phase: Parameters<typeof BuildIndexes>) {
-  await BuildIndexes(...phase).done;
-}
-
-function Track(promise: Promise<void>): Settling {
-  const settling: Settling = { isSettled: false, done: promise };
+function Track<T>(promise: Promise<T>): Settling {
+  const settling: Settling = { isSettled: false, done: Promise.resolve() };
   settling.done = promise.then(() => {
     settling.isSettled = true;
   });
@@ -269,10 +265,10 @@ describe("the background index phase", () => {
     const writes = await HoldWrites(schemaId);
 
     const plans = await SyncTables(schemaId, DEFINITION);
-    const first = Track(PhaseOf(schemaId, plans));
+    const first = Track(BuildIndexes(schemaId, plans).done);
     await WaitUntil(async () => (await Catalog(schemaId)).length > 0);
     await SyncTables(schemaId, DEFINITION);
-    const second = PhaseOf(schemaId, plans);
+    const second = BuildIndexes(schemaId, plans).done;
     expect(first.isSettled).to.equal(false);
 
     await ReleaseWrites(writes);

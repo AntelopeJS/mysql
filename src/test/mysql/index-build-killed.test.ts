@@ -10,10 +10,11 @@ import {
 import { type Sql, int, lit, param, sql } from "../../statement";
 import { AcquireConnection, Read, type HeldConnection } from "../../connection";
 import { GetOptions } from "../../config";
-import { Logger } from "../../logger";
 import { Schemas, WaitForIndexes } from "../../implementations/database/schema";
+import { CaptureWarnings } from "../logs";
 import { Numbers, PhysicalTable, Run, StoredTable } from "../tables";
 import { SettlesWithin } from "../watch";
+import { HoldTable, IndexNames, Release } from "./locked-unique-index-fixture";
 
 const FIELDS = { sku: "string", price: "number" } as const;
 const BARE: SchemaDefinition = { items: { fields: FIELDS, indexes: {} } };
@@ -45,28 +46,6 @@ async function Fresh(schemaId: string): Promise<void> {
   );
 }
 
-/** The warnings logged while `work` runs. */
-async function CaptureWarnings(work: () => Promise<void>): Promise<string[]> {
-  const warnings: string[] = [];
-  const original = Logger.Warn.bind(Logger);
-  Logger.Warn = (...args: unknown[]) => {
-    warnings.push(args.map(String).join(" "));
-  };
-  try {
-    await work();
-  } finally {
-    Logger.Warn = original;
-  }
-  return warnings;
-}
-
-async function IndexNames(schemaId: string): Promise<string[]> {
-  const rows = await Read(
-    sql`SELECT DISTINCT INDEX_NAME AS name FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${param(PhysicalTable(schemaId))} AND INDEX_NAME <> 'PRIMARY' ORDER BY INDEX_NAME`,
-  );
-  return rows.map((row) => String(row.get("name")));
-}
-
 /**
  * The server id of the connection running the statement that builds the table's unique index, once
  * one other than `stopped` runs it.
@@ -89,19 +68,6 @@ async function BuildingConnection(
     await delay(POLL_MS);
   }
   return expect.fail("the unique index build never started");
-}
-
-/** An open transaction that has read the table, which holds off any `ALTER` on it until it ends. */
-async function HoldTable(schemaId: string): Promise<HeldConnection> {
-  const connection = await AcquireConnection();
-  await Run(sql`START TRANSACTION`, connection);
-  await connection.read(sql`SELECT _id FROM ${StoredTable(schemaId)} LIMIT 1`);
-  return connection;
-}
-
-async function Release(connection: HeldConnection): Promise<void> {
-  await Run(sql`COMMIT`, connection);
-  connection.release();
 }
 
 /** Starts the insert at once, settled to `"stored"` or to the error it threw. */

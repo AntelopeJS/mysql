@@ -9,6 +9,7 @@ import { AcquireConnection } from "../connection";
 import { Schemas } from "../implementations/database/schema";
 import { type Relay, StartRelayTo } from "../test-external/relays";
 import { DEFAULT_PORTS, OnPostgres, OnSqlite, PoolOf } from "./native-sql";
+import { Refusal } from "./rejection";
 import { Reconnect } from "./tables";
 
 interface Item {
@@ -48,13 +49,9 @@ function Count(schema: Schema<Tables>) {
 }
 
 async function Failure(work: PromiseLike<unknown>): Promise<Error> {
-  try {
-    await work;
-  } catch (err) {
-    if (err instanceof Error) {
-      return err;
-    }
-    throw err;
+  const error = await Refusal(work);
+  if (error) {
+    return error;
   }
   throw new Error("the query succeeded");
 }

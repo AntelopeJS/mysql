@@ -8,7 +8,6 @@ import {
   type RelationDescription,
   SampleRows,
   type RelationProfile,
-  type RelationSummary,
 } from "@antelopejs/interface-database-catalog";
 import {
   Schema,
@@ -28,18 +27,12 @@ import {
 } from "../implementations/database/schema";
 import { OnSqlServer, OnSqlite, PerFamily } from "../test/native-sql";
 import { BIG_EVENTS_ROWS } from "./fixture";
-import { NativeCount, WhileLocked } from "./sales";
+import { Named, NativeCount, WhileLocked } from "./sales";
 
 const SALES = "sales";
 const SAMPLE_THRESHOLD = 1_000_000;
 /** How far the server's sampled statistics may stray from the rows a table holds. */
 const ESTIMATE_TOLERANCE = 0.5;
-
-function Named(relations: RelationSummary[], name: string): RelationSummary {
-  const found = relations.find((relation) => relation.name === name);
-  if (!found) throw new Error(`no relation ${name} was listed`);
-  return found;
-}
 
 /** The schema a generator writes from the catalog: every column as the declaration proposed first. */
 function Generated(relations: RelationDescription[]): SchemaDefinition {

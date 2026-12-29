@@ -2,6 +2,7 @@ import { expect } from "chai";
 import { type Stream, ValueProxy } from "@antelopejs/interface-database";
 import { GetDialect } from "../connection";
 import {
+  ExpectRefused,
   type Item,
   Items,
   OWNERS,
@@ -22,8 +23,8 @@ interface Placement {
 
 /**
  * Reads of a group's stream in an array stage's bounds or filter callback, which sit outside the
- * aggregate that walks the elements. 0.2.4 answered each of them on MariaDB; a rule that refuses
- * every read of the stream inside an array stage fails them there.
+ * aggregate that walks the elements. These read on MariaDB; a rule that refuses every read of the
+ * stream inside an array stage fails them there.
  */
 const OUTSIDE_THE_WALK_AGGREGATE: Placement[] = [
   {
@@ -81,20 +82,6 @@ function ByTake(left: { take: number }[], right: { take: number }[]): number {
 
 function ByViews<T extends { views: number }>(groups: T[]): T[] {
   return [...groups].sort((left, right) => left.views - right.views);
-}
-
-/** Runs a query the module refuses as it builds it, and checks the refusal's code. */
-async function ExpectRefused(run: () => Promise<object>): Promise<void> {
-  try {
-    await run();
-  } catch (error) {
-    expect(error).to.have.property(
-      "code",
-      "ANTELOPEJS_MYSQL_NESTED_GROUP_READ",
-    );
-    return;
-  }
-  expect.fail("the query was run, not refused");
 }
 
 describe("a group's stream read in an array stage", function () {

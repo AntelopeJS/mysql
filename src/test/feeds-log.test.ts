@@ -7,7 +7,7 @@ import { Native } from "./native";
 import { Schemas } from "../implementations/database/schema";
 import { OnMysql, OnSqlite } from "./native-sql";
 import { LogTable, LogsWholeRows, Run } from "./tables";
-import { DeliveredRow, Opened, Pause, QUIET_MS, type Row } from "./watch";
+import { DeliveredRow, Opened, Pause, type Row } from "./watch";
 
 const SCHEMA_ID = "feeds-log";
 const DEFINITION = { rows: { fields: { label: "string" }, indexes: {} } };
@@ -65,56 +65,7 @@ function LostLog(): string {
     : "the change log was recreated";
 }
 
-describe("a change log dropped and created again", function () {
-  this.timeout(30_000);
-
-  it("ends an open feed with the loss instead of skipping what it had not read", async () => {
-    const rows = logged.instance().table("rows");
-    const feed = await Opened(rows, "probe");
-    try {
-      await rows.insert({ _id: "unread", label: "lost with the log" }).run();
-      await Pause(QUIET_MS);
-      await Run(sql`DROP TABLE ${LogTable()}`);
-      await CreateLogAgain();
-      await rows.insert({ _id: "after", label: "logged anew" }).run();
-      const failure = await feed.next().then(
-        (step) => `delivered ${JSON.stringify(step.value)}`,
-        (err: unknown) => String(err),
-      );
-      expect(failure).to.contain(LostLog());
-    } finally {
-      await feed.return?.();
-    }
-  });
-
-  it("ends an open feed with the loss when the log is created again from its own definition", async function () {
-    if (!DatesTables()) {
-      this.skip();
-    }
-    const rows = logged.instance().table("rows");
-    const feed = await Opened(rows, "copied");
-    try {
-      const definition = await LogDefinition();
-      await rows
-        .insert({ _id: "unread-copied", label: "lost with the log" })
-        .run();
-      await Pause(NEXT_SECOND_MS);
-      await Run(sql`DROP TABLE ${LogTable()}`);
-      await RunText(definition);
-      await Schemas.register(SCHEMA_ID, DEFINITION);
-      await rows.insert({ _id: "after-copied", label: "logged anew" }).run();
-      const failure = await feed.next().then(
-        (step) => `delivered ${JSON.stringify(step.value)}`,
-        (err: unknown) => String(err),
-      );
-      expect(failure).to.contain("the change log was recreated");
-    } finally {
-      await feed.return?.();
-    }
-  });
-});
-
-/** What an open feed answers next, once `change` ran on the log with no registration after it. */
+/** What an open feed answers next, once `change` ran on the log. */
 async function AnsweredAfter(
   probe: string,
   change: () => Promise<void>,
@@ -136,6 +87,31 @@ async function AnsweredAfter(
     await feed.return?.();
   }
 }
+
+describe("a change log dropped and created again", function () {
+  this.timeout(30_000);
+
+  it("ends an open feed with the loss instead of skipping what it had not read", async () => {
+    const failure = await AnsweredAfter("probe", async () => {
+      await Run(sql`DROP TABLE ${LogTable()}`);
+      await CreateLogAgain();
+    });
+    expect(failure).to.contain(LostLog());
+  });
+
+  it("ends an open feed with the loss when the log is created again from its own definition", async function () {
+    if (!DatesTables()) {
+      this.skip();
+    }
+    const failure = await AnsweredAfter("copied", async () => {
+      const definition = await LogDefinition();
+      await Run(sql`DROP TABLE ${LogTable()}`);
+      await RunText(definition);
+      await Schemas.register(SCHEMA_ID, DEFINITION);
+    });
+    expect(failure).to.contain("the change log was recreated");
+  });
+});
 
 describe("a change log emptied or altered under an open feed", function () {
   this.timeout(30_000);

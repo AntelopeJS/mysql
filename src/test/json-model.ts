@@ -41,8 +41,8 @@ export type Magnitude =
   | { readonly kind: "integer"; readonly value: bigint }
   | { readonly kind: "double"; readonly value: number };
 
-const SIGNED_MIN = -(2n ** 63n);
-const UNSIGNED_MAX = 2n ** 64n - 1n;
+export const SIGNED_MIN = -(2n ** 63n);
+export const UNSIGNED_MAX = 2n ** 64n - 1n;
 const EXACT_DOUBLES = 2 ** 53;
 
 /**
