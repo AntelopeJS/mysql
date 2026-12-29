@@ -110,12 +110,15 @@ const LIKE: RegexSyntax = {
   },
 };
 
-/** The remainder of two numbers. SQL Server takes one of whole numbers only, which keeps every digit of theirs. */
+/**
+ * The remainder of two numbers. SQL Server takes one of whole numbers only, which keeps every digit of
+ * theirs, up to the 38 a `decimal` holds.
+ */
 function Modulo(left: Sql, right: Sql): Sql {
   const a = sql`r.[a]`;
   const b = sql`NULLIF(r.[b], 0)`;
-  const isWhole = sql`ABS(${a}) < 9e18 AND ABS(${b}) < 9e18 AND ${a} = ROUND(${a}, 0) AND ${b} = ROUND(${b}, 0)`;
-  return sql`(SELECT CASE WHEN ${isWhole} THEN CAST(CAST(${a} AS bigint) % CAST(${b} AS bigint) AS float) ELSE ${a} - ${b} * ROUND(${a} / ${b}, 0, 1) END FROM ${HeldRow({ a: sql`CAST(${left} AS float)`, b: sql`CAST(${right} AS float)` }, [left, right])} AS r)`;
+  const isWhole = sql`ABS(${a}) < 1e38 AND ABS(${b}) < 1e38 AND ${a} = ROUND(${a}, 0) AND ${b} = ROUND(${b}, 0)`;
+  return sql`(SELECT CASE WHEN ${isWhole} THEN CAST(CAST(${a} AS decimal(38, 0)) % CAST(${b} AS decimal(38, 0)) AS float) ELSE ${a} - ${b} * ROUND(${a} / ${b}, 0, 1) END FROM ${HeldRow({ a: sql`CAST(${left} AS float)`, b: sql`CAST(${right} AS float)` }, [left, right])} AS r)`;
 }
 
 /** `TRY_CAST` reads a text of spaces as 0, so a digit is asked for, and nothing a decimal literal does not hold. */
