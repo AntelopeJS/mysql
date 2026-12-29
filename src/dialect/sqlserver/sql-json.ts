@@ -7,10 +7,11 @@ import type {
 } from "../sql-types";
 import { IsString } from "../../implementations/database/guards";
 import type { Ordering } from "../../implementations/database/json";
+import { OPAQUE } from "../../implementations/database/types";
 import { type Sql, ident, int, join, lit, param, sql } from "../../statement";
 import { ConstantOf, TextConstant } from "./constants";
 import { IsNull } from "./rows-source";
-import { HeldRow } from "./held-row";
+import { HeldRow, WithHeld } from "./held-row";
 import { KEY_COLUMNS } from "./sql-key-columns";
 import { MayBeEscaped } from "./spelled-keys";
 import {
@@ -148,7 +149,8 @@ function Built(parts: readonly DocumentMember[], overflow?: Sql): Sql {
     ({ name, value }) => sql`(${lit(`,${JSON.stringify(name)}:`)} + ${value})`,
   );
   if (overflow) {
-    texts.push(Inside(overflow));
+    const names = parts.map(({ name }) => name);
+    texts.push(OverflowMembers(overflow, names));
   }
   return texts.length === 0
     ? EMPTY_OBJECT
@@ -224,7 +226,19 @@ function SetKeys(
   return sql`(SELECT CASE WHEN ${held} IS NOT NULL THEN ${built} END FROM ${HeldRow({ value: document })} AS d)`;
 }
 
-/** An object without the keys whose spelling no path knows. */
+/**
+ * What {@link Inside} answers of a stored object without the keys. `OPENJSON` reads the object once
+ * for all of them, where `JSON_MODIFY` reads it once for each.
+ */
+function OverflowMembers(overflow: Sql, keys: readonly string[]): Sql {
+  if (keys.length === 0) {
+    return Inside(overflow);
+  }
+  const rest = WithHeld(RemoveSpelled(overflow, keys), OPAQUE, Inside);
+  return sql`(CASE WHEN LEN(${overflow}) > 2 THEN ${rest} END)`;
+}
+
+/** An object without the keys, however its text spells them. */
 function RemoveSpelled(document: Sql, keys: readonly string[]): Sql {
   const held = sql`d.${VALUE}`;
   const built = ObjectOf([MembersOf(held, IsNoneOf(keys))]);

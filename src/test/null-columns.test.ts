@@ -2,7 +2,7 @@ import { expect } from "chai";
 import { Schema } from "@antelopejs/interface-database/schema";
 
 import { sql } from "../statement";
-import { OnPostgres, OnSqlite, OnSqlServer } from "./native-sql";
+import { OnPostgres } from "./native-sql";
 import { AsRead, Run, StoredTable } from "./tables";
 
 interface Document {
@@ -52,10 +52,7 @@ describe("a declared column stored as NULL", function () {
     );
   });
 
-  it("wins over a value _extra holds under its name once it has one, in a row and in a document alike", async function () {
-    if (OnSqlite() || OnSqlServer()) {
-      this.skip();
-    }
+  it("wins over a value _extra holds under its name once it has one, in a row and in a document alike", async () => {
     await table.insert({ _id: "d", userId: "own", score: 1 }).run();
     await Run(
       sql`UPDATE ${StoredTable(SCHEMA_ID, "rows")} SET _extra = '{"userId": "other"}' WHERE _id = 'd'`,

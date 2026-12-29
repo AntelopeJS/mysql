@@ -260,16 +260,23 @@ function OptionalMember({ name, value }: DocumentMember): Sql {
   return sql`COALESCE(${lit(`,${JSON.stringify(name)}:`)} || ${value}, '')`;
 }
 
-/** The members of a stored object as they stand between its braces, with a comma before them. */
-function OverflowMembers(overflow: Sql): Sql {
-  return sql`(CASE WHEN ${overflow} = ${EMPTY_OBJECT} THEN '' ELSE ',' || substr(${overflow}, 2, length(${overflow}) - 2) END)`;
+/** The members of an object as they stand between its braces, with a comma before them. */
+function Inside(object: Sql): Sql {
+  return sql`(CASE WHEN ${object} = ${EMPTY_OBJECT} THEN '' ELSE ',' || substr(${object}, 2, length(${object}) - 2) END)`;
+}
+
+/** What {@link Inside} answers of a stored object without the keys. The `LIMIT` has the rest computed once. */
+function OverflowMembers(overflow: Sql, keys: readonly string[]): Sql {
+  const rest = sql`rest.${VALUE}`;
+  return sql`(CASE WHEN ${overflow} = ${EMPTY_OBJECT} THEN '' ELSE (SELECT ${Inside(rest)} FROM (SELECT ${RemoveKeys(overflow, keys)} AS ${VALUE} LIMIT 1) AS rest) END)`;
 }
 
 /** Written as text: `json_object` has no way to leave out a member, and checks each value it is given. */
 function Document(parts: readonly DocumentMember[], overflow?: Sql): Sql {
   const texts = parts.map(OptionalMember);
   if (overflow) {
-    texts.push(OverflowMembers(overflow));
+    const names = parts.map(({ name }) => name);
+    texts.push(OverflowMembers(overflow, names));
   }
   return texts.length === 0
     ? EMPTY_OBJECT

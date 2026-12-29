@@ -1,7 +1,7 @@
 import type { DocumentMade, RowSyntax } from "../sql-row-types";
 import type { ScalarKind } from "../sql-types";
 import { type Sql, ident, param, sql } from "../../statement";
-import { JSON_SYNTAX, SortKey } from "./sql-json";
+import { SortKey } from "./sql-json";
 import { SCALAR } from "./sql-scalar";
 import { AsWrittenInstant } from "./sql-time";
 
@@ -38,21 +38,16 @@ function InSubselect(aggregate: Sql): Sql {
 /** The clause that keeps a subquery from being flattened into the query that reads it, which a `LIMIT` alone does not. */
 const UNFLATTENED = sql`LIMIT -1 OFFSET 0`;
 
-/**
- * The document of a row holds the overflow column's members after the declared ones. SQLite reads the
- * first member of a name, and a merge, which JavaScript makes, keeps the last one and no infinity.
- */
+/** A merge, which JavaScript makes, keeps no infinity. */
 function Documented(
   column: Sql,
   kind: ScalarKind,
-  { left, merged }: DocumentMade,
+  { merged }: DocumentMade,
 ): Sql {
-  const own = kind === "timestamp" ? AsWrittenInstant(column) : column;
-  const held =
-    left && merged === "row"
-      ? sql`(CASE WHEN ${left} IS NULL THEN ${own} ELSE ${JSON_SYNTAX.as(left, kind)} END)`
-      : own;
-  return kind === "float" && merged ? SCALAR.documentFloat(held) : held;
+  if (kind === "timestamp") {
+    return AsWrittenInstant(column);
+  }
+  return kind === "float" && merged ? SCALAR.documentFloat(column) : column;
 }
 
 /**
