@@ -39,7 +39,6 @@ export class Txn {
   wrote = false;
   /** What its end publishes or releases, as footprint resources: tables, their locks, documents. */
   readonly resources = new Set<string>();
-  readonly onCommit: (() => void)[] = [];
 
   constructor(id: number) {
     this.id = id;
@@ -208,9 +207,6 @@ export class InnoDb {
     this.release(txn);
     if (POLLED.some((resource) => txn.resources.has(resource))) {
       this.version += 1;
-    }
-    for (const effect of txn.onCommit) {
-      effect();
     }
   }
 

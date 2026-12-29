@@ -9,6 +9,7 @@ import {
   CLOSE_SETTLE_MS,
   EXPIRING_TIMEOUT_MS,
   LocalSocketPath,
+  ProbeOf,
   RefusingServer,
   SilentServer,
   TIMEOUT_MS,
@@ -29,11 +30,7 @@ describe("probe, against servers that never sign in", function () {
   it("answers a server that turns the client's host away as a refusal of the host", async () => {
     const server = await RefusingServer(HOST_NOT_PRIVILEGED, NOT_ALLOWED);
     try {
-      const answer = await probe({
-        url: UrlOf(server.port),
-        timeoutMs: TIMEOUT_MS,
-        signal: Unaborted(),
-      });
+      const answer = await ProbeOf(UrlOf(server.port));
       expect(answer).to.deep.equal({
         outcome: "refused",
         refusal: "host",
@@ -50,11 +47,7 @@ describe("probe, against servers that never sign in", function () {
       "Too many connections",
     );
     try {
-      const answer = await probe({
-        url: UrlOf(server.port),
-        timeoutMs: TIMEOUT_MS,
-        signal: Unaborted(),
-      });
+      const answer = await ProbeOf(UrlOf(server.port));
       expect(answer).to.include({ outcome: "refused", refusal: "other" });
     } finally {
       await server.close();
@@ -69,14 +62,12 @@ describe("probe, against servers that never sign in", function () {
       socketPath,
     );
     try {
-      const answer = await probe({
-        url: UrlOf(
+      const answer = await ProbeOf(
+        UrlOf(
           await ClosedPort(),
           `?socketPath=${encodeURIComponent(socketPath)}`,
         ),
-        timeoutMs: TIMEOUT_MS,
-        signal: Unaborted(),
-      });
+      );
       expect(answer).to.include({ outcome: "refused", refusal: "host" });
       expect(server.accepted()).to.equal(1);
     } finally {
@@ -85,30 +76,20 @@ describe("probe, against servers that never sign in", function () {
   });
 
   it("answers a port nothing listens on as unreachable", async () => {
-    const answer = await probe({
-      url: UrlOf(await ClosedPort()),
-      timeoutMs: TIMEOUT_MS,
-      signal: Unaborted(),
-    });
+    const answer = await ProbeOf(UrlOf(await ClosedPort()));
     expect(answer.outcome).to.equal("unreachable");
   });
 
   it("answers a port nothing listens on at localhost with what failed", async () => {
-    const answer = await probe({
-      url: `mysql://reader:secret@localhost:${await ClosedPort()}/shop`,
-      timeoutMs: TIMEOUT_MS,
-      signal: Unaborted(),
-    });
+    const answer = await ProbeOf(
+      `mysql://reader:secret@localhost:${await ClosedPort()}/shop`,
+    );
     expect(answer.outcome).to.equal("unreachable");
     expect(answer).to.have.property("message").that.has.length.above(0);
   });
 
   it("answers a URL the driver cannot read as unreachable, without rejecting", async () => {
-    const answer = await probe({
-      url: "mysql://[::1",
-      timeoutMs: TIMEOUT_MS,
-      signal: Unaborted(),
-    });
+    const answer = await ProbeOf("mysql://[::1");
     expect(answer.outcome).to.equal("unreachable");
   });
 
@@ -146,14 +127,12 @@ describe("probe, at socket paths nothing answers at", function () {
         file,
         directory,
       ]) {
-        const answer = await probe({
-          url: UrlOf(
+        const answer = await ProbeOf(
+          UrlOf(
             await ClosedPort(),
             `?socketPath=${encodeURIComponent(socketPath)}`,
           ),
-          timeoutMs: TIMEOUT_MS,
-          signal: Unaborted(),
-        });
+        );
         expect(answer.outcome, socketPath).to.equal("unreachable");
         messages.add("message" in answer ? answer.message : "");
       }

@@ -17,8 +17,6 @@ import {
   Step,
 } from "./feeds-fixture";
 
-const ABSENT = undefined;
-
 describe("a change feed's refusals", () => {
   it("refuses a stage that needs an order, naming the stage and the position", async () => {
     const message = await Refused([QueryStage("orderBy", { index: "at" })]);
@@ -121,7 +119,6 @@ describe("a change feed's events", () => {
         {
           seq: 1,
           op: "added",
-          old: ABSENT,
           new: Matched({ _id: "a", car: "Renault" }),
         },
       ],

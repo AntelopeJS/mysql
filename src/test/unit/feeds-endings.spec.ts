@@ -1,4 +1,3 @@
-import assert from "node:assert";
 import { expect } from "chai";
 
 import { GetOptions } from "../../config";
@@ -23,25 +22,16 @@ import {
   TABLE_ID,
   WhileConfigured,
 } from "./feeds-fixture";
+import { Rejection } from "./cursors-fixture";
 import { WithOptions } from "./spec-fixture";
 
 /** How long a woken feed may take to deliver: far below its fallback wait of seconds. */
 const WOKEN_WITHIN_MS = 500;
 
-async function Rejection(pending: Promise<unknown>): Promise<string> {
-  return pending.then(
-    () => expect.fail("the feed must not continue"),
-    (err: unknown) => {
-      assert(err instanceof Error, "the feed rejects with an Error");
-      return err.message;
-    },
-  );
-}
-
 describe("the ways a change feed ends", () => {
   it("rejects when its watermark is below what the reaper deleted from its table, naming the range", async () => {
     const { env } = Reader([{ highWater: 9 }], 5);
-    const message = await Feed((reqId) => Rejection(Step(reqId, env)));
+    const { message } = await Feed((reqId) => Rejection(Step(reqId, env)));
     expect(message).to.contain("changeRetentionMs");
     expect(message).to.contain("events 6 through 9");
     expect(message).to.contain(`${SCHEMA_ID}.${TABLE_ID}`);
@@ -58,7 +48,7 @@ describe("the ways a change feed ends", () => {
       },
     };
     const reqId = NewReqId();
-    const message = await WhileConfigured(() =>
+    const { message } = await WhileConfigured(() =>
       Rejection(Step(reqId, failing)),
     );
     expect(message).to.equal("the log cannot be read");
@@ -82,7 +72,7 @@ describe("the ways a change feed ends", () => {
 
   it("rejects when the log was recreated under it, since its events went with the old one", async () => {
     const { env } = Reader([{ epoch: LATER_EPOCH }], 5);
-    const message = await Feed((reqId) => Rejection(Step(reqId, env)));
+    const { message } = await Feed((reqId) => Rejection(Step(reqId, env)));
     expect(message).to.contain("recreated");
     expect(message).to.contain(`${SCHEMA_ID}.${TABLE_ID}`);
   });

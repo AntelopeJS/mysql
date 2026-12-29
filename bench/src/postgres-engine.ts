@@ -10,9 +10,7 @@ import {
   WaitReady,
 } from "./docker";
 import {
-  DistinctTexts,
-  InWindow,
-  PerRun,
+  PlanWindows,
   Shortened,
   type CasePlan,
   type Engine,
@@ -289,12 +287,6 @@ export class PostgresEngine implements Engine {
     this.psql("ANALYZE");
   }
 
-  public async indexedTableDdl(): Promise<string> {
-    return this.psql(
-      "SELECT string_agg(indexdef, E';\\n' ORDER BY indexname) FROM pg_indexes WHERE tablename = 'books_indexed'",
-    );
-  }
-
   private setMinDuration(value: string): void {
     this.psql(`ALTER SYSTEM SET auto_explain.log_min_duration = ${value}`);
     this.psql("SELECT pg_reload_conf()");
@@ -320,39 +312,26 @@ export class PostgresEngine implements Engine {
     const logged = LoggedPlans(`${logs.stdout}\n${logs.stderr}`)
       .filter((statement) => STATEMENT.test(statement.text))
       .sort((left, right) => left.at - right.at);
-    return output.cases.map((window) => {
-      const statements = InWindow(logged, window);
-      const texts = DistinctTexts(statements);
-      return {
-        id: window.id,
-        statements: texts.map((text): StatementPlan => {
-          const last = statements
-            .filter((statement) => statement.text === text)
-            .at(-1);
-          const plan = last?.plan ?? {};
-          return {
-            text: last?.parameters ? `${text}\n-- ${last.parameters}` : text,
-            plan: [
-              "EXPLAIN (ANALYZE, TIMING OFF) through auto_explain",
-              ...Rendered(plan, 0),
-            ].join("\n"),
-            indexes: DeclaredIndexes(plan),
-            access: Access(plan),
-          };
-        }),
-        serverMs: PerRun(
-          statements,
-          window.runs,
-          (statement) => statement.serverMs,
-        ),
-        rowsExamined: PerRun(
-          statements,
-          window.runs,
-          (statement) => statement.rowsExamined ?? 0,
-        ),
-        logged: statements.length,
-      };
-    });
+    return PlanWindows(
+      logged,
+      output.cases,
+      (text, statements): StatementPlan => {
+        const last = statements
+          .filter((statement) => statement.text === text)
+          .at(-1);
+        const plan = last?.plan ?? {};
+        return {
+          text: last?.parameters ? `${text}\n-- ${last.parameters}` : text,
+          plan: [
+            "EXPLAIN (ANALYZE, TIMING OFF) through auto_explain",
+            ...Rendered(plan, 0),
+          ].join("\n"),
+          indexes: DeclaredIndexes(plan),
+          access: Access(plan),
+        };
+      },
+      true,
+    );
   }
 
   public async stop(): Promise<void> {

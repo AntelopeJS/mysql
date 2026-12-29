@@ -55,7 +55,6 @@ const PLAN: CasePlan = {
   ],
   serverMs: [0.5],
   rowsExamined: [1000],
-  logged: 1,
 };
 
 const ENGINE: EngineRecord = {
@@ -63,7 +62,6 @@ const ENGINE: EngineRecord = {
   image: "mariadb:11.8",
   digest: "sha256:0",
   version: "11.8.3",
-  indexedTableDdl: "CREATE TABLE books ()",
   seed: SEED,
   plans: [PLAN],
   base: "@antelopejs/mysql 0.0.1",
@@ -147,6 +145,23 @@ describe("bench JSON guards", () => {
     ]);
     const parsed: unknown = JSON.parse(JSON.stringify(RECORD));
     expect(IsBenchRecord(parsed)).to.equal(true);
+  });
+
+  it("accepts an older record that still carries indexedTableDdl and logged", () => {
+    const legacy: unknown = JSON.parse(
+      JSON.stringify({
+        ...RECORD,
+        engines: [
+          {
+            ...ENGINE,
+            indexedTableDdl: "CREATE TABLE books ()",
+            plans: [{ ...PLAN, logged: 1 }],
+            basePlans: [{ ...PLAN, logged: 1 }],
+          },
+        ],
+      }),
+    );
+    expect(IsBenchRecord(legacy)).to.equal(true);
   });
 
   for (const output of [SEED, MEASURE, CAPTURE]) {

@@ -11,7 +11,7 @@ import { ReapOnce } from "../../../src/implementations/database/reaper";
 import { ReadFrontier, Sequence } from "../../../src/implementations/database/sequencer";
 import type { RowValue } from "../../../src/implementations/database/result";
 import { IsDocument, IsString } from "../../../src/implementations/database/guards";
-import { type Drained, exploreOrders, type Schedule } from "./explore";
+import { type Drained, exploreOrders, type Schedule, settle } from "./explore";
 import { type Change, type Ending, RULES, type Run, type Scenario, scenarioArb, type Size, type WriteSpec } from "./rules";
 import {
   FakeServer,
@@ -91,10 +91,6 @@ function endingOf(message: string, at: number): Ending {
     return { kind: "lapsed", from: BigInt(lapsed[1] ?? "0"), to: BigInt(lapsed[2] ?? "0"), at };
   }
   return { kind: "failed", message };
-}
-
-function settle(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
 }
 
 function lockOrder(spec: WriteSpec): string {

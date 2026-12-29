@@ -42,7 +42,6 @@ export interface EngineRecord {
   readonly image: string;
   readonly digest: string;
   readonly version: string;
-  readonly indexedTableDdl: string;
   readonly seed: SeedOutput;
   readonly plans: readonly CasePlan[];
   /** The module the code under test is compared with, by version or commit, where one served this engine before. */
@@ -110,7 +109,6 @@ const AreCasePlans = ArrayOf(
     ),
     serverMs: ArrayOf(IsNumber),
     rowsExamined: ArrayOf(IsNumber),
-    logged: IsNumber,
   }),
 );
 
@@ -119,7 +117,6 @@ const IsEngineRecord = Fields<EngineRecord>({
   image: IsString,
   digest: IsString,
   version: IsString,
-  indexedTableDdl: IsString,
   seed: IsSeedOutput,
   plans: AreCasePlans,
   base: Optional(IsString),

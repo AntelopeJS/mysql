@@ -1,8 +1,7 @@
 import { expect } from "chai";
 
-import { probe } from "../../probe";
 import { Failed } from "../../dialect/mysql/probe/line";
-import { TIMEOUT_MS, Unaborted } from "./probe-fixture";
+import { ProbeOf, TIMEOUT_MS } from "./probe-fixture";
 import {
   AuthSwitch,
   type ClientLine,
@@ -11,11 +10,7 @@ import {
 } from "./probe-handshake";
 
 function Probe(port: number, query = "") {
-  return probe({
-    url: `mysql://probe:secret@127.0.0.1:${port}/shop${query}`,
-    timeoutMs: TIMEOUT_MS,
-    signal: Unaborted(),
-  });
+  return ProbeOf(`mysql://probe:secret@127.0.0.1:${port}/shop${query}`);
 }
 
 /** Switches the client to `plugin` once it has answered the greeting. */

@@ -158,11 +158,6 @@ export class MysqlServer {
     return this.tables.get(table)?.indexes.some((index) => index.name === name && index.comment === signature) ?? false;
   }
 
-  /** The rows the catalog answers for an index of a table, for the model of another process's build. */
-  indexNames(table: string): string[] {
-    return this.tables.get(table)?.indexes.map((index) => index.name) ?? [];
-  }
-
   /** Ends a session whose connection the client destroyed, with the named locks it held. */
   terminate(session: Session): void {
     this.end(session);

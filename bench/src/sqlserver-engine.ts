@@ -10,9 +10,7 @@ import {
   WaitReady,
 } from "./docker";
 import {
-  DistinctTexts,
-  InWindow,
-  PerRun,
+  PlanWindows,
   Shortened,
   type CasePlan,
   type Engine,
@@ -201,15 +199,6 @@ export class SqlServerEngine implements Engine {
     await this.#ask("EXEC sp_updatestats");
   }
 
-  public async indexedTableDdl(): Promise<string> {
-    const rows = await this.#ask(
-      "SELECT i.name AS name, i.type_desc AS kind, STRING_AGG(COL_NAME(k.object_id, k.column_id), ', ') WITHIN GROUP (ORDER BY k.key_ordinal) AS columns FROM sys.indexes AS i JOIN sys.index_columns AS k ON k.object_id = i.object_id AND k.index_id = i.index_id AND k.key_ordinal > 0 WHERE OBJECT_NAME(i.object_id) LIKE '%books[_]indexed' GROUP BY i.name, i.type_desc ORDER BY i.name",
-    );
-    return rows
-      .map(({ name, kind, columns }) => [name, kind, columns].join(" "))
-      .join(";\n");
-  }
-
   public async capture(run: () => Promise<CaptureOutput>): Promise<CasePlan[]> {
     await this.#ask(
       `CREATE EVENT SESSION ${SESSION} ON SERVER ADD EVENT sqlserver.rpc_completed (WHERE sqlserver.database_name = N'${DATABASE}') ADD TARGET package0.event_file (SET filename = N'${LOG}', max_file_size = 512) WITH (MAX_DISPATCH_LATENCY = 1 SECONDS, EVENT_RETENTION_MODE = NO_EVENT_LOSS); ALTER EVENT SESSION ${SESSION} ON SERVER STATE = START`,
@@ -228,22 +217,12 @@ export class SqlServerEngine implements Engine {
     const connection = await Opened(this.port, DATABASE);
     try {
       await Answer(connection, "SET STATISTICS XML ON");
-      const plans: CasePlan[] = [];
-      for (const window of output.cases) {
-        const statements = InWindow(logged, window);
-        const explained: StatementPlan[] = [];
-        for (const text of DistinctTexts(statements)) {
-          explained.push(await Explained(connection, text));
-        }
-        plans.push({
-          id: window.id,
-          statements: explained,
-          serverMs: PerRun(statements, window.runs, ({ serverMs }) => serverMs),
-          rowsExamined: [],
-          logged: statements.length,
-        });
-      }
-      return plans;
+      return await PlanWindows(
+        logged,
+        output.cases,
+        (text) => Explained(connection, text),
+        false,
+      );
     } finally {
       connection.close();
     }

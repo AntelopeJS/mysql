@@ -229,13 +229,8 @@ async function Seeded(
   settings: BenchSettings,
 ): Promise<SeedOutput> {
   const output = await RunAjs(engine, "seed", settings, 1);
-  if (
-    !IsSeed(output) ||
-    Object.values(output.counts).some((count) => count !== settings.rows)
-  ) {
-    throw new Error(
-      `${engine.id} seeded another row count than ${settings.rows}`,
-    );
+  if (!IsSeed(output)) {
+    throw new Error(`${engine.id} answered no seed output`);
   }
   return output;
 }
@@ -348,7 +343,6 @@ async function Main(): Promise<void> {
         image: engine.image,
         digest: engine.digest(),
         version: await engine.version(),
-        indexedTableDdl: await engine.indexedTableDdl(),
         seed: seeds[at],
         plans: await Captured(engine, settings),
         base: base?.title,

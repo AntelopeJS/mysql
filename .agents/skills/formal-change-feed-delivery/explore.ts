@@ -67,7 +67,7 @@ export interface Exploration {
   exhausted: boolean;
 }
 
-function settle(): Promise<void> {
+export function settle(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
