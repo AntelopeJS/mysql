@@ -17,7 +17,7 @@ import { SPELLING } from "../spelling";
 import { SendWithoutMissingIndex } from "./missing-index";
 import { OpenRowStream } from "./row-stream";
 import { ReadGrowingSortBuffer } from "./sort-buffer";
-import { PreparesOn, ReadRows } from "./statements";
+import { ExecuteWrite, PreparesOn, ReadRows } from "./statements";
 import { CutBehind, WarnedFailure } from "./warnings";
 
 const CONNECTION_ERROR = "error";
@@ -88,10 +88,9 @@ export class MysqlConnection implements HeldConnection {
   public async write(statement: Sql): Promise<number> {
     let result: ResultSetHeader;
     try {
-      [result] = await SendWithoutMissingIndex(
+      result = await SendWithoutMissingIndex(
         this.uncapped(statement),
-        (bound) =>
-          this.native.execute<ResultSetHeader>(bound.sql, [...bound.args]),
+        (bound) => ExecuteWrite(this.native, bound, this.mode),
       );
     } catch (err) {
       throw err instanceof Error
