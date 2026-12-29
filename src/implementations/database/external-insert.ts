@@ -25,7 +25,7 @@ import {
   ExternalOf,
   IdOfWrittenRow,
   RequireKey,
-  Validate,
+  CheckValues,
   Written,
 } from "./external-write-shared";
 import {
@@ -45,6 +45,7 @@ import {
   KeyMatch,
   KeyValues,
 } from "./external-insert-shared";
+import { InvalidValues } from "./external-errors";
 import { Assert, IsString } from "./guards";
 import { LockedRows } from "./render";
 
@@ -301,7 +302,10 @@ export function ExternalInsert(
   const payloads = InsertedDocuments(stage).map((document) =>
     SplitExternalPayload(document, target.origin.model, context, "insert"),
   );
-  const check = Validate(external, payloads, "insert", context);
+  const { refused, check } = CheckValues(external, payloads, "insert", context);
+  if (refused.length > 0) {
+    throw InvalidValues(refused);
+  }
   const inserted = payloads.map((payload) =>
     InsertedColumns(external, payload, context),
   );

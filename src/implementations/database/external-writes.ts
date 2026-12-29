@@ -9,7 +9,7 @@ import {
 import type { Dialect } from "../../dialect";
 import { type HeldConnection, Read } from "../../connection";
 import type { RowMatch, TargetedRows } from "../../dialect/write-types";
-import { type Sql, join, sql } from "../../statement";
+import { type Sql, ident, join, sql } from "../../statement";
 import type { DecodingContext } from "./context";
 import { FIRST_OPERAND } from "./stage";
 import { OUTPUT_COLUMN, SetProjection } from "./relation";
@@ -36,13 +36,17 @@ import {
   IdOfWrittenRow,
   RequireKey,
   type ServerCheck,
-  Validate,
+  CheckValues,
   VerdictColumn,
   WriteColumn,
   Written,
 } from "./external-write-shared";
 import { ExternalInsert } from "./external-insert";
-import { ExternalWriteFailure, InvalidValues } from "./external-errors";
+import {
+  ExternalWriteFailure,
+  InvalidValues,
+  type RefusedValue,
+} from "./external-errors";
 import { Atomically, InTransaction } from "./transaction";
 import {
   Assignment,
@@ -54,6 +58,7 @@ import { ClassifyMember, type DocumentView, StageOperand } from "./member";
 import { Assert } from "./guards";
 
 const SOURCE_ALIAS = "src";
+const VERDICTS_ALIAS = "verdicts";
 const AND = sql` AND `;
 const COMMA = sql`, `;
 
@@ -213,39 +218,55 @@ function DocumentOf(stage: QueryStage): DocumentView {
   return document;
 }
 
-function ChangeStatement(
-  target: WriteTarget,
-  key: ColumnDescriptor[],
-  payload: ExternalPayload,
-  context: DecodingContext,
-  check: ServerCheck | undefined,
-): ExternalWrite {
-  const assignments = payload.assignments;
-  if (assignments.length === 0) {
-    return { kind: "count" };
-  }
-  const { dialect } = context;
-  const where = [
+/** The condition a targeted row meets where the payload names its key too. */
+function Claims(payload: ExternalPayload, context: DecodingContext): Sql[] {
+  return [
     ...[...payload.asserted.values()].map((asserted) =>
       Assertion(asserted, context),
     ),
     ...payload.keyFields.map((claim) => KeyFieldAssertion(claim, context)),
-    ...Changed(assignments),
   ];
+}
+
+function ChangeStatement(
+  target: WriteTarget,
+  rows: TargetedRows,
+  assignments: ExternalAssignment[],
+  conditions: readonly Sql[],
+  { dialect }: DecodingContext,
+): Sql | undefined {
+  if (assignments.length === 0) {
+    return undefined;
+  }
   const set = join(
     assignments.map((assignment) => GuardedAssignment(dialect, assignment)),
     COMMA,
   );
-  return {
-    kind: "count",
-    statement: dialect.sql.writes.update(RowsOf(target, key, context), {
-      set,
-      where,
-      computedDefault: ResetsComputedDefault(assignments),
-      isSingle: target.relation.single,
-    }),
-    check,
-  };
+  return dialect.sql.writes.update(rows, {
+    set,
+    where: [...conditions, ...Changed(assignments)],
+    computedDefault: ResetsComputedDefault(assignments),
+    isSingle: target.relation.single,
+  });
+}
+
+/** Whether each value is the one every targeted row already reads as; not where there is no such row. */
+function AlreadyRead(
+  { table, read, readAlias, on }: TargetedRows,
+  claims: readonly Sql[],
+  kept: readonly ExternalAssignment[],
+): Sql {
+  const columns = kept.map((_, position) => ident(VerdictColumn(position)));
+  const verdicts = kept.map(
+    (assignment, position) =>
+      sql`CASE WHEN ${SameRead(assignment)} THEN 1 ELSE 0 END AS ${columns[position]}`,
+  );
+  const matches = on.map(
+    ({ written, selected }) => sql`${written} = ${selected}`,
+  );
+  const targeted = sql`SELECT ${join(verdicts, COMMA)} FROM ${table} INNER JOIN (${read}) AS ${ident(readAlias)} ON ${join([...matches, ...claims], AND)}`;
+  const lowest = columns.map((column) => sql`MIN(${column}) AS ${column}`);
+  return sql`SELECT ${join(lowest, COMMA)} FROM (${targeted}) AS ${ident(VERDICTS_ALIAS)}`;
 }
 
 function ChangeWrite(mode: ExternalWriteMode): ExternalWriteCompiler {
@@ -257,8 +278,34 @@ function ChangeWrite(mode: ExternalWriteMode): ExternalWriteCompiler {
       context,
       mode,
     );
-    const check = Validate(ExternalOf(target), [payload], mode, context);
-    return ChangeStatement(target, key, payload, context, check);
+    const { assignments } = payload;
+    const rows = RowsOf(target, key, context);
+    const claims = Claims(payload, context);
+    return {
+      kind: "count",
+      statement: ChangeStatement(target, rows, assignments, claims, context),
+      ...CheckValues(ExternalOf(target), [payload], mode, context),
+      keeping: (refused) => {
+        const refusals = new Map(refused.map((value) => [value.field, value]));
+        const kept = assignments.filter(({ field }) => refusals.has(field));
+        const written = assignments.filter(({ field }) => !refusals.has(field));
+        const conditions = [...claims, ...kept.map(SameRead)];
+        return {
+          kind: "count",
+          statement: ChangeStatement(
+            target,
+            rows,
+            written,
+            conditions,
+            context,
+          ),
+          check: {
+            statement: AlreadyRead(rows, claims, kept),
+            refusals: kept.flatMap(({ field }) => refusals.get(field) ?? []),
+          },
+        };
+      },
+    };
   };
 }
 
@@ -397,23 +444,30 @@ async function InsertBatches(
   }
 }
 
-/** Refuses the write, naming every constant the server says its column cannot hold. */
-async function AssertHeld({ statement, refusals }: ServerCheck): Promise<void> {
+/** The constants the server says no to. */
+async function RefusedByServer({
+  statement,
+  refusals,
+}: ServerCheck): Promise<RefusedValue[]> {
   const [verdicts] = await Read(statement);
-  const refused = refusals.filter(
+  return refusals.filter(
     (_, position) => Number(verdicts?.get(VerdictColumn(position))) !== 1,
   );
-  if (refused.length > 0) {
-    throw InvalidValues(refused);
-  }
 }
 
 async function Execute(
   write: ExternalWrite,
   dialect: Dialect,
 ): Promise<string[] | number> {
-  if (write.check) {
-    await AssertHeld(write.check);
+  const refused = [
+    ...(write.refused ?? []),
+    ...(write.check ? await RefusedByServer(write.check) : []),
+  ];
+  if (refused.length > 0) {
+    if (!write.keeping) {
+      throw InvalidValues(refused);
+    }
+    return Execute(write.keeping(refused), dialect);
   }
   if (write.kind === "count") {
     const { statement } = write;

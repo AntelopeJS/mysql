@@ -5,7 +5,7 @@ import type { CheckedValue } from "../../dialect/external";
 import { type Sql, ident, join, sql } from "../../statement";
 import type { ExternalRelation } from "./fields";
 import { KeylessRefusal } from "./external-refusals";
-import { InvalidValues, type RefusedValue } from "./external-errors";
+import type { RefusedValue } from "./external-errors";
 import { type Compiled, QualifiedColumn } from "./sql";
 import type { ColumnDescriptor } from "./external-types";
 import type { ExternalPayload, ExternalWriteMode } from "./external-payload";
@@ -67,10 +67,18 @@ export interface ServerCheck {
   readonly refusals: readonly RefusedValue[];
 }
 
-/** What a write to an external relation compiles to. */
-export type ExternalWrite = ExternalStatement & {
+/** What the constants of a write came to: those a column cannot hold, and what the server must be asked. */
+export interface CheckedValues {
+  readonly refused: readonly RefusedValue[];
   readonly check?: ServerCheck;
-};
+}
+
+/** What a write to an external relation compiles to. */
+export type ExternalWrite = ExternalStatement &
+  Partial<CheckedValues> & {
+    /** The same write where every row it changes already reads as the `refused` values, which it leaves alone. */
+    readonly keeping?: (refused: readonly RefusedValue[]) => ExternalWrite;
+  };
 
 export function ExternalOf(target: WriteTarget): ExternalRelation {
   const { external } = target.origin.model;
@@ -224,17 +232,16 @@ function AskServer(
 }
 
 /**
- * Refuses the write, naming every field, when any constant fails its column's check; nothing has
- * run yet. A server that refuses such a value itself may name only its type, and may round one
- * silently. Answers what the server must be asked before the write runs, on an engine that can say
- * whether a column holds a value.
+ * The constants that fail their column's check. A server that refuses such a value itself may name
+ * only its type, and may round one silently. Answers also what the server must be asked before the
+ * write runs, on an engine that can say whether a column holds a value.
  */
-export function Validate(
+export function CheckValues(
   external: ExternalRelation,
   payloads: readonly ExternalPayload[],
   mode: ExternalWriteMode,
   context: DecodingContext,
-): ServerCheck | undefined {
+): CheckedValues {
   const checks = payloads.flatMap((payload) =>
     ChecksOf(external, payload, mode),
   );
@@ -244,8 +251,5 @@ export function Validate(
       value === undefined ? undefined : check.descriptor.check?.(value);
     return reason === undefined ? [] : [RefusalOf(check, reason)];
   });
-  if (refused.length > 0) {
-    throw InvalidValues(refused);
-  }
-  return AskServer(checks, context);
+  return { refused, check: AskServer(checks, context) };
 }
