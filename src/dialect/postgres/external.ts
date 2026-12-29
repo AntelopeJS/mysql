@@ -8,6 +8,7 @@ import { int, param, sql } from "../../statement";
 import { LOCK_NOT_AVAILABLE, QUERY_CANCELED, UNIQUE_VIOLATION } from "./errors";
 import { EXTERNAL_CATALOG } from "./external-catalog";
 import { AsType, EXTERNAL_TYPES } from "./external-types";
+import { NullOverUnread } from "./null-over-unread";
 import { type ServerError, ServerErrorOf } from "./server-error";
 
 const LOCK_TIMEOUT_MS = 1000;
@@ -51,6 +52,15 @@ function IsStillReferenced(
 
 function Failure(error: Error): ExternalFailure | undefined {
   const server = ServerErrorOf(error);
+  const lost = server && NullOverUnread(error);
+  if (lost) {
+    return {
+      kind: "invalid",
+      code: server.state,
+      column: lost.column,
+      detail: `a null over ${lost.held}, which a read cannot answer as a date`,
+    };
+  }
   const kind = server && FAILURES.get(server.state);
   if (!server || !kind) {
     return undefined;

@@ -119,9 +119,17 @@ export function IdOfWrittenRow(
     : dialect.external.types.compositeId(parts);
 }
 
+/** A value brought into its column's type, as a write stores it over the one the column holds. */
+export function Overwriting(descriptor: ColumnDescriptor, written: Sql): Sql {
+  const { column, overwriting } = descriptor;
+  return overwriting ? overwriting(WriteColumn(column), written) : written;
+}
+
 /** What a column a document leaves out is reset to: its default, or NULL where it has none. */
-export function Cleared({ hasDefault, initial }: ColumnDescriptor): Sql {
-  return hasDefault ? (initial ?? sql`DEFAULT`) : sql`NULL`;
+export function Cleared(descriptor: ColumnDescriptor): Sql {
+  return descriptor.hasDefault
+    ? (descriptor.initial ?? sql`DEFAULT`)
+    : Overwriting(descriptor, sql`NULL`);
 }
 
 /** A value brought into its column's type, for a column a write may assign. */

@@ -58,12 +58,12 @@ The [table of changes](../storage.md#schema-convergence) holds on PostgreSQL, ap
 
 **A transaction-scoped advisory lock per schema serializes that phase between processes.** When another process is building an index on a table that the transaction has to alter, the transaction ends, gives its connection back, and starts again after a pause of 10 ms, doubled up to 500 ms. The transaction waits for a lock on a table as long as another session holds it. When a deadlock or a `lock_timeout` that you set ends it, it starts again, up to 6 attempts in all.
 
-**The module builds every secondary index with `CREATE INDEX CONCURRENTLY`**, a GIN one included, so a table keeps taking reads and writes while an index is added to it. The index phase runs after the transaction, in the background, under a session-level advisory lock per schema. A process that finds this lock held asks for it again every second, on a connection that it gives back at once. It then reads the catalog and builds what the first process left out. It then keeps an index that its own schema does not declare, because the first process may run a newer definition.
+**The module builds every secondary index with `CREATE INDEX CONCURRENTLY`**, a GIN one included, so a table keeps taking reads and writes while an index is added to it. The index phase runs after the transaction, in the background, under a session-level advisory lock per schema. A process that finds this lock held asks for it again every second, on a connection that it gives back at once. It then reads the catalog, builds what the first process left out, and keeps an index that its own schema does not declare, because the first process may run a newer definition.
 
 - An index whose definition changed, `unique` added or removed included, keeps serving while the module builds its replacement under `<name>__next`. Only once the replacement is complete does the module drop the old index and rename the replacement.
-- An index that a stopped build left `INVALID` (`pg_index.indisvalid = false`) serves no read. The next index phase drops it and builds it again.
-- The module skips an index the server refuses to build, logs a warning, and goes on to the others. The next registration tries it again. The previous index, if any, keeps serving.
-- When the server stops the phase, by a restart, a lost connection or a cancelled statement, the phase starts again after a pause of 1 s, doubled up to 30 s.
+- An index that a stopped build left `INVALID` (`pg_index.indisvalid = false`) serves no read. The next index phase drops and rebuilds it.
+- The module skips an index the server refuses to build, logs a warning, and tries it again at the next registration. The previous index, if any, keeps serving.
+- When a restart, a lost connection or a cancelled statement stops the phase, it starts again after a pause of 1 s, doubled up to 30 s.
 - Under `destructive`, a column type change rewrites the table under an exclusive lock. The module drops the indexes whose definition changes, or that nothing declares any more, inside the transaction before the `ALTER`.
 
 **A refused unique index does not close the table to writes.** If rows of one instance already share a key, the build fails with a duplicate. Writes wait for the first pass of the index phase, then go through, and the index refuses no duplicate until a registration builds it. MySQL and MariaDB [refuse those writes instead](../indexes.md#a-unique-index-the-server-refuses). Remove the duplicates, then register the schema again.
@@ -99,12 +99,12 @@ The [table of changes](../storage.md#schema-convergence) holds on PostgreSQL, ap
 
 ## Writes that contend
 
-An `update`, a `replace` or a `delete` of several rows locks each row as it changes it, in the order its plan reaches the rows. Two writers that select the same rows in opposite orders would deadlock, and PostgreSQL looks for a deadlock only after `deadlock_timeout`, one second by default. So the module has them take turns:
+An `update`, a `replace` or a `delete` of several rows locks each row as it changes it, in the order its plan reaches the rows. Two writers that select the same rows in opposite orders would deadlock, and PostgreSQL looks for a deadlock only after `deadlock_timeout`, one second by default. So they take turns:
 
 1. The statement sets `lock_timeout` to 250 ms for itself, and gives up when it waits longer for a row that another writer holds.
 2. The module runs it again with a statement that first locks all its rows in the order of their key, without that limit. Two such writers queue.
 
-The server logs `canceling statement due to lock timeout` for each write that gave up. The line names a statement that ran again, not a lost write. A write of one row by `get(id)` waits for the row without the 250 ms limit.
+The server logs `canceling statement due to lock timeout` for each write that gave up, though it ran again. A write of one row by `get(id)` waits without that limit.
 
 A batch `insert` with a conflict mode writes its documents in the order of their `_id`, so two batches of the same keys queue too. Under `conflict: "update"`, documents that name different fields go in separate groups, each in that order. It still answers the ids in the order you gave them. A deadlock with a transaction from outside the module still runs the write again, up to [twelve attempts](../behaviour.md#writing).
 
@@ -183,8 +183,9 @@ A view and a foreign table have no key. A declared index counts as serving a rea
 
 - An `insert` that leaves out a key column that the database fills answers the key it generated, whatever fills it: an identity column, a `serial` or a `DEFAULT` such as `gen_random_uuid()`.
 - The database fills generated columns and identity columns `GENERATED ALWAYS`. An array column is read-only in this version. `update` and `replace` ignore a value for any of them, and `insert` refuses it.
-- Before it writes, the module asks the server whether each value is valid input for its column, with `pg_input_is_valid`. That covers a string too long for `varchar(n)` or `char(n)`, a malformed uuid, an unknown enum label, and a number beyond `numeric(p,s)`. It checks that a number for an integer column is whole and in range. A value that does not fit refuses the write with `Field '{path}' cannot hold {value}: the column is {type}`.
+- Before it writes, the module asks the server with `pg_input_is_valid` whether each value fits its column. That covers a string too long for `varchar(n)` or `char(n)`, a malformed uuid, an unknown enum label, and a number beyond `numeric(p,s)`. It checks that a number for an integer column is whole and in range. Otherwise the write fails with `Field '{path}' cannot hold {value}: the column is {type}`.
 - PostgreSQL text holds no NUL character, so a key part cannot hold one.
+- A null over a date that no JavaScript `Date` holds (`infinity`, `-infinity` or one past 275760-09-13) fails as `invalid` and names the column, since a row read and sent back as JSON holds `null` there. A field that `replace` leaves out counts as one, unless its column has a default. To clear the column, write another date first.
 
 ### The account and its grants
 
@@ -198,15 +199,15 @@ GRANT INSERT, UPDATE, DELETE ON sales.orders, sales.customers TO dms_client;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA sales TO dms_client;
 ```
 
-The module reads what the account may do with `has_table_privilege`. That counts a privilege granted to the account, to `PUBLIC`, or to a role the account inherits. A relation in a schema the account has no `USAGE` on is one the account cannot see. A relation the account may `SELECT` on some columns only is not readable as a whole.
+The module reads what the account may do with `has_table_privilege`, which counts the privileges of `PUBLIC` and of inherited roles. The account cannot see a relation in a schema it has no `USAGE` on. A relation the account may `SELECT` on some columns only is not readable as a whole.
 
 ### The catalog
 
 - `Info` answers the engine `postgresql`, `current_database()` as the database and `current_user` as the role.
-- A relation's kind is `table`, `partitioned`, `view`, `materialized` or `foreign`. The catalog lists a partitioned table once, and none of its partitions.
+- A relation's kind is `table`, `partitioned`, `view`, `materialized` or `foreign`. The catalog lists a partitioned table, not its partitions.
 - A relation's row estimate is the server's statistics once `ANALYZE` has run, and its live tuples before then. A partitioned table's estimate is the sum of its partitions'. A view's estimate comes from its plan.
 - A column is an identity `always` or `by default` as `GENERATED ALWAYS` or `GENERATED BY DEFAULT` declares it. A `serial` column is no identity.
-- A profile's transaction is a `BEGIN READ ONLY` whose timeouts are `SET LOCAL`. Each measure runs under a savepoint, so a measure that fails leaves the others running. The connection goes back to the pool afterwards.
+- A profile's transaction is a `BEGIN READ ONLY` whose timeouts are `SET LOCAL`. Each measure runs under a savepoint, so a failed measure leaves the others running.
 - A measure's failure `code` is the server's SQLSTATE, such as `25006` for a write in a read-only transaction.
 - A table, a partitioned table or a materialized view estimated above one million rows is sampled with `TABLESAMPLE SYSTEM`, the same blocks every time. A view or a foreign table above that size is read up to its first 100,000 rows.
 - The range of an enum column follows the enum's label order, also through a domain over an enum.
