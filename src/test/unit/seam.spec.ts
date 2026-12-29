@@ -7,6 +7,8 @@ import { MASKED } from "./masked-dialect";
 import {
   Compile,
   CrossInstanceRoot,
+  InnerJoined,
+  LeftJoined,
   LogsRoot,
   Other,
   ProfilesRoot,
@@ -161,24 +163,8 @@ const READS: [string, () => StagedObject][] = [
         has: doc.key("meta").hasfields("title", "owner"),
       })),
   ],
-  [
-    "an inner join",
-    () =>
-      Root().joinInner(
-        Other(),
-        (left, right) => left.key("name").eq(right.key("name")),
-        (left, right) => ({ person: left, product: right }),
-      ),
-  ],
-  [
-    "a left join",
-    () =>
-      Root().join(
-        Other(),
-        (left, right) => left.key("name").eq(right.key("name")),
-        (left, right) => ({ person: left, product: right }),
-      ),
-  ],
+  ["an inner join", InnerJoined],
+  ["a left join", LeftJoined],
   ["a lookup of one row", () => Other().lookup(Root(), "name", "name")],
   [
     "a lookup by a nested path",

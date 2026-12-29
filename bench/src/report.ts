@@ -87,15 +87,29 @@ function FlagText(record: BenchRecord, query: CaseRecord): string {
   return text.join(", ");
 }
 
+function KindRows(
+  record: BenchRecord,
+  kind: QueryKind,
+  engines: readonly EngineId[],
+  cellsOf: (query: CaseRecord, cells: readonly CellSummary[]) => string[],
+): string[] {
+  return record.cases
+    .filter((query) => query.kind === kind)
+    .map((query) => {
+      const cells = engines.map((engine) => Cell(record, query.id, engine));
+      return `| ${cellsOf(query, cells).join(" | ")} |`;
+    });
+}
+
 function KindTable(record: BenchRecord, kind: QueryKind): string[] {
   const engines = EnginesOf(record);
   const others = OthersOf(record);
   const titles = engines.map((engine) => ENGINE_TITLES[engine]);
   const ratios = others.map((engine) => `${ENGINE_TITLES[engine]} ÷ pg`);
-  const rows = record.cases
-    .filter((query) => query.kind === kind)
-    .map((query) => {
-      const cells = engines.map((engine) => Cell(record, query.id, engine));
+  return [
+    `| query | indexes | ${[...titles, ...ratios].join(" | ")} | pg baseline | index used ${titles.join(" / ")} | flags |`,
+    `|---|---|${[...titles, ...ratios].map(() => "---:").join("|")}|---|---|---|`,
+    ...KindRows(record, kind, engines, (query, cells) => {
       const best = BestPostgres(record, query);
       return [
         `\`${query.call}\``,
@@ -108,37 +122,27 @@ function KindTable(record: BenchRecord, kind: QueryKind): string[] {
         cells.map(Used).join(" / "),
         FlagText(record, query),
       ];
-    });
-  return [
-    `| query | indexes | ${[...titles, ...ratios].join(" | ")} | pg baseline | index used ${titles.join(" / ")} | flags |`,
-    `|---|---|${[...titles, ...ratios].map(() => "---:").join("|")}|---|---|---|`,
-    ...rows.map((cells) => `| ${cells.join(" | ")} |`),
+    }),
   ];
 }
 
 function ServerTable(record: BenchRecord, kind: QueryKind): string[] {
   const engines = EnginesOf(record);
-  const rows = record.cases
-    .filter((query) => query.kind === kind)
-    .map((query) => {
-      const cells = engines.map((engine) => Cell(record, query.id, engine));
-      return [
-        `\`${query.id}\``,
-        ...cells.map((cell) => `${Ms(cell.serverMedian)} / ${Ms(cell.median)}`),
-        ...cells.map(({ rowsExamined }) =>
-          Number.isNaN(rowsExamined) ? "–" : String(Math.round(rowsExamined)),
-        ),
-        ...cells.map(
-          (cell) =>
-            `${Ms(cell.roundMedians[0])}–${Ms(cell.roundMedians[1])} (n=${cell.runs})`,
-        ),
-      ];
-    });
   const titles = engines.map((engine) => ENGINE_TITLES[engine]);
   return [
     `| case | ${titles.map((title) => `${title} server / client ms`).join(" | ")} | ${titles.map((title) => `${title} rows read`).join(" | ")} | ${titles.map((title) => `${title} round medians`).join(" | ")} |`,
     `|---|${[...titles, ...titles, ...titles].map(() => "---:").join("|")}|`,
-    ...rows.map((cells) => `| ${cells.join(" | ")} |`),
+    ...KindRows(record, kind, engines, (query, cells) => [
+      `\`${query.id}\``,
+      ...cells.map((cell) => `${Ms(cell.serverMedian)} / ${Ms(cell.median)}`),
+      ...cells.map(({ rowsExamined }) =>
+        Number.isNaN(rowsExamined) ? "–" : String(Math.round(rowsExamined)),
+      ),
+      ...cells.map(
+        (cell) =>
+          `${Ms(cell.roundMedians[0])}–${Ms(cell.roundMedians[1])} (n=${cell.runs})`,
+      ),
+    ]),
   ];
 }
 

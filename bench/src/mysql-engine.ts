@@ -14,9 +14,7 @@ import {
   WaitReady,
 } from "./docker";
 import {
-  DistinctTexts,
-  InWindow,
-  PerRun,
+  PlanWindows,
   Shortened,
   type CasePlan,
   type Engine,
@@ -136,10 +134,6 @@ interface VersionRow extends RowDataPacket {
   version: string;
 }
 
-interface CreateTableRow extends RowDataPacket {
-  "Create Table": string;
-}
-
 /** `HH:MM:SS.ffffff` as the slow log writes a statement's time, in ms. */
 function Milliseconds(time: string): number {
   const [hours = 0, minutes = 0, seconds = 0] = time.split(":").map(Number);
@@ -253,47 +247,16 @@ export class MySqlEngine implements Engine {
     });
   }
 
-  public async indexedTableDdl(): Promise<string> {
-    return this.admin(async (connection) => {
-      const table = (await this.tables(connection)).find((name) =>
-        name.endsWith("books_indexed"),
-      );
-      const [row] = await this.rows<CreateTableRow>(
-        connection,
-        `SHOW CREATE TABLE \`${table}\``,
-      );
-      return row?.["Create Table"] ?? "";
-    });
-  }
-
   public async capture(run: () => Promise<CaptureOutput>): Promise<CasePlan[]> {
     const { logged, pin, output } = await this.logged(run);
     return this.admin(async (connection) => {
       await connection.query(pin);
-      const plans: CasePlan[] = [];
-      for (const window of output.cases) {
-        const statements = InWindow(logged, window);
-        const statementPlans: StatementPlan[] = [];
-        for (const text of DistinctTexts(statements)) {
-          statementPlans.push(await this.explain(connection, text));
-        }
-        plans.push({
-          id: window.id,
-          statements: statementPlans,
-          serverMs: PerRun(
-            statements,
-            window.runs,
-            (statement) => statement.serverMs,
-          ),
-          rowsExamined: PerRun(
-            statements,
-            window.runs,
-            (statement) => statement.rowsExamined ?? 0,
-          ),
-          logged: statements.length,
-        });
-      }
-      return plans;
+      return PlanWindows(
+        logged,
+        output.cases,
+        (text) => this.explain(connection, text),
+        true,
+      );
     });
   }
 

@@ -11,7 +11,6 @@ export interface CellSummary {
   readonly roundMedians: readonly [number, number];
   readonly correct: boolean;
   readonly error?: string;
-  readonly answer: readonly string[];
   readonly serverMedian: number;
   readonly rowsExamined: number;
   readonly indexes: readonly string[];
@@ -78,7 +77,6 @@ export function Cell(
       answered &&
       rounds.every((timed) => timed.wrongRuns === 0),
     error,
-    answer: first?.answer ?? [],
     serverMedian: Median(plan?.serverMs ?? []),
     rowsExamined: Median(plan?.rowsExamined ?? []),
     indexes: [

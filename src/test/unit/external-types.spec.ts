@@ -17,15 +17,18 @@ function Kind(declared: string) {
   return ParseFieldType(declared, "field").type;
 }
 
-function Read(native: string, declared: string): string {
-  const descriptor = Describe(
+function Described(native: string, declared: string, extra = {}) {
+  return Describe(
     mysql,
     "c",
     Kind(declared),
-    Column("c", native),
+    Column("c", native, extra),
     "sales.t.c",
   );
-  return Bind(descriptor.value(mysql.sql.quote("c"))).sql;
+}
+
+function Read(native: string, declared: string): string {
+  return Bind(Described(native, declared).value(mysql.sql.quote("c"))).sql;
 }
 
 const READINGS: [string, string, string][] = [
@@ -77,13 +80,7 @@ describe("external column readings", () => {
 
   for (const [native, declared, lossy] of LOSSY) {
     it(`accepts ${native} declared ${declared}${lossy ? ", saying what it loses" : " without loss"}`, () => {
-      const descriptor = Describe(
-        mysql,
-        "c",
-        Kind(declared),
-        Column("c", native),
-        "sales.t.c",
-      );
+      const descriptor = Described(native, declared);
       if (lossy) {
         expect(descriptor.lossy).to.match(lossy);
       } else {
@@ -94,9 +91,7 @@ describe("external column readings", () => {
 
   for (const [native, declared, fix] of REFUSED) {
     it(`refuses a ${declared} field over ${native}, naming field, column and the fix`, () => {
-      expect(() =>
-        Describe(mysql, "c", Kind(declared), Column("c", native), "sales.t.c"),
-      )
+      expect(() => Described(native, declared))
         .to.throw("sales.t.c")
         .with.property("message")
         .that.contains(native)
@@ -105,20 +100,8 @@ describe("external column readings", () => {
   }
 
   it("leaves a generated column and a SET column unwritten, saying why", () => {
-    const generated = Describe(
-      mysql,
-      "c",
-      Kind("string"),
-      Column("c", "varchar(5)", { generated: true }),
-      "sales.t.c",
-    );
-    const set = Describe(
-      mysql,
-      "c",
-      Kind("string"),
-      Column("c", "set('r','w')"),
-      "sales.t.c",
-    );
+    const generated = Described("varchar(5)", "string", { generated: true });
+    const set = Described("set('r','w')", "string");
     expect([generated.writing, generated.readOnly]).to.deep.equal([
       undefined,
       "a generated column",
@@ -190,14 +173,7 @@ describe("what a written value is checked against before an external write runs"
     value: CheckedValue,
     extra = {},
   ): string | undefined {
-    const descriptor = Describe(
-      mysql,
-      "c",
-      Kind(declared),
-      Column("c", native, extra),
-      "t.c",
-    );
-    return descriptor.check?.(value);
+    return Described(native, declared, extra).check?.(value);
   }
 
   const REFUSED_VALUES: [string, string, CheckedValue][] = [

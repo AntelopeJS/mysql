@@ -289,26 +289,14 @@ export class MariaDb {
     const computed = payload.kind === "aggregate" ? computeAggregate(state, payload) : computeRows(state, payload);
     session.groups = [...computed.groups];
     const check = CHECK.exec(text)?.[1];
-    const evaluation = (error: ServerError | undefined, emitted: readonly Out[]): Evaluation => ({
-      payload,
-      session: session.id,
-      reference: computed.reference,
-      emitted,
-      raised: total(computed.groups),
-      isDeep: computed.isDeep,
-      isCut: computed.isCut,
-      isStrictFailure: error !== undefined,
-      storesCut: false,
-      opIndex: this.opIndex,
-    });
     if (check !== undefined && computed.emitted.length > 0 && total(computed.groups) >= Number(check)) {
       session.groups.push({ level: "Error", code: SUBQUERY_ROWS, count: 1 });
       const error = new ServerError(SUBQUERY_ROWS, "Subquery returns more than 1 row");
-      this.evaluations.push(evaluation(error, []));
+      this.record(session, payload, computed, { isStrictFailure: true, emitted: [] });
       return done([], error);
     }
     const rows = check === undefined ? computed.emitted : computed.emitted.map((row) => ({ ...row, checked: null }));
-    this.evaluations.push(evaluation(undefined, computed.emitted));
+    this.record(session, payload, computed, { isStrictFailure: false });
     return done(rows);
   }
 
@@ -322,27 +310,36 @@ export class MariaDb {
     const first = payload.kind === "update" ? state.findIndex((row) => isDeep(row, payload.wrap)) : -1;
     const raised = first === -1 ? computed.groups : this.before(state, first, payload);
     session.groups = [...raised];
-    const base = {
-      payload,
-      session: session.id,
-      reference: computed.reference,
-      emitted: computed.emitted,
-      raised: total(computed.groups),
-      isDeep: computed.isDeep,
-      isCut: computed.isCut,
-      opIndex: this.opIndex,
-    };
     if (first !== -1) {
       session.groups.push({ level: "Error", code: TOO_DEEP, count: 1 });
-      this.evaluations.push({ ...base, isStrictFailure: true, storesCut: false });
+      this.record(session, payload, computed, { isStrictFailure: true });
       return done([], new ServerError(TOO_DEEP, "Limit of 32 on JSON nested structures depth is reached"));
     }
-    this.evaluations.push({
-      ...base,
+    this.record(session, payload, computed, {
       isStrictFailure: false,
       storesCut: payload.kind === "stamp" && (computed.isCut || computed.isDeep),
     });
     return done([], undefined, state.length, Math.min(total(computed.groups), LISTED_AT_MOST));
+  }
+
+  private record(
+    session: Session,
+    payload: Payload,
+    computed: Computed,
+    outcome: { readonly isStrictFailure: boolean; readonly storesCut?: boolean; readonly emitted?: readonly Out[] },
+  ): void {
+    this.evaluations.push({
+      payload,
+      session: session.id,
+      reference: computed.reference,
+      emitted: outcome.emitted ?? computed.emitted,
+      raised: total(computed.groups),
+      isDeep: computed.isDeep,
+      isCut: computed.isCut,
+      isStrictFailure: outcome.isStrictFailure,
+      storesCut: outcome.storesCut ?? false,
+      opIndex: this.opIndex,
+    });
   }
 
   private before(state: readonly DocRow[], failing: number, payload: Payload): Group[] {

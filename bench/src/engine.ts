@@ -29,8 +29,6 @@ export interface CasePlan {
   readonly serverMs: readonly number[];
   /** The rows the server examined per run, or none where the engine does not count them. */
   readonly rowsExamined: readonly number[];
-  /** The statements logged in the query's window: a multiple of its runs, or the split above is empty. */
-  readonly logged: number;
 }
 
 /** One server under test, from its container to the plans of the statements the module sent it. */
@@ -46,8 +44,6 @@ export interface Engine {
   version(): Promise<string>;
   /** Refreshes the statistics of every table the module made, where a production server keeps them. */
   analyze(): Promise<void>;
-  /** The DDL of the indexed books table, as the server reports it. */
-  indexedTableDdl(): Promise<string>;
   /** Runs `run` with the server logging each statement, and answers each query's statements and plans. */
   capture(run: () => Promise<CaptureOutput>): Promise<CasePlan[]>;
   stop(): Promise<void>;
@@ -97,6 +93,39 @@ export function PerRun(
       .slice(run * perRun, (run + 1) * perRun)
       .reduce((total, statement) => total + value(statement), 0),
   );
+}
+
+/** Explains each distinct statement in every capture window, with its per-run server cost. */
+export async function PlanWindows<Statement extends LoggedStatement>(
+  logged: readonly Statement[],
+  cases: readonly CaseCapture[],
+  explain: (
+    text: string,
+    statements: readonly Statement[],
+  ) => Promise<StatementPlan> | StatementPlan,
+  countsRows: boolean,
+): Promise<CasePlan[]> {
+  const plans: CasePlan[] = [];
+  for (const window of cases) {
+    const statements = InWindow(logged, window);
+    const explained: StatementPlan[] = [];
+    for (const text of DistinctTexts(statements)) {
+      explained.push(await explain(text, statements));
+    }
+    plans.push({
+      id: window.id,
+      statements: explained,
+      serverMs: PerRun(statements, window.runs, ({ serverMs }) => serverMs),
+      rowsExamined: countsRows
+        ? PerRun(
+            statements,
+            window.runs,
+            ({ rowsExamined }) => rowsExamined ?? 0,
+          )
+        : [],
+    });
+  }
+  return plans;
 }
 
 const CONDITION_WIDTH = 160;

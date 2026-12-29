@@ -76,18 +76,6 @@ export class SqliteEngine implements Engine {
   /** The module states the statistics itself, whatever the rows, so there is nothing to gather. */
   public async analyze(): Promise<void> {}
 
-  public async indexedTableDdl(): Promise<string> {
-    return this.#opened((database) =>
-      database
-        .prepare(
-          "SELECT sql FROM sqlite_schema WHERE tbl_name LIKE '%books_indexed' AND sql IS NOT NULL ORDER BY type DESC, name",
-        )
-        .all()
-        .map((row) => String(row.sql))
-        .join(";\n"),
-    );
-  }
-
   public async capture(run: () => Promise<CaptureOutput>): Promise<CasePlan[]> {
     const output = await run();
     const logged = (output.statements ?? []).filter(({ text }) =>
@@ -103,7 +91,6 @@ export class SqliteEngine implements Engine {
           ),
           serverMs: PerRun(statements, window.runs, ({ serverMs }) => serverMs),
           rowsExamined: [],
-          logged: statements.length,
         };
       }),
     );

@@ -101,12 +101,6 @@ export interface Tables {
   readonly absentLast: boolean;
 }
 
-/** What a chain answers: rows in order, or rows whose order is not defined. */
-export interface Answer {
-  readonly value: Json;
-  readonly ordered: boolean;
-}
-
 /** Whether a JSON value is a list. */
 export function IsList(value: Json): value is readonly Json[] {
   return Array.isArray(value);
@@ -283,7 +277,6 @@ function Summed(
 function Grouped(
   rows: readonly Doc[],
   stage: Extract<Stage, { kind: "group" }>,
-  tables: Tables,
   outer: Doc | undefined,
 ): Doc[] {
   const groups = new Map<Json, Doc[]>();
@@ -367,7 +360,7 @@ export function Evaluate(
         rows = rows.map((row) => Picked(row, stage.fields, false));
         break;
       case "group":
-        rows = Grouped(rows, stage, tables, outer);
+        rows = Grouped(rows, stage, outer);
         break;
       case "lookup":
         rows = rows.map((row) => Looked(row, tables));

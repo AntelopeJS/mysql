@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { IsString } from "../../implementations/database/guards";
+import { probe } from "../../probe";
 
 /**
  * How long a probe in these tests waits to connect and for each answer. Beside 4 busy loops per
@@ -23,6 +24,11 @@ const SETTLE_POLL_MS = 20;
 /** A signal nobody aborts. */
 export function Unaborted(): AbortSignal {
   return new AbortController().signal;
+}
+
+/** Probes `url` with the default test timeout and an unaborted signal. */
+export function ProbeOf(url: string) {
+  return probe({ url, timeoutMs: TIMEOUT_MS, signal: Unaborted() });
 }
 
 function PortOf(server: net.Server): number {

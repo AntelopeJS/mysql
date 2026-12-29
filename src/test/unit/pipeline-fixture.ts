@@ -200,6 +200,22 @@ export function Other() {
   return Table("products", undefined);
 }
 
+export function InnerJoined() {
+  return Root().joinInner(
+    Other(),
+    (left, right) => left.key("name").eq(right.key("name")),
+    (left, right) => ({ person: left, product: right }),
+  );
+}
+
+export function LeftJoined() {
+  return Root().join(
+    Other(),
+    (left, right) => left.key("name").eq(right.key("name")),
+    (left, right) => ({ person: left, product: right }),
+  );
+}
+
 /** The table that declares no fields, whose whole document lives in the overflow column. */
 export function LogsRoot() {
   return Table("logs", undefined);

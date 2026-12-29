@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Stream, ValueProxy } from "@antelopejs/interface-database";
 
 import {
   BookId,
@@ -27,6 +28,7 @@ import {
   Repeated,
   type Open,
   type QuerySpec,
+  type QueryTables,
 } from "./query";
 
 /** `category n` for each category, sorted, counting the books `kept` accepts. */
@@ -46,8 +48,18 @@ interface CategoryCount {
   readonly books: number;
 }
 
-function Counted(groups: readonly CategoryCount[]): string[] {
-  return groups.map(({ category, books }) => `${category} ${books}`).sort();
+function CountedGroup(
+  grouped: (tables: QueryTables) => Promise<readonly CategoryCount[]>,
+): Open {
+  return Repeated(async (tables) => {
+    const groups = await grouped(tables);
+    return () =>
+      groups.map(({ category, books }) => `${category} ${books}`).sort();
+  });
+}
+
+function CountCategory<Row>(rows: Stream<Row>, category: ValueProxy<string>) {
+  return { category, books: rows.count() };
 }
 
 /** The titles of the first {@link PAGE} books. */
@@ -200,15 +212,9 @@ export const OPERATIONS: readonly QuerySpec[] = [
     form: "field",
     call: () => `group("category", count)`,
     tables: BARE_TABLE,
-    open: Repeated(async ({ books }) => {
-      const groups = await books
-        .group("category", (rows, category) => ({
-          category,
-          books: rows.count(),
-        }))
-        .run();
-      return () => Counted(groups);
-    }),
+    open: CountedGroup(({ books }) =>
+      books.group("category", CountCategory).run(),
+    ),
     expected: (rows) => CountedCategories(rows, () => true),
   },
   {
@@ -218,19 +224,15 @@ export const OPERATIONS: readonly QuerySpec[] = [
     call: () =>
       `map({ category, title: ${Spelled("title", "keys")} }).group("category", count)`,
     tables: BARE_TABLE,
-    open: Repeated(async ({ books }) => {
-      const groups = await books
+    open: CountedGroup(({ books }) =>
+      books
         .map((row) => ({
           category: row.key("category"),
           title: PlainTitle(row),
         }))
-        .group("category", (rows, category) => ({
-          category,
-          books: rows.count(),
-        }))
-        .run();
-      return () => Counted(groups);
-    }),
+        .group("category", CountCategory)
+        .run(),
+    ),
     expected: (rows) => CountedCategories(rows, () => true),
   },
   {
@@ -239,17 +241,16 @@ export const OPERATIONS: readonly QuerySpec[] = [
     form: "filtered",
     call: () => `group("category", rows.filter(key("_id").lt(v)).count())`,
     tables: BARE_TABLE,
-    open: Repeated(async ({ books, rows: total }) => {
-      const groups = await books
+    open: CountedGroup(({ books, rows: total }) =>
+      books
         .group("category", (rows, category) => ({
           category,
           books: rows
             .filter((row) => row.key("_id").lt(BookId(Math.floor(total / 2))))
             .count(),
         }))
-        .run();
-      return () => Counted(groups);
-    }),
+        .run(),
+    ),
     expected: (rows) =>
       CountedCategories(rows, (book) => book < Math.floor(rows / 2)),
   },

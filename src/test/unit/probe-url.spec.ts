@@ -1,12 +1,6 @@
 import { expect } from "chai";
 
-import { probe } from "../../probe";
-import {
-  ClosedPort,
-  SilentServer,
-  TIMEOUT_MS,
-  Unaborted,
-} from "./probe-fixture";
+import { ClosedPort, ProbeOf, SilentServer, TIMEOUT_MS } from "./probe-fixture";
 
 /** Long enough that work quadratic in a value takes seconds. */
 const LENGTH = 100_000;
@@ -36,11 +30,9 @@ describe("probe, with a URL value made to be slow", function () {
   for (const [option, value] of HOSTILE) {
     it(`answers within the timeout with ${option.slice(0, 20)} set to ${value.length} characters`, async () => {
       const started = performance.now();
-      const answer = await probe({
-        url: `mysql://reader:secret@127.0.0.1:${port}/shop?${encodeURIComponent(option)}=${encodeURIComponent(value)}`,
-        timeoutMs: TIMEOUT_MS,
-        signal: Unaborted(),
-      });
+      const answer = await ProbeOf(
+        `mysql://reader:secret@127.0.0.1:${port}/shop?${encodeURIComponent(option)}=${encodeURIComponent(value)}`,
+      );
       expect(performance.now() - started).to.be.lessThan(TIMEOUT_MS);
       expect(answer.outcome).to.not.equal("signed-in");
     });
@@ -48,22 +40,18 @@ describe("probe, with a URL value made to be slow", function () {
 
   it("answers within the timeout for a host name of 100,000 characters", async () => {
     const started = performance.now();
-    const answer = await probe({
-      url: `mysql://reader:secret@${"a".repeat(LENGTH)}:${port}/shop`,
-      timeoutMs: TIMEOUT_MS,
-      signal: Unaborted(),
-    });
+    const answer = await ProbeOf(
+      `mysql://reader:secret@${"a".repeat(LENGTH)}:${port}/shop`,
+    );
     expect(performance.now() - started).to.be.lessThan(TIMEOUT_MS * 2);
     expect(answer.outcome).to.not.equal("signed-in");
   });
 
   it("refuses an ssl profile named after a property every object inherits, and leaves Object.prototype alone", async () => {
     for (const value of ["__proto__", '"constructor"', "toString"]) {
-      const answer = await probe({
-        url: `mysql://reader:secret@127.0.0.1:${port}/shop?ssl=${encodeURIComponent(value)}`,
-        timeoutMs: TIMEOUT_MS,
-        signal: Unaborted(),
-      });
+      const answer = await ProbeOf(
+        `mysql://reader:secret@127.0.0.1:${port}/shop?ssl=${encodeURIComponent(value)}`,
+      );
       expect(answer, value).to.include({
         outcome: "refused",
         refusal: "other",
@@ -105,11 +93,9 @@ describe("probe, with a URL that reads one way raw and another parsed", function
     it(`refuses ${disguise} before connecting`, async () => {
       const server = await SilentServer();
       try {
-        const answer = await probe({
-          url: `mysql://reader:secret@127.0.0.1:${server.port}/shop?${query}`,
-          timeoutMs: TIMEOUT_MS,
-          signal: Unaborted(),
-        });
+        const answer = await ProbeOf(
+          `mysql://reader:secret@127.0.0.1:${server.port}/shop?${query}`,
+        );
         expect(answer).to.include({ outcome: "refused", refusal: "other" });
         expect(server.accepted()).to.equal(0);
         expect(Object.hasOwn(Object.prototype, "rejectUnauthorized")).to.equal(

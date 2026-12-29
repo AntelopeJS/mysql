@@ -245,14 +245,10 @@ const group: Resolver = (held, pick, context) => {
 };
 
 const filter: Resolver = (held, pick) => {
-  const name = At(
-    Named(held, (field) => Comparable(field)),
+  const [name, picked] = At(
+    [...held.fields].filter(([, field]) => Comparable(field)),
     pick.a,
   );
-  const picked = held.fields.get(name);
-  if (!picked) {
-    return undefined;
-  }
   const compare =
     picked.kind === "number" || pick.flag
       ? At(COMPARES, pick.b)

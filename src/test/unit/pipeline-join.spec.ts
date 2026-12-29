@@ -4,28 +4,14 @@ import { DIALECTS } from "../../dialect";
 import {
   Compile,
   CompiledRelation,
+  InnerJoined,
+  LeftJoined,
   Other,
   ProfilesRoot,
   Root,
 } from "./pipeline-fixture";
 
 const PRODUCTS = "`directory__products` AS `t1`";
-
-function InnerJoined() {
-  return Root().joinInner(
-    Other(),
-    (left, right) => left.key("name").eq(right.key("name")),
-    (left, right) => ({ person: left, product: right }),
-  );
-}
-
-function LeftJoined() {
-  return Root().join(
-    Other(),
-    (left, right) => left.key("name").eq(right.key("name")),
-    (left, right) => ({ person: left, product: right }),
-  );
-}
 
 describe("the join stages", () => {
   it("joins a table read whole as itself, its instance bounded as a range where no index looks a row up", () => {

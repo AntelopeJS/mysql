@@ -9,13 +9,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { probe } from "../../probe";
-import {
-  ClosedPort,
-  ErrorPayload,
-  TIMEOUT_MS,
-  Unaborted,
-} from "./probe-fixture";
+import { ClosedPort, ErrorPayload, ProbeOf, TIMEOUT_MS } from "./probe-fixture";
 import {
   AuthSwitch,
   type ClientLine,
@@ -39,10 +33,6 @@ const CLIENT_VARIABLES = [
   "HOME",
   "USERPROFILE",
 ];
-
-function Probe(url: string) {
-  return probe({ url, timeoutMs: TIMEOUT_MS, signal: Unaborted() });
-}
 
 /** Runs `work` with the process's environment set to `values`, then puts it back as it was. */
 async function WithEnvironment<T>(
@@ -101,7 +91,7 @@ describe("probe, against a server that asks for credentials", function () {
           HOME: home,
           USERPROFILE: home,
         },
-        () => Probe(`mysql://probe@127.0.0.1:${server.port}/shop`),
+        () => ProbeOf(`mysql://probe@127.0.0.1:${server.port}/shop`),
       );
       expect(server.accepted()).to.equal(1);
       expect(response?.user).to.equal("probe");
@@ -128,7 +118,7 @@ describe("probe, against a server that asks for credentials", function () {
       },
     );
     try {
-      const answer = await Probe(
+      const answer = await ProbeOf(
         `mysql://probe:${SECRET}@127.0.0.1:${server.port}/shop?enableCleartextPlugin=true`,
       );
       expect(client?.received().toString("latin1")).to.not.include(SECRET);
@@ -172,7 +162,7 @@ describe("probe, against a server that asks for credentials", function () {
       },
     );
     try {
-      await Probe(
+      await ProbeOf(
         `mysql://probe:${SECRET}@127.0.0.1:${server.port}/shop?allowPublicKeyRetrieval=true`,
       );
       expect(password).to.equal(`${SECRET}\0`);
