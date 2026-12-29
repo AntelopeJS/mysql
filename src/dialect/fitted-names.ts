@@ -37,15 +37,17 @@ interface FittedNames {
 
 /**
  * Names of at most `maxChars` characters. A longer one keeps its first characters and ends in a
- * digest of the whole.
+ * digest of the whole, and so does one that holds a character of `refused`, with a `_` in its place.
  *
  * Every schema shares the connected database, so the schema id is part of a table's name, after the
  * configured prefix.
  */
-export function FittedNamesOf(maxChars: number): FittedNames {
+export function FittedNamesOf(maxChars: number, refused?: RegExp): FittedNames {
   const kept = maxChars - DIGEST_CHARS - DIGEST_SEPARATOR.length;
   const readable = kept - KEY_COLUMN_PREFIX.length;
-  const fit = (name: string) => {
+  const fit = (whole: string) => {
+    const taken = refused ? whole.replace(refused, "_") : whole;
+    const name = taken === whole ? whole : Digested(taken, whole);
     const characters = Array.from(name);
     return characters.length <= maxChars
       ? name
