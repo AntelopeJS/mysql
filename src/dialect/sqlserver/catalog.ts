@@ -1,5 +1,6 @@
 import type { Row } from "../../driver";
 import { type Sql, lit, param, sql } from "../../statement";
+import { Flag, Text } from "../catalog-cells";
 import type { CatalogSyntax, ObservedIndex, ObservedTable } from "../ddl";
 import type { TableName } from "../names";
 import { SIGNATURE_PROPERTY } from "./names";
@@ -7,14 +8,6 @@ import { SIGNATURE_PROPERTY } from "./names";
 /** The classes `sys.extended_properties` files an index's properties under, and a column's, whose table is its member 0. */
 const COLUMN_CLASS = sql`1`;
 const INDEX_CLASS = sql`7`;
-
-function Text(row: Row, column: string): string {
-  return String(row.get(column) ?? "");
-}
-
-function Flag(row: Row, column: string): boolean {
-  return Number(row.get(column)) === 1;
-}
 
 /**
  * Reads what open transactions have written too. The server keeps no versions of its catalog, so any

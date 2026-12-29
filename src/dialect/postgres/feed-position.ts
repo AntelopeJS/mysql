@@ -240,8 +240,6 @@ export class SnapshotPosition implements FeedPosition {
       return;
     }
     this.#fence = undefined;
-    if (seq > this.#watermark) {
-      this.#watermark = seq;
-    }
+    this.#watermark = seq;
   }
 }

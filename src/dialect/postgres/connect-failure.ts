@@ -1,6 +1,6 @@
-const DEFAULT_PORT = "5432";
+import { DescribeFailure } from "../connect-failure";
 
-const UNANSWERED_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT"]);
+const DEFAULT_PORT = "5432";
 
 const AUTHORIZATION_REFUSED = "28000";
 /** Ends the server's message whether it takes this client over SSL only or not at all. */
@@ -12,23 +12,7 @@ const SENTENCES = new Map<string, string>([
   ["3D000", "the database does not exist"],
 ]);
 
-function Endpoint(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.hostname}:${parsed.port || DEFAULT_PORT}`;
-  } catch {
-    return "the configured host";
-  }
-}
-
-function Sentence(
-  code: string,
-  message: string,
-  url: string,
-): string | undefined {
-  if (UNANSWERED_CODES.has(code)) {
-    return `the server is not answering at ${Endpoint(url)}`;
-  }
+function Sentence(code: string, message: string): string | undefined {
   if (code === AUTHORIZATION_REFUSED && message.includes(UNENCRYPTED_MARKER)) {
     return `${message}: the server may require SSL`;
   }
@@ -43,10 +27,5 @@ function Sentence(
  * without encryption.
  */
 export function DescribeConnectFailure(err: Error, url: string): string {
-  const code = "code" in err ? String(err.code) : undefined;
-  if (!code) {
-    return err.message;
-  }
-  const sentence = Sentence(code, err.message, url) ?? err.message;
-  return `${sentence} (${code})`;
+  return DescribeFailure(err, url, DEFAULT_PORT, Sentence);
 }

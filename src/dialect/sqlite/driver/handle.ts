@@ -6,12 +6,8 @@ import {
 
 import type { Bound } from "../../../statement";
 import { ClientRow, type Row } from "../../../driver";
-import {
-  IsBigInt,
-  IsNumber,
-  IsString,
-} from "../../../implementations/database/guards";
-import { FUNCTIONS, type FunctionValue } from "../functions";
+import { IsBigInt } from "../../../implementations/database/guards";
+import { FUNCTIONS, IsArgument } from "../functions";
 import { RestartMatching } from "../match";
 import type { Location } from "../options";
 import { SPELLING } from "../spelling";
@@ -48,8 +44,6 @@ const OPENED_SCHEMA = "main";
 /** The other name SQLite keeps for itself, for the temporary tables of a connection. */
 const TEMPORARY_SCHEMA = "temp";
 
-type Argument = Exclude<FunctionValue, null>;
-
 /** An integer as a number, or as its digits where a number would round it. */
 function Readable(value: SQLOutputValue): SQLOutputValue {
   if (!IsBigInt(value)) {
@@ -57,11 +51,6 @@ function Readable(value: SQLOutputValue): SQLOutputValue {
   }
   const rounded = Number(value);
   return Number.isSafeInteger(rounded) ? rounded : String(value);
-}
-
-/** A blob, which no function of the module reads, counts as nothing. */
-function IsArgument(value: SQLOutputValue): value is Argument {
-  return IsString(value) || IsNumber(value);
 }
 
 function Register(database: DatabaseSync): void {

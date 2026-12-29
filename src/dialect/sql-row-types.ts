@@ -1,6 +1,6 @@
 import type { Ordering } from "../implementations/database/json";
 import type { SqlType } from "../implementations/database/types";
-import type { Sql } from "../statement";
+import { type Sql, ident, sql } from "../statement";
 import type { ScalarKind } from "./sql-types";
 
 /**
@@ -303,4 +303,14 @@ export interface RowSyntax {
   readonly anyRow?: (condition: Sql) => Sql;
   /** An aggregate that skips SQL NULL, applied by `call` to an operand of the rows that meet a condition. */
   aggregateOf(call: (operand: Sql) => Sql, operand: Sql, kept: Sql): Sql;
+}
+
+const HELD = "value";
+
+/** Holds a value in a one-row derived table, for engines whose `SELECT` subqueries correlate. */
+export function Hold(value: Sql, alias: string) {
+  return {
+    from: sql`(SELECT ${value} AS ${ident(HELD)})`,
+    value: sql`${ident(alias)}.${ident(HELD)}`,
+  };
 }

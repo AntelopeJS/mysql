@@ -2,6 +2,7 @@ import { crc32 } from "node:zlib";
 
 import type { TimePart } from "../sql-time-types";
 import type { ConstantJson } from "../sql-types";
+import { OffsetAt } from "../zone-offsets";
 import {
   IsDocument,
   IsNumber,
@@ -10,7 +11,7 @@ import {
 import { Matches } from "./match";
 
 /** What a registered function takes and answers: every value SQLite hands it but a blob. */
-export type FunctionValue = string | number | null;
+type FunctionValue = string | number | null;
 
 /** A function the driver registers on each connection, for what SQLite's own functions do not do. */
 export interface RegisteredFunction {
@@ -91,36 +92,6 @@ function InstantOf(text: string): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-const zones = new Map<string, Intl.DateTimeFormat>();
-
-function ZoneFormat(zone: string): Intl.DateTimeFormat {
-  const known = zones.get(zone);
-  if (known) {
-    return known;
-  }
-  const format = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    timeZoneName: "longOffset",
-  });
-  zones.set(zone, format);
-  return format;
-}
-
-const OFFSET = /GMT(?:([+-])(\d\d):(\d\d)(?::(\d\d))?)?$/;
-
-/** How far a zone's wall clock stands from UTC at an instant, in milliseconds. */
-function OffsetMs(ms: number, zone: string): number {
-  const [, sign, hours, minutes, seconds] =
-    OFFSET.exec(ZoneFormat(zone).format(ms)) ?? [];
-  if (sign === undefined) {
-    return 0;
-  }
-  const total =
-    (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds ?? 0)) *
-    MS_PER_SECOND;
-  return sign === "-" ? -total : total;
-}
-
 const BOOLEANS: ReadonlyMap<string, number> = new Map([
   ["true", 1],
   ["1", 1],
@@ -176,7 +147,9 @@ const READINGS: Record<TimePart, (wall: Date) => number> = {
 const PARTS = new Map(Object.entries(READINGS));
 
 function PartOf(ms: number, part: string, zone: string): number | null {
-  return PARTS.get(part)?.(new Date(ms + OffsetMs(ms, zone))) ?? null;
+  return (
+    PARTS.get(part)?.(new Date(ms + OffsetAt(zone, ms) * MS_PER_SECOND)) ?? null
+  );
 }
 
 /** Bitwise exclusive or of two signed 32-bit integers, which SQLite has no operator for. */
@@ -238,7 +211,8 @@ function Taking<T extends Argument[]>(
   };
 }
 
-function IsArgument(value: Argument): value is Argument {
+/** A blob, which no function of the module reads, counts as nothing. */
+export function IsArgument(value: unknown): value is Argument {
   return IsString(value) || IsNumber(value);
 }
 

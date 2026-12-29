@@ -44,8 +44,6 @@ const SERVER_ANSWERED: ReadonlySet<string> = new Set([
   "MYSQL_CLEAR_PASSWORD_NOT_ENABLED",
   "AUTH_SWITCH_PLUGIN_ERROR",
   "HANDSHAKE_NO_SSL_SUPPORT",
-  "PROTOCOL_PACKETS_OUT_OF_ORDER",
-  "PROTOCOL_INCORRECT_PACKET_SEQUENCE",
   "PROTOCOL_UNEXPECTED_PACKET",
   "ERR_TLS_CERT_ALTNAME_INVALID",
   "DEPTH_ZERO_SELF_SIGNED_CERT",
@@ -148,7 +146,6 @@ type SignedIn = Extract<ProbeAnswer, { outcome: "signed-in" }>;
 class Line {
   readonly connection: DriverConnection;
   private readonly sockets: net.Socket[] = [];
-  private shut = false;
   stage: Stage = "connecting";
 
   constructor(
@@ -215,10 +212,6 @@ class Line {
 
   /** Shuts every socket at once. */
   readonly destroy = (): void => {
-    if (this.shut) {
-      return;
-    }
-    this.shut = true;
     for (const socket of this.sockets) {
       socket.destroy();
     }

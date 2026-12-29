@@ -1,9 +1,7 @@
-import type { RowSyntax } from "../sql-row-types";
+import { Hold, type RowSyntax } from "../sql-row-types";
 import { type Sql, ident, join, param, sql } from "../../statement";
 import { JSON_SYNTAX } from "./sql-json";
 import { SCALAR } from "./sql-scalar";
-
-const HELD = "value";
 
 function Limit(
   count: number | undefined,
@@ -14,13 +12,6 @@ function Limit(
     ...(offset === undefined ? [] : [sql`OFFSET ${param(offset)}`]),
   ];
   return bounds.length === 0 ? undefined : join(bounds, sql` `);
-}
-
-function Hold(value: Sql, alias: string) {
-  return {
-    from: sql`(SELECT ${value} AS ${ident(HELD)})`,
-    value: sql`${ident(alias)}.${ident(HELD)}`,
-  };
 }
 
 export const ROWS: RowSyntax = {

@@ -1,6 +1,6 @@
 import type { DdlFailure, DdlSyntax, InstancesTable } from "../ddl";
 import { type TableName, TableReference } from "../names";
-import { HidesValue, MoveValues, type OverflowRead } from "../overflow-moves";
+import { HidesValue, MoveValues, OverflowReadOf } from "../overflow-moves";
 import { type Sql, ident, join, lit, param, sql } from "../../statement";
 import type {
   ColumnPlan,
@@ -8,9 +8,7 @@ import type {
   IndexPlan,
   TablePlan,
 } from "../../implementations/database/plan";
-import { IsJsonBacked } from "../../implementations/database/types";
 import {
-  EXTRA_COLUMN,
   ID_COLUMN,
   INSTANCE_COLUMN,
 } from "../../implementations/database/utils";
@@ -60,15 +58,7 @@ function CreateTable(plan: TablePlan, comment: string): readonly Sql[] {
   ];
 }
 
-const OVERFLOW: OverflowRead = {
-  json: JSON_SYNTAX,
-  value: ({ field, type }) => {
-    const member = JSON_SYNTAX.member(ident(EXTRA_COLUMN), field);
-    return IsJsonBacked(type)
-      ? JSON_SYNTAX.present(member)
-      : JSON_SYNTAX.as(member, type.kind);
-  },
-};
+const OVERFLOW = OverflowReadOf(JSON_SYNTAX);
 
 /** SQLite keeps the statement that made an index, so the statement carries the signature as a comment. */
 function CreateIndex(table: TableName, index: IndexPlan): readonly Sql[] {

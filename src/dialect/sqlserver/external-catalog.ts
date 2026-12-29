@@ -3,12 +3,17 @@ import type { RelationKind } from "@antelopejs/interface-database-catalog";
 import type { Row } from "../../driver";
 import { IsString } from "../../implementations/database/guards";
 import { type Sql, param, sql } from "../../statement";
+import {
+  Flag,
+  OptionalText,
+  ParseIndexes,
+  ParseReferences,
+  Text,
+} from "../catalog-cells";
 import type {
   CatalogColumn,
-  CatalogIndex,
   ExternalCatalogSyntax,
   NamedRelation,
-  ReferenceRow,
   RelationAccess,
   RelationRow,
 } from "../external";
@@ -99,24 +104,6 @@ function Named(relations: readonly NamedRelation[]): Sql {
     JOIN sys.objects AS r ON r.schema_id = rs.schema_id AND r.name = w.name COLLATE CATALOG_DEFAULT AND r.type IN ('U', 'V')`;
 }
 
-function OptionalText(row: Row, column: string): string | null {
-  const cell = row.get(column);
-  return cell === null || cell === undefined ? null : String(cell);
-}
-
-function Text(row: Row, column: string): string {
-  return OptionalText(row, column) ?? "";
-}
-
-function Flag(row: Row, column: string): boolean {
-  return Number(row.get(column)) === 1;
-}
-
-function List(row: Row, column: string): string[] {
-  const names: unknown = JSON.parse(OptionalText(row, column) ?? "[]");
-  return Array.isArray(names) ? names.filter(IsString) : [];
-}
-
 function ParseAccess(row: Row): RelationAccess {
   const columns = Number(row.get("rel_columns"));
   const readable = Number(row.get("can_select"));
@@ -183,28 +170,6 @@ function ParseColumn(row: Row): CatalogColumn {
     charset: null,
     collation,
   };
-}
-
-function ParseIndexes(rows: readonly Row[]): CatalogIndex[] {
-  return rows.map((row) => ({
-    name: Text(row, "name"),
-    primary: Flag(row, "is_primary"),
-    unique: Flag(row, "is_unique"),
-    total: Flag(row, "total"),
-    serves: Flag(row, "is_tree") && Flag(row, "total"),
-    notNull: Flag(row, "not_null"),
-    columns: List(row, "column_names"),
-  }));
-}
-
-function ParseReferences(rows: readonly Row[]): ReferenceRow[] {
-  return rows.map((row) => ({
-    name: Text(row, "name"),
-    fromRelation: Text(row, "from_relation"),
-    fromColumns: List(row, "from_columns"),
-    toRelation: Text(row, "to_relation"),
-    toColumns: List(row, "to_columns"),
-  }));
 }
 
 /** The columns on one side of a foreign key, in key order. */

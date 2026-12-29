@@ -8,9 +8,7 @@ import {
 } from "../../../implementations/database/guards";
 import type { Bound, SqlValue } from "../../../statement";
 import { LONGEST_TIMER_MS } from "../../timers";
-
-/** The longest text SQL Server holds outside `max`, in UTF-16 units. */
-const SIZED_TEXT = 4000;
+import { SIZED_TEXT } from "../constants";
 
 /**
  * Adds an argument with a type that depends on its size only by one threshold. The server compiles a
