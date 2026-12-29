@@ -171,6 +171,11 @@ export interface RowSyntax {
    */
   readonly dropsUnreadValue?: true;
   /**
+   * Set where `AVG` also sums the squares of its numbers, so it fails on two different ones past
+   * 1e154. A sum divided by a count does not, and costs no more over a column, which it reads twice.
+   */
+  readonly meanSumsSquares?: true;
+  /**
    * The clauses bounding a result to `count` rows after skipping `offset`, either of them absent;
    * none when both are, but where a sorted select needs one. The counts are bound, so one statement
    * serves every page.

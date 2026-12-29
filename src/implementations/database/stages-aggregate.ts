@@ -1,6 +1,6 @@
 import type { QueryStage } from "@antelopejs/interface-database/common";
 
-import { type Sql, sql } from "../../statement";
+import { IsOneTerm, type Sql, sql } from "../../statement";
 import type { Dialect } from "../../dialect";
 import type { Compiled } from "./sql";
 import { FLOAT, IsJsonBacked, type SqlType } from "./types";
@@ -103,8 +103,19 @@ export const Total: Aggregation = (dialect, operand, rows) =>
     sql`COALESCE(${Applied(dialect, SUM, Reduced(dialect, operand).sql, rows)}, 0)`,
   );
 
-export const Mean: Aggregation = (dialect, operand, rows) =>
-  AsFloat(dialect, Applied(dialect, AVG, Reduced(dialect, operand).sql, rows));
+export const Mean: Aggregation = (dialect, operand, rows) => {
+  const { sql: number, type } = Reduced(dialect, operand);
+  const applied = (func: Sql) => Applied(dialect, func, number, rows);
+  const isDivided =
+    dialect.sql.rows.meanSumsSquares &&
+    type.kind === "float" &&
+    IsOneTerm(number) &&
+    !operand.native?.exact;
+  return AsFloat(
+    dialect,
+    isDivided ? sql`(${applied(SUM)} / ${applied(COUNT)})` : applied(AVG),
+  );
+};
 
 /**
  * The number an aggregate reduces. An external column of an exact numeric type is read as itself, so

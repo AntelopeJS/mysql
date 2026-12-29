@@ -29,6 +29,7 @@ export const ROWS: RowSyntax = {
   alwaysReading: (value) => sql`(${value} IS NULL OR true)`,
   concatenated: (left, right) => sql`((${left}) UNION ALL (${right}))`,
   dropsUnreadValue: true,
+  meanSumsSquares: true,
   limit: ({ count, offset }) => ({ tail: Limit(count, offset) }),
   lock: { clause: sql`FOR UPDATE` },
   lookup: (subselect, alias, column) => ({
