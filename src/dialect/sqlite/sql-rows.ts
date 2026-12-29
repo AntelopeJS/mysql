@@ -3,7 +3,6 @@ import type { ScalarKind } from "../sql-types";
 import { type Sql, ident, param, sql } from "../../statement";
 import { SortKey } from "./sql-json";
 import { SCALAR } from "./sql-scalar";
-import { AsWrittenInstant } from "./sql-time";
 
 const HELD = "value";
 
@@ -44,9 +43,6 @@ function Documented(
   kind: ScalarKind,
   { merged }: DocumentMade,
 ): Sql {
-  if (kind === "timestamp") {
-    return AsWrittenInstant(column);
-  }
   return kind === "float" && merged ? SCALAR.documentFloat(column) : column;
 }
 
