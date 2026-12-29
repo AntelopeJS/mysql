@@ -1,4 +1,5 @@
 import { type Sql, int, lit, join, sql } from "../../statement";
+import { OffsetAt, SecondsOf } from "../zone-offsets";
 
 const MS_PER_SECOND = 1000;
 const MS_PER_DAY = 86_400_000;
@@ -23,34 +24,6 @@ interface Shift {
   readonly seconds: number;
 }
 
-const OFFSET =
-  /^(?:GMT|UTC)?(?:(?<sign>[+-])(?<hours>\d\d):?(?<minutes>\d\d)(?::(?<seconds>\d\d))?)?$/;
-
-/** The seconds an offset such as `+02:00` or `GMT-00:09:21` stands for; undefined for any other text. */
-function SecondsOf(offset: string): number | undefined {
-  const parts = OFFSET.exec(offset)?.groups;
-  if (!parts) {
-    return undefined;
-  }
-  const { sign, hours = "0", minutes = "0", seconds = "0" } = parts;
-  const total = (Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds);
-  return sign === "-" ? -total : total;
-}
-
-/** The offset of a zone at an instant, in seconds. */
-function Offsets(zone: string): (ms: number) => number {
-  const format = new Intl.DateTimeFormat("en-US", {
-    timeZone: zone,
-    timeZoneName: "longOffset",
-  });
-  return (ms) => {
-    const named = format
-      .formatToParts(ms)
-      .find((part) => part.type === "timeZoneName");
-    return SecondsOf(named?.value ?? "") ?? 0;
-  };
-}
-
 /** The instant between two an offset changes at, to the second. */
 function ChangeBetween(
   offsetAt: (ms: number) => number,
@@ -73,7 +46,7 @@ function ChangeBetween(
 }
 
 function ShiftsOf(zone: string): readonly Shift[] {
-  const offsetAt = Offsets(zone);
+  const offsetAt = (ms: number) => OffsetAt(zone, ms);
   const start = Date.UTC(FIRST_YEAR, 0, 1);
   const end = Date.UTC(LAST_YEAR, 0, 1);
   const shifts: Shift[] = [{ from: start, seconds: offsetAt(start) }];

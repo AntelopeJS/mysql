@@ -1,6 +1,6 @@
-const DEFAULT_PORT = "3306";
+import { DescribeFailure } from "../../connect-failure";
 
-const UNANSWERED_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT"]);
+const DEFAULT_PORT = "3306";
 
 /** One sentence per driver code that a person configuring `url` can act on. */
 const SENTENCES = new Map<string, string>([
@@ -17,22 +17,6 @@ const SENTENCES = new Map<string, string>([
   ],
 ]);
 
-function Endpoint(url: string): string {
-  try {
-    const parsed = new URL(url);
-    return `${parsed.hostname}:${parsed.port || DEFAULT_PORT}`;
-  } catch {
-    return "the configured host";
-  }
-}
-
-function Sentence(code: string, url: string): string | undefined {
-  if (UNANSWERED_CODES.has(code)) {
-    return `the server is not answering at ${Endpoint(url)}`;
-  }
-  return SENTENCES.get(code);
-}
-
 /**
  * Words a failed first connection for the person who configured `url`, keeping the original code.
  *
@@ -40,10 +24,5 @@ function Sentence(code: string, url: string): string | undefined {
  * that requires SSL each read as one sentence; anything else keeps the driver's own message.
  */
 export function DescribeConnectFailure(err: Error, url: string): string {
-  const code = "code" in err ? String(err.code) : undefined;
-  if (!code) {
-    return err.message;
-  }
-  const sentence = Sentence(code, url) ?? err.message;
-  return `${sentence} (${code})`;
+  return DescribeFailure(err, url, DEFAULT_PORT, (code) => SENTENCES.get(code));
 }

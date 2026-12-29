@@ -1,14 +1,18 @@
 import type { RelationKind } from "@antelopejs/interface-database-catalog";
 
 import type { Row } from "../../driver";
-import { IsString } from "../../implementations/database/guards";
 import { type Sql, ident, int, join, param, sql } from "../../statement";
+import {
+  Flag,
+  OptionalText,
+  ParseIndexes,
+  ParseReferences,
+  Text,
+} from "../catalog-cells";
 import type {
   CatalogColumn,
-  CatalogIndex,
   ExternalCatalogSyntax,
   NamedRelation,
-  ReferenceRow,
   RelationAccess,
   RelationRow,
 } from "../external";
@@ -51,24 +55,6 @@ const NAMED = sql`w.name, w.schema`;
 
 function InSchemas(schemas: readonly string[] | undefined): Sql {
   return schemas ? sql`t.schema IN ${Names(schemas)}` : sql`TRUE`;
-}
-
-function OptionalText(row: Row, column: string): string | null {
-  const cell = row.get(column);
-  return cell === null || cell === undefined ? null : String(cell);
-}
-
-function Text(row: Row, column: string): string {
-  return OptionalText(row, column) ?? "";
-}
-
-function Flag(row: Row, column: string): boolean {
-  return Number(row.get(column)) === 1;
-}
-
-function List(row: Row, column: string): string[] {
-  const names: unknown = JSON.parse(OptionalText(row, column) ?? "[]");
-  return Array.isArray(names) ? names.filter(IsString) : [];
 }
 
 /** SQLite has no accounts: whoever opens the file does anything to its tables, and only reads a view. */
@@ -141,28 +127,6 @@ function ParseColumn(row: Row): CatalogColumn {
   };
 }
 
-function ParseIndexes(rows: readonly Row[]): CatalogIndex[] {
-  return rows.map((row) => ({
-    name: Text(row, "name"),
-    primary: Flag(row, "is_primary"),
-    unique: Flag(row, "is_unique"),
-    total: Flag(row, "total"),
-    serves: Flag(row, "total"),
-    notNull: Flag(row, "not_null"),
-    columns: List(row, "column_names"),
-  }));
-}
-
-function ParseReferences(rows: readonly Row[]): ReferenceRow[] {
-  return rows.map((row) => ({
-    name: Text(row, "name"),
-    fromRelation: Text(row, "from_relation"),
-    fromColumns: List(row, "from_columns"),
-    toRelation: Text(row, "to_relation"),
-    toColumns: List(row, "to_columns"),
-  }));
-}
-
 /** The columns of a primary key as the table declares it, in key order. */
 const PRIMARY_KEY = sql`(SELECT json_group_array(k.name ORDER BY k.pk) FROM pragma_table_info(${NAMED}) AS k WHERE k.pk > 0)`;
 
@@ -182,12 +146,12 @@ function Indexes(relations: readonly NamedRelation[]): Sql {
   const isPlain = sql`NOT EXISTS (SELECT 1 FROM ${parts} WHERE i.name IS NULL)`;
   const columns = sql`(SELECT json_group_array(i.name ORDER BY i.seqno) FROM ${parts})`;
   const named = Named(relations);
-  return sql`SELECT w.place AS place, 'PRIMARY KEY' AS name, 1 AS is_primary, 1 AS is_unique, 1 AS total, 1 AS not_null, ${PRIMARY_KEY} AS column_names
+  return sql`SELECT w.place AS place, 'PRIMARY KEY' AS name, 1 AS is_primary, 1 AS is_unique, 1 AS is_tree, 1 AS total, 1 AS not_null, ${PRIMARY_KEY} AS column_names
     FROM ${named}
     WHERE EXISTS (SELECT 1 FROM pragma_table_info(${NAMED}) AS k WHERE k.pk > 0)
       AND NOT EXISTS (SELECT 1 FROM pragma_index_list(${NAMED}) AS l WHERE l.origin = 'pk')
   UNION ALL
-  SELECT w.place, l.name, l.origin = 'pk', l."unique", l.partial = 0 AND ${isPlain}, ${isNotNull}, ${columns}
+  SELECT w.place, l.name, l.origin = 'pk', l."unique", 1, l.partial = 0 AND ${isPlain}, ${isNotNull}, ${columns}
     FROM ${named} JOIN pragma_index_list(${NAMED}) AS l
   ORDER BY 1, 3 DESC, 2`;
 }

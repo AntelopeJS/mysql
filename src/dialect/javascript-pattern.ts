@@ -23,14 +23,14 @@ type CodeRanges = readonly (readonly [number, number])[];
 
 const LAST_CODE_POINT = 0x10ffff;
 
-const DIGIT_RANGES: CodeRanges = [[0x30, 0x39]];
-const WORD_RANGES: CodeRanges = [
+export const DIGIT_RANGES: CodeRanges = [[0x30, 0x39]];
+export const WORD_RANGES: CodeRanges = [
   [0x30, 0x39],
   [0x41, 0x5a],
   [0x5f, 0x5f],
   [0x61, 0x7a],
 ];
-const SPACE_RANGES: CodeRanges = [
+export const SPACE_RANGES: CodeRanges = [
   [0x09, 0x0d],
   [0x20, 0x20],
   [0xa0, 0xa0],

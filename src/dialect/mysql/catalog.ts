@@ -1,5 +1,6 @@
 import type { Row } from "../../connection";
 import { type Sql, ident, join, param, sql } from "../../statement";
+import { Text } from "../catalog-cells";
 import type { CatalogSyntax, ObservedColumn, ObservedIndex } from "../ddl";
 import type { TableName } from "../names";
 import type { Flavour } from "./flavour";
@@ -7,15 +8,6 @@ import type { Flavour } from "./flavour";
 const BASE_TABLE = "BASE TABLE";
 /** A column the server computes; `DEFAULT_GENERATED` only marks a default that is an expression. */
 const GENERATED = /\b(VIRTUAL|STORED) GENERATED\b/i;
-
-/** A catalog cell as text: the server answers some `information_schema` columns as binary strings. */
-function Text(row: Row, column: string): string {
-  const cell = row.get(column);
-  if (cell === null || cell === undefined) {
-    return "";
-  }
-  return Buffer.isBuffer(cell) ? cell.toString("utf8") : String(cell);
-}
 
 function ParseColumn(row: Row): ObservedColumn {
   const extra = Text(row, "extra");
@@ -30,28 +22,19 @@ function ParseColumn(row: Row): ObservedColumn {
 
 /** Folds one row per key part into one index each, keeping the parts in key order. */
 function ParseIndexes(rows: readonly Row[]): ObservedIndex[] {
-  const byName = new Map<
-    string,
-    ObservedIndex & { columns: (string | undefined)[] }
-  >();
-  for (const row of rows) {
-    const name = Text(row, "name");
-    const column = row.get("column_name");
-    const part = column === null ? undefined : Text(row, "column_name");
-    const known = byName.get(name);
-    if (known) {
-      known.columns.push(part);
-      continue;
-    }
-    byName.set(name, {
+  const byName = Map.groupBy(rows, (row) => Text(row, "name"));
+  return [...byName].map(([name, parts]) => {
+    const [first] = parts;
+    return {
       name,
-      unique: Number(row.get("non_unique")) === 0,
-      comment: Text(row, "comment"),
-      columns: [part],
+      unique: Number(first.get("non_unique")) === 0,
+      comment: Text(first, "comment"),
+      columns: parts.map((row) =>
+        row.get("column_name") === null ? undefined : Text(row, "column_name"),
+      ),
       valid: true,
-    });
-  }
-  return [...byName.values()];
+    };
+  });
 }
 
 const COLUMN = ident("c");

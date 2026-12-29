@@ -5,7 +5,7 @@ import type {
   RetypedColumn,
 } from "../ddl";
 import { type TableName, TableReference } from "../names";
-import { HidesValue, MoveValues, type OverflowRead } from "../overflow-moves";
+import { HidesValue, MoveValues, OverflowReadOf } from "../overflow-moves";
 import {
   Bind,
   type Sql,
@@ -29,7 +29,6 @@ import {
   type SqlType,
 } from "../../implementations/database/types";
 import {
-  EXTRA_COLUMN,
   ID_COLUMN,
   INSTANCE_COLUMN,
   MAX_INSTANCE_ID_CHARS,
@@ -220,15 +219,7 @@ function AddComputed(
   return Together([add, SCHEMA, Sign(table, "COLUMN", name, signature)]);
 }
 
-const OVERFLOW: OverflowRead = {
-  json: JSON_SYNTAX,
-  value: ({ field, type }) => {
-    const member = JSON_SYNTAX.member(ident(EXTRA_COLUMN), field);
-    return IsJsonBacked(type)
-      ? JSON_SYNTAX.present(member)
-      : JSON_SYNTAX.as(member, type.kind);
-  },
-};
+const OVERFLOW = OverflowReadOf(JSON_SYNTAX);
 
 /** A value of a column's old type as text, which every type is read back from. */
 function AsText(value: Sql, from: SqlType): Sql {

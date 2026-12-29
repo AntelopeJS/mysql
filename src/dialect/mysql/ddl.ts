@@ -69,30 +69,6 @@ const FAILURES = new Map<number, DdlFailure>([
 const ROW_KEY = sql`${ident(INSTANCE_COLUMN)}, ${ident(ID_COLUMN)}`;
 
 /**
- * Whether the JSON value is of one of `types`. The type name is compared as bytes: `JSON_TYPE`
- * answers in `utf8mb4_bin`, which a literal in the session's collation cannot be compared with.
- */
-function JsonTypeIn(value: Sql, types: Sql): Sql {
-  return sql`CAST(JSON_TYPE(${value}) AS BINARY) IN (${types})`;
-}
-
-/** The JSON string at `value` as text; NULL for any other JSON type. */
-function StringOf(value: Sql): Sql {
-  return sql`IF(${JsonTypeIn(value, sql`'STRING'`)}, JSON_UNQUOTE(${value}), NULL)`;
-}
-
-/** The JSON number at `value`; NULL for any other JSON type. */
-function NumberOf(value: Sql): Sql {
-  const numbers = sql`'INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL'`;
-  return sql`IF(${JsonTypeIn(value, numbers)}, CAST(${value} AS DOUBLE), NULL)`;
-}
-
-/** The JSON boolean at `value` as 1 or 0; NULL for any other JSON type. */
-function BooleanOf(engine: Engine, value: Sql): Sql {
-  return sql`IF(${JsonTypeIn(value, sql`'BOOLEAN'`)}, ${value} = ${engine.flavour.json(lit("true"))}, NULL)`;
-}
-
-/**
  * The instant an ISO-8601 UTC JSON string at `value` names; NULL for anything else. Each check is
  * its own `IF`, which evaluates only the branch it takes: a strict-mode `UPDATE` fails outright on a
  * date function given a day its month does not have, such as February 30.
@@ -104,12 +80,12 @@ function InstantOf(engine: Engine, value: Sql): Sql {
   const instant = sql`CAST(REPLACE(REPLACE(${text}, 'T', ' '), 'Z', '') AS DATETIME(6))`;
   const valid = sql`IF(${day} <= ${lastDay}, ${instant}, NULL)`;
   const written = sql`IF(${text} REGEXP ${lit(ISO_INSTANT)}, ${valid}, NULL)`;
-  return sql`IF(${JsonTypeIn(value, sql`'STRING'`)}, ${written}, NULL)`;
+  return sql`IF(${engine.sql.json.is(value, ["string"])}, ${written}, NULL)`;
 }
 
 /** Any JSON value but JSON null, which stays in `_extra` so it keeps reading as an explicit null. */
-function DocumentOf(value: Sql): Sql {
-  return sql`IF(${JsonTypeIn(value, sql`'NULL'`)}, NULL, ${value})`;
+function DocumentOf(engine: Engine, value: Sql): Sql {
+  return sql`IF(${engine.sql.json.is(value, ["null"])}, NULL, ${value})`;
 }
 
 /** How a JSON value becomes a value of each declared type, NULL where it cannot. */
@@ -117,12 +93,12 @@ const REPRESENTATIONS: Record<
   SqlType["kind"],
   (engine: Engine, value: Sql) => Sql
 > = {
-  text: (_, value) => StringOf(value),
-  float: (_, value) => NumberOf(value),
-  bool: BooleanOf,
+  text: (engine, value) => engine.sql.json.as(value, "text"),
+  float: (engine, value) => engine.sql.json.as(value, "float"),
+  bool: (engine, value) => engine.sql.json.as(value, "bool"),
   timestamp: InstantOf,
-  json: (_, value) => DocumentOf(value),
-  array: (_, value) => DocumentOf(value),
+  json: DocumentOf,
+  array: DocumentOf,
 };
 
 function KeyType(key: KeyColumn): Sql {

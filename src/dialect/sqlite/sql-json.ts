@@ -367,14 +367,12 @@ function WalkRows(kind: WalkKind, source: Sql, alias: string): Walk {
  */
 function Includes(array: Sql, element: Sql, kind?: ScalarKind): Sql {
   const walk = WalkRows("elements", array, "held");
-  const known = walked.get(walk.value);
   const held = Item(walk.value);
-  if (known) {
-    walked.set(held, {
-      type: sql`COALESCE(${known.type}, 'null')`,
-      value: known.value,
-    });
-  }
+  const relation = ident("held");
+  walked.set(held, {
+    type: sql`COALESCE(${relation}.${TYPE}, 'null')`,
+    value: sql`${relation}.${VALUE}`,
+  });
   const sought = kind ? Of(element, kind) : element;
   const found = walk.select(sql`1`, Compare(held, sought, "="));
   return sql`(CASE WHEN ${Is(array, ["array"])} THEN EXISTS ${found} WHEN ${array} IS NOT NULL THEN 0 END)`;

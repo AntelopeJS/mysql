@@ -37,12 +37,7 @@ const JSON_CHECK = /^\s*`((?:[^`]|``)+)` [^\n]*CHECK \(json_valid\(`\1`\)\)/gm;
  * not one of them.
  */
 function JsonChecked(rows: readonly Row[]): ReadonlySet<string> {
-  const definition = rows
-    .map((row) => {
-      const cell = row.get(CREATE_TABLE);
-      return Buffer.isBuffer(cell) ? cell.toString("utf8") : String(cell);
-    })
-    .join("\n");
+  const definition = String(rows[0]?.get(CREATE_TABLE));
   return new Set(
     [...definition.matchAll(JSON_CHECK)].map((match) =>
       match[1].replaceAll("``", "`"),
@@ -67,7 +62,7 @@ export const CATALOG: Pick<
   "columnDefault" | "indexVisible" | "indexPart" | "jsonColumns" | "catalogType"
 > = {
   columnDefault: {
-    value: sql`(CASE WHEN ${DEFAULT_IS_NULL} THEN NULL WHEN ${DEFAULT_IS_QUOTED} THEN REPLACE(SUBSTRING(COLUMN_DEFAULT, 2, CHAR_LENGTH(COLUMN_DEFAULT) - 2), ${lit("''")}, ${lit("'")}) ELSE COLUMN_DEFAULT END)`,
+    value: sql`(CASE WHEN ${DEFAULT_IS_NULL} THEN NULL ELSE COLUMN_DEFAULT END)`,
     extra: sql`CONCAT(EXTRA, IF(${DEFAULT_IS_EXPRESSION}, ' DEFAULT_GENERATED', ''))`,
   },
   indexVisible: sql`IF(IGNORED = 'YES', 'NO', 'YES')`,

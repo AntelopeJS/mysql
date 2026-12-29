@@ -87,30 +87,10 @@ async function RunAll(
   }
 }
 
-/** Starts the snapshot the statement's later runs read in, answering whether that held. */
-async function Snapshotted(connection: PoolConnection) {
+/** Runs `work`, answering whether it held. */
+async function Holds(work: Promise<unknown> | undefined): Promise<boolean> {
   try {
-    await RunAll(connection, SNAPSHOT);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Ends the snapshot the statement's runs read in, answering whether that held. */
-async function Ended(connection: PoolConnection) {
-  try {
-    await RunAll(connection, [END_SNAPSHOT]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Puts back the session's sort buffer where a retry grew it, answering whether that held. */
-async function Restored(ladder: SortBufferLadder | undefined) {
-  try {
-    await ladder?.restore();
+    await work;
     return true;
   } catch {
     return false;
@@ -193,7 +173,8 @@ export async function OpenRowStream(
     if (!attempt.failure) {
       attempt.failure = await WarnedFailure(connection, dialect);
       isClean =
-        !attempt.failure && (!isSnapshotted || (await Ended(connection)));
+        !attempt.failure &&
+        (!isSnapshotted || (await Holds(RunAll(connection, [END_SNAPSHOT]))));
       isSnapshotted = false;
       return;
     }
@@ -206,7 +187,7 @@ export async function OpenRowStream(
     } else if (behind <= (tolerated ?? NONE_TOLERATED)) {
       return;
     } else if (!isSnapshotted) {
-      isSnapshotted = await Snapshotted(connection);
+      isSnapshotted = await Holds(RunAll(connection, SNAPSHOT));
       attempt = isSnapshotted ? run(first) : attempt;
     } else if (tolerated === undefined) {
       tolerated = behind;
@@ -265,7 +246,7 @@ export async function OpenRowStream(
       }
       isClosed = true;
       driver.off("error", lost);
-      if (isClean && !attempt.failure && (await Restored(ladder))) {
+      if (isClean && !attempt.failure && (await Holds(ladder?.restore()))) {
         await held.releaseCapped();
       } else {
         held.destroy();

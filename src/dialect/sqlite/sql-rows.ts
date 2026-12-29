@@ -1,11 +1,9 @@
-import type { DocumentMade, RowSyntax } from "../sql-row-types";
+import { type DocumentMade, Hold, type RowSyntax } from "../sql-row-types";
 import type { ScalarKind } from "../sql-types";
-import { type Sql, ident, param, sql } from "../../statement";
+import { type Sql, param, sql } from "../../statement";
 import { SortKey } from "./sql-json";
 import { SCALAR } from "./sql-scalar";
 import { AsWrittenInstant } from "./sql-time";
-
-const HELD = "value";
 
 /** SQLite takes no `OFFSET` without a `LIMIT`, and reads a negative one as none. */
 function Limit(
@@ -18,13 +16,6 @@ function Limit(
   const limit =
     count === undefined ? sql`LIMIT -1` : sql`LIMIT ${param(count)}`;
   return offset === undefined ? limit : sql`${limit} OFFSET ${param(offset)}`;
-}
-
-function Hold(value: Sql, alias: string) {
-  return {
-    from: sql`(SELECT ${value} AS ${ident(HELD)})`,
-    value: sql`${ident(alias)}.${ident(HELD)}`,
-  };
 }
 
 /**

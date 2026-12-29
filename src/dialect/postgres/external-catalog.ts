@@ -4,18 +4,20 @@ import type {
 } from "@antelopejs/interface-database-catalog";
 
 import type { Row } from "../../driver";
-import {
-  IsDocument,
-  IsNumber,
-  IsString,
-} from "../../implementations/database/guards";
+import { IsDocument, IsNumber } from "../../implementations/database/guards";
 import { type Sql, ident, int, join, param, sql } from "../../statement";
+import {
+  Flag,
+  List,
+  OptionalText,
+  ParseIndexes,
+  ParseReferences,
+  Text,
+} from "../catalog-cells";
 import type {
   CatalogColumn,
-  CatalogIndex,
   ExternalCatalogSyntax,
   NamedRelation,
-  ReferenceRow,
   RelationAccess,
   RelationRow,
 } from "../external";
@@ -97,24 +99,6 @@ function Named(relations: readonly NamedRelation[]): Sql {
   JOIN pg_class r ON r.relnamespace = rn.oid AND r.relname = w.name AND r.relkind IN ${RELATION_KINDS}`;
 }
 
-function Text(row: Row, column: string): string {
-  return OptionalText(row, column) ?? "";
-}
-
-function OptionalText(row: Row, column: string): string | null {
-  const cell = row.get(column);
-  return cell === null || cell === undefined ? null : String(cell);
-}
-
-function Flag(row: Row, column: string): boolean {
-  return Number(row.get(column)) === 1;
-}
-
-function List(row: Row, column: string): string[] {
-  const names: unknown = JSON.parse(Text(row, column));
-  return Array.isArray(names) ? names.filter(IsString) : [];
-}
-
 function ParseAccess(row: Row): RelationAccess {
   return {
     schema: Text(row, "rel_schema"),
@@ -179,29 +163,6 @@ function ParseColumn(row: Row): CatalogColumn {
   };
 }
 
-/** An index of another method than a btree has no leading columns, and a partial one holds some rows only. */
-function ParseIndexes(rows: readonly Row[]): CatalogIndex[] {
-  return rows.map((row) => ({
-    name: Text(row, "name"),
-    primary: Flag(row, "is_primary"),
-    unique: Flag(row, "is_unique"),
-    total: Flag(row, "total"),
-    serves: Flag(row, "btree") && Flag(row, "total"),
-    notNull: Flag(row, "not_null"),
-    columns: List(row, "column_names"),
-  }));
-}
-
-function ParseReferences(rows: readonly Row[]): ReferenceRow[] {
-  return rows.map((row) => ({
-    name: Text(row, "name"),
-    fromRelation: Text(row, "from_relation"),
-    fromColumns: List(row, "from_columns"),
-    toRelation: Text(row, "to_relation"),
-    toColumns: List(row, "to_columns"),
-  }));
-}
-
 /** The planner's row estimate, off the root of a plan read as JSON. */
 function ParsePlannedRows(rows: readonly Row[]): number | null {
   const [column] = rows[0]?.entries() ?? [];
@@ -251,7 +212,7 @@ export const EXTERNAL_CATALOG: ExternalCatalogSyntax = {
   indexes: (
     relations,
   ) => sql`SELECT w.place AS place, i.relname AS name, x.indisprimary AS is_primary, x.indisunique AS is_unique,
-    m.amname = 'btree' AS btree, x.indisvalid AND x.indpred IS NULL AND x.indexprs IS NULL AS total,
+    m.amname = 'btree' AS is_tree, x.indisvalid AND x.indpred IS NULL AND x.indexprs IS NULL AS total,
     NOT EXISTS (
       SELECT 1 FROM unnest(${KEY_COLUMNS}) k(n)
       JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.n

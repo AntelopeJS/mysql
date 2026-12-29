@@ -12,7 +12,7 @@ export interface Constant {
 }
 
 /** The longest text SQL Server holds outside `max`, in UTF-16 units; a column of `max` finds no row by an index. */
-const SIZED_TEXT = 4000;
+export const SIZED_TEXT = 4000;
 const TEXT = sql`nvarchar(max) ${BINARY}`;
 const SHORT_TEXT = sql`nvarchar(${int(SIZED_TEXT)}) ${BINARY}`;
 const FLOAT = sql`float`;

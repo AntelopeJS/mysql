@@ -1,17 +1,10 @@
 import type { Row } from "../../driver";
 import { type Sql, int, join, param, sql } from "../../statement";
+import { Flag, Text } from "../catalog-cells";
 import type { CatalogSyntax, ObservedTable } from "../ddl";
 import type { TableName } from "../names";
 
 const TABLE = "table";
-
-function Text(row: Row, column: string): string {
-  return String(row.get(column) ?? "");
-}
-
-function Flag(row: Row, column: string): boolean {
-  return Number(row.get(column)) === 1;
-}
 
 /** The relations that hold the tables' names, each beside the place of its name in the list. */
 function Named(tables: readonly TableName[]): Sql {

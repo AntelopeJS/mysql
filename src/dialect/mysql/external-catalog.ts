@@ -2,6 +2,7 @@ import type { RelationKind } from "@antelopejs/interface-database-catalog";
 
 import type { Row } from "../../connection";
 import { type Sql, ident, join, param, sql } from "../../statement";
+import { Flag, OptionalText, Text } from "../catalog-cells";
 import type {
   CatalogColumn,
   CatalogIndex,
@@ -129,24 +130,6 @@ function References(relations: readonly NamedRelation[]): Sql {
   return sql`SELECT ${from} AS place, ${row} AND ${holds(...TABLE)}
       UNION ALL SELECT ${to} AS place, ${row} AND ${holds(...REFERENCED)} AND ${to} <> ${from}
       ORDER BY place, name, from_schema, from_table, position`;
-}
-
-/** A catalog cell as text: the server answers some `information_schema` columns as binary strings. */
-function Text(row: Row, column: string): string {
-  const cell = row.get(column);
-  if (cell === null || cell === undefined) {
-    return "";
-  }
-  return Buffer.isBuffer(cell) ? cell.toString("utf8") : String(cell);
-}
-
-function OptionalText(row: Row, column: string): string | null {
-  const cell = row.get(column);
-  return cell === null || cell === undefined ? null : Text(row, column);
-}
-
-function Flag(row: Row, column: string): boolean {
-  return Number(row.get(column)) === 1;
 }
 
 function KindOf(row: Row): RelationKind {

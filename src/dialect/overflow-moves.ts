@@ -1,5 +1,6 @@
 import { type Sql, ident, sql } from "../statement";
 import type { DeclaredColumn } from "../implementations/database/plan";
+import { IsJsonBacked } from "../implementations/database/types";
 import { EXTRA_COLUMN } from "../implementations/database/utils";
 import { type TableName, TableReference } from "./names";
 import type { JsonSyntax } from "./sql-types";
@@ -21,6 +22,21 @@ export interface OverflowRead {
 }
 
 const EXTRA = ident(EXTRA_COLUMN);
+
+/** The overflow read for an engine whose JSON syntax implements `member`, `present` and `as`. */
+export function OverflowReadOf(
+  json: Pick<JsonSyntax, "hasKey" | "removeKeys" | "member" | "present" | "as">,
+): OverflowRead {
+  return {
+    json,
+    value: ({ field, type }) => {
+      const member = json.member(EXTRA, field);
+      return IsJsonBacked(type)
+        ? json.present(member)
+        : json.as(member, type.kind);
+    },
+  };
+}
 
 /** Moves a declared field out of `_extra` and into its column, on the rows `within` keeps. */
 export function MoveValues(

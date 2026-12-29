@@ -69,22 +69,8 @@ export function Overlaps(left: CharSet, right: CharSet): boolean {
 
 export const ALL: CharSet = [[0, LAST]];
 export const LINE_ENDS = CharsOf("\n\r\u2028\u2029");
-export const DIGITS: CharSet = [[0x30, 0x39]];
-export const WORD = SetOf(
-  [0x30, 0x39],
-  [0x41, 0x5a],
-  [0x5f, 0x5f],
-  [0x61, 0x7a],
-);
-export const SPACES = SetOf(
-  [0x09, 0x0d],
-  [0x20, 0x20],
-  [0xa0, 0xa0],
-  [0x1680, 0x1680],
-  [0x2000, 0x200a],
-  [0x2028, 0x2029],
-  [0x202f, 0x202f],
-  [0x205f, 0x205f],
-  [0x3000, 0x3000],
-  [0xfeff, 0xfeff],
-);
+export {
+  DIGIT_RANGES as DIGITS,
+  SPACE_RANGES as SPACES,
+  WORD_RANGES as WORD,
+} from "../javascript-pattern";

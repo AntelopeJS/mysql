@@ -1,16 +1,9 @@
 import type { Row } from "../../driver";
 import { type Sql, int, join, param, sql } from "../../statement";
+import { Flag, Text } from "../catalog-cells";
 import type { CatalogSyntax, ObservedTable } from "../ddl";
 import type { TableName } from "../names";
 import { MarkOf } from "./marks";
-
-function Text(row: Row, column: string): string {
-  return String(row.get(column) ?? "");
-}
-
-function Flag(row: Row, column: string): boolean {
-  return Number(row.get(column)) === 1;
-}
 
 /** The names a statement of the module quotes, each as it was before it was quoted. */
 function QuotedNames(statement: string): string[] {
