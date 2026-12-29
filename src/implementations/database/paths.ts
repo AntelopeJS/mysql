@@ -313,7 +313,8 @@ function Named(
   signature: string,
 ) {
   const words = source === EXTRA_COLUMN ? path : [source, ...path];
-  const definition = `${SIGNATURE_PREFIX}:${signature}:${source}:${JSON.stringify(path)}`;
+  const reread = syntax.reread?.(path) ?? "";
+  const definition = `${SIGNATURE_PREFIX}:${signature}:${source}:${JSON.stringify(path)}${reread}`;
   return { name: syntax.name(words, definition), definition };
 }
 

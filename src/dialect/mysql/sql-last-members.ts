@@ -11,19 +11,19 @@ function MemberValues(object: Sql): Sql {
 }
 
 /**
- * Whether an object spells a key escaped, which `JSON_KEYS` lists as written and a path read may
- * miss, or names one decoded key twice: more members than distinct decoded keys among the
- * spellings `JSON_KEYS` lists, which never warns. An object that does neither is merged without
- * listing its members.
+ * Whether a quoted path of a key that `JSON_KEYS` lists may miss its member or find another. The
+ * object spells the key escaped, or starts it with a `-`, which no quoted path of MariaDB does, or
+ * names one decoded key twice: more members than distinct decoded keys among the spellings
+ * `JSON_KEYS` lists, which never warns. Any other object is merged without listing its members.
  */
-export function EscapesOrRepeatsKey(
+export function MissesMembers(
   flavour: Flavour,
   object: Sql,
   alias: string,
 ): Sql {
   const keys = ident(alias);
   const decoded = sql`${keys}.${NAME} COLLATE ${ident(flavour.binaryCollation)}`;
-  return sql`(INSTR(JSON_KEYS(${object}), CHAR(92)) > 0 OR JSON_LENGTH(${object}) > (SELECT COUNT(DISTINCT ${decoded}) FROM JSON_TABLE(JSON_KEYS(${object}), '$[*]' ${NAME_COLUMNS}) AS ${keys}))`;
+  return sql`(INSTR(JSON_KEYS(${object}), CHAR(92)) > 0 OR INSTR(JSON_KEYS(${object}), '"-') > 0 OR JSON_LENGTH(${object}) > (SELECT COUNT(DISTINCT ${decoded}) FROM JSON_TABLE(JSON_KEYS(${object}), '$[*]' ${NAME_COLUMNS}) AS ${keys}))`;
 }
 
 /**

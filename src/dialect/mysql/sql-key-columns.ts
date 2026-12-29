@@ -67,6 +67,7 @@ export function KeyColumnsOf(
   };
   return {
     name: KeyColumnName,
+    reread: flavour.rereadKeys,
     budgetBytes: KEY_BUDGET_BYTES,
     bytesPerChar: BYTES_PER_CHAR,
     held: (read, value) => held[read](value),

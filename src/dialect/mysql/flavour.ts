@@ -3,7 +3,7 @@ import assert from "node:assert";
 import { type Sql, ident, int, join, lit, sql } from "../../statement";
 import type { ExternalCatalogSyntax } from "../external";
 import type { KeyedJoinSyntax } from "../sql-row-types";
-import type { JsonSyntax } from "../sql-types";
+import type { JsonSyntax, KeyColumnSyntax } from "../sql-types";
 
 /** A value a one-row table holds, which the row reads back as a JSON value or as text. */
 export interface Held {
@@ -34,8 +34,8 @@ export interface EscapedKeys {
   member(member: MemberPath, read: (document: Sql) => Sql): Sql;
   /** Whether the document holds the member, where `found` of a document, the test by the path's own spelling, is false. */
   has(member: MemberPath, found: (document: Sql) => Sql): Sql;
-  /** The member under a key the statement computes as text, whose path as the key is spelled is `path` of the key. */
-  computed(document: Sql, key: Sql, path: (key: Sql) => Sql): Sql;
+  /** The member under a key the statement computes as text. */
+  computed(document: Sql, key: Sql): Sql;
 }
 
 /**
@@ -92,6 +92,10 @@ export interface Flavour {
   heldOnce(values: readonly Sql[], read: (...held: Sql[]) => Sql): Sql;
   /** JSON text as a JSON value, one the JSON functions take whole rather than as a string. */
   json(text: Sql): Sql;
+  /** A path through keys, each as the engine's paths spell it. */
+  keyPath(keys: readonly string[]): Sql;
+  /** {@link KeyColumnSyntax.reread} of the engine. */
+  readonly rereadKeys?: KeyColumnSyntax["reread"];
   /** Absent where the engine stores every key decoded, so a path finds a key however it was written. */
   readonly escapedKeys?: EscapedKeys;
   /**
@@ -336,6 +340,8 @@ export const MYSQL: Flavour = {
   },
   heldOnce: (values, read) => read(...values),
   json: (text) => sql`CAST(${text} AS JSON)`,
+  keyPath: (keys) =>
+    lit(`$${keys.map((key) => `.${JSON.stringify(key)}`).join("")}`),
   present: (value) => sql`NULLIF(${value}, CAST('null' AS JSON))`,
   absent: (value) =>
     sql`((${value} IS NULL) OR (${value} = CAST('null' AS JSON)))`,

@@ -15,7 +15,7 @@ import {
   Holdable,
   type MemberPath,
 } from "./flavour";
-import { LastMembers, EscapesOrRepeatsKey } from "./sql-last-members";
+import { LastMembers, MissesMembers } from "./sql-last-members";
 import { PlainWalkReads } from "../plain-walk";
 import { IsoText, ParseInstant } from "./sql-time";
 import { KeyColumnsOf, KindTagged, RankedNumber } from "./sql-key-columns";
@@ -23,14 +23,6 @@ import { Is, Unquoted } from "./sql-json-kinds";
 
 const COMMA = sql`, `;
 const EMPTY_OBJECT = sql`JSON_OBJECT()`;
-
-/**
- * A path through keys. The server reads a quoted member as a JSON string, so each key is written
- * as one, with its control characters escaped.
- */
-function KeyPath(...keys: readonly string[]): Sql {
-  return lit(`$${keys.map((key) => `.${JSON.stringify(key)}`).join("")}`);
-}
 
 /**
  * One `JSON_EXTRACT` for the whole path. A chain of one per key builds each intermediate value, a
@@ -42,7 +34,7 @@ function Member(flavour: Flavour): JsonSyntax["member"] {
     if (key === undefined) {
       return document;
     }
-    const path = KeyPath(...keys);
+    const path = flavour.keyPath(keys);
     const read = (from: Sql) => sql`JSON_EXTRACT(${from}, ${path})`;
     const member: MemberPath = { document, holder: keys.slice(0, -1), key };
     return flavour.escapedKeys?.member(member, read) ?? read(document);
@@ -51,7 +43,7 @@ function Member(flavour: Flavour): JsonSyntax["member"] {
 
 function HasKey(flavour: Flavour): JsonSyntax["hasKey"] {
   return (document, key) => {
-    const path = KeyPath(key);
+    const path = flavour.keyPath([key]);
     const found = (from: Sql) =>
       sql`JSON_CONTAINS_PATH(${from}, 'one', ${path})`;
     const member: MemberPath = { document, holder: [], key };
@@ -185,7 +177,11 @@ function ObjectText(entries: readonly (readonly [string, Sql])[]): Sql {
  * disjoint from the others', so the merge is a union. The overflow loses the member names first, so
  * a key stored in both places reads as the member.
  */
-function Document(members: readonly DocumentMember[], overflow?: Sql): Sql {
+function Document(
+  flavour: Flavour,
+  members: readonly DocumentMember[],
+  overflow?: Sql,
+): Sql {
   const scalars = members.filter((member) => !member.container);
   const parts = [
     sql`JSON_MERGE_PATCH(${EMPTY_OBJECT}, JSON_OBJECT(${Entries(scalars.map((member) => [member.name, member.value]))}))`,
@@ -198,6 +194,7 @@ function Document(members: readonly DocumentMember[], overflow?: Sql): Sql {
   if (overflow) {
     parts.push(
       RemoveKeys(
+        flavour,
         overflow,
         members.map((member) => member.name),
       ),
@@ -209,26 +206,33 @@ function Document(members: readonly DocumentMember[], overflow?: Sql): Sql {
   return sql`JSON_MERGE_PRESERVE(${join(parts, COMMA)})`;
 }
 
-function RemoveKeys(document: Sql, keys: readonly string[]): Sql {
+function RemoveKeys(
+  flavour: Flavour,
+  document: Sql,
+  keys: readonly string[],
+): Sql {
   if (keys.length === 0) {
     return document;
   }
-  const paths = keys.map((key) => KeyPath(key));
+  const paths = keys.map((key) => flavour.keyPath([key]));
   return sql`JSON_REMOVE(${document}, ${join(paths, COMMA)})`;
 }
 
 function SetKeys(
+  flavour: Flavour,
   document: Sql,
   entries: readonly (readonly [string, Sql])[],
 ): Sql {
   if (entries.length === 0) {
     return document;
   }
-  const pairs = entries.map(([key, value]) => sql`${KeyPath(key)}, ${value}`);
+  const pairs = entries.map(
+    ([key, value]) => sql`${flavour.keyPath([key])}, ${value}`,
+  );
   return sql`JSON_SET(${document}, ${join(pairs, COMMA)})`;
 }
 
-/** A path to the one key a statement computes, quoted as {@link KeyPath} quotes a static one. */
+/** A path to the one key a statement computes, quoted as {@link Flavour.keyPath} quotes most static ones. */
 function DynamicPath(key: Sql): Sql {
   return sql`CONCAT('$.', CAST(JSON_QUOTE(${key}) AS CHAR))`;
 }
@@ -325,9 +329,9 @@ function ShallowMerge(
     HeldRead(flavour, alias, side),
   );
   const keyed = KeyedMerge(leftSide, rightSide, alias);
-  const escapesOrRepeats = sql`${EscapesOrRepeatsKey(flavour, leftSide, `${alias}_a`)} OR ${EscapesOrRepeatsKey(flavour, rightSide, `${alias}_b`)}`;
+  const missesMembers = sql`${MissesMembers(flavour, leftSide, `${alias}_a`)} OR ${MissesMembers(flavour, rightSide, `${alias}_b`)}`;
   const merged = flavour.memberKeys
-    ? sql`(CASE WHEN ${escapesOrRepeats} THEN ${LastMembers(flavour, flavour.memberKeys, leftSide, rightSide, alias)} ELSE ${keyed} END)`
+    ? sql`(CASE WHEN ${missesMembers} THEN ${LastMembers(flavour, flavour.memberKeys, leftSide, rightSide, alias)} ELSE ${keyed} END)`
     : keyed;
   const bothObjects = sql`${Is(leftSide, ["object"])} AND ${Is(rightSide, ["object"])}`;
   return sql`(SELECT CASE WHEN ${bothObjects} THEN ${merged} END FROM ${flavour.hold(sides)} AS ${ident(alias)})`;
@@ -402,14 +406,14 @@ export function JsonOf(flavour: Flavour): FamilyJson {
     member: Member(flavour),
     texts: {
       member: (document, ...keys) =>
-        sql`CAST(${flavour.value(document, KeyPath(...keys))} AS CHAR)`,
+        sql`CAST(${flavour.value(document, flavour.keyPath(keys))} AS CHAR)`,
       orDefault: (value, def) =>
         flavour.valueIsRead
           ? [sql`COALESCE(${join([...value, ...def], COMMA)})`]
           : [...value, ...def],
     },
     dynamicMember: (document, key) =>
-      flavour.escapedKeys?.computed(document, key, DynamicPath) ??
+      flavour.escapedKeys?.computed(document, key) ??
       sql`JSON_EXTRACT(${document}, ${DynamicPath(key)})`,
     is: Is,
     as: (value, kind) => flavour.heldOnce([value], reads[kind]),
@@ -429,11 +433,11 @@ export function JsonOf(flavour: Flavour): FamilyJson {
     object: (entries) => sql`JSON_OBJECT(${Entries(entries)})`,
     objectText: ObjectText,
     array: (items) => sql`JSON_ARRAY(${join(items, COMMA)})`,
-    document: Document,
-    removeKeys: RemoveKeys,
+    document: (members, overflow) => Document(flavour, members, overflow),
+    removeKeys: (document, keys) => RemoveKeys(flavour, document, keys),
     without: (value, keys) =>
-      sql`(CASE WHEN ${Is(value, ["object"])} THEN ${RemoveKeys(value, keys)} END)`,
-    setKeys: SetKeys,
+      sql`(CASE WHEN ${Is(value, ["object"])} THEN ${RemoveKeys(flavour, value, keys)} END)`,
+    setKeys: (document, entries) => SetKeys(flavour, document, entries),
     hasKey: HasKey(flavour),
     includes: (array, element) => flavour.includes(array, element),
     keyHolds: (key, value) => flavour.includes(key, value),
