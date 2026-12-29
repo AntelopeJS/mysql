@@ -94,6 +94,8 @@ interface FenceSyntax {
   readonly clause: Sql;
   /** Whether a fenced table is read row by row, rather than stored whole before its first row is. */
   readonly streams: boolean;
+  /** Whether a value that runs a query is worth storing every row for, however few reads it has. */
+  readonly holdsSubselects?: true;
 }
 
 /**

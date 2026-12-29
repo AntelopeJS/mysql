@@ -154,6 +154,13 @@ export interface Relation {
    * one that is.
    */
   overUnmerged?: true;
+  /** How many computed projections the engine merges into this select, each read from the one below. */
+  computedBelow?: number;
+  /**
+   * How many of the stages still to come compute a value ahead of one that may answer before every
+   * row is read, as a `slice` does. None where the query reads every row.
+   */
+  computedBeforeStop?: number;
   /**
    * Whether `from` reads a column of a query outside the statement, as a feed's side holds the
    * image of the logged event its poll selects. Kept by every stage that keeps the relation's rows,

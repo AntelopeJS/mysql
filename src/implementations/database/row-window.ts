@@ -61,6 +61,25 @@ const ROW_KEEPING: ReadonlySet<string> = new Set([
   "lookup",
 ]);
 
+/** The stages that read every row before they answer the first. */
+const READS_ALL: ReadonlySet<string> = new Set(["orderBy", "group"]);
+
+/**
+ * How many of the `stages` compute a value of each row ahead of a `slice` or an `nth` that may answer
+ * before every row is read. None where the query reads every row.
+ */
+export function ComputedBeforeStop(
+  stages: readonly QueryStage[],
+): number | undefined {
+  const stop = stages.findIndex(
+    ({ stage }) => READS_ALL.has(stage) || stage === "slice" || stage === "nth",
+  );
+  return stop < 0 || READS_ALL.has(stages[stop].stage)
+    ? undefined
+    : stages.slice(0, stop).filter(({ stage }) => ROW_KEEPING.has(stage))
+        .length;
+}
+
 /**
  * The rows of `start` that the stages `later` read: those within the bounds of each `slice` and
  * `nth` that only {@link ROW_KEEPING} stages come before. Any other stage reads every row it is

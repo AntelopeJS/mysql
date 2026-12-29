@@ -17,7 +17,7 @@ import { DeclaredColumns, PhysicalOrder, type TableModel } from "./fields";
 import { InstanceLookupColumns } from "./plan";
 import { ExternalNames } from "./external-row-source";
 import type { RowsRead } from "./row-window";
-import { IsUnmerged } from "./relation-flags";
+import { IsApart, IsUnmerged } from "./relation-flags";
 import {
   CurrentValue,
   OUTPUT_COLUMN,
@@ -341,14 +341,31 @@ export function IsBounded({ limit, offset }: Relation): boolean {
 }
 
 /**
+ * How many computed projections a query that may stop early merges on an engine that stores a fenced
+ * table. Each multiplies the time of a row, by 3 to 12, since it reads the one below several times,
+ * so past these the few rows it answers cost more than storing them all.
+ */
+const MERGED_BEFORE_STOP = 4;
+
+/** Whether the relation is worth storing whole, so that the projection over it reads no merged one twice. */
+function IsWorthStoring(relation: Relation): boolean {
+  const { computedBelow = 0, computedBeforeStop } = relation;
+  return (
+    computedBelow > 0 &&
+    (computedBeforeStop === undefined ||
+      ComputedIn(relation) + computedBeforeStop > MERGED_BEFORE_STOP)
+  );
+}
+
+/**
  * The relation as a derived table selects it, where one of the values it `selected` is computed,
  * since a statement the table is merged into computes a value once per place that reads it.
  *
  * It answers no row past the last its reader reads, and that bound keeps it unmerged. Without one it
  * is fenced. An engine that stores a fenced table computes every row before the first is read, so
- * there only a subselect is worth it, and only where the query answers or groups every row. Over a
- * table that is unmerged already MariaDB finds no outer column in a subselect it merges, so there it
- * always is.
+ * there only {@link IsWorthStoring} decides, beside a subselect on MariaDB where the query answers or
+ * groups every row. Over a table that is unmerged already it finds no outer column in a subselect it
+ * merges, so there it always is.
  */
 export function Fenced(
   relation: Relation,
@@ -366,7 +383,9 @@ export function Fenced(
   const { fence } = relation.dialect.sql.rows;
   const isWorthIt =
     fence?.streams ||
-    ((read?.answered || relation.overUnmerged) &&
+    IsWorthStoring(relation) ||
+    (fence?.holdsSubselects &&
+      (read?.answered || relation.overUnmerged) &&
       computed.some((value) => HoldsSubselect(value.sql)));
   return fence && isWorthIt ? { ...relation, fenced: true } : relation;
 }
@@ -419,6 +438,13 @@ export function KeyBeside(relation: Relation): readonly Sql[] {
   return table ? TieKeyOf(relation.dialect, rowKey) : rowKey;
 }
 
+/** How many computed projections a select of the relation holds, its own included. */
+function ComputedIn({ projection, computedBelow = 0 }: Relation): number {
+  return projection && !IsQualifiedName(projection.sql)
+    ? computedBelow + 1
+    : computedBelow;
+}
+
 /** A fresh relation over a subselect of `relation`, addressing its output as {@link Nested} does. */
 function Wrapped(
   relation: Relation,
@@ -440,6 +466,7 @@ function Wrapped(
   wrapped.alwaysAnswers = relation.alwaysAnswers;
   wrapped.absent = relation.absent;
   wrapped.overUnmerged = IsUnmerged(relation) || undefined;
+  wrapped.computedBelow = IsApart(relation) ? 0 : ComputedIn(relation);
   wrapped.rowKey =
     relation.rowKey && !projection ? RowKeyOf(wrapped) : undefined;
   return wrapped;

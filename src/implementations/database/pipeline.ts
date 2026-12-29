@@ -11,6 +11,7 @@ import { JOIN_STAGES } from "./stages-join";
 import { SELECTION_STAGES } from "./stages-selection";
 import { PROJECTION_STAGES } from "./stages-projection";
 import { RowsChosenFirst } from "./rows-first";
+import { ComputedBeforeStop } from "./row-window";
 import { KeyedForPages } from "./paging";
 import { WRITE_ALIAS } from "./writes-shared";
 
@@ -131,8 +132,12 @@ export function ApplyStages(
     const ahead = context.attempt(() =>
       RowsChosenFirst(from, remaining, context),
     );
-    current = ahead?.relation ?? current;
-    const [stage, ...later] = ahead?.stages ?? rest;
+    const stages = ahead?.stages ?? rest;
+    const [stage, ...later] = stages;
+    current = {
+      ...(ahead?.relation ?? current),
+      computedBeforeStop: ComputedBeforeStop(stages),
+    };
     current = ApplyStage(current, stage, context, later);
     rest = later;
   }
