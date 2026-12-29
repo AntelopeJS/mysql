@@ -98,6 +98,46 @@ async function OrderAfterComputedSlice(): Promise<void> {
   ExpectEach(read, (take) => SlicedItems(take).reverse().map(Stored));
 }
 
+/**
+ * Two constant slices, then one the outer row bounds, over the documents a pluck makes. MariaDB walks
+ * those rows as documents of no table.
+ */
+function SlicedThrice(owner: ValueProxy<Owner>) {
+  return Items()
+    .orderBy("slug")
+    .pluck("slug", "kind")
+    .slice(3, 6)
+    .slice(0, 5)
+    .slice(0, owner.key("take"));
+}
+
+function PluckedThrice(take: number): Pick<Item, "slug" | "kind">[] {
+  return AllBySlug()
+    .slice(3, 8)
+    .slice(0, take)
+    .map(({ slug, kind }) => ({ slug, kind }));
+}
+
+async function OrderAfterThreeSlices(): Promise<void> {
+  const read = await EachOwner((owner) =>
+    SlicedThrice(owner).orderBy("slug", "desc"),
+  );
+  ExpectEach(read, (take) => PluckedThrice(take).reverse());
+}
+
+async function OrderAfterThreeSlicesAndFilter(): Promise<void> {
+  const read = await EachOwner((owner) =>
+    SlicedThrice(owner)
+      .filter((item) => item.key("kind").ne("a"))
+      .orderBy("slug", "desc"),
+  );
+  ExpectEach(read, (take) =>
+    PluckedThrice(take)
+      .filter((item) => item.kind !== "a")
+      .reverse(),
+  );
+}
+
 async function FilterAfterComputedSlice(): Promise<void> {
   const read = await EachOwner((owner) =>
     Sliced(owner).filter((item) => item.key("kind").ne("a")),
@@ -225,6 +265,14 @@ describe("stages after a nested group, aggregate or computed slice that reads it
   it("maps the groups", MapAfterGroup);
   it("defaults the maximum of the rows", DefaultAfterAggregate);
   it("orders the rows a computed slice keeps", OrderAfterComputedSlice);
+  it(
+    "orders the plucked rows three slices keep, the last bounded by the outer row",
+    OrderAfterThreeSlices,
+  );
+  it(
+    "filters, then orders the plucked rows those slices keep",
+    OrderAfterThreeSlicesAndFilter,
+  );
   it("filters the rows a computed slice keeps", FilterAfterComputedSlice);
   it("maps the rows a computed slice keeps", MapAfterComputedSlice);
   it("dedups the rows a computed slice keeps", DistinctAfterComputedSlice);
