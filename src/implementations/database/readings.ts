@@ -172,13 +172,15 @@ export function StoredAs(
   return STORED_READINGS[target.kind](dialect, value);
 }
 
-type Written = (dialect: Dialect, value: Compiled, subject: string) => Compiled;
-
 /**
  * Reads a caller-supplied value against a boolean column, which only a boolean is: truthiness is
  * total and so would store `"false"` as true without a word.
  */
-const StoredBoolean: Written = (dialect, value, subject) => {
+function StoredBoolean(
+  dialect: Dialect,
+  value: Compiled,
+  subject: string,
+): Compiled {
   if (value.type.kind === "bool") {
     return value;
   }
@@ -188,11 +190,7 @@ const StoredBoolean: Written = (dialect, value, subject) => {
   throw new Error(
     `${subject} takes a boolean or a JSON boolean for a boolean column, received ${value.type.kind}`,
   );
-};
-
-const WRITTEN_READINGS: Partial<Record<SqlType["kind"], Written>> = {
-  bool: StoredBoolean,
-};
+}
 
 /**
  * Reads a value being written into a column as that column's type: {@link StoredAs} with the one
@@ -205,11 +203,9 @@ export function WrittenAs(
   target: SqlType,
   subject: string,
 ): Compiled {
-  const narrowed = WRITTEN_READINGS[target.kind];
-  if (!narrowed) {
-    return StoredAs(dialect, value, target);
-  }
-  return narrowed(dialect, value, subject);
+  return target.kind === "bool"
+    ? StoredBoolean(dialect, value, subject)
+    : StoredAs(dialect, value, target);
 }
 
 /**

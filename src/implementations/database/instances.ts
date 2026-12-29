@@ -20,16 +20,11 @@ import {
   OptionsOf,
 } from "./utils";
 
-const CREATE_INSTANCE = "createInstance";
-const DESTROY_INSTANCE = "destroyInstance";
-
 /**
  * The lifecycle stages that resolve an instance id, named once for both the
  * handler map that dispatches them and the errors that report them.
  */
-export type InstanceOperation =
-  | typeof CREATE_INSTANCE
-  | typeof DESTROY_INSTANCE;
+export type InstanceOperation = "createInstance" | "destroyInstance";
 
 /** How a value a caller passed instead of a string is named, first match wins. */
 const RECEIVED_KINDS = [

@@ -27,7 +27,10 @@ function ReadKind(read: TypedRead): JsonKind {
   }
 }
 
-function SamePath(left: readonly string[], right: readonly string[]): boolean {
+export function SamePath(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
   return (
     left.length === right.length &&
     left.every((segment, index) => segment === right[index])

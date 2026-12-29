@@ -15,7 +15,7 @@ import {
   type TableOrigin,
 } from "./relation";
 import { FromItem, JoinOn, Render } from "./render";
-import { ID_COLUMN, INSTANCE_COLUMN } from "./utils";
+import { IDENTITY } from "./writes-shared";
 
 const COMMA = sql`, `;
 const AND = sql` AND `;
@@ -26,9 +26,6 @@ const AND = sql` AND `;
  * up keys that every outer row shares, each of which matches the rows of every outer row.
  */
 const KEYED_GROUPS_FROM = 2 ** 20;
-
-/** The columns that name a row of a table the adapter owns, in its primary key's order. */
-const IDENTITY = [INSTANCE_COLUMN, ID_COLUMN];
 
 /** How one outer row's groups read their rows, as {@link ReadingOf} chooses it. */
 const READING = { scanned: 0, held: 1, keyed: 2 } as const;

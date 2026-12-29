@@ -111,12 +111,9 @@ export function Cast(
   if (type.kind === target.kind) {
     return { ...value, type: target };
   }
-  if (IsJsonBacked(type) && IsJsonBacked(target)) {
-    return { ...value, type: target };
-  }
   if (IsJsonBacked(target)) {
     if (IsJsonBacked(type)) {
-      return { sql: value.sql, type: OPAQUE };
+      return { ...value, type: target };
     }
     return { sql: dialect.sql.json.of(value.sql, type.kind), type: OPAQUE };
   }

@@ -1,7 +1,7 @@
 import type { Dialect } from "../../dialect";
 import type { Conversion } from "../../dialect/external";
 import { type Sql, sql } from "../../statement";
-import { Cast, WithDefault } from "./coerce";
+import { WithDefault } from "./coerce";
 import { Defaulted } from "./readings";
 import type { TableModel } from "./fields";
 import type { ColumnDescriptor } from "./external-types";
@@ -12,14 +12,8 @@ import {
   QualifiedColumn,
   RowOf,
 } from "./sql";
-import {
-  BuildDocument,
-  type DocumentMember,
-  KeySubject,
-  MemberKeyTypes,
-  type RowSource,
-} from "./row-source";
-import { type KeyTypes, OPAQUE, TEXT } from "./types";
+import { BuildDocument, KeySubject, TableRowSource } from "./row-source";
+import { OPAQUE, TEXT } from "./types";
 import { Assert } from "./guards";
 
 /**
@@ -80,13 +74,15 @@ export type ExternalReads = "table" | "output" | "held";
  * undeclared key and, on a keyless relation, `_id` read as absent; there is no overflow column, so
  * the document is the declared fields and `_id`, and nothing else.
  */
-export class ExternalRowSource implements RowSource {
+export class ExternalRowSource extends TableRowSource {
   public constructor(
-    private readonly dialect: Dialect,
+    dialect: Dialect,
     private readonly alias: string,
     private readonly table: TableModel,
     private readonly reads: ExternalReads,
-  ) {}
+  ) {
+    super(dialect);
+  }
 
   private column(name: string): Sql {
     return QualifiedColumn(this.alias, name);
@@ -177,28 +173,8 @@ export class ExternalRowSource implements RowSource {
     return WithDefault(this.dialect, absent, def);
   }
 
-  public dynamicField(key: Compiled, def?: Compiled): Compiled {
-    const document = this.toJson().sql;
-    const name = Cast(this.dialect, key, TEXT).sql;
-    return WithDefault(
-      this.dialect,
-      {
-        sql: this.dialect.sql.json.dynamicMember(document, name),
-        type: OPAQUE,
-      },
-      def,
-    );
-  }
-
-  private members(): DocumentMember[] {
-    return ExternalNames(this.table).map((name) => ({
-      name,
-      ...this.field(name),
-    }));
-  }
-
-  public toJson(): Compiled {
-    return this.toJsonWithout([]);
+  protected fieldNames(): string[] {
+    return ExternalNames(this.table);
   }
 
   public toJsonWithout(names: readonly string[]): Compiled {
@@ -206,9 +182,5 @@ export class ExternalRowSource implements RowSource {
       this.dialect,
       this.members().filter(({ name }) => !names.includes(name)),
     );
-  }
-
-  public keyTypes(): KeyTypes {
-    return MemberKeyTypes(this.members());
   }
 }

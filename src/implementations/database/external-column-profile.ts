@@ -86,11 +86,8 @@ export function Profiled(column: CatalogColumn): ProfiledColumn | undefined {
   };
 }
 
-/** A date read as the instant registration reads it, an enum by its label, a number as one. */
+/** A date read as the instant registration reads it, a number as one. */
 function RangeExpression(column: ProfiledColumn): Sql | undefined {
-  if (column.family === "enum") {
-    return column.quoted;
-  }
   if (column.kind.kind === "timestamp") {
     return column.read;
   }
@@ -105,11 +102,7 @@ function IsText(column: ProfiledColumn): boolean {
 
 /** Whether a column's values can be categories, so its range ends only at values counted often enough. */
 function IsCounted(column: ProfiledColumn): boolean {
-  return (
-    column.family === "enum" ||
-    column.family === "int" ||
-    column.family === "bigint"
-  );
+  return column.family === "enum" || IsInteger(column);
 }
 
 /**
@@ -175,7 +168,15 @@ interface BaseMeasures {
   length?: Measure<LengthStats>;
 }
 
-function Present<T>(value: T | undefined): Measure<T> {
+function Present<T>(
+  measured: Measure<Row[]>,
+  read: (row: Row) => T | undefined,
+): Measure<T> {
+  if (measured.status !== "ok") {
+    return measured;
+  }
+  const first = measured.value[0];
+  const value = first && read(first);
   return value === undefined
     ? { status: "error", code: "empty" }
     : { status: "ok", value };
@@ -190,23 +191,14 @@ async function MeasureBase(
   const base: BaseMeasures = {
     nulls: FirstRow(measured, (row) => NumberOf(row, "nulls") ?? 0),
   };
-  const row = ValueOf(measured)?.[0];
   if (IsCounted(column)) {
     const ranged = await session.measure(CountedRangeSql(column, source));
-    const first = ValueOf(ranged)?.[0];
-    base.range =
-      ranged.status === "ok"
-        ? Present(first && RangeValue(column, first))
-        : ranged;
+    base.range = Present(ranged, (row) => RangeValue(column, row));
   } else if (RangeExpression(column)) {
-    base.range =
-      measured.status === "ok"
-        ? Present(row && RangeValue(column, row))
-        : measured;
+    base.range = Present(measured, (row) => RangeValue(column, row));
   }
   if (IsText(column)) {
-    base.length =
-      measured.status === "ok" ? Present(row && LengthValue(row)) : measured;
+    base.length = Present(measured, LengthValue);
   }
   return base;
 }
@@ -259,7 +251,7 @@ function CategoryOf(column: ProfiledColumn, row: Row): CategoryCount {
   if (column.family === "bool") {
     return { value: Number(cell) !== 0, rows };
   }
-  if (column.family === "int" || column.family === "bigint") {
+  if (IsInteger(column)) {
     return { value: Number(cell), rows };
   }
   return { value: String(cell), rows };

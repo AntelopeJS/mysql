@@ -9,6 +9,7 @@ import {
   param,
   sql,
 } from "../../statement";
+import { type BatchLimits, BytesOf, Packed } from "./batches";
 import type { ExternalRelation } from "./fields";
 import type { ColumnDescriptor } from "./external-types";
 import {
@@ -35,18 +36,14 @@ const KEY_STEP = sql`@@auto_increment_increment`;
 const POSITION = ident("position");
 const READ = ident("read");
 
-/** The most documents one `INSERT` holds, and the most given keys one `SELECT` reads back. */
-const BATCH_ROWS = 1_000;
+/** The most given keys one `SELECT` reads back. */
 const READ_KEYS = 256;
 
 /**
- * About how many bytes the documents of one `INSERT` add to it at most, half of a
+ * How many documents and about how many bytes one `INSERT` holds at most, half of a
  * `max_allowed_packet` of 1 MiB. A document larger than that goes alone.
  */
-const BATCH_BYTES = 512 * 1_024;
-
-/** What an argument adds beside its value, which keeps a batch under the 65,535 a statement takes. */
-const ARGUMENT_BYTES = 8;
+const BATCH_LIMITS: BatchLimits = { rows: 1_000, bytes: 512 * 1_024 };
 
 /** Whether the server numbers a document: it gives no value to a column of the key, or a 0. */
 function IsNumbered(
@@ -149,20 +146,6 @@ function Alone({
     : { count: 1, insert, answers: [readId] };
 }
 
-/** About how many bytes a document adds to its statement. */
-function BytesOf(
-  columns: readonly InsertedColumn[],
-  { spelling }: Dialect,
-): number {
-  return columns.reduce((total, { value }) => {
-    const { sql: text, args } = Bind(value, spelling);
-    return args.reduce<number>(
-      (bytes, arg) => bytes + ARGUMENT_BYTES + Buffer.byteLength(String(arg)),
-      total + text.length,
-    );
-  }, 0);
-}
-
 /**
  * The columns a document names, which those of one statement share so that each keeps its defaults,
  * or nothing for a document that goes alone: one that names none, and one that reads a table, which
@@ -186,37 +169,6 @@ function SharedColumns(
     : JSON.stringify(names);
 }
 
-/** The documents in order, those that follow each other together where one statement may insert them. */
-function Together(
-  key: readonly ColumnDescriptor[],
-  inserted: readonly (readonly InsertedColumn[])[],
-  dialect: Dialect,
-): (readonly InsertedColumn[])[][] {
-  const batches: (readonly InsertedColumn[])[][] = [];
-  let shared: string | undefined;
-  let bytes = 0;
-  for (const columns of inserted) {
-    const names = SharedColumns(key, columns, dialect);
-    const size = BytesOf(columns, dialect);
-    const batch = batches.at(-1);
-    if (
-      batch &&
-      names !== undefined &&
-      names === shared &&
-      batch.length < BATCH_ROWS &&
-      bytes + size <= BATCH_BYTES
-    ) {
-      batch.push(columns);
-      bytes += size;
-    } else {
-      batches.push([columns]);
-      bytes = size;
-    }
-    shared = names;
-  }
-  return batches;
-}
-
 /** The statements that insert the documents, several at a time, given those that insert one of them. */
 export function InsertBatches(
   external: ExternalRelation,
@@ -225,7 +177,12 @@ export function InsertBatches(
   row: (columns: readonly InsertedColumn[]) => ExternalInsertRow,
   dialect: Dialect,
 ): ExternalInsertBatch[] {
-  return Together(key, inserted, dialect).map((documents) =>
+  const cost = (columns: readonly InsertedColumn[]) =>
+    columns.reduce((total, { value }) => total + BytesOf(value, dialect), 0);
+  const batches = Packed(inserted, BATCH_LIMITS, cost, (columns) =>
+    SharedColumns(key, columns, dialect),
+  );
+  return batches.map((documents) =>
     documents.length === 1
       ? Alone(row(documents[0]))
       : InsertBatch(external, key, documents, dialect),

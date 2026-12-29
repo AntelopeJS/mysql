@@ -8,16 +8,9 @@ import type {
   InsertParts,
   OrderedUpdate,
 } from "../../dialect/write-types";
-import {
-  Bind,
-  ReadsTable,
-  type Sql,
-  ident,
-  int,
-  join,
-  sql,
-} from "../../statement";
+import { ReadsTable, type Sql, ident, int, join, sql } from "../../statement";
 import { TableReference } from "../../dialect/names";
+import { BytesOf, Packed } from "./batches";
 import type { TableOrigin } from "./relation";
 import type { DecodingContext } from "./context";
 import { type Compiled, QualifiedColumn, TextParam } from "./sql";
@@ -46,7 +39,7 @@ import {
 } from "./writes-shared";
 import type { DocumentView } from "./member";
 import { NullJson } from "./value";
-import { Assert, IsString } from "./guards";
+import { Assert } from "./guards";
 import { LockedRows } from "./render";
 
 const INSERTED: PayloadOptions = { id: ID_AS_KEY };
@@ -344,16 +337,7 @@ function UpdateTogether(
   );
 }
 
-const NUMBER_BYTES = 8;
-
-/** The bytes of a statement's text and of its values. */
-function BytesOf(statement: Sql, dialect: Dialect): number {
-  const { sql: text, args } = Bind(statement, dialect.spelling);
-  const bytes = args.map((value) =>
-    IsString(value) ? Buffer.byteLength(value) : NUMBER_BYTES,
-  );
-  return bytes.reduce((sum, one) => sum + one, Buffer.byteLength(text));
-}
+const ONE_UPDATE_GROUP = "";
 
 /**
  * The updates of the rows whose key is taken, as few as the engine's limits allow. A document that
@@ -365,37 +349,17 @@ function UpdateStatements(plan: InsertPlan, rows: readonly TakenRow[]): Sql[] {
   if (!ordered || rows.length < 2) {
     return rows.map((taken) => UpdateAlone(plan, taken));
   }
-  const statements: Sql[] = [];
-  let run: TakenRow[] = [];
-  let bytes = 0;
-  const flush = () => {
-    statements.push(
-      ...(run.length > 1
-        ? [UpdateTogether(plan, ordered, run)]
-        : run.map((taken) => UpdateAlone(plan, taken))),
-    );
-    run = [];
-    bytes = 0;
-  };
-  for (const taken of rows) {
-    const written = join([...taken.values.values()], COMMA);
-    const queries = ReadsTable(written);
-    const cost =
-      BytesOf(written, plan.dialect) +
-      (taken.values.size + 2) * BytesOf(When(taken, sql``), plan.dialect);
-    const isFull =
-      run.length === ordered.most.rows || bytes + cost > ordered.most.bytes;
-    if (queries || isFull) {
-      flush();
-    }
-    run.push(taken);
-    bytes += cost;
-    if (queries) {
-      flush();
-    }
-  }
-  flush();
-  return statements;
+  const written = (taken: TakenRow) => join([...taken.values.values()], COMMA);
+  const cost = (taken: TakenRow) =>
+    BytesOf(written(taken), plan.dialect) +
+    (taken.values.size + 2) * BytesOf(When(taken, sql``), plan.dialect);
+  const group = (taken: TakenRow) =>
+    ReadsTable(written(taken)) ? undefined : ONE_UPDATE_GROUP;
+  return Packed(rows, ordered.most, cost, group).map((batch) =>
+    batch.length > 1
+      ? UpdateTogether(plan, ordered, batch)
+      : UpdateAlone(plan, batch[0]),
+  );
 }
 
 /** The order a batch settles its taken keys in, so that two batches of the same keys queue instead of deadlocking. */

@@ -15,7 +15,7 @@ import { ClassifyMember, type Member, StageOperand } from "./member";
 import { SortTerms } from "./json";
 import { ProjectedRelation, type Relation } from "./relation";
 import { Fenced, IsBounded, RenderColumns } from "./render";
-import { HasFlag } from "./relation-flags";
+import { HasFlag, UNMERGED } from "./relation-flags";
 import { JsonRowSource, NamedField } from "./row-source";
 import { type Compiled, OverMembers, QualifiedColumn } from "./sql";
 import { FIRST_OPERAND } from "./stage";
@@ -170,7 +170,7 @@ export function SortedRecord(
     !table ||
     table.model.external ||
     !rows.computedOnce ||
-    HasFlag(relation, ["limit", "offset", "distinct", "aggregated"])
+    HasFlag(relation, UNMERGED)
   ) {
     return undefined;
   }

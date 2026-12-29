@@ -64,25 +64,18 @@ import {
 } from "./selection";
 import { Aggregated } from "./subquery";
 import { FromItem, type JoinKind, JoinOn, Render } from "./render";
-import { HasFlag, type RelationFlag, WHERE_BLOCKERS } from "./relation-flags";
+import {
+  HasFlag,
+  type RelationFlag,
+  UNMERGED,
+  WHERE_BLOCKERS,
+} from "./relation-flags";
 import { SINGLE_ROW } from "./row-window";
 import { InPlaceFor, Prepare } from "./wrap";
 import { Assert } from "./guards";
 import { INSTANCE_COLUMN, OptionsOf } from "./utils";
 
 const MAPPER_OPERAND = 2;
-
-/**
- * Everything that has already decided *which rows* there are blocks a join, which changes their
- * count. `ordered` does not: the order is kept, and wrapping would only lose it.
- */
-const JOIN_BLOCKERS: readonly RelationFlag[] = [
-  "projection",
-  "limit",
-  "offset",
-  "distinct",
-  "aggregated",
-];
 
 /** What one of the two joins is: `nullable` says whether the mapper's right row can be missing. */
 interface JoinFlavour {
@@ -297,7 +290,7 @@ const JoinStage: PipelineStage = (relation, stage, context) => {
   const flavour = FlavourOf(stage);
   const leftRows =
     relation.single || relation.idBound ? SINGLE_ROW : relation.limit;
-  const prepared = Prepare(relation, JOIN_BLOCKERS, context);
+  const prepared = Prepare(relation, WHERE_BLOCKERS, context);
   const { source: left } = prepared;
   const side = Joined({ stage, left, leftRows, flavour }, context);
   const { lookupJoin } = context.dialect.sql.rows;
@@ -386,14 +379,6 @@ function LookedUp(stage: QueryStage): QueryStage[] {
 }
 
 /**
- * {@link WHERE_BLOCKERS} without the projection, which a plain one survives: its columns are still
- * addressable, and the correlation is tested before the projection applies.
- */
-const PUSHDOWN_BLOCKERS: readonly RelationFlag[] = WHERE_BLOCKERS.filter(
-  (flag) => flag !== "projection",
-);
-
-/**
  * Pushes the correlation onto the looked-up relation. The other key is a {@link NamedField}, so the
  * correlation reaches the key column an index over `title.fr` holds. A scalar key against a list on
  * the other side matches a row whose list holds it.
@@ -453,7 +438,7 @@ function KeyBeneath(
     const table = ProjectedTableOf(right, StagesOfTable(stages));
     return table && StoredMember(table, otherKey);
   }
-  return HasFlag(right, PUSHDOWN_BLOCKERS) || IsTakenAway(plain, otherKey)
+  return HasFlag(right, UNMERGED) || IsTakenAway(plain, otherKey)
     ? undefined
     : NamedField(dialect, plain.source, otherKey);
 }

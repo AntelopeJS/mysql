@@ -127,15 +127,14 @@ function DeclaredColumns(plan: TablePlan): DeclaredColumn[] {
   );
 }
 
-function PhysicalType(view: TableView, column: DeclaredColumn): string {
-  return CatalogType(view.dialect, column.type);
-}
-
 /** Declared columns the catalog holds with another type than the declaration's. */
 function Retyped(view: TableView): DeclaredColumn[] {
   return DeclaredColumns(view.plan).filter((column) => {
     const found = ColumnNamed(view, column.name);
-    return found !== undefined && found.type !== PhysicalType(view, column);
+    return (
+      found !== undefined &&
+      found.type !== CatalogType(view.dialect, column.type)
+    );
   });
 }
 
@@ -317,9 +316,6 @@ function DropUndeclared(view: TableView): TableStep | undefined {
  */
 function SwapTriggers(view: TableView): TableStep | undefined {
   const { dialect, plan, observed } = view;
-  if (observed.triggers.length === 0) {
-    return undefined;
-  }
   const dropping = new Set(
     view.mode === DESTRUCTIVE
       ? Undeclared(view).map((column) => column.name)
@@ -540,7 +536,7 @@ function AssertSafe(view: TableView): void {
     return;
   }
   throw new Error(
-    `Column '${column.name}' on '${TableLabel(view.plan)}' is ${found.type} but the schema declares ${PhysicalType(view, column)}; set migrations: "destructive" to alter it`,
+    `Column '${column.name}' on '${TableLabel(view.plan)}' is ${found.type} but the schema declares ${CatalogType(view.dialect, column.type)}; set migrations: "destructive" to alter it`,
   );
 }
 

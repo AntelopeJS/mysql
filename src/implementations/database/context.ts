@@ -104,6 +104,13 @@ export interface StreamReadPlace {
   readonly window: boolean;
 }
 
+/** A bound lambda parameter: its value, how many subqueries were open, and the rows it ranges over. */
+interface BoundParameter {
+  readonly binding: ArgumentBinding;
+  readonly depth: number;
+  readonly rows?: Relation;
+}
+
 /**
  * State shared by every layer compiling a single statement: the dialect it is written for, the
  * table alias counter and the bindings of lambda parameters. Bound values travel inside each
@@ -112,11 +119,7 @@ export interface StreamReadPlace {
  * The compilers are injected so this module stays free of a circular import back onto them.
  */
 export class DecodingContext {
-  private readonly bindings = new Map<string, ArgumentBinding>();
-  /** How many subqueries were open when each lambda parameter was bound. */
-  private readonly bindingDepths = new Map<string, number>();
-  /** The rows each lambda parameter ranges over, where the stage that bound it named them. */
-  private readonly bindingRows = new Map<string, Relation>();
+  private readonly bindings = new Map<string, BoundParameter>();
   /** The key each group's mapper is bound to, by the binding. */
   private readonly groupKeys = new WeakMap<ArgumentBinding, GroupKey>();
   /** The keys of the groups whose mappers are compiling now, outermost first. */
@@ -201,34 +204,29 @@ export class DecodingContext {
     binding: ArgumentBinding,
     rows?: Relation,
   ): void {
-    const key = String(id);
-    this.bindings.set(key, binding);
-    this.bindingDepths.set(key, this.open.length);
-    if (rows) {
-      this.bindingRows.set(key, rows);
-    } else {
-      this.bindingRows.delete(key);
-    }
+    this.bindings.set(String(id), {
+      binding,
+      depth: this.open.length,
+      rows,
+    });
   }
 
   public unbind(id: ParameterId): void {
     this.bindings.delete(String(id));
-    this.bindingDepths.delete(String(id));
-    this.bindingRows.delete(String(id));
   }
 
   /** A parameter's binding; every subquery opened since it was bound now reads its outer row. */
   public arg(id: ParameterId): ArgumentBinding {
-    const key = String(id);
-    const binding = this.bindings.get(key);
-    Assert(binding, () => `Unbound lambda parameter ${id}`);
-    const depth = this.bindingDepths.get(key) ?? 0;
-    for (const subquery of this.open.slice(depth)) {
+    const bound = this.bindings.get(String(id));
+    Assert(bound, () => `Unbound lambda parameter ${id}`);
+    for (const subquery of this.open.slice(bound.depth)) {
       subquery.reads++;
-      subquery.rows.add(this.bindingRows.get(key));
+      subquery.rows.add(bound.rows);
     }
-    const group = this.groupKeys.get(binding);
-    return group === undefined || group.folds > 0 ? binding : group.aggregated;
+    const group = this.groupKeys.get(bound.binding);
+    return group === undefined || group.folds > 0
+      ? bound.binding
+      : group.aggregated;
   }
 
   /**
