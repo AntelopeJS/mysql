@@ -53,7 +53,7 @@ async function Upserted(document: Parameters<typeof table.insert>[0]) {
 
 interface Tagged {
   _id: string;
-  tags: string[];
+  tags?: string[];
 }
 
 const tagged = new Schema<{ tagged: Tagged }>("update_list", {
@@ -66,6 +66,7 @@ const TAGGED: Tagged[] = [
   { _id: "a", tags: ["x", "y"] },
   { _id: "b", tags: ["b"] },
   { _id: "c", tags: [] },
+  { _id: "d" },
 ];
 
 /** One way to pick the rows an update of `tags` writes, and the ids of those it changes. */
@@ -78,10 +79,10 @@ interface ListUpdate {
 
 const LIST_UPDATES: ListUpdate[] = [
   {
-    selection: "the whole table",
+    selection: "the whole table, one row with no list",
     rows: () => tagged,
     tags: ["x", "y"],
-    changed: ["b", "c"],
+    changed: ["b", "c", "d"],
   },
   {
     selection: "a filter",
@@ -97,7 +98,7 @@ const LIST_UPDATES: ListUpdate[] = [
   },
   {
     selection: "a slice",
-    rows: () => tagged.orderBy("_id").slice(1, 3),
+    rows: () => tagged.orderBy("_id").slice(1, 2),
     tags: ["x", "y"],
     changed: ["b", "c"],
   },
@@ -127,9 +128,10 @@ describe("update of a list field on many rows", function () {
     it(`through ${selection} answers the rows it changed, where MariaDB crashed comparing the lists`, async () => {
       expect(await rows().update({ tags }).run()).to.equal(changed.length);
       const stored = await tagged.orderBy("_id").run();
-      expect(stored.map(({ _id, tags }) => ({ _id, tags }))).to.deep.equal(
+      const Listed = ({ _id, tags }: Tagged) => ({ _id, tags: tags ?? null });
+      expect(stored.map(Listed)).to.deep.equal(
         TAGGED.map((row) =>
-          changed.includes(row._id) ? { ...row, tags } : row,
+          Listed(changed.includes(row._id) ? { ...row, tags } : row),
         ),
       );
     });

@@ -174,7 +174,8 @@ export interface JsonSyntax {
   /**
    * Whether a JSON column holds the JSON value a write gives it, or both are SQL NULL; absent where
    * the row syntax's null-safe equality says so. MariaDB 11.8 and 12.3 crash testing a JSON column
-   * against a value of a JSON function with `<=>`, so there the value is compared as its text.
+   * against a value of a JSON function with `<=>`, so there the value is compared as its text, and
+   * a text past `max_allowed_packet`, which `CONCAT` answers as SQL NULL, as a change.
    */
   readonly unchanged?: (stored: Sql, written: Sql) => Sql;
   /**

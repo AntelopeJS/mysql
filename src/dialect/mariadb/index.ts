@@ -401,7 +401,7 @@ const MARIADB: Flavour = {
   },
   jsonEquals: (left, right) => HeldOnce([left, right], JsonEquals),
   jsonUnchanged: (stored, written) =>
-    sql`(${stored} <=> CONCAT(${written}, ''))`,
+    sql`COALESCE(${stored} = CONCAT(${written}, ''), ${stored} IS NULL AND ${written} IS NULL)`,
   heldOnce: HeldOnce,
   json: Json,
   keyPath: KeyPath,
