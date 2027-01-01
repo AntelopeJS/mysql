@@ -51,6 +51,91 @@ async function Upserted(document: Parameters<typeof table.insert>[0]) {
   return table.get(id).run();
 }
 
+interface Tagged {
+  _id: string;
+  tags: string[];
+}
+
+const tagged = new Schema<{ tagged: Tagged }>("update_list", {
+  tagged: { fields: { tags: "string[]" }, indexes: {} },
+})
+  .instance("tenant")
+  .table("tagged");
+
+const TAGGED: Tagged[] = [
+  { _id: "a", tags: ["x", "y"] },
+  { _id: "b", tags: ["b"] },
+  { _id: "c", tags: [] },
+];
+
+/** One way to pick the rows an update of `tags` writes, and the ids of those it changes. */
+interface ListUpdate {
+  selection: string;
+  rows: () => { update(value: Partial<Tagged>): { run(): Promise<number> } };
+  tags: string[];
+  changed: string[];
+}
+
+const LIST_UPDATES: ListUpdate[] = [
+  {
+    selection: "the whole table",
+    rows: () => tagged,
+    tags: ["x", "y"],
+    changed: ["b", "c"],
+  },
+  {
+    selection: "a filter",
+    rows: () => tagged.filter((row) => row.key("_id").eq("b")),
+    tags: ["x", "y"],
+    changed: ["b"],
+  },
+  {
+    selection: "getAll",
+    rows: () => tagged.getAll(["a", "b"]),
+    tags: ["x", "y"],
+    changed: ["b"],
+  },
+  {
+    selection: "a slice",
+    rows: () => tagged.orderBy("_id").slice(1, 3),
+    tags: ["x", "y"],
+    changed: ["b", "c"],
+  },
+  {
+    selection: "getAll, of the list the row holds",
+    rows: () => tagged.getAll(["a"]),
+    tags: ["x", "y"],
+    changed: [],
+  },
+  {
+    selection: "a filter, of the empty list the row holds",
+    rows: () => tagged.filter((row) => row.key("_id").eq("c")),
+    tags: [],
+    changed: [],
+  },
+];
+
+describe("update of a list field on many rows", function () {
+  this.timeout(30_000);
+
+  beforeEach(async () => {
+    await tagged.delete().run();
+    await tagged.insert(TAGGED).run();
+  });
+
+  for (const { selection, rows, tags, changed } of LIST_UPDATES) {
+    it(`through ${selection} answers the rows it changed, where MariaDB crashed comparing the lists`, async () => {
+      expect(await rows().update({ tags }).run()).to.equal(changed.length);
+      const stored = await tagged.orderBy("_id").run();
+      expect(stored.map(({ _id, tags }) => ({ _id, tags }))).to.deep.equal(
+        TAGGED.map((row) =>
+          changed.includes(row._id) ? { ...row, tags } : row,
+        ),
+      );
+    });
+  }
+});
+
 describe("an insert with conflict update given a field set to undefined", function () {
   this.timeout(30_000);
 

@@ -172,6 +172,12 @@ export interface JsonSyntax {
   /** Whether two JSON values are equal as JSON, or both SQL NULL. */
   same(left: Sql, right: Sql): Sql;
   /**
+   * Whether a JSON column holds the JSON value a write gives it, or both are SQL NULL; absent where
+   * the row syntax's null-safe equality says so. MariaDB 11.8 and 12.3 crash testing a JSON column
+   * against a value of a JSON function with `<=>`, so there the value is compared as its text.
+   */
+  readonly unchanged?: (stored: Sql, written: Sql) => Sql;
+  /**
    * A JSON value with a number in one spelling per value: `0`, `0.0` and `-0.0` read as `0`, and
    * `1` and `1.0` as `1`, which {@link JsonSyntax.same} finds equal, so a dedup that compares text
    * keeps one of them. A zero nested in an array or an object is read as 0 too where the engine's
