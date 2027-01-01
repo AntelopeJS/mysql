@@ -12,7 +12,14 @@ import {
 import type { NumberingSyntax } from "../dialect/capture";
 import { SequenceOnce } from "../implementations/database/sequencer";
 import { LogTable, Numbers, PhysicalTable, Run, StoredTable } from "./tables";
-import { Delivered, type Feed, Opened, Pause, type Row } from "./watch";
+import {
+  Delivered,
+  DeliveredRow,
+  type Feed,
+  Opened,
+  Pause,
+  type Row,
+} from "./watch";
 
 const SCHEMA_ID = "feeds-row-order";
 
@@ -38,6 +45,22 @@ const STATE_DEADLINE_MS = 30_000;
 
 /** The procedure that commits its caller's transaction once a given connection scans the log. */
 const COMMIT_ON_SCAN = ident("feeds_row_order_commit_on_scan");
+
+/** Seen only when the procedure looks while the pass reads the backlog. */
+const PASS_SCANS = "the sequencer pass scans the change log";
+
+/** Holds only when the second write commits before the pass has read the backlog. */
+const PASS_STILL_SCANS =
+  "the pass still reads the log once the second write has committed";
+
+/**
+ * How many times the test races a pass against the two writes. A stalled server thread can close
+ * the backlog's window before the server has done its part, and that attempt proves nothing.
+ */
+const ATTEMPTS = 3;
+
+/** Longer than one attempt takes, a backlog rolled back included. */
+const ATTEMPT_MS = 120_000;
 
 /**
  * Whether the connection `id` is scanning the change log in a `SELECT`: MySQL names a running scan
@@ -76,18 +99,18 @@ function CreateCommitOnScan(table: string): Sql {
   return sql`CREATE PROCEDURE ${COMMIT_ON_SCAN} (IN pass BIGINT UNSIGNED) BEGIN
   DECLARE deadline DATETIME(6) DEFAULT SYSDATE(6) + INTERVAL ${int(STATE_DEADLINE_MS)} * 1000 MICROSECOND;
   WHILE NOT ${Scanning(ident("pass"))} DO
-    IF SYSDATE(6) > deadline THEN ${Refuted("the sequencer pass scans the change log")}; END IF;
+    IF SYSDATE(6) > deadline THEN ${Refuted(PASS_SCANS)}; END IF;
   END WHILE;
   COMMIT;
   WHILE NOT EXISTS (SELECT 1 FROM ${ident(table)} WHERE _instance = '' AND _id = 'twice' AND label = 'second') DO
     IF SYSDATE(6) > deadline THEN ${Refuted("the second write commits once the first has")}; END IF;
   END WHILE;
-  IF NOT ${Scanning(ident("pass"))} THEN ${Refuted("the pass still reads the log once the second write has committed")}; END IF;
+  IF NOT ${Scanning(ident("pass"))} THEN ${Refuted(PASS_STILL_SCANS)}; END IF;
 END`;
 }
 
 describe("a sequencer pass reading the log while one document is written twice", function () {
-  this.timeout(120_000);
+  this.timeout(ATTEMPTS * ATTEMPT_MS);
 
   let writer: HeldConnection;
   let backlog: HeldConnection;
@@ -135,8 +158,10 @@ describe("a sequencer pass reading the log while one document is written twice",
     }
   });
 
-  it("numbers the first write before the second, though both commit while the pass reads", async () => {
-    assert(numbering, "only a numbered log has a sequencer");
+  async function WrittenTwiceWhilePassReads(
+    numbering: NumberingSyntax,
+  ): Promise<string | undefined> {
+    let broken: string | undefined;
     await Run(sql`START TRANSACTION`, writer);
     await Run(Relabel("first"), writer);
     await Run(sql`START TRANSACTION`, backlog);
@@ -160,11 +185,37 @@ describe("a sequencer pass reading the log while one document is written twice",
         "the procedure watches for the pass before the pass starts",
       );
       pass = SequenceOnce(sequencer, numbering, "wait");
-      await committing;
+      await committing.catch((err: unknown) => {
+        if (
+          !(err instanceof Error) ||
+          ![PASS_SCANS, PASS_STILL_SCANS].includes(err.message)
+        ) {
+          throw err;
+        }
+        broken = err.message;
+      });
     } finally {
       await Run(sql`ROLLBACK`, writer);
       await Promise.all([second, pass]);
       await Run(sql`ROLLBACK`, backlog);
+    }
+    return broken;
+  }
+
+  it("numbers the first write before the second, though both commit while the pass reads", async () => {
+    assert(numbering, "only a numbered log has a sequencer");
+    for (let attempt = 1; ; attempt += 1) {
+      const broken = await WrittenTwiceWhilePassReads(numbering);
+      if (broken === undefined) {
+        break;
+      }
+      if (attempt === ATTEMPTS) {
+        expect.fail(`${broken}, in none of ${ATTEMPTS} attempts`);
+      }
+      await Run(Relabel("initial"));
+      const reset = `reset-${attempt}`;
+      await ordered.instance().table("rows").insert({ _id: reset }).run();
+      await DeliveredRow(feed, reset);
     }
     const one = await Delivered(feed.next());
     const two = await Delivered(feed.next());
