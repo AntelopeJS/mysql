@@ -116,6 +116,9 @@ type Deadlocked<T> = { answer: T } | { failed: Failure["kind"] };
  * Deadlocks `write`, a statement on `name` that the server ends, then rolls the other transaction
  * back. That one runs `held`, which `write` waits for, then `crossed`, which waits for `write`. It
  * first changes a hundred rows, since MySQL and MariaDB end the transaction that changed fewer.
+ * PostgreSQL looks for a deadlock once, `deadlock_timeout` after a wait starts, and ends the
+ * transaction whose look finds it: `write` waits first, so its look must come after `crossed` waits,
+ * which a slow runner can take more than the default second to reach.
  */
 async function Deadlock<T>(
   name: string,
@@ -124,35 +127,46 @@ async function Deadlock<T>(
   crossed: Sql,
 ): Promise<Deadlocked<T>> {
   const ended = OnSqlServer() ? await DeadlocksEnded() : 0;
-  const outcome = await OnDedicatedConnection(async (other) => {
-    if (OnSqlServer()) {
-      await other.apply(sql`SET DEADLOCK_PRIORITY HIGH`);
-    }
-    await other.begin("session");
-    await Run(
-      sql`UPDATE ${table(name)} SET g = 0 WHERE _instance = '' AND _id >= '0500' AND _id < '0600'`,
-      other,
-    );
-    await Run(held, other);
-    const pending = write().then(
-      (answer): Deadlocked<T> => ({ answer }),
-      (err: unknown): Deadlocked<T> => {
-        assert(err instanceof Error);
-        return { failed: GetDialect().errors.classify(err).kind };
-      },
-    );
-    await UntilWaiting(`%${PhysicalTable(SCHEMA_ID, name)}%`);
-    await Run(crossed, other);
-    await other.rollback();
-    if (OnSqlServer()) {
-      await other.apply(sql`SET DEADLOCK_PRIORITY NORMAL`);
-    }
-    return pending;
-  });
-  if (OnSqlServer()) {
-    expect(await DeadlocksEnded()).to.be.greaterThan(ended);
+  if (OnPostgres()) {
+    await Run(sql`ALTER SYSTEM SET deadlock_timeout = '5s'`);
+    await Run(sql`SELECT pg_reload_conf()`);
   }
-  return outcome;
+  try {
+    const outcome = await OnDedicatedConnection(async (other) => {
+      if (OnSqlServer()) {
+        await other.apply(sql`SET DEADLOCK_PRIORITY HIGH`);
+      }
+      await other.begin("session");
+      await Run(
+        sql`UPDATE ${table(name)} SET g = 0 WHERE _instance = '' AND _id >= '0500' AND _id < '0600'`,
+        other,
+      );
+      await Run(held, other);
+      const pending = write().then(
+        (answer): Deadlocked<T> => ({ answer }),
+        (err: unknown): Deadlocked<T> => {
+          assert(err instanceof Error);
+          return { failed: GetDialect().errors.classify(err).kind };
+        },
+      );
+      await UntilWaiting(`%${PhysicalTable(SCHEMA_ID, name)}%`);
+      await Run(crossed, other);
+      await other.rollback();
+      if (OnSqlServer()) {
+        await other.apply(sql`SET DEADLOCK_PRIORITY NORMAL`);
+      }
+      return pending;
+    });
+    if (OnSqlServer()) {
+      expect(await DeadlocksEnded()).to.be.greaterThan(ended);
+    }
+    return outcome;
+  } finally {
+    if (OnPostgres()) {
+      await Run(sql`ALTER SYSTEM RESET deadlock_timeout`);
+      await Run(sql`SELECT pg_reload_conf()`);
+    }
+  }
 }
 
 /** SQL Server runs a deadlocked write of one statement again, and every other server fails it. */
