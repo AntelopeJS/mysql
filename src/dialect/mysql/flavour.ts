@@ -84,6 +84,8 @@ export interface Flavour {
    * the orderings already compare two JSON values as JSON rather than as text.
    */
   readonly jsonEquals?: (left: Sql, right: Sql) => Sql;
+  /** {@link JsonSyntax.unchanged} of the engine. */
+  readonly jsonUnchanged?: JsonSyntax["unchanged"];
   /**
    * `read` of JSON values, which may spell each many times over. MariaDB reserves memory for each
    * select of a statement by the columns of the selects nested beside it, so copies of a nested query

@@ -11,7 +11,7 @@ import { AsJson } from "./readings";
 import { SameOrAbsent } from "./json";
 import { FIRST_OPERAND } from "./stage";
 import { JsonRowSource } from "./row-source";
-import { JsonOf, type KeyTypes } from "./types";
+import { IsJsonBacked, JsonOf, type KeyTypes } from "./types";
 import type { DecodingContext } from "./context";
 import { Render } from "./render";
 import { EXTRA_COLUMN, ID_COLUMN, INSTANCE_COLUMN } from "./utils";
@@ -107,14 +107,24 @@ interface ChangedColumns {
  * null-safe inequality per column, since a NULL on either side is an ordinary value here.
  */
 function ModifiedRows(dialect: Dialect, written: WrittenColumn[]): Sql {
-  const tests = written.map(({ column, value, type }) => {
-    const stored = QualifiedColumn(WRITE_ALIAS, column);
-    const same = type
-      ? SameOrAbsent(dialect, { sql: stored, type }, { sql: value, type })
-      : dialect.sql.rows.nullSafeEqual(stored, value);
-    return sql`NOT ${same}`;
-  });
+  const tests = written.map((one) => sql`NOT ${Unchanged(dialect, one)}`);
   return sql`(${join(tests, OR)})`;
+}
+
+/** Whether the targeted row already holds what the write gives one of its columns. */
+function Unchanged(
+  dialect: Dialect,
+  { column, value, type }: WrittenColumn,
+): Sql {
+  const stored = QualifiedColumn(WRITE_ALIAS, column);
+  const { unchanged } = dialect.sql.json;
+  if (!type) {
+    return dialect.sql.rows.nullSafeEqual(stored, value);
+  }
+  if (unchanged && IsJsonBacked(type)) {
+    return unchanged(stored, value);
+  }
+  return SameOrAbsent(dialect, { sql: stored, type }, { sql: value, type });
 }
 
 function ChangedFrom(

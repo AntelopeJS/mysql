@@ -9,6 +9,7 @@ import { type Sql, ident, join, lit, sql, stored } from "../../statement";
 import {
   BOOL,
   FLOAT,
+  IsJsonBacked,
   OPAQUE,
   type SqlType,
   TEXT,
@@ -419,7 +420,7 @@ function ReadingOf(flavour: Flavour, kind: SqlType, column: CatalogColumn) {
   return {
     family,
     value: reading.value,
-    unchanged: UnchangedOf(kind, family, column),
+    unchanged: UnchangedOf(flavour, kind, family, column),
     present: reading.present,
     defaultRead: DefaultRead(flavour, column, reading.value),
     lossy: InstantLoss(kind, family, column, reading.lossy),
@@ -460,7 +461,7 @@ function KeyReading(
   return {
     family,
     value: text?.value ?? AsText,
-    unchanged: UnchangedOf(TEXT, family, column),
+    unchanged: UnchangedOf(flavour, TEXT, family, column),
     conversion: ConversionOf(family, column, TEXT_CONVERSIONS[family]),
     writing: readOnly ? undefined : (text?.writing ?? Bare),
     held: Held(family, column),
@@ -490,10 +491,14 @@ type Unchanged = ColumnReading["unchanged"];
  * compares in that collation, and a write of the stored label in another case changes nothing.
  */
 function UnchangedOf(
+  flavour: Flavour,
   kind: SqlType,
   family: NativeFamily,
   column: CatalogColumn,
 ): Unchanged {
+  if (flavour.jsonUnchanged && IsJsonBacked(kind)) {
+    return flavour.jsonUnchanged;
+  }
   if (family === "enum") {
     const label = TextIn(column);
     return (stored, incoming) => sql`(${stored} <=> ${label(incoming, "=")})`;

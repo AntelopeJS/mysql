@@ -421,6 +421,7 @@ export function JsonOf(flavour: Flavour): FamilyJson {
     compare: Comparison(flavour),
     order: Ordered(flavour),
     same: Sameness(flavour),
+    unchanged: flavour.jsonUnchanged,
     canonicalNumber: (value) => flavour.canonicalNumber(value),
     of,
     parse,

@@ -400,6 +400,8 @@ const MARIADB: Flavour = {
     named: /^CONSTRAINT `(.*)` failed for /s,
   },
   jsonEquals: (left, right) => HeldOnce([left, right], JsonEquals),
+  jsonUnchanged: (stored, written) =>
+    sql`COALESCE(${stored} = CONCAT(${written}, ''), ${stored} IS NULL AND ${written} IS NULL)`,
   heldOnce: HeldOnce,
   json: Json,
   keyPath: KeyPath,

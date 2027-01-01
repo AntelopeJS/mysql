@@ -1,7 +1,7 @@
 import { expect } from "chai";
 
 import { sql } from "../../statement";
-import { Failure, Reset, WriteFailure } from "../writes-fixture";
+import { Failure, Reset, Seeded, WriteFailure } from "../writes-fixture";
 import { NativeCount, RegisterSales, Table } from "../sales";
 
 describe("inserting into an external relation of MySQL or MariaDB", function () {
@@ -61,5 +61,31 @@ describe("inserting into an external relation of MySQL or MariaDB", function () 
     });
     expect(failure.kind).to.equal("duplicate");
     expect((await Table("w_accounts").get(first).run()).code).to.equal("u1");
+  });
+});
+
+describe("updating an external relation of MySQL or MariaDB", function () {
+  this.timeout(30_000);
+  before(async () => {
+    await RegisterSales();
+    await Reset();
+  });
+
+  after(Reset);
+
+  it("updates a JSON list on many rows, answering 0 once they hold it, where MariaDB crashed comparing the lists", async () => {
+    const ids = [await Seeded("j1"), await Seeded("j2")];
+    const Written = () =>
+      Table("w_accounts")
+        .getAll(ids)
+        .update({ tags: ["b", "c"] })
+        .run();
+    expect(await Written()).to.equal(2);
+    expect(await Written()).to.equal(0);
+    expect(
+      await NativeCount(
+        sql`SELECT COUNT(*) FROM sales.w_accounts WHERE tags = JSON_ARRAY('b', 'c')`,
+      ),
+    ).to.equal(2);
   });
 });
