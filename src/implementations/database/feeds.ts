@@ -17,7 +17,6 @@ import {
   GetDialect,
   IsDisconnecting,
   OnDedicatedConnection,
-  Read,
   RegisterBeforeDisconnect,
   type Row,
   Write,
@@ -31,6 +30,13 @@ import { RegisteredOrigin } from "./selection";
 import { EnsureTriggers } from "./change-log";
 import { SubscribeToChanges } from "./change-loop";
 import { Sequence } from "./sequencer";
+import { Rest } from "./feed-rest";
+import {
+  MayShare,
+  ReadPollOf,
+  SharedLimit,
+  type Sharing,
+} from "./shared-polls";
 import { CompileFeed, type FeedPlan } from "./feed-pipeline";
 import {
   type FeedTarget,
@@ -60,13 +66,6 @@ const CLOSED: FeedEnd = { reason: "closed" };
 
 const EMPTY = 0;
 
-/**
- * How long a feed waits for a wake before it reads the log anyway, where a look at the log wakes it
- * for every row of its table: this only bounds what a lost wake could cost. Where nothing looks at
- * the log for it, `changePollIntervalMs` sets this wait instead.
- */
-const FALLBACK_WAIT_MS = 5000;
-
 /** The events a narrow poll reads, so the one it fails on is the one too deep to build. */
 const NARROW_LIMIT = 1;
 
@@ -89,7 +88,8 @@ export interface FeedEnvironment {
   install: (plan: TablePlan) => Promise<void>;
   /** Numbers every row that committed, where the log is numbered, then answers where the log stands. */
   open: () => Promise<FeedPosition>;
-  read: (statement: Sql) => Promise<Row[]>;
+  /** Reads a poll, in one statement with those of other feeds where it is given how its feed shares. */
+  read: (statement: Sql, sharing?: Sharing) => Promise<Row[]>;
   subscribe: (table: string, wake: () => void) => Promise<() => void>;
 }
 
@@ -109,7 +109,7 @@ export const LIVE: FeedEnvironment = {
       }
       return capture.position(StateOf(await session.read(capture.opening)));
     }),
-  read: Read,
+  read: ReadPollOf,
   subscribe: SubscribeToChanges,
 };
 
@@ -117,7 +117,7 @@ interface FeedState {
   chain: Promise<unknown>;
   target?: FeedTarget;
   plan?: FeedPlan;
-  /** What each poll asks for, until the plan or the size of a batch changes. */
+  /** What each poll asks for, until the plan or the size of its batch changes. */
   request?: PollRequest;
   /** The declaration `plan` was compiled from, which a registration of the table replaces. */
   model?: TableModel;
@@ -126,13 +126,14 @@ interface FeedState {
   end?: FeedEnd;
   wake?: () => void;
   woken: boolean;
-  /** Whether the log may hold more than the last poll read, so the next one runs without a wait. */
-  full: boolean;
+  /** How many polls in a row were full. After one, the log may hold more, so the next runs without a wait. */
+  fullBatches: number;
   /**
    * Whether the feed polls one event at a time, as it does from the first poll that failed on a
    * document deeper than the server builds, so it delivers every event before that one.
    */
   narrow: boolean;
+  sharing: Sharing;
   ending: Promise<void>;
   endNow: () => void;
   unsubscribe?: () => void;
@@ -163,6 +164,10 @@ function IsOpen(state: FeedState): state is OpenFeed {
 const REMEMBERED_ENDINGS = 1024;
 
 const feeds = new Map<number, FeedState>();
+
+/** The feeds subscribed to their table's changes, whose polls may share a statement. */
+const subscribed = new Set<FeedState>();
+
 const retired: number[] = [];
 
 let isSweeping = false;
@@ -199,8 +204,9 @@ function Registered(reqId: number, env?: FeedEnvironment): FeedState {
     chain: Promise.resolve(),
     buffer: [],
     woken: false,
-    full: false,
+    fullBatches: 0,
     narrow: false,
+    sharing: { apartUntil: 0, isSuspect: false },
     ending,
     endNow,
     env: env ?? LIVE,
@@ -233,6 +239,7 @@ function Retire(reqId: number, state: FeedState, end: FeedEnd) {
   }
   state.unsubscribe?.();
   state.unsubscribe = undefined;
+  subscribed.delete(state);
   state.endNow();
   Wake(state);
 }
@@ -248,30 +255,22 @@ function Wake(state: FeedState) {
   waiting?.();
 }
 
-function FallbackWaitMs(
-  { capture }: Dialect,
-  { changePollIntervalMs }: ResolvedOptions,
-  hasFailed: boolean,
-): number {
-  return capture.numbering || (capture.standing && !hasFailed)
-    ? FALLBACK_WAIT_MS
-    : changePollIntervalMs;
-}
-
-/** Resolves on a wake for this feed, after `waitMs` without one, or on the feed ending. */
-function Waited(state: FeedState, waitMs: number): Promise<void> {
+/** Resolves on a wake for this feed, once `rest` calls it, or on the feed ending. */
+function Waited(
+  state: FeedState,
+  rest: (wake: () => void) => () => void,
+): Promise<void> {
   if (state.woken) {
     state.woken = false;
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
-    const timer = setTimeout(() => {
+    const stop = rest(() => {
       state.wake = undefined;
       resolve();
-    }, waitMs);
-    timer.unref();
+    });
     state.wake = () => {
-      clearTimeout(timer);
+      stop();
       resolve();
     };
   });
@@ -297,6 +296,20 @@ function Delivered(event: LoggedEvent): RowObject {
   return change;
 }
 
+/** The most events the next poll reads: a statement that may hold those of many feeds reads fewer of each. */
+function BatchSize(
+  { narrow, sharing }: FeedState,
+  { changeBatchSize }: ResolvedOptions,
+  shares: boolean,
+): number {
+  if (narrow) {
+    return NARROW_LIMIT;
+  }
+  return shares
+    ? Math.min(changeBatchSize, SharedLimit(sharing, subscribed.size))
+    : changeBatchSize;
+}
+
 /**
  * One poll: read what the feed's position asks for, let it check that nothing was lost and move past
  * what was scanned, admitted or not, and buffer what arrived.
@@ -306,15 +319,21 @@ async function Poll(
   state: OpenFeed,
   options: ResolvedOptions,
 ): Promise<void> {
-  const { target, plan, position } = state;
-  const limit = state.narrow ? NARROW_LIMIT : options.changeBatchSize;
-  state.request ??= RequestOf(
-    plan,
-    target,
-    limit,
-    options.changePollIntervalMs,
+  const { env, target, plan, position, fullBatches } = state;
+  const shares = MayShare(env.dialect(), plan, fullBatches);
+  const limit = BatchSize(state, options, shares);
+  if (state.request?.limit !== limit) {
+    state.request = RequestOf(
+      plan,
+      target,
+      limit,
+      options.changePollIntervalMs,
+    );
+  }
+  const rows = await state.env.read(
+    position.poll(state.request),
+    shares ? state.sharing : undefined,
   );
-  const rows = await state.env.read(position.poll(state.request));
   const { head, scanned } = ReadPoll(rows, plan.decode);
   const full = scanned.length >= limit;
   const loss = position.record({ head, last: scanned.at(-1)?.seq, full });
@@ -322,7 +341,7 @@ async function Poll(
     Retire(reqId, state, { ...loss, target });
     return;
   }
-  state.full = full;
+  state.fullBatches = full ? state.fullBatches + 1 : 0;
   for (const event of scanned) {
     if (Admitted(event)) {
       state.buffer.push(Delivered(event));
@@ -387,6 +406,7 @@ async function Subscribe(state: FeedState, target: FeedTarget): Promise<void> {
     stop();
   } else {
     state.unsubscribe = stop;
+    subscribed.add(state);
   }
 }
 
@@ -457,8 +477,7 @@ async function Opened(
 function Deepened(reqId: number, state: OpenFeed): void {
   if (!state.narrow) {
     state.narrow = true;
-    state.request = undefined;
-    state.full = true;
+    state.fullBatches = 1;
     return;
   }
   Retire(reqId, state, {
@@ -515,18 +534,20 @@ async function Advance(
         if (err instanceof Error && open.env.dialect().capture.tooDeep(err)) {
           Deepened(reqId, open);
         } else if (!open.end) {
-          open.full = false;
+          open.fullBatches = 0;
           hasFailed = true;
           Logger.Warn(POLL_FAILED, err);
         }
       }),
       state.ending,
     ]);
-    if (state.buffer.length === EMPTY && !state.end && !state.full) {
-      await Waited(
-        state,
-        FallbackWaitMs(state.env.dialect(), options, hasFailed),
-      );
+    if (
+      state.buffer.length === EMPTY &&
+      !state.end &&
+      state.fullBatches === 0
+    ) {
+      const dialect = state.env.dialect();
+      await Waited(state, (wake) => Rest(dialect, options, hasFailed, wake));
     }
   }
 }

@@ -108,9 +108,9 @@ export class PolledFeed {
   private async consume(): Promise<void> {
     const env: FeedEnvironment = {
       ...LIVE,
-      read: async (statement) => {
+      read: async (statement, sharing) => {
         this.polls.push(statement);
-        const rows = await LIVE.read(statement);
+        const rows = await LIVE.read(statement, sharing);
         this.finished += 1;
         return rows;
       },

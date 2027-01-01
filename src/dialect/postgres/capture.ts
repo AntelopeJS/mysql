@@ -15,6 +15,7 @@ import {
   STARTED_AT,
 } from "./change-log";
 import { OPENING, SnapshotPosition } from "./feed-position";
+import { SharedPoll } from "./shared-polls";
 import { JSON_SYNTAX } from "./sql-json";
 
 /** The advisory lock of the reaper, which a process on `@antelopejs/postgres` takes too. */
@@ -47,6 +48,7 @@ export const CAPTURE: AnnouncedCapture = {
   cutAggregate: () => false,
   unbox: (member) => JSON_SYNTAX.present(member),
   channel: CHANNEL,
+  sharedPoll: SharedPoll,
   reaper: {
     acquire: sql`SELECT pg_try_advisory_lock(${REAP_LOCK})::int AS acquired`,
     release: sql`SELECT pg_advisory_unlock(${REAP_LOCK})::int AS released`,

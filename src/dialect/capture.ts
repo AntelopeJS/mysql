@@ -1,5 +1,5 @@
 import type { Row } from "../driver";
-import type { Sql } from "../statement";
+import type { Sql, SqlValue } from "../statement";
 import type { SqlType } from "../implementations/database/types";
 import type { TableName } from "./names";
 
@@ -212,6 +212,7 @@ export interface NumberingSyntax extends StandingSyntax {
 export interface NumberedCapture extends CommonCapture {
   readonly numbering: NumberingSyntax;
   readonly standing?: undefined;
+  readonly sharedPoll?: undefined;
 }
 
 /** The delete of the rows past their retention, under a lock every reaping process takes in turn. */
@@ -240,6 +241,17 @@ export interface AnnouncedCapture extends CommonCapture {
    * log. Absent elsewhere: an announcement naming no table wakes every feed.
    */
   readonly standing?: StandingSyntax;
+  /**
+   * One statement that answers several polls as of one moment, on an engine where planning a poll
+   * costs more than running it. The polls have the text of `poll` and differ in their values, which
+   * `asked` holds for each, no two alike. The rows of one keep their order and hold its place in
+   * `asked`, from 1, as `place`, and as `spent_ms` how long the statement had run when it had read
+   * them. Absent where each poll is a statement of its own.
+   */
+  readonly sharedPoll?: (
+    poll: Sql,
+    asked: readonly (readonly SqlValue[])[],
+  ) => Sql;
   readonly reaper: ReaperSyntax;
 }
 
